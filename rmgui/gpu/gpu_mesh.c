@@ -676,6 +676,7 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
     if (!sg_isvalid() || !g->active || sg_query_pass_state() != SG_PASSSTATE_RENDER)
         return RMGUI_GPU_E_STATE;
     if (!mesh_resources_valid(g)) return RMGUI_GPU_E_BACKEND;
+    uint8_t outline_alpha = rmgui_mesh_render_outline_alpha(style->outline.a, dst.w, dst.h);
     mesh_vertex_params_t v = {0};
     mesh_fragment_params_t f = {0};
     if (!mesh_camera(camera, style, &v, &f)) return RMGUI_GPU_E_ARGS;
@@ -686,18 +687,19 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
     v.target[0] = (float)g->frame.pass_w;
     v.target[1] = (float)g->frame.pass_h;
     v.projection[0] = (float)dst.h / camera->scale;
-    v.projection[2] = style->outline.a ? (float)style->outline_width : 0;
+    v.projection[2] = outline_alpha ? (float)style->outline_width : 0;
     if (!isfinite(v.projection[0]) || v.projection[0] <= 0 || !mesh_collect(g, instance, &v))
         return RMGUI_GPU_E_ARGS;
     rmgui_rect_t visible = mesh_clip(dst, clip, &g->frame);
     if (visible.w <= 0 || visible.h <= 0) return RMGUI_GPU_OK;
     mesh_style_params(g, style, &f);
+    f.outline[3] = (float)outline_alpha / 255.0f;
     sg_apply_viewport(0, 0, g->frame.pass_w, g->frame.pass_h, true);
     sg_apply_scissor_rect(visible.x, visible.y, visible.w, visible.h, true);
     for (int i = 0; i < g->draw_count; ++i)
         if (!mesh_material(g->model, g->draws[i].primitive)->blend)
             mesh_submit(g, instance, &g->draws[i], 0, 0, &v, &f);
-    if (!g->surface_mode && style->outline_width && style->outline.a)
+    if (!g->surface_mode && style->outline_width && outline_alpha)
         for (int i = 0; i < g->draw_count; ++i)
             if (!mesh_material(g->model, g->draws[i].primitive)->blend)
                 mesh_submit(g, instance, &g->draws[i], 1, style->outline_width, &v, &f);

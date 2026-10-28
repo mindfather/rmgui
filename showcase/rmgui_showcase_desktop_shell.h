@@ -143,8 +143,9 @@ void desktop_vista_paint(rmgui_target_t *target, int prepare,
                          const desktop_shell_frame_t *frame,
                          const desktop_shell_layout_t *layout,
                          desktop_shell_layer_t layer, rmgui_rect_t clip);
-/* Paint only Vista's translucent taskbar surface, excluding the circular
- * Start socket. The start hit supplies the circle; clip is device px. */
+/* Paint Vista's translucent taskbar around the Start socket's circular notch,
+ * with a 1.5 logical px gap and AA glass rim. The bottom-aligned start hit is
+ * round(10 * bar height / 9); its top tenth protrudes. clip is device px. */
 void desktop_vista_paint_taskbar_glass(rmgui_target_t *target, int prepare,
     const desktop_shell_frame_t *frame, const desktop_shell_layout_t *layout,
     rmgui_rect_t clip);

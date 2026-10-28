@@ -53,5 +53,14 @@ static inline uint32_t rmgui_mesh_render_index(const rmgui_mesh_render_model_t *
     return m->large ? m->indices32[i] : m->indices16[i];
 }
 
+static inline uint8_t rmgui_mesh_render_outline_alpha(uint8_t alpha, int width, int height)
+{
+    int side = width < height ? width : height;
+    if (side >= 48) return alpha;
+    if (side <= 32) return 0;
+    int fade = side - 32;
+    return (uint8_t)(((unsigned)alpha * (unsigned)(fade * fade) + 128u) / 256u);
+}
+
 #undef RMGUI_RENDER_MODEL_FIELDS
 #endif

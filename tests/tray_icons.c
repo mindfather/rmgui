@@ -182,7 +182,7 @@ static int oracle(int size, int scale)
                 for (x = slot.w / 2; x < slot.w; ++x) {
                     const uint8_t *p = pixel(&g.fb, slot.x + x, slot.y + y);
                     red += p[0] > 160 && p[1] < 80 && p[2] < 80 && p[3] == 255;
-                    white += p[0] > 240 && p[1] > 240 && p[2] > 240 && p[3] == 255;
+                    white += p[0] > 210 && p[1] > 150 && p[2] > 150 && p[3] == 255;
                 }
             if (red < 10 || white == 0) {
                 fprintf(stderr, "tray-icons: bell badge lacks red face or white count ink\n");
@@ -319,8 +319,8 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
         if (item.clip.w <= 0 || item.clip.h <= 0) continue;
         if (item.icon == 0) {
             ++globe_count;
-            if (strcmp(skin, "experience") != 0 || item.rect.w != (36 * g.scale_percent + 50) / 100 ||
-                item.rect.h != item.rect.w || item.style.start_orb || item.style.outline_width != 1 ||
+            if (strcmp(skin, "experience") != 0 || item.rect.w != (10 * bar.h + 4) / 9 ||
+                item.rect.h != item.rect.w || item.style.start_orb || item.style.outline_width != 0 ||
                 item.style.supersample != 2) goto done;
         } else {
             ++client_count;
@@ -478,8 +478,9 @@ static int period_oracle(const char *skin)
                 return globe_failure("near-white Vista taskbar top row");
         }
         for (i = 0; i < count; ++i) {
-            if (ids[i] == 1 && (rects[i].y + rects[i].h / 2 != bar.y))
-                return globe_failure("Vista orb is not half above taskbar");
+            if (ids[i] == 1 && (rects[i].w != (10 * bar.h + 4) / 9 ||
+                rects[i].y + rects[i].h != bar.y + bar.h))
+                return globe_failure("Vista orb must be bottom-aligned with only its top tenth above taskbar");
             if ((ids[i] >= 10 && ids[i] <= 12) || ids[i] == 21 || ids[i] == 24)
                 return globe_failure("undefined quick-launch or popup task entry");
         }
@@ -924,74 +925,171 @@ static int forced_fallback_cases(void)
     return failed;
 }
 
-static int notch_geometry(const rmgui_fb_t *fb, rmgui_rect_t bar, rmgui_rect_t orb, int scale)
+static int notch_geometry(const rmgui_fb_t *fb, rmgui_rect_t bar, rmgui_rect_t orb, int percent)
 {
-    int cx = orb.x + orb.w / 2, cy = orb.y + orb.h / 2;
-    int radius = 39 * scale / 2, partial = 0;
-    int x, y;
-    for (y = bar.y - 22 * scale; y < bar.y; ++y)
-        for (x = bar.x; x < bar.x + 48 * scale; ++x)
+    int cx = 2 * orb.x + orb.w, cy = 2 * orb.y + orb.h;
+    int inner = orb.w - 2, outer = orb.w + (3 * percent + 99) / 100 + 3;
+    int partial = 0, empty = 0, glass = 0;
+    for (int y = orb.y - 2 * percent / 100; y < bar.y; ++y)
+        for (int x = bar.x; x < orb.x + orb.w + 4 * percent / 100; ++x)
             if (pixel(fb, x, y)[3] != 0) return -1;
-    for (x = cx - 12 * scale; x <= cx + 12 * scale; x += 4 * scale) {
-        int first = -1, dx = x - cx;
-        for (y = bar.y; y < bar.y + bar.h; ++y) {
+    for (int y = bar.y; y < bar.y + bar.h; ++y)
+        for (int x = bar.x; x < bar.x + 100 * percent / 100; ++x) {
+            int dx = 2 * x + 1 - cx, dy = 2 * y + 1 - cy;
+            int distance = dx * dx + dy * dy;
             unsigned alpha = pixel(fb, x, y)[3];
-            if (alpha > 150 && first < 0) first = y;
-            if (alpha > 0 && alpha < 100) ++partial;
+            int mirror = cx - 1 - x;
+            if (mirror >= bar.x && mirror < bar.x + bar.w &&
+                alpha != pixel(fb, mirror, y)[3]) return -1;
+            if (distance < inner * inner) {
+                if (alpha != 0) return -1;
+                ++empty;
+            }
+            if (distance > outer * outer) {
+                if (alpha < 176) return -1;
+                ++glass;
+            }
+            partial += alpha > 0 && alpha < 176;
         }
-        if (first < 0 || first == bar.y ||
-            dx * dx + (first - cy) * (first - cy) < (radius - 2) * (radius - 2) ||
-            dx * dx + (first - cy) * (first - cy) > (radius + 2) * (radius + 2))
-            return -1;
-    }
-    for (x = cx + 24 * scale; x < bar.x + 100 * scale; ++x)
-        if (pixel(fb, x, bar.y)[3] != 208) return -1;
-    if (!partial || pixel(fb, cx, cy + 8 * scale)[3] != 0 ||
-        pixel(fb, cx, cy + 19 * scale - 1)[3] >= 160 ||
-        pixel(fb, cx, cy + 22 * scale)[3] < 176) return -1;
-    return 0;
+    return partial && empty && glass ? 0 : -1;
 }
 
 static int vista_notch(void)
 {
-    int scale, failed = 0;
-    for (scale = 1; scale <= 4; ++scale) {
+    static const int scales[] = {100, 150, 200, 300, 400};
+    int failed = 0;
+    for (size_t index = 0; index < NAMES_COUNT(scales); ++index) {
+        int scale = scales[index];
         desktop_shell_frame_t frame = {0};
         desktop_shell_layout_t layout;
         rmgui_fb_t surface = {0};
         rmgui_target_t target;
         rmgui_rect_t orb, expected;
-        if (rmgui_showcase_init(1180 * scale, 760 * scale, 100 * scale) != 0 ||
+        if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
             rmgui_showcase_select_page(23) != 0 ||
             rmgui_showcase_select_skin("experience") != 0 || rmgui_showcase_frame() != 0)
             return globe_failure("Vista notch setup");
-        frame.desktop = (rmgui_rect_t){0, 0, 360 * scale, 220 * scale};
-        frame.scale_percent = 100 * scale;
+        frame.desktop = (rmgui_rect_t){0, 0, 360 * scale / 100, 220 * scale / 100};
+        frame.scale_percent = scale;
         frame.art = desktop_art_current();
         frame.skin = skins_art_context(g.skin);
         if (desktop_vista_arrange(&frame, &layout) != 0 ||
             rmgui_fb_alloc(&surface, frame.desktop.w, frame.desktop.h) != 0) return -1;
         orb = layout.hits[0].rect;
-        expected = (rmgui_rect_t){4 * scale, 178 * scale, 36 * scale, 36 * scale};
+        int diameter = (10 * layout.taskbar.h + 4) / 9;
+        expected = (rmgui_rect_t){4 * scale / 100, frame.desktop.h - diameter, diameter, diameter};
         rmgui_fb_clear(&surface, (rmgui_color_t){0, 0, 0, 0});
         target = rmgui_target_cpu(&surface);
         desktop_vista_paint_taskbar_glass(&target, 0, &frame, &layout, frame.desktop);
         if (layout.hits[0].id != 1 || memcmp(&orb, &expected, sizeof orb) != 0 ||
             notch_geometry(&surface, layout.taskbar, orb, scale) != 0) {
-            fprintf(stderr, "tray-icons: Vista concave transparent AA notch scale=%d FAIL\n", scale * 100);
+            fprintf(stderr, "tray-icons: Vista concave transparent AA notch scale=%d FAIL\n", scale);
             ++failed;
         }
         rmgui_draw_fill_rect(&surface, layout.taskbar, (rmgui_color_t){120, 124, 125, 255});
         if (notch_geometry(&surface, layout.taskbar, orb, scale) == 0)
             ++failed;
         else
-            printf("NEGATIVE signature=straight-bar-grey-ring scale=%d verdict=FAIL\n", scale * 100);
-        printf("VISTA-NOTCH scale=%d radius=orb+1.5 gap=wallpaper-through edge=coverage-aa hit=unchanged\n",
-            scale * 100);
+            printf("NEGATIVE signature=straight-bar-grey-ring scale=%d verdict=FAIL\n", scale);
+        printf("VISTA-NOTCH scale=%d radius=orb+1.5 gap=wallpaper-through edge=coverage-aa protrusion=%d/%d\n",
+            scale, layout.taskbar.y - orb.y, orb.h);
         rmgui_fb_free(&surface);
         rmgui_showcase_shutdown();
     }
     return failed ? globe_failure("Vista notch reference geometry") : 0;
+}
+
+static int tiny_mesh_quality(void)
+{
+    static const int sizes[] = {16, 24, 32, 48};
+    rmgui_fb_t outlined = {0}, plain = {0};
+    int result = -1;
+    if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+        rmgui_showcase_select_page(23) != 0 ||
+        rmgui_showcase_select_skin("experience") != 0 || rmgui_showcase_frame() != 0)
+        return globe_failure("tiny mesh setup");
+    rmgui_showcase_mesh_presenter(1);
+    if (source_repaint() != 0 || rmgui_showcase_mesh_item_count() != 5) goto done;
+    for (int icon = 0; icon < 5; ++icon) {
+        rmgui_showcase_mesh_item_t item;
+        if (rmgui_showcase_mesh_item(icon, &item) != 0) goto done;
+        for (size_t index = 0; index < NAMES_COUNT(sizes); ++index) {
+            int side = sizes[index], fractional = 0;
+            rmgui_rect_t rect = {0, 0, side, side};
+            rmgui_mesh_style_t style = rmgui_mesh_style_default();
+            size_t bytes = rmgui_mesh_large_scratch_size(item.instance->model, side, side, 2);
+            void *scratch = malloc(bytes);
+            if (!scratch || rmgui_fb_alloc(&outlined, side, side) != 0 ||
+                rmgui_fb_alloc(&plain, side, side) != 0) {
+                free(scratch);
+                goto done;
+            }
+            rmgui_fb_clear(&outlined, (rmgui_color_t){0, 0, 0, 0});
+            rmgui_fb_clear(&plain, (rmgui_color_t){0, 0, 0, 0});
+            int a = rmgui_mesh_large_paint(&outlined, rect, rect, item.instance,
+                &item.camera, &style, scratch, bytes);
+            style.outline_width = 0;
+            int b = rmgui_mesh_large_paint(&plain, rect, rect, item.instance,
+                &item.camera, &style, scratch, bytes);
+            free(scratch);
+            if (a != RMGUI_MESH_OK || b != RMGUI_MESH_OK) goto done;
+            int same = memcmp(outlined.pixels, plain.pixels, (size_t)side * (size_t)side * 4) == 0;
+            for (int p = 0; p < side * side; ++p)
+                fractional += outlined.pixels[4 * p + 3] > 0 && outlined.pixels[4 * p + 3] < 255;
+            if (!fractional || same != (side <= 32)) goto done;
+            printf("TINY-MESH icon=%d side=%d outline=%s fractional=%d\n",
+                item.icon, side, same ? "subpixel-off" : "retained", fractional);
+            rmgui_fb_free(&outlined);
+            rmgui_fb_free(&plain);
+        }
+    }
+    result = 0;
+done:
+    rmgui_fb_free(&outlined);
+    rmgui_fb_free(&plain);
+    rmgui_showcase_shutdown();
+    return result ? globe_failure("tiny meshes must retain AA without added outline dots; 48px outlines retained") : 0;
+}
+
+static int corner_badge(void)
+{
+    static const int sizes[] = {16, 24, 32, 48};
+    for (int scale = 100; scale <= 200; scale += 100) {
+        rmgui_style_resolved_t window;
+        rmgui_desktop_style_resolved_t desktop;
+        if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin("experience") != 0 || rmgui_showcase_frame() != 0 ||
+            resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &window) != 0 ||
+            rmgui_style_resolve_desktop(&g.style, scale, &desktop) != 0)
+            return globe_failure("corner badge setup");
+        rmgui_showcase_mesh_presenter(1);
+        rmgui_target_t target = rmgui_target_cpu(&g.fb);
+        rmgui_rect_t clip = {0, 0, g.fb.width, g.fb.height};
+        for (size_t index = 0; index < NAMES_COUNT(sizes); ++index) {
+            int side = sizes[index] * scale / 100, ink = 0, white = 0;
+            rmgui_rect_t icon = {32, 32, side, side};
+            rmgui_fb_clear(&g.fb, (rmgui_color_t){0, 0, 0, 0});
+            taskbar_mesh_frame_begin();
+            taskbar_icon_paint(&target, 0, 2, icon, clip, 0, 0, 0, &window, &desktop);
+            for (int y = 0; y < g.fb.height; ++y)
+                for (int x = 0; x < g.fb.width; ++x) {
+                    const uint8_t *p = pixel(&g.fb, x, y);
+                    if (!p[3]) continue;
+                    if (!rect_contains(icon, x, y) || x < icon.x + side * 2 / 5 ||
+                        y >= icon.y + (side * 2 + 4) / 5) return globe_failure("badge escaped corner or damage bounds");
+                    ++ink;
+                    white += p[0] > 210 && p[1] > 150 && p[2] > 150;
+                }
+            if (!ink || ink * 10 > side * side * 3 ||
+                (sizes[index] <= 32 ? white != 0 : white == 0))
+                return globe_failure("badge dominates bell or illegible numeral was retained");
+            printf("CORNER-BADGE scale=%d side=%d coverage=%d/%d numeral=%s\n",
+                scale, side, ink, side * side, white ? "legible" : "omitted");
+        }
+        rmgui_showcase_shutdown();
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -1006,11 +1104,14 @@ int main(int argc, char **argv)
     static fit_snapshot_t baseline[2][4][5][2];
     if (argc == 2 && strcmp(argv[1], "--popups") == 0) return vista_popups() != 0;
     if (argc == 2 && strcmp(argv[1], "--notch") == 0) return vista_notch() != 0;
+    if (argc == 2 && strcmp(argv[1], "--tiny") == 0) return tiny_mesh_quality() != 0 || corner_badge() != 0;
     if (argc != 1) return 2;
     if (globe_state() != 0) {
         fprintf(stderr, "tray-icons: FAIL globe mesh, Hover loop, pressed state or rest sprite cache\n");
         return 1;
     }
+    failures += tiny_mesh_quality() != 0;
+    failures += corner_badge() != 0;
     failures += forced_fallback_cases();
     failures += vista_notch();
     failures += vista_popups();

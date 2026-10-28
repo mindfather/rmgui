@@ -413,19 +413,29 @@ typedef struct {
     int font_px, line_h, text_w;
 } taskbar_badge_t;
 
-static taskbar_badge_t badge_prepare(rmgui_rect_t rect, const rmgui_style_resolved_t *window)
+static taskbar_badge_t badge_prepare(rmgui_rect_t rect)
 {
     taskbar_badge_t badge = {0};
-    int height, width;
-    if (!tb.count) return badge;
-    badge.font_px = window->font_px > dpx(12) ? window->font_px : dpx(12);
-    badge.line_h = rmgui_font_line_height(badge.font_px);
-    (void)snprintf(badge.digits, sizeof badge.digits, "%d", tb.count);
-    badge.text_w = rmgui_font_measure(&g.font, badge.digits, strlen(badge.digits), badge.font_px);
-    height = badge.line_h + dpx(2);
-    width = badge.text_w + dpx(8);
-    if (width < height) width = height;
-    badge.rect = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
+    int side = rect.w < rect.h ? rect.w : rect.h;
+    int height = side * 3 / 8, width, padding = dpx(1);
+    if (!tb.count || side <= 0) return badge;
+    if (height < 1) height = 1;
+    width = height;
+    badge.font_px = side / 4;
+    if (badge.font_px >= dpx(10)) {
+        badge.line_h = rmgui_font_line_height(badge.font_px);
+        (void)snprintf(badge.digits, sizeof badge.digits, "%d", tb.count);
+        badge.text_w = rmgui_font_measure(&g.font, badge.digits, strlen(badge.digits), badge.font_px);
+        if (badge.line_h + 2 * padding <= side * 2 / 5 &&
+            badge.text_w + 4 * padding <= side * 3 / 5) {
+            height = badge.line_h + 2 * padding;
+            width = badge.text_w + 4 * padding;
+            if (width < height) width = height;
+        } else {
+            badge.digits[0] = '\0';
+        }
+    }
+    badge.rect = (rmgui_rect_t){rect.x + rect.w - width, rect.y, width, height};
     return badge;
 }
 
@@ -438,9 +448,10 @@ static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t clip, 
     to = (rmgui_draw_point_t){(rect.x + rect.w) * 65536 - rect.h * 32768, from.y_q16};
     showcase_rmgui_draw_aa_line(target, prepare, clip, from, to, rect.h * 65536, RMGUI_DRAW_CAP_ROUND,
                        (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_paint_text(target, prepare, &g.font, rect, clip, rect.x + (rect.w - badge->text_w) / 2,
-                     rect.y + (rect.h - badge->line_h) / 2, badge->digits, strlen(badge->digits), badge->font_px,
-                     (rmgui_color_t){255, 255, 255, 255});
+    if (badge->digits[0])
+        showcase_rmgui_paint_text(target, prepare, &g.font, rect, clip, rect.x + (rect.w - badge->text_w) / 2,
+                         rect.y + (rect.h - badge->line_h) / 2, badge->digits, strlen(badge->digits), badge->font_px,
+                         (rmgui_color_t){255, 255, 255, 255});
 }
 
 static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
@@ -549,7 +560,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
         rect.y += (rect.h - side) / 2;
         rect.w = rect.h = side;
     }
-    if (icon == 2) badge = badge_prepare(rect, window);
+    if (icon == 2) badge = badge_prepare(rect);
     if (!presenter.enabled) {
         rmgui_rect_t visible = rmgui_rect_intersect(rect, clip);
         rmgui_rect_t badge_visible = rmgui_rect_intersect(badge.rect, clip);
@@ -564,8 +575,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
     style = SHOW(rmgui_mesh_style_default)();
     if (icon == 0) {
         int vista = desktop_period_active() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA;
-        style.outline_width = vista ? 1 : 0;
-        if (vista) style.outline = window->text;
+        style.outline_width = 0;
         style.supersample = vista ? 2 : 1;
     }
     if (minimized) {

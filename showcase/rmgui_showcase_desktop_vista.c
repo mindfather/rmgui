@@ -371,7 +371,7 @@ static int arrange_popup(const desktop_shell_frame_t *f, desktop_shell_layout_t 
 int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t *out)
 {
     static desktop_shell_layout_t l;
-    int i, count = 0, x, entry_width, available;
+    int i, count = 0, x, entry_width, available, diameter;
     if (f == NULL || out == NULL || f->art == NULL || f->skin == NULL ||
         f->scale_percent <= 0 || f->window_count > DESKTOP_SHELL_MAX_WINDOWS ||
         f->desktop.w < px(f, 360) || f->desktop.h < px(f, 220)) return -1;
@@ -384,8 +384,9 @@ int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     memset(&l, 0, sizeof l);
     l.taskbar = box(f->desktop.x, f->desktop.y + f->desktop.h - px(f, 24), f->desktop.w, px(f, 24));
     l.work_area = box(f->desktop.x, f->desktop.y, f->desktop.w, f->desktop.h - l.taskbar.h);
+    diameter = (10 * l.taskbar.h + 4) / 9;
     if (add_hit(&l, HIT_START, -1, DESKTOP_HIT_START, 0,
-                 box(f->desktop.x + px(f, 4), l.taskbar.y - px(f, 18), px(f, 36), px(f, 36)), 0) ||
+                 box(f->desktop.x + px(f, 4), l.taskbar.y + l.taskbar.h - diameter, diameter, diameter), 0) ||
         add_hit(&l, HIT_TRASH, -1, DESKTOP_HIT_DESKTOP_ICON, 0,
                  box(f->desktop.x + px(f, 8), f->desktop.y + px(f, 8), px(f, 76), px(f, 58)), 0)) return -1;
     for (i = 0; i < 4; ++i) {
@@ -396,8 +397,8 @@ int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     }
     for (i = 0; i < (int)f->window_count; ++i)
         if (i != 1 && i != 4 && f->windows[i].state != DESKTOP_WINDOW_CLOSED) ++count;
-    x = f->desktop.x + px(f, 52);
-    available = l.taskbar.w - px(f, 196);
+    x = l.hits[0].rect.x + diameter + px(f, 8);
+    available = l.taskbar.x + l.taskbar.w - px(f, 144) - x;
     entry_width = count ? available / count : px(f, 140);
     if (entry_width > px(f, 140)) entry_width = px(f, 140);
     if (count && entry_width < px(f, 84)) return -1;
@@ -628,19 +629,21 @@ void desktop_vista_paint_taskbar_glass(rmgui_target_t *t, int p, const desktop_s
     };
     int32_t radius = orb.w * 32768 + f->scale_percent * 98304 / 100;
     int extent = (radius + 65535) / 65536;
-    int cx = orb.x + orb.w / 2, cy = orb.y + orb.h / 2;
+    int left = orb.x + orb.w / 2 - extent;
+    int right = orb.x + (orb.w + 1) / 2 + extent;
     rmgui_draw_point_t centre = {
-        (cx - paint_origin_x) * 65536, (cy - paint_origin_y) * 65536
+        (orb.x - paint_origin_x) * 65536 + orb.w * 32768,
+        (orb.y - paint_origin_y) * 65536 + orb.h * 32768
     };
     rmgui_rect_t arc_clip = rmgui_rect_intersect(clip, bar);
     int y;
     for (y = bar.y; y < bar.y + bar.h; ++y) {
         rmgui_color_t color = rmgui_draw_vgrad_color(stops, 3, y - bar.y);
-        rmgui_rect_t row = rmgui_rect_intersect(clip, box(cx - extent, y, 2 * extent, 1));
+        rmgui_rect_t row = rmgui_rect_intersect(clip, box(left, y, right - left, 1));
         color.a = (uint8_t)(176 + 48 * (y - bar.y) / (bar.h - 1));
         if (y == bar.y) { color = edge; color.a = 208; }
-        fill(t, p, box(bar.x, y, cx - extent - bar.x, 1), clip, color);
-        fill(t, p, box(cx + extent, y, bar.x + bar.w - cx - extent, 1), clip, color);
+        fill(t, p, box(bar.x, y, left - bar.x, 1), clip, color);
+        fill(t, p, box(right, y, bar.x + bar.w - right, 1), clip, color);
         row.x -= paint_origin_x; row.y -= paint_origin_y;
         showcase_rmgui_draw_aa_ring(t, p, row, centre, radius * 2, radius,
                                     color, RMGUI_DRAW_MODE_OVER);

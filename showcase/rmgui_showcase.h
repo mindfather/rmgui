@@ -206,13 +206,14 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * 3=bug, 4=gear. notification_count is 0..99.
  * Normal icons occupy four free-standing bar-height squares in the right
  * tray (at most 64 logical px), including closed windows' launcher slots.
- * Left taskbar cells contain window labels, not duplicate meshes. The start globe
- * is last, with diameter floor(1.5 * bar height), at most 96 logical px on Desktop Environment.
- * Its left offset is the resolved start-orb-left, its bottom meets the bar's
- * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
- * above the bar. Its circular hit area wins over windows, not its corners.
- * The bar and normal icons paint before windows; the globe paints after windows.
- * The cursor and the final sheet's later overlays retain their topmost order.
+ * Left taskbar cells contain window labels, not duplicate meshes. On the legacy
+ * Desktop Environment the start globe is last, diameter floor(1.5 * bar height),
+ * at most 96 logical px, offset by resolved start-orb-left and bottom-aligned;
+ * one third protrudes above the bar. Vista instead uses round(10 * bar height / 9),
+ * bottom-aligned in a circular glass socket, with only its top tenth protruding.
+ * Its circular hit area wins over windows, not its corners. The legacy bar and
+ * normal icons paint before windows; its globe paints after windows. Period
+ * shells retain their own paint order. Cursor and final-sheet overlays stay topmost.
  *
  * The CPU captures underlay (rect.w by rect.h RGBA8, positioned at rect.x/y)
  * immediately before this mesh and clears only rect intersect clip to zero.
@@ -537,8 +538,9 @@ int rmgui_showcase_cursor_hidden(void);
  *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
  *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
  * `area` the part above the taskbar every window is kept inside, `start`
- * the full start-globe bounds (on Desktop Environment, diameter floor(1.5 * taskbar.h),
- * bottom-aligned to the bar, including the protrusion above it), `z` the
+ * the full legacy start-globe bounds (diameter floor(1.5 * taskbar.h) on Desktop
+ * Environment, bottom-aligned, including its protrusion); Vista's shell-hit-1
+ * instead reports its bottom-aligned round(10 * taskbar.h / 9) socket. `z` is the
  * open windows in paint order (back to front), `active` the frontmost open
  * one and `drag` the window a held rmgui_window_frame_drag moves or resizes
  * with its part.

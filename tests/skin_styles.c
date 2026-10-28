@@ -2129,8 +2129,8 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
                 if (!item.icon && strcmp(skin, "experience") == 0) {
                     int dx = 2 * (x - item.rect.x) + 1 - item.rect.w;
                     int dy = 2 * (y - item.rect.y) + 1 - item.rect.h;
-                    int inner = 30 * g.scale_percent / 100;
-                    int outer = 42 * g.scale_percent / 100;
+                    int inner = item.rect.w - 6 * g.scale_percent / 100;
+                    int outer = item.rect.w + 6 * g.scale_percent / 100;
                     int distance = dx * dx + dy * dy;
                     const uint8_t *socket = pixel(item.underlay, x - item.rect.x, y - item.rect.y);
                     if (distance < inner * inner) {

@@ -1,5 +1,6 @@
 #include "rmgui_showcase_native_mesh.h"
 #include <rmgui/gpu_mesh.h>
+#include "../../rmgui/mesh/mesh_render.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -75,6 +76,7 @@ static sg_shader encode_shader(void)
     "vec4 sample_at(ivec2 q){" \
     "vec4 p=texelFetch(picture,q,0);if(edge.w==0.0)return p;" \
     "vec4 n=normal_at(q),d=depth_at(q);bool inside=n.w!=0.0;" \
+    "if(inside&&edge.w>1.5)return p;" \
     "int radius=int(edge.x)-(inside?1:0),best=10000;ivec2 nearest=q;" \
     "for(int y=radius;y>=-radius;--y)for(int x=-radius;x<=radius;++x){" \
     "int distance=x*x+y*y;if(distance>radius*radius||distance>=best)continue;" \
@@ -274,9 +276,10 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
 {
     int samples = p->style.supersample == 2 ? 2 : 1;
     rmgui_rect_t local = {0, 0, p->rect.w * samples, p->rect.h * samples};
+    uint8_t outline_alpha = rmgui_mesh_render_outline_alpha(p->style.outline.a, p->rect.w, p->rect.h);
     rmgui_mesh_style_t style = p->style;
     if (samples == 2) style.outline_width = 0;
-    if (samples == 2 && p->style.outline_width && p->style.outline.a &&
+    if (samples == 2 && p->style.outline_width && outline_alpha &&
         create_surface_attachments(m) != 0) return -1;
     size_t before = m->desc.draw_count(m->desc.user);
     sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->linear_attachment,
@@ -287,7 +290,7 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     rmgui_gpu_mesh_begin(s->gpu, &frame);
     int result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &style);
     rmgui_gpu_mesh_end(s->gpu); sg_end_pass();
-    if (result == RMGUI_GPU_OK && samples == 2 && p->style.outline_width && p->style.outline.a)
+    if (result == RMGUI_GPU_OK && samples == 2 && p->style.outline_width && outline_alpha)
         for (int pass = 0; pass < 2; ++pass) {
             if (rmgui__gpu_mesh_surface_mode(s->gpu, pass + 1) != 0) return -1;
             sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->surface_attachment[pass],
@@ -320,11 +323,12 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
         float value = (float)channels[channel] / 255.0f;
         uniforms[4 + channel] = value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
     }
-    uniforms[7] = (float)p->style.outline.a / 255.0f;
+    uniforms[7] = (float)outline_alpha / 255.0f;
     uniforms[8] = (float)(p->style.outline_width * samples);
     uniforms[9] = p->camera.scale * 0.002f;
     uniforms[10] = 1.5f * p->camera.scale / (float)local.h;
-    uniforms[11] = samples == 2 && p->style.outline_width && p->style.outline.a;
+    uniforms[11] = samples == 2 && p->style.outline_width && outline_alpha ?
+        (p->rect.w < 48 || p->rect.h < 48 ? 2.0f : 1.0f) : 0.0f;
     sg_apply_uniforms(0, &SG_RANGE(uniforms));
     sg_draw(0, 3, 1); sg_end_pass(); ++m->stats.conversion_draws;
     s->pose = *p->instance; s->camera = p->camera; s->style = p->style;

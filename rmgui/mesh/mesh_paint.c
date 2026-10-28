@@ -1111,14 +1111,20 @@ static void paint_outline_pass(paint_context_t *context, int interior,
 
 static void paint_outline(paint_context_t *context)
 {
-    if (context->style->outline_width == 0 || context->style->outline.a == 0)
-        return;
     rmgui_color_t outline = context->style->outline;
+    outline.a = rmgui_mesh_render_outline_alpha(outline.a,
+        context->width / context->style->supersample,
+        context->height / context->style->supersample);
+    if (context->style->outline_width == 0 || outline.a == 0)
+        return;
     float color[4] = {paint_decode(outline.r), paint_decode(outline.g),
                       paint_decode(outline.b), (float)outline.a / 255.0f};
-    paint_mark_edges(context);
     int width = context->style->outline_width * context->style->supersample;
-    paint_outline_pass(context, 1, width - 1, color);
+    if (context->width >= 48 * context->style->supersample &&
+        context->height >= 48 * context->style->supersample) {
+        paint_mark_edges(context);
+        paint_outline_pass(context, 1, width - 1, color);
+    }
     paint_outline_pass(context, 0, width, color);
 }
 
