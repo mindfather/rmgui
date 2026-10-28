@@ -412,6 +412,18 @@ void rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
         !clip_overlap(rect.y, rect.h, clip.y, clip.h, dst->height, &r0, &r1))
         return;
     size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    if (src_rect.w == rect.w && src_rect.h == rect.h) {
+        size_t source_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
+        size_t bytes = (size_t)(c1 - c0) * RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *in = src->pixels +
+            (size_t)((int64_t)src_rect.y + r0 - rect.y) * source_stride +
+            (size_t)((int64_t)src_rect.x + c0 - rect.x) * RMGUI_FB_BYTES_PER_PIXEL;
+        uint8_t *out = dst->pixels + (size_t)r0 * stride +
+            (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+        for (int row = r0; row < r1; ++row, out += stride, in += source_stride)
+            memcpy(out, in, bytes);
+        return;
+    }
     for (int row = r0; row < r1; ++row) {
         filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
                                       (int64_t)row - rect.y);
@@ -521,6 +533,7 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
         ((int64_t)mask.x + mask.w) * COVER_Q8_ONE,
         ((int64_t)mask.y + mask.h) * COVER_Q8_ONE, r};
     size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    int unscaled = src_rect.w == rect.w && src_rect.h == rect.h;
     for (int row = r0; row < r1; ++row) {
         cover_row_t cover;
         mask_spans(&shape, row, (int64_t)c0 * COVER_SUB,
@@ -529,8 +542,9 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
             continue;
         filter_axis_t y = {0};
         const uint8_t *source_row = NULL;
-        if (nearest) {
-            int sy = src_rect.y + (int)((int64_t)(row - rect.y) * src_rect.h / rect.h);
+        if (nearest || unscaled) {
+            int sy = src_rect.y + (int)(unscaled ? (int64_t)row - rect.y :
+                ((int64_t)row - rect.y) * src_rect.h / rect.h);
             source_row = src->pixels + (size_t)sy * (size_t)src->width *
                                         RMGUI_FB_BYTES_PER_PIXEL;
         } else {
@@ -547,8 +561,9 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
                 unsigned alpha;
                 if (shaped == 0)
                     continue;
-                if (nearest) {
-                    int sx = src_rect.x + (int)((col - rect.x) * src_rect.w / rect.w);
+                if (nearest || unscaled) {
+                    int sx = src_rect.x + (int)(unscaled ? col - rect.x :
+                        (col - rect.x) * src_rect.w / rect.w);
                     memcpy(&sample, source_row + (size_t)sx * RMGUI_FB_BYTES_PER_PIXEL,
                            sizeof sample);
                 } else {

@@ -897,6 +897,97 @@ static void vista_partial(void)
     }
 }
 
+static void opaque_pixels(const rmgui_fb_t *fb, int page, const char *phase)
+{
+    for (size_t p = 0; p < (size_t)fb->width * (size_t)fb->height; ++p)
+        if (fb->pixels[p * 4 + 3] != 255) {
+            fprintf(stderr, "skin-arrange: nonopaque skin=%s settings=%d page=%d size=%dx%d "
+                "phase=%s pixel=%zu,%zu alpha=%u\n", scene_skin, scene_settings, page,
+                fb->width, fb->height, phase, p % (size_t)fb->width,
+                p / (size_t)fb->width, fb->pixels[p * 4 + 3]);
+            require(0, "every sheet pixel is opaque");
+            return;
+        }
+}
+
+static unsigned long long client_renders(void)
+{
+    unsigned long long total = 0;
+    for (int i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        const char *count = strstr(line, " client_renders=");
+        unsigned long long value = 0;
+        if (count && sscanf(count, " client_renders=%llu", &value) == 1) total += value;
+    }
+    return total;
+}
+
+static void opaque_sheets(void)
+{
+    const char *skins[] = {"experience", "lion", "none"};
+    rmgui_draw_stream_t stream = {0};
+    const size_t scratch_capacity = 64u * 1024u * 1024u;
+    int checked = 0, before = failures;
+    void *scratch = malloc(scratch_capacity);
+    unsigned char *reference = malloc(2360u * 1520u * 4u);
+    stream.command_capacity = 262144;
+    stream.commands = malloc(stream.command_capacity * sizeof *stream.commands);
+    stream.payload_capacity = 32u * 1024u * 1024u;
+    stream.payload = malloc(stream.payload_capacity);
+    stream.resource_capacity = 8192;
+    stream.resources = calloc(stream.resource_capacity, sizeof *stream.resources);
+    require(scratch && reference && stream.commands && stream.payload && stream.resources,
+        "opaque sheet replay storage");
+    if (!scratch || !reference || !stream.commands || !stream.payload || !stream.resources)
+        goto cleanup;
+    for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin)
+      for (int scale = 1; scale <= 2; ++scale) {
+        scene_skin = skins[skin];
+        scene_settings = 0;
+        require(rmgui_showcase_init(1180 * scale, 760 * scale, 100 * scale) == 0 &&
+            rmgui_showcase_select_skin(scene_skin) == 0, "opaque sheet setup");
+        for (int page = 0; page < rmgui_showcase_page_count(); ++page) {
+            require(rmgui_showcase_select_page(page) == 0, "opaque sheet page");
+            rmgui_showcase_pointer_leave();
+            (void)rmgui_showcase_advance(2000);
+            require(rmgui_showcase_frame() == 0, "opaque sheet settled frame");
+            for (scene_settings = 0; scene_settings < 2; ++scene_settings) {
+                if (scene_settings) require(click("settings") == 0, "opaque sheet Settings");
+                size_t bytes = (size_t)g.fb.width * (size_t)g.fb.height * 4;
+                memset(g.fb.pixels, 0xa5, bytes);
+                require(rmgui_showcase_repaint() == 0, "opaque sheet direct repaint");
+                opaque_pixels(&g.fb, page, "direct");
+                memcpy(reference, g.fb.pixels, bytes);
+                memset(g.fb.pixels, 0xa5, bytes);
+                unsigned long long renders = client_renders();
+                desktop_clients_invalidate();
+                rmgui_target_t target = rmgui_target_record(&stream, g.fb.width, g.fb.height);
+                int prepared = rmgui_showcase_target_prepare(&target);
+                require(prepared == 0, "opaque sheet record preparation");
+                if (prepared == 0) {
+                    showcase_target_record(&target);
+                    require(showcase_target_submit(&target, scratch, scratch_capacity) == 0,
+                        "opaque sheet record replay");
+                    require(memcmp(reference, g.fb.pixels, bytes) == 0,
+                        "opaque sheet CPU record/replay byte equality");
+                    opaque_pixels(&g.fb, page, "replay");
+                }
+                rmgui_target_discard(&stream);
+                require(client_renders() == renders, "record emits commands without CPU client snapshots");
+                ++checked;
+            }
+            require(click("settings") == 0, "opaque sheet close Settings");
+        }
+        rmgui_showcase_shutdown();
+      }
+    printf("OPAQUE skins=3 pages=24 scales=100,200 settings=closed,open cases=%d "
+        "cpu_record_replay=byte-equal verdict=%s\n", checked, failures == before ? "PASS" : "FAIL");
+cleanup:
+    rmgui_target_discard(&stream);
+    free(stream.commands); free(stream.payload); free(stream.resources);
+    free(reference); free(scratch);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
@@ -912,6 +1003,7 @@ int main(int argc, char **argv)
     scroll_scenes();
     vista_glass();
     vista_partial();
+    opaque_sheets();
     if (failures) return 1;
     puts("skin-arrange: shared presets, per-control hover/press, inactive frames, group glyph reveal and Tiger arrow hit geometry pass");
     return 0;

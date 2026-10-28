@@ -257,8 +257,7 @@ rmgui_size_t showcase_window_measure(const rmgui_style_resolved_t *style,
 static void *glass_scratch;
 static size_t glass_capacity;
 static struct {
-    rmgui_rect_t source;
-    int scale, valid;
+    int width, height, scale, valid;
     uint64_t stamp;
     size_t capacity;
     unsigned char *pixels;
@@ -332,16 +331,22 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
     rmgui_rect_t r = blur->source_rect;
     size_t bytes = (size_t)r.w * (size_t)r.h * 4;
     size_t slot = 0;
-    int found = 0, equal = 1;
+    int equal = 0;
     if (bytes > 512u * 1024u) return 0;
     for (size_t i = 0; i < sizeof glass_cache / sizeof glass_cache[0]; ++i) {
-        if (glass_cache[i].valid && glass_cache[i].scale == g.scale_percent &&
-            memcmp(&glass_cache[i].source, &r, sizeof r) == 0) {
-            slot = i; found = 1; break;
-        }
         if (glass_cache[i].stamp < glass_cache[slot].stamp) slot = i;
+        if (!glass_cache[i].valid || glass_cache[i].scale != g.scale_percent ||
+            glass_cache[i].width != r.w || glass_cache[i].height != r.h) continue;
+        equal = 1;
+        for (int y = 0; y < r.h; ++y) {
+            const unsigned char *row = fb->pixels +
+                ((size_t)(r.y - captured.y + y) * (size_t)fb->width +
+                    (size_t)(r.x - captured.x)) * 4;
+            if (memcmp(glass_cache[i].pixels + (size_t)y * (size_t)r.w * 4,
+                row, (size_t)r.w * 4) != 0) { equal = 0; break; }
+        }
+        if (equal) { slot = i; break; }
     }
-    equal = found;
     if (glass_cache[slot].capacity < bytes * 2) {
         size_t capacity = (bytes * 2 + 65535) / 65536 * 65536;
         unsigned char *grown = realloc(glass_cache[slot].pixels, capacity);
@@ -351,13 +356,6 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
         equal = 0;
     }
     unsigned char *saved = glass_cache[slot].pixels;
-    for (int y = 0; y < r.h; ++y) {
-        const unsigned char *row = fb->pixels +
-            ((size_t)(r.y - captured.y + y) * (size_t)fb->width +
-                (size_t)(r.x - captured.x)) * 4;
-        unsigned char *copy = saved + (size_t)y * (size_t)r.w * 4;
-        if (equal && memcmp(copy, row, (size_t)r.w * 4) != 0) equal = 0;
-    }
     glass_cache[slot].stamp = ++glass_stamp;
     if (equal) {
         rmgui_fb_t cached = {r.w, r.h, saved + bytes};
@@ -377,7 +375,8 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
         return 1;
     }
     memcpy(saved + bytes, glass_scratch, bytes);
-    glass_cache[slot].source = r;
+    glass_cache[slot].width = r.w;
+    glass_cache[slot].height = r.h;
     glass_cache[slot].scale = g.scale_percent;
     glass_cache[slot].valid = 1;
     return 1;
@@ -529,7 +528,7 @@ int showcase_chrome_paint_vista(rmgui_target_t *target, int prepare,
             {c.x + c.w, c.y, 1, c.h}
         };
         for (size_t i = 0; i < sizeof edge / sizeof edge[0]; ++i)
-            showcase_rmgui_fb_fill_rect(target, 0, rmgui_rect_intersect(edge[i], clip),
+            showcase_rmgui_draw_fill_rect(target, 0, rmgui_rect_intersect(edge[i], clip),
                 (rmgui_color_t){255, 255, 255, 136});
     }
     if (font == NULL || title == NULL) return 1;

@@ -11,8 +11,12 @@
 static int frame_width = 1180, frame_height = 760, frame_scale = 100;
 static int assert_steady;
 static int selected_page = -1;
+static int profile_only;
 static const char *selected_skin;
 static size_t expansions, allocations, live_bytes, peak_bytes;
+static double now_ms(void);
+static double arrange_ms, measure_ms, paint_ms, build_ms, clear_ms;
+static double copy_ms;
 static struct { void *pointer; size_t size; } blocks[8192];
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
@@ -92,7 +96,9 @@ void __real_rmgui_skin_cache_clear(rmgui_skin_cache_t *);
 void __wrap_rmgui_skin_cache_clear(rmgui_skin_cache_t *cache)
 {
     if (cache != NULL) ++cache_clears;
+    double start = profile_only ? now_ms() : 0;
     __real_rmgui_skin_cache_clear(cache);
+    if (profile_only) clear_ms += now_ms() - start;
 }
 int __real_rmgui__fill_sprite(rmgui_fb_t *, const rmgui_fb_t *, rmgui_rect_t,
     unsigned, int, rmgui_color_t, const rmgui_color_t *,
@@ -117,6 +123,55 @@ static double now_ms(void)
     if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) exit(1);
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1000000.0;
 }
+int __real_rmgui_layout_arrange(rmgui_layout_t *, size_t, rmgui_rect_t);
+int __wrap_rmgui_layout_arrange(rmgui_layout_t *kernel, size_t root, rmgui_rect_t box)
+{
+    double start = profile_only ? now_ms() : 0;
+    int result = __real_rmgui_layout_arrange(kernel, root, box);
+    if (profile_only) arrange_ms += now_ms() - start;
+    return result;
+}
+int __real_rmgui_font_measure_layout(const void *, const char *, int, int, int *, int *);
+int __wrap_rmgui_font_measure_layout(const void *font, const char *text, int px,
+    int width, int *w, int *h)
+{
+    double start = profile_only ? now_ms() : 0;
+    int result = __real_rmgui_font_measure_layout(font, text, px, width, w, h);
+    if (profile_only) measure_ms += now_ms() - start;
+    return result;
+}
+void __real_paint_frame(const rmgui_style_snapshot_t *);
+void __wrap_paint_frame(const rmgui_style_snapshot_t *style)
+{
+    double start = profile_only ? now_ms() : 0;
+    __real_paint_frame(style);
+    if (profile_only) paint_ms += now_ms() - start;
+}
+int __real_build_page(void);
+int __wrap_build_page(void)
+{
+    double start = profile_only ? now_ms() : 0;
+    int result = __real_build_page();
+    if (profile_only) build_ms += now_ms() - start;
+    return result;
+}
+void __real_rmgui_fb_blit_filtered(rmgui_fb_t *, const rmgui_fb_t *,
+    rmgui_rect_t, rmgui_rect_t, rmgui_rect_t);
+void __wrap_rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
+    rmgui_rect_t source, rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    double start = profile_only ? now_ms() : 0;
+    __real_rmgui_fb_blit_filtered(dst, src, source, rect, clip);
+    if (profile_only && source.w == rect.w && source.h == rect.h)
+        copy_ms += now_ms() - start;
+}
+void __real_paint_whole(const rmgui_style_snapshot_t *);
+void __wrap_paint_whole(const rmgui_style_snapshot_t *style)
+{
+    double start = profile_only ? now_ms() : 0;
+    __real_paint_whole(style);
+    if (profile_only) paint_ms += now_ms() - start;
+}
 static void require(int result)
 {
     if (result != 0) {
@@ -132,6 +187,7 @@ static int compare(const void *a, const void *b)
 static void measure(const char *skin, int page, const char *mode)
 {
     double samples[SAMPLES];
+    double phases[6][SAMPLES];
     rmgui_specimen_t specimen;
     int live = rmgui_showcase_live_specimen();
     uint64_t damage_pixels = 0, full_frames = 0;
@@ -147,14 +203,28 @@ static void measure(const char *skin, int page, const char *mode)
         if (strcmp(mode, "hover") == 0)
             rmgui_showcase_pointer_move((i & 1) ? x : 1, (i & 1) ? y : 1);
         start = now_ms();
+        arrange_ms = measure_ms = paint_ms = build_ms = clear_ms = 0;
+        copy_ms = 0;
+        if (i == 0) { misses = expansions; allocs = allocations; }
         if (strcmp(mode, "scroll") == 0)
             rmgui_showcase_wheel(x, y, 0, (i & 1) ? 1 : -1);
         if (strcmp(mode, "animation") == 0)
             (void)rmgui_showcase_advance(16);
-        if (i == 0) { misses = expansions; allocs = allocations; }
-        require(strcmp(mode, "repaint") == 0 || strcmp(mode, "settings") == 0 ?
+        if (strcmp(mode, "resize") == 0) {
+            int step = (i + 3) % 24 + 1;
+            require(rmgui_showcase_resize(frame_width - step * frame_scale / 100,
+                frame_height - step * frame_scale / 100, frame_scale));
+        } else require(strcmp(mode, "repaint") == 0 || strcmp(mode, "settings") == 0 ?
             rmgui_showcase_repaint() : rmgui_showcase_frame());
-        if (i >= 0) samples[i] = now_ms() - start;
+        if (i >= 0) {
+            samples[i] = now_ms() - start;
+            phases[0][i] = build_ms;
+            phases[1][i] = arrange_ms;
+            phases[2][i] = measure_ms;
+            phases[3][i] = paint_ms;
+            phases[4][i] = clear_ms;
+            phases[5][i] = copy_ms;
+        }
         {
             int w = 0, h = 0;
             (void)rmgui_showcase_damage(NULL, NULL, &w, &h);
@@ -171,6 +241,17 @@ static void measure(const char *skin, int page, const char *mode)
         expansions - misses, allocations - allocs,
         (unsigned long long)(damage_pixels / SAMPLES),
         (unsigned long long)full_frames);
+    if (profile_only) {
+        for (size_t phase = 0; phase < 6; ++phase)
+            qsort(phases[phase], SAMPLES, sizeof phases[phase][0], compare);
+        fprintf(stderr, "phase,%d,%s,%d,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%zu,%zu\n",
+            frame_scale, skin, page, mode, phases[0][SAMPLES / 2],
+            phases[1][SAMPLES / 2], phases[2][SAMPLES / 2],
+            phases[3][SAMPLES / 2], phases[4][SAMPLES / 2],
+            phases[5][SAMPLES / 2], live_bytes, peak_bytes);
+    }
+    if (strcmp(mode, "resize") == 0)
+        require(rmgui_showcase_resize(frame_width, frame_height, frame_scale));
     if (assert_steady && strcmp(mode, "repaint") == 0 &&
         (expansions != misses || allocations != allocs)) {
         fputs("FAIL steady large-sheet repaint regenerated or allocated sprites\n", stderr);
@@ -768,9 +849,77 @@ static int wallpaper_differential(void)
     return 0;
 }
 
+static int copy_differential(void)
+{
+    static const rmgui_color_t tints[] = {
+        {255, 255, 255, 255}, {37, 191, 83, 143}, {255, 255, 255, 0}
+    };
+    static const rmgui_rect_t placements[] = {
+        {2, 3, 9, 7}, {-3, -2, 9, 7}, {13, 11, 9, 7}
+    };
+    rmgui_fb_t source = {0}, actual = {0}, reference = {0}, pixel = {0};
+    rmgui_mask_t shape = {0};
+    rmgui_rect_t from = {3, 2, 9, 7}, bounds = {0, 0, 19, 17};
+    size_t bytes = (size_t)bounds.w * (size_t)bounds.h * 4u;
+    int comparisons = 0;
+    require(rmgui_fb_alloc(&source, bounds.w, bounds.h));
+    require(rmgui_fb_alloc(&actual, bounds.w, bounds.h));
+    require(rmgui_fb_alloc(&reference, bounds.w, bounds.h));
+    require(rmgui_fb_alloc(&pixel, 1, 1));
+    require(rmgui_mask_alloc(&shape, 5, 3));
+    for (size_t i = 0; i < bytes; ++i)
+        source.pixels[i] = (uint8_t)(i * 37u + i / 13u);
+    for (int i = 0; i < shape.width * shape.height; ++i)
+        shape.coverage[i] = (uint8_t)(i * 53);
+    for (size_t placement = 0; placement < sizeof placements / sizeof placements[0]; ++placement)
+        for (int clipped = 0; clipped < 2; ++clipped)
+            for (int mode = 0; mode < 6; ++mode)
+                for (size_t tint = 0; tint < sizeof tints / sizeof tints[0]; ++tint) {
+                    rmgui_rect_t rect = placements[placement];
+                    rmgui_rect_t clip = clipped ? (rmgui_rect_t){1, 2, 14, 11} : bounds;
+                    rmgui_rect_t mask = {rect.x + 1, rect.y - 1, rect.w, rect.h};
+                    rmgui_rect_t visible = rmgui_rect_intersect(
+                        rmgui_rect_intersect(rect, clip), bounds);
+                    int radius = mode > 1 ? (mode - 2) * 3 : 0;
+                    for (size_t i = 0; i < bytes; ++i)
+                        actual.pixels[i] = reference.pixels[i] = (uint8_t)(i * 19u + 71u);
+                    if (mode == 0)
+                        rmgui_fb_blit_filtered(&actual, &source, from, rect, clip);
+                    else if (mode == 1)
+                        rmgui_fb_blit_shaped(&actual, &source, from, rect, clip, &shape, tints[tint]);
+                    else
+                        rmgui_fb_blit_masked(&actual, &source, from, rect, clip, mask, radius, tints[tint]);
+                    for (int y = visible.y; y < visible.y + visible.h; ++y)
+                        for (int x = visible.x; x < visible.x + visible.w; ++x) {
+                            size_t offset = ((size_t)(from.y + y - rect.y) * (size_t)source.width +
+                                (size_t)(from.x + x - rect.x)) * 4u;
+                            rmgui_rect_t point = {x, y, 1, 1};
+                            memcpy(pixel.pixels, source.pixels + offset, 4);
+                            if (mode == 0)
+                                memcpy(reference.pixels + ((size_t)y * (size_t)reference.width +
+                                    (size_t)x) * 4u, pixel.pixels, 4);
+                            else if (mode == 1)
+                                rmgui_fb_blit_shaped(&reference, &pixel, (rmgui_rect_t){0, 0, 1, 1},
+                                    rect, point, &shape, tints[tint]);
+                            else
+                                rmgui_fb_blit_masked(&reference, &pixel, (rmgui_rect_t){0, 0, 1, 1},
+                                    rect, point, mask, radius, tints[tint]);
+                        }
+                    taskbar_expect(memcmp(actual.pixels, reference.pixels, bytes) == 0,
+                        "unscaled copy differs from constant-source filtered oracle");
+                    ++comparisons;
+                }
+    rmgui_mask_free(&shape);
+    rmgui_fb_free(&pixel); rmgui_fb_free(&reference);
+    rmgui_fb_free(&actual); rmgui_fb_free(&source);
+    printf("copies: %d clipped, tinted, shaped and rounded comparisons PASS\n", comparisons);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int events_only = getenv("SKIN_PERF_EVENTS_ONLY") != NULL;
+    if (argc == 2 && strcmp(argv[1], "--copies") == 0) return copy_differential();
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
     if (argc == 2 && strcmp(argv[1], "--taskbar") == 0) return taskbar();
     if (argc == 2 && strcmp(argv[1], "--damage") == 0) return differential();
@@ -779,6 +928,9 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";
+    } else if (argc == 5 && strcmp(argv[1], "--profile") == 0) {
+        frame_width = atoi(argv[2]); frame_height = atoi(argv[3]);
+        frame_scale = atoi(argv[4]); profile_only = 1;
     } else if (argc >= 5 && argc <= 7 && strcmp(argv[1], "--size") == 0) {
         frame_width = atoi(argv[2]); frame_height = atoi(argv[3]);
         frame_scale = atoi(argv[4]);
@@ -790,7 +942,7 @@ int main(int argc, char **argv)
         const char *name = rmgui_showcase_skin_name(skin);
         double start;
         if (selected_skin != NULL && strcmp(name, selected_skin) != 0) continue;
-        if (selected_skin == NULL && skin != 0 && strcmp(name, "lion") != 0 && strcmp(name, "experience") != 0)
+        if (!profile_only && selected_skin == NULL && skin != 0 && strcmp(name, "lion") != 0 && strcmp(name, "experience") != 0)
             continue;
         require(rmgui_showcase_init(frame_width, frame_height, frame_scale));
         start = now_ms();
@@ -807,6 +959,10 @@ int main(int argc, char **argv)
                 measure(name, page, "repaint");
                 measure(name, page, "idle");
                 measure(name, page, "hover");
+                if (profile_only) {
+                    measure(name, page, "resize");
+                    continue;
+                }
                 measure(name, page, "scroll");
                 measure(name, page, "animation");
                 continue;
@@ -828,6 +984,8 @@ int main(int argc, char **argv)
             rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
             require(rmgui_showcase_frame());
         }
+        if (profile_only)
+            fprintf(stderr, "memory,%d,%s,%zu,%zu\n", frame_scale, name, live_bytes, peak_bytes);
         require(rmgui_showcase_select_page(0));
         settings_open();
         if (!events_only) measure(name, 0, "settings");

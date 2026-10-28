@@ -927,6 +927,12 @@ static void handle(XEvent *event)
 static int apply_resize(void)
 {
     int next_scale = desktop_scale();
+    int old_scale = 0;
+    int changed;
+
+    (void)sscanf(rmgui_showcase_scale_line(), "percent=%d", &old_scale);
+    changed = window_w != rmgui_showcase_width() ||
+        window_h != rmgui_showcase_height() || next_scale != old_scale;
 
     want_resize = 0;
     if (rmgui_showcase_resize(window_w, window_h, next_scale) != 0) {
@@ -937,11 +943,7 @@ static int apply_resize(void)
         scale = next_scale;
         set_size_hints();
     }
-    want_frame = 1;
-    if (rebuild_image() != 0)
-        return fail("out of memory for the window image");
-    put(0, 0, image->width, image->height);
-    return 0;
+    return changed;
 }
 
 /* The window's cursor follows rmgui_showcase_cursor_hidden: blank while the
@@ -978,8 +980,10 @@ static long present_frame(unsigned dt_ms)
 {
     unsigned wake = rmgui_showcase_advance(dt_ms);
     int x, y, w, h;
+    int resized = want_resize ? apply_resize() : 0;
+    if (resized) wake = rmgui_showcase_advance(0);
 
-    if (rmgui_showcase_frame() != 0) {
+    if (!resized && rmgui_showcase_frame() != 0) {
         (void)fail("the showcase failed a frame");
         return -1;
     }
@@ -1177,12 +1181,8 @@ int main(int argc, char **argv)
         }
         if (!running)
             break;
-        if (want_resize && apply_resize() != 0) {
-            status = 1;
-            break;
-        }
         now = now_ms();
-        if (want_frame || (animating && now >= deadline)) {
+        if (want_resize || want_frame || (animating && now >= deadline)) {
             unsigned dt = 0;
             long wake;
             if (animating) {

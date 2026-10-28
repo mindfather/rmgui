@@ -100,6 +100,71 @@ static void zero_and_premultiplied(void)
     for (int y=0;y<H;++y) CHECK(scratch[y*4] == 255 && scratch[y*4+3] == 255);
 }
 
+static void gaussian_differential(void)
+{
+    static const int widths[]={1,2,9,31,32,33,63,65};
+    static const float sigmas[]={0.25f,0.75f,1.25f,2.5f,5.0f};
+    static unsigned char input[67*139*4],output[67*139*4],expected[65*137*4];
+    static double plane[65*137*4],weights[16];
+    uint32_t random=1;
+    for (size_t wi=0;wi<sizeof widths/sizeof widths[0];++wi)
+        for (size_t si=0;si<sizeof sigmas/sizeof sigmas[0];++si)
+            for (int alpha=0;alpha<3;++alpha) {
+                int w=widths[wi],h=w<32 ? 11 : 137;
+                int support=(int)ceil(3.0*(double)sigmas[si]);
+                rmgui_fb_t src={w+2,h+2,input},dst={w,h,output};
+                rmgui_target_t target=rmgui_target_cpu(&dst);
+                rmgui_composite_source_t source={RMGUI_COMPOSITE_IMAGE,{.image=&src}};
+                rmgui_blur_desc_t d=description(sigmas[si]);
+                d.source_rect=(rmgui_rect_t){1,1,w,h};
+                d.rect=d.clip=d.mask=(rmgui_rect_t){0,0,w,h};
+                for (size_t i=0;i<(size_t)src.width*(size_t)src.height*4;++i) {
+                    random=random*1664525u+1013904223u;
+                    input[i]=(unsigned char)(random>>24);
+                    if (i%4==3 && alpha!=1) input[i]=alpha==0 ? 255 : 0;
+                }
+                double sum=1;
+                for (int k=0;k<=support;++k) {
+                    double t=(double)k/(double)d.sigma;
+                    weights[k]=k==0 ? 1 : exp(-0.5*t*t);
+                    if (k!=0) sum+=2*weights[k];
+                }
+                for (int k=0;k<=support;++k) weights[k]/=sum;
+                for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+                    double values[4]={0};
+                    for (int k=-support;k<=support;++k) {
+                        int sx=x+k<0 ? 0 : x+k>=w ? w-1 : x+k;
+                        const unsigned char *p=input+4*((y+1)*src.width+sx+1);
+                        double a=p[3],factor=weights[abs(k)];
+                        for (int c=0;c<3;++c) values[c]+=factor*p[c]*a/255.0;
+                        values[3]+=factor*a;
+                    }
+                    memcpy(plane+(y*w+x)*4,values,sizeof values);
+                }
+                for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+                    double values[4]={0};
+                    for (int k=-support;k<=support;++k) {
+                        int sy=y+k<0 ? 0 : y+k>=h ? h-1 : y+k;
+                        for (int c=0;c<4;++c)
+                            values[c]+=weights[abs(k)]*plane[(sy*w+x)*4+c];
+                    }
+                    unsigned char *p=expected+(y*w+x)*4;
+                    p[3]=(unsigned char)(values[3]<=0 ? 0 : values[3]>=255 ? 255 : floor(values[3]+0.5));
+                    for (int c=0;c<3;++c) {
+                        double value=p[3]==0 ? 0 : values[c]*255.0/values[3];
+                        p[c]=(unsigned char)(value<=0 ? 0 : value>=255 ? 255 : floor(value+0.5));
+                    }
+                }
+                size_t need=rmgui_blur_scratch_size(w,h,d.sigma);
+                unsigned char *scratch=malloc(need+1);
+                CHECK(scratch!=NULL);
+                memset(output,0,sizeof output);
+                CHECK(rmgui_image_blur_to(&target,&source,&d,scratch+1,need)==0);
+                CHECK(memcmp(expected,scratch+1,(size_t)w*(size_t)h*4)==0);
+                free(scratch);
+            }
+}
+
 static void recording(int backdrop, int substream)
 {
     unsigned char input[BYTES],direct[BYTES],replayed[BYTES],work[16384];
@@ -222,6 +287,7 @@ int main(void)
     _Static_assert(RMGUI_CMD_AA_ELLIPSE==40 && RMGUI_CMD_IMAGE_BLUR==41 && RMGUI_CMD_BACKDROP_BLUR==42,"append-only opcodes");
     reference_kernel();
     zero_and_premultiplied();
+    gaussian_differential();
     recording(0,0); recording(0,1); recording(1,0);
     failures();
     nested_scratch();

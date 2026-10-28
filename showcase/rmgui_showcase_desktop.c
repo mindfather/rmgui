@@ -2005,6 +2005,7 @@ static rmgui_rect_t opaque_window_rect(const rmgui_style_resolved_t *rs,
                                       const rmgui_window_frame_window_t *window,
                                       rmgui_rect_t clip)
 {
+    if (window->card_radius != 0) return (rmgui_rect_t){0, 0, 0, 0};
     if (showcase_chrome_active() == SHOWCASE_CHROME_VISTA)
         return rmgui_rect_intersect(window->content, clip);
     rmgui_rect_t center = {0, 0, 0, 0}, title = {0, 0, 0, 0};
@@ -2150,7 +2151,8 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
     rmgui_rect_t strips[4];
     int active = id == active_window() && !settings_is_open();
     int allocation_scale = g.scale_percent;
-    if (prepare || clients_uncached || WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD ||
+    if (prepare || target->kind != RMGUI_TARGET_CPU || clients_uncached ||
+        WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD ||
         !rect_inside(content, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) ||
         content.w <= 0 || content.h <= 0) {
         paint_window_uncached(target, prepare, id, clip, 0);
@@ -2227,7 +2229,7 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
             paint_window_uncached(target, 0, id, outside, 1);
     }
     if (visible.w <= 0 || visible.h <= 0) return;
-    if (target->kind == RMGUI_TARGET_CPU && client->opaque) {
+    if (client->opaque) {
         rmgui_fb_t *destination = target->destination.cpu;
         visible = rmgui_rect_intersect(visible,
             (rmgui_rect_t){0, 0, destination->width, destination->height});
