@@ -102,14 +102,33 @@ static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
         double value=weight(weights,k)/sum;
         memcpy(weights+(size_t)k*sizeof value,&value,sizeof value);
     }
+    size_t n=(size_t)w*(size_t)h;
+    int opaque=(size_t)support+1 <= n/(256*sizeof(double)/4);
+    for (int y=0;y<h && opaque;++y) for (int x=0;x<w;++x)
+        if (src->pixels[4*((size_t)(y+d->source_rect.y)*(size_t)src->width+
+            (size_t)(x+d->source_rect.x))+3]!=255) { opaque=0; break; }
+    /* The output bytes are unused until the vertical pass. */
+    if (opaque) {
+        for (uint32_t k=0;k<=support;++k)
+            for (int c=0;c<256;++c) {
+                double value=weight(weights,k)*c*255.0/255.0;
+                memcpy(output+((size_t)k*256+(size_t)c)*sizeof value,&value,sizeof value);
+            }
+    }
     for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
         double values[4]={0};
         for (int k=-(int)support;k<=(int)support;++k) {
             int sx=clamped(x,k,w)+d->source_rect.x;
             const unsigned char *p=src->pixels+4*((size_t)(y+d->source_rect.y)*
                 (size_t)src->width+(size_t)sx);
-            double a=p[3],factor=weight(weights,(uint32_t)(k<0 ? -k : k));
-            for (int c=0;c<3;++c) values[c]+=factor*p[c]*a/255.0;
+            uint32_t tap=(uint32_t)(k<0 ? -k : k);
+            double a=p[3],factor=weight(weights,tap);
+            if (opaque) {
+                for (int c=0;c<3;++c)
+                    values[c]+=component(output,(size_t)tap*256+p[c]);
+            } else {
+                for (int c=0;c<3;++c) values[c]+=factor*p[c]*a/255.0;
+            }
             values[3]+=factor*a;
         }
         for (int c=0;c<4;++c) {
@@ -118,19 +137,24 @@ static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
                 &value,sizeof value);
         }
     }
-    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
-        double values[4]={0};
+    for (int y=0;y<h;++y) for (int x=0;x<w;) {
+        double values[32][4]={{0}};
+        int count=w-x < 32 ? w-x : 32;
         for (int k=-(int)support;k<=(int)support;++k) {
             int sy=clamped(y,k,h);
             double factor=weight(weights,(uint32_t)(k<0 ? -k : k));
-            for (int c=0;c<4;++c)
-                values[c]+=factor*component(plane,
-                    ((size_t)sy*(size_t)w+(size_t)x)*4+(size_t)c);
+            const unsigned char *row=plane+((size_t)sy*(size_t)w+(size_t)x)*4*sizeof(double);
+            for (int i=0;i<count;++i)
+                for (int c=0;c<4;++c)
+                    values[i][c]+=factor*component(row,(size_t)i*4+(size_t)c);
         }
-        unsigned char *p=output+4*((size_t)y*(size_t)w+(size_t)x);
-        p[3]=byte(values[3]);
-        for (int c=0;c<3;++c)
-            p[c]=p[3] == 0 ? 0 : byte(values[c]*255.0/values[3]);
+        for (int i=0;i<count;++i) {
+            unsigned char *p=output+4*((size_t)y*(size_t)w+(size_t)(x+i));
+            p[3]=byte(values[i][3]);
+            for (int c=0;c<3;++c)
+                p[c]=p[3] == 0 ? 0 : byte(values[i][c]*255.0/values[i][3]);
+        }
+        x+=count;
     }
 }
 
