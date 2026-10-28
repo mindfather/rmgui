@@ -20,7 +20,8 @@ const server = http.createServer((request, response) => {
   if (!file.startsWith(site + path.sep)) { response.writeHead(403).end(); return; }
   fs.readFile(file, (error, bytes) => {
     if (error) { response.writeHead(404).end(); return; }
-    response.writeHead(200, {'Content-Type': file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'});
+    response.writeHead(200, {'Content-Type': file.endsWith('.wasm') ? 'application/wasm' :
+      file.endsWith('.html') ? 'text/html' : 'text/javascript'});
     response.end(bytes);
   });
 });
@@ -65,9 +66,10 @@ function send(method, params = {}, sessionId) {
   const result = await send('Runtime.evaluate', {returnByValue: true, expression: `(() => {
     const m=window.core, rows=[];
     const require=value=>{if(value!==0)throw Error(m.UTF8ToString(m._rmgui_showcase_diagnostic()));};
-    for(const page of [6,23]) {
+    for(const skinName of ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'])
+     for(const page of [6,23]) {
       require(m._rmgui_showcase_init(1920,1080,100));
-      const skin=m._malloc(5);m.stringToUTF8('lion',skin,5);
+      const skin=m._malloc(skinName.length+1);m.stringToUTF8(skinName,skin,skinName.length+1);
       require(m._rmgui_showcase_select_skin(skin));m._free(skin);
       require(m._rmgui_showcase_select_page(page));m._rmgui_showcase_pointer_leave();
       m._rmgui_showcase_advance(2000);require(m._rmgui_showcase_frame());
@@ -88,7 +90,7 @@ function send(method, params = {}, sessionId) {
         require(m._rmgui_showcase_resize(1920+step,1080+Math.floor(step/2),100));
         if(i>=0)samples.push(performance.now()-start);
       }
-      samples.sort((a,b)=>a-b);rows.push({page,median_ms:samples[10],p95_ms:samples[19],samples:21,warmup:21});
+      samples.sort((a,b)=>a-b);rows.push({skin:skinName,page,median_ms:samples[10],p95_ms:samples[19],samples:21,warmup:21});
       m._rmgui_showcase_shutdown();
     }
     return rows;
@@ -96,6 +98,40 @@ function send(method, params = {}, sessionId) {
   assert(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
   console.log(JSON.stringify({renderer: 'wasm-cpu', width: 1920, height: 1080, scale: 100,
     timing: 'resize core; excludes canvas presentation', rows: result.result.value}));
+  await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/index.html`}, sessionId);
+  for (let attempt = 0; attempt < 300; ++attempt) {
+    const state = await send('Runtime.evaluate', {
+      expression: '!!window.__rmguiShowcase', returnByValue: true}, sessionId);
+    if (state.result.value) break;
+    assert(attempt < 299, 'host bootstrap timed out');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const coalesced = await send('Runtime.evaluate', {returnByValue: true, awaitPromise: true,
+    expression: `(async () => {
+      const h=window.__rmguiShowcase,m=h.module,resize=m._rmgui_showcase_resize;
+      h.freeze(true);
+      let calls=0,width=1180,ratio=1;
+      m._rmgui_showcase_resize=(...args)=>{++calls;return resize(...args);};
+      Object.defineProperty(window,'innerWidth',{configurable:true,get:()=>width});
+      Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:()=>ratio});
+      try {
+        for(let i=0;i<20;++i) {
+          width=1180+i;ratio=i%2 ? 1.5 : 1;
+          window.dispatchEvent(new Event('resize'));
+        }
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return {events:20,repaints:calls,width:m._rmgui_showcase_width(),
+          height:m._rmgui_showcase_height(),scale:h.scale()};
+      } finally {
+        m._rmgui_showcase_resize=resize;
+        delete window.innerWidth;delete window.devicePixelRatio;
+      }
+    })()`}, sessionId);
+  assert(!coalesced.exceptionDetails, JSON.stringify(coalesced.exceptionDetails));
+  console.log(JSON.stringify({renderer:'wasm-cpu',coalesced:coalesced.result.value}));
+  assert.equal(coalesced.result.value.repaints, 1, 'one resize repaint per host frame, including DPR storms');
+  assert.equal(coalesced.result.value.width, 1799, 'the final pending sheet size wins');
+  assert.match(coalesced.result.value.scale, /percent=150 /, 'the final pending DPR wins');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   if (browser && browser.exitCode === null && browser.signalCode === null) {
     const exited = new Promise(resolve => browser.once('exit', resolve));

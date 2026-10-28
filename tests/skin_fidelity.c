@@ -389,8 +389,10 @@ static void segmented_tab_focus(void)
         rmgui_fb_clear(&actual, paper);
         rmgui_tab_paint_segment_to(&target, &font, &rs, rect, all, NULL,
             RMGUI_TAB_SEGMENT_MIDDLE);
-        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y), focus),
-            "segmented selected tab preserves focused top perimeter through hover/press");
+        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y), accent) &&
+            same(pixel(&actual, rect.x, rect.y + rect.h / 2), accent) &&
+            same(pixel(&actual, rect.x + rect.w - 1 - rs.border_width, rect.y + rect.h / 2), accent),
+            "segmented selected tab owns its coloured perimeter through focus/hover/press");
         expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y + rect.h / 2), accent),
             "segmented focused tab retains selected fill");
         hash();

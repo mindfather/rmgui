@@ -971,6 +971,10 @@ void desktop_reset(void);
 int desktop_period_active(void);
 /* Desktop Environment painters accept partial damage clips. */
 int desktop_clip_safe(size_t index);
+/* Glass damage includes forward dependencies; CPU repaint borrows a saved halo. */
+rmgui_rect_t desktop_damage_clip(rmgui_rect_t rect);
+rmgui_rect_t desktop_damage_begin(rmgui_rect_t rect);
+void desktop_damage_end(rmgui_rect_t rect, rmgui_rect_t work);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip);
 /* Invalidate retained client pixels without changing desktop state. */

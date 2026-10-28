@@ -94,14 +94,14 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         *w = 128; *h = 32; *ix = *iy = 8;
         e->skip_center = e->part == RMGUI_SKIN_PART_FACE;
-        if (e->part == RMGUI_SKIN_PART_TITLE) { *h = 23; *iy = 2; }
+        if (e->part == RMGUI_SKIN_PART_TITLE) { *h = 28; *iy = 8; }
         if (e->part == RMGUI_SKIN_PART_TOOLBAR) { *h = 31; *ix = *iy = 0; }
         if (e->part == RMGUI_SKIN_PART_STATUS) { *h = 23; *iy = 8; }
         e->tile_center = e->tile_edges = 1;
         if (e->part == RMGUI_SKIN_PART_TITLE)
             e->tile_center = e->tile_edges = 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
-        *w = 32; *h = 18; *ix = 5; *iy = 8;
+        *w = 32; *h = 18; *ix = 5; *iy = 1;
         if (e->part == RMGUI_SKIN_PART_FILL) *ix = 1;
     } else if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
         *w = 64; *h = 22; *ix = 18; *iy = 4;
@@ -153,7 +153,7 @@ static void focus(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palet
     rmgui_rect_t r = e->source;
     int x, y, unit = sk_px(1, e->tier_percent), rad = radius(e);
     if (!(e->states & GF) || (e->states & GD) || e->target == RMGUI_SKIN_TARGET_TAB ||
-        e->target == RMGUI_SKIN_TARGET_WINDOW) return;
+        e->target == RMGUI_SKIN_TARGET_WINDOW || sk_global_caption(e->part)) return;
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int outer = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
         int ring = sk_global_cover(SK_LION, x - 2 * unit, y - 2 * unit,
@@ -161,7 +161,8 @@ static void focus(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palet
         int face = sk_global_cover(SK_LION, x - 3 * unit, y - 3 * unit,
             r.w - 6 * unit, r.h - 6 * unit, rad > 3 * unit ? rad - 3 * unit : 0, 0);
         if (ring < outer) {
-            rmgui_color_t c = content(e) ? sk_grey(0, (outer - ring) / 2) : p->focus;
+            rmgui_color_t c = content(e) ? sk_grey(0, (outer - ring) / 2) :
+                blend(p->focus, p->background, 128);
             if (!content(e)) c.a = (uint8_t)(c.a * (outer - ring) / 510);
             sk_put(fb, r.x + x, r.y + y, c);
         } else if (face < ring) {
@@ -331,11 +332,11 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     if (e->part == RMGUI_SKIN_PART_STRIPES) { stripes(fb, e, &p); return; }
     if (sk_global_caption(e->part)) {
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
-            e->part == RMGUI_SKIN_PART_MINIMIZE ? 42 : 125);
-        if (!(e->states & GD)) p.border = blend(p.accent, p.foreground, 144);
+            e->part == RMGUI_SKIN_PART_MINIMIZE ? 54 : 90);
+        if (!(e->states & GD)) p.border = blend(p.foreground, p.shadow, 112);
         s.radius_px = r.h / 2;
         s.states |= GS;
-        s.states &= ~GI;
+        s.states &= ~(GI | GF | GA);
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         result = metal(fb, e, &p, s);
         if (result != 0) return;
@@ -347,6 +348,9 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             s.rounded_corners = DESKTOP_MATERIAL_CORNER_TR | DESKTOP_MATERIAL_CORNER_BR;
         else if (e->part == RMGUI_SKIN_PART_FILL) s.rounded_corners = 0;
         if (e->part == RMGUI_SKIN_PART_TRACK) s.states &= ~(GS | GA);
+        if (s.states & (GS | GA)) {
+            p.border = blend(p.accent, p.focus, 128);
+        }
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         s.rounded_corners = 0;
         if (!(e->states & (GS | GP))) {
@@ -361,13 +365,16 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         p.base = p.background;
         s.states &= ~(GS | GA);
     }
-    if ((e->states & (GF | GA)) && !(e->states & GD)) p.border = p.focus;
+    if ((e->states & (GF | GA)) && !(e->states & GD) && !sk_global_caption(e->part))
+        p.border = p.focus;
     if (scrollbar_thumb || scrollbar_track)
         s.vertical = e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_TRACK;
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         selection(fb, e, &p);
         focus(fb, e, &p);
         return;
+    } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
+        result = desktop_material_aqua_capsule(fb, r, &p, &s);
     } else if (scrollbar_track || e->part == RMGUI_SKIN_PART_TRACK ||
         (e->target == RMGUI_SKIN_TARGET_DROPDOWN && (e->states & (GS | GA)))) {
         result = desktop_material_gel(fb, r, &p, &s);

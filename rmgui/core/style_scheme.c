@@ -299,8 +299,8 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .text_muted = 0x686868,
         .border = 0xbfbfbf,
         .border_strong = 0x9e9e9e,
-        .accent = 0x93c4f5,
-        .focus = 0x387bd5,
+        .accent = 0x64b4ec,
+        .focus = 0x3a75d4,
     }, {
         SYNTAX(KEYWORD) = MIX(0x93c4f5, 0x202020, 60),
         SYNTAX(TYPE) = MIX(0x93c4f5, 0x202020, 65),

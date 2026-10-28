@@ -378,7 +378,9 @@ static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
     }
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
-                            rect.y + rs->padding_y, label, strlen(label), rs->font_px,
+                            rect.y + (part == RMGUI_SKIN_PART_FACE ? rs->padding_y :
+                                (rect.h - rmgui_font_line_height(rs->font_px)) / 2),
+                            label, strlen(label), rs->font_px,
                             rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_TAB,
                                                   part, states));
 }
@@ -438,9 +440,10 @@ void rmgui_tab_paint_segment_to(rmgui_target_t *fb, rmgui_font_t *font,
         return;
     }
     states = rs->states;
+    /* A selected segment owns its complete face, including the perimeter. */
     if ((states & RMGUI_STYLE_STATE_SELECTED) != 0 &&
         (states & RMGUI_STYLE_STATE_DISABLED) == 0)
-        states = (states & (RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_FOCUSED)) |
+        states = (states & RMGUI_STYLE_STATE_INACTIVE) |
                  RMGUI_STYLE_STATE_SELECTED;
     tab_paint_part_to(fb, font, rs, rect, clip, label, parts[position], states,
         position == RMGUI_TAB_SEGMENT_FIRST ||

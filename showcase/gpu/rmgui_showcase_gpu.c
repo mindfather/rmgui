@@ -100,9 +100,8 @@ static void trace_draw_ex(int first, int vertices, int instances, int vertex, in
     (void)vertex; (void)instance; trace_draw(first, vertices, instances, user);
 }
 
-static void release_output(void)
+static void release_surface(void)
 {
-    rmgui_native_release(host.native); host.native = NULL;
     host.output_valid = 0;
     if (host.output_texture.id) sg_destroy_view(host.output_texture);
     if (host.output_attachment.id) sg_destroy_view(host.output_attachment);
@@ -111,6 +110,11 @@ static void release_output(void)
     host.output = (sg_image){0};
     showcase_native_provenance_release(host.provenance); host.provenance = NULL;
     host.width = host.height = 0;
+}
+static void release_output(void)
+{
+    rmgui_native_release(host.native); host.native = NULL;
+    release_surface();
 }
 /* Release the presenter before core shutdown invalidates borrowed models. */
 EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
@@ -165,18 +169,21 @@ static void present_output(int width, int height)
         .views[0] = host.output_texture, .samplers[0] = host.sampler});
     sg_draw(0, 3, 1);
 }
-static int resize_output(int width, int height, const showcase_pools_t *pools)
+static int resize_output(int width, int height, const showcase_pools_t *pools, int recreate)
 {
-    release_output();
+    release_surface();
     host.output = sg_make_image(&(sg_image_desc){.width = width, .height = height,
         .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true});
     host.output_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.output});
     host.output_texture = sg_make_view(&(sg_view_desc){.texture.image = host.output});
-    host.pools = *pools;
-    rmgui_native_desc_t desc = showcase_native_desc(&host.pools, &host.native_capacity);
-    if (rmgui_native_create(&host.native, &desc) != RMGUI_NATIVE_OK || host.failed)
-        return fail("Native GPU viewport storage creation failed");
-    ++host.native_creates;
+    if (recreate) {
+        rmgui_native_release(host.native); host.native = NULL;
+        host.pools = *pools;
+        rmgui_native_desc_t desc = showcase_native_desc(&host.pools, &host.native_capacity);
+        if (rmgui_native_create(&host.native, &desc) != RMGUI_NATIVE_OK || host.failed)
+            return fail("Native GPU viewport storage creation failed");
+        ++host.native_creates;
+    }
     host.width = width; host.height = height;
     return 0;
 }
@@ -454,7 +461,9 @@ static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_nat
         used += n;
     }
     n = snprintf(host.info + used, sizeof host.info - (size_t)used,
-        "]},\"reference\":{\"pixels\":%u,\"width\":%d,\"height\":%d},\"mesh\":{\"preparations\":%zu,\"draws\":%zu,\"conversionDraws\":%zu,\"geometryUploads\":%zu,\"retainedHits\":%zu,\"cpuRasterizations\":%zu,\"prepareMs\":%.6f,\"drawSubmitMs\":%.6f,\"gpuMs\":%.6f}}",
+        "]},\"blurChains\":%zu,\"blurLevels\":%zu,\"blurTaps\":%zu,\"blurWorkingPixels\":%zu,"
+        "\"reference\":{\"pixels\":%u,\"width\":%d,\"height\":%d},\"mesh\":{\"preparations\":%zu,\"draws\":%zu,\"conversionDraws\":%zu,\"geometryUploads\":%zu,\"retainedHits\":%zu,\"cpuRasterizations\":%zu,\"prepareMs\":%.6f,\"drawSubmitMs\":%.6f,\"gpuMs\":%.6f}}",
+        stats.blur_chains, stats.blur_levels, stats.blur_taps, stats.blur_working_pixels,
         (unsigned)(uintptr_t)(host.provenance ? host.provenance->reference : NULL), host.width, host.height,
         host.native_mesh_stats.preparations, host.native_mesh_stats.draws, host.native_mesh_stats.conversion_draws,
         host.native_mesh_stats.geometry_uploads, host.native_mesh_stats.retained_hits,
@@ -508,11 +517,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         }
     }
     int resized = host.width != width || host.height != height;
-    if (showcase_native_pools_next(&next, &host.pools, &need, resized) || geometry_changed) {
-        if (geometry_changed && !resized && showcase_native_pools_cover(&host.pools, &need)) next = host.pools;
-        if (showcase_pools_bytes(&next) > SHOWCASE_POOL_BUDGET_BYTES)
+    int recreate = showcase_native_pools_next(&next, &host.pools, &need, 0) || geometry_changed;
+    if (recreate || resized) {
+        if (geometry_changed && showcase_native_pools_cover(&host.pools, &need)) next = host.pools;
+        if (recreate && showcase_pools_bytes(&next) > SHOWCASE_POOL_BUDGET_BYTES)
             return fail("Native GPU frame exceeds presenter texture budget");
-        if (resize_output(width, height, &next) != 0) return -1;
+        if (resize_output(width, height, &next, recreate) != 0) return -1;
         x = y = 0; w = width; h = height;
     }
     host.pool_prepare_ms = emscripten_get_now() - pool_start;
