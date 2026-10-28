@@ -57,6 +57,7 @@ number=${display#:}
 host_pid=
 xvfb_pid=
 cleanup() {
+    [ -z "$host_pid" ] || kill -CONT "$host_pid" 2>/dev/null || true
     [ -z "$host_pid" ] || kill "$host_pid" 2>/dev/null || true
     [ -z "$xvfb_pid" ] || kill "$xvfb_pid" 2>/dev/null || true
     wait 2>/dev/null || true
@@ -169,16 +170,54 @@ docking_page=$(page_of DOCKING)
 scroll_page=$(page_of SCROLL)
 motion_page=$(page_of MOTION)
 text_page=$(page_of TEXT)
+progress_page=$(page_of PROGRESS)
+overlay_page=$(page_of OVERLAY)
 effects_page=$(page_of EFFECTS)
 page=0
 while [ "$page" -lt "$page_count" ]; do
     sheet "page-$page" --page "$page"
     label=$(awk '/^rmgui-showcase: target=/ { name = $0; sub(/^.* label=/, "", name); sub(/ [a-z0-9_]+=.*/, "", name); print name }' "$out/page-$page.txt")
-    start "page-$page" --page "$page"
+    if [ "$page" = "$progress_page" ]; then
+        sheet progress-entry --page "$overlay_page"
+        set -- $(center "$out/progress-entry.txt" strip-next)
+        progress_next_x=$1 progress_next_y=$2
+        set -- $(center "$out/page-$page.txt" progress-reduce)
+        reduce_x=$1 reduce_y=$2
+        start "page-$page" --page "$overlay_page"
+        expect progress-entry
+        # Page entry and reduced motion precede the host's next clock step.
+        kill -STOP "$host_pid"
+        "$probe" click "$wid" "$progress_next_x" "$progress_next_y"
+        "$probe" click "$wid" "$reduce_x" "$reduce_y"
+        kill -CONT "$host_pid"
+        sheet "page-$page" --page "$overlay_page" \
+            --click "$progress_next_x,$progress_next_y" --click "$reduce_x,$reduce_y" --advance 2000
+    else
+        start "page-$page" --page "$page"
+    fi
     [ "$ww" = 1180 ] && [ "$wh" = 760 ] || fail "page $page: the window mapped at ${ww}x$wh"
     expect "page-$page"
     title_is "$label"
+    if [ "$page" = "$progress_page" ]; then
+        "$probe" dpi 192
+        if "$probe" settle "$wid" 500 2000 >"$out/progress-scale-wake.txt" 2>&1; then
+            fail "a scale rebuild restarted progress without scheduling its clock"
+        fi
+        grep -q '^window_probe: still changing after 2000 ms' "$out/progress-scale-wake.txt" ||
+            fail "the scale-change animation liveness probe failed"
+        "$probe" dpi 96
+    fi
     if [ "$page" = 0 ]; then
+        cp "$out/page-0.rgba" "$out/wrong-pixel.rgba"
+        byte=$(od -An -tu1 -N1 "$out/wrong-pixel.rgba")
+        octal=$(printf '%03o' "$((255 - byte))")
+        printf "\\$octal" | dd of="$out/wrong-pixel.rgba" bs=1 count=1 conv=notrunc 2>/dev/null
+        if "$probe" expect "$wid" "$out/wrong-pixel.rgba" 0 >"$out/wrong-pixel.txt" 2>&1; then
+            fail "a one-pixel window corruption escaped the oracle"
+        fi
+        grep -q '^window_probe: 1 of ' "$out/wrong-pixel.txt" ||
+            fail "the negative control did not isolate one wrong pixel"
+        echo "NEGATIVE signature=one-wrong-window-pixel verdict=FAIL rejected=1/1"
         "$probe" occlude "$wid" 200
         expect "page-$page"
     fi

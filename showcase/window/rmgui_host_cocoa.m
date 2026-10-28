@@ -396,6 +396,7 @@ static void sync_cursor(void)
 }
 
 /* ------------------------------------------------------------- frame */
+static int apply_resize(void);
 
 /* One frame: the clock by the real time since the last one while the page
  * animates, a paint, the damage invalidated, then the transports. -1 when
@@ -405,6 +406,7 @@ static int step(unsigned long long now)
     unsigned dt = 0;
     unsigned wake;
     int x, y, w, h;
+    int resized;
 
     if (animating) {
         unsigned long long cap = due > 100u ? due : 100u;
@@ -412,7 +414,9 @@ static int step(unsigned long long now)
     }
     want_frame = 0;
     wake = rmgui_showcase_advance(dt);
-    if (rmgui_showcase_frame() != 0) {
+    resized = want_resize && apply_resize();
+    if (resized) wake = rmgui_showcase_advance(0);
+    if (!resized && rmgui_showcase_frame() != 0) {
         (void)fail("the showcase failed a frame");
         return -1;
     }
@@ -438,28 +442,31 @@ static int step(unsigned long long now)
 
 /* Re-lay out at the view's size in device pixels and its backing scale. A
  * refused size keeps the current sheet and says why. */
-static void apply_resize(void)
+static int apply_resize(void)
 {
     NSSize pixels = [sheet_view convertRectToBacking:[sheet_view bounds]].size;
     CGFloat factor = [window backingScaleFactor];
     int w = (int)(pixels.width + 0.5);
     int h = (int)(pixels.height + 0.5);
     int next_scale = scale_of(factor);
+    int old_scale = 0;
+    int changed;
+
+    (void)sscanf(rmgui_showcase_scale_line(), "percent=%d", &old_scale);
+    changed = w != rmgui_showcase_width() || h != rmgui_showcase_height() ||
+        next_scale != old_scale;
 
     want_resize = 0;
     if (w <= 0 || h <= 0)
-        return;
+        return 0;
     if (rmgui_showcase_resize(w, h, next_scale) != 0) {
         (void)fail("the showcase refused this window size");
-        return;
+        return 0;
     }
     backing = factor;
     set_report_host_info([window screen]);
     set_min_size();
-    shown_w = rmgui_showcase_width();
-    shown_h = rmgui_showcase_height();
-    [sheet_view setNeedsDisplay:YES];
-    want_frame = 1;
+    return changed;
 }
 
 /* Whatever input, a resize or the clock asked for, then the wake timer set
@@ -471,10 +478,8 @@ static void pump(void)
 
     if (!ready || !running)
         return;
-    if (want_resize)
-        apply_resize();
     now = now_ms();
-    if ((want_frame || (animating && now >= deadline_ms)) && step(now) != 0) {
+    if ((want_resize || want_frame || (animating && now >= deadline_ms)) && step(now) != 0) {
         stop(1);
         return;
     }

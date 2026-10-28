@@ -522,6 +522,7 @@ static void sync_cursor(void)
 }
 
 /* ------------------------------------------------------------- frame */
+static int apply_resize(void);
 
 /* One frame: the clock by the real time since the last one while the page
  * animates, a paint, the damage presented, then the transports. -1 when the
@@ -531,6 +532,7 @@ static int step(unsigned long long now)
     unsigned dt = 0;
     unsigned wake;
     int x, y, w, h;
+    int resized;
 
     if (animating) {
         unsigned long long cap = due > 100u ? due : 100u;
@@ -538,7 +540,9 @@ static int step(unsigned long long now)
     }
     want_frame = 0;
     wake = rmgui_showcase_advance(dt);
-    if (rmgui_showcase_frame() != 0) {
+    resized = want_resize && apply_resize();
+    if (resized) wake = rmgui_showcase_advance(0);
+    if (!resized && rmgui_showcase_frame() != 0) {
         report("the showcase failed a frame");
         return -1;
     }
@@ -565,22 +569,22 @@ static int step(unsigned long long now)
 }
 
 /* Re-lay out at the client size and scale; a refused size keeps the sheet. */
-static void apply_resize(void)
+static int apply_resize(void)
 {
+    int old_scale = 0;
+    int changed;
+
+    (void)sscanf(rmgui_showcase_scale_line(), "percent=%d", &old_scale);
+    changed = client_w != rmgui_showcase_width() ||
+        client_h != rmgui_showcase_height() || scale != old_scale;
     want_resize = 0;
     if (client_w <= 0 || client_h <= 0)
-        return;
+        return 0;
     if (rmgui_showcase_resize(client_w, client_h, scale) != 0) {
         say("the showcase refused this window size");
-        return;
+        return 0;
     }
-    if (rebuild_dib() != 0) {
-        report("out of memory for the window image");
-        PostQuitMessage(1);
-        return;
-    }
-    InvalidateRect(hwnd, NULL, FALSE);
-    want_frame = 1;
+    return changed;
 }
 
 /* ------------------------------------------------------------- input */
@@ -731,7 +735,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         if (wparam != SIZE_MINIMIZED && (x != client_w || y != client_h)) {
             client_w = x;
             client_h = y;
-            apply_resize();
+            want_resize = 1;
             /* The modal size loop runs no message loop of ours: frame here. */
             (void)step(now_ms());
         }
@@ -739,10 +743,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     case WM_DPICHANGED: {
         const RECT *suggested = (const RECT *)lparam;
         scale = scale_of(HIWORD(wparam));
+        want_resize = 1;
         SetWindowPos(window, NULL, suggested->left, suggested->top,
                      suggested->right - suggested->left, suggested->bottom - suggested->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        want_resize = 1;
         return 0;
     }
     case WM_GETMINMAXINFO: {
@@ -919,10 +923,8 @@ static int run(int page, const WCHAR *import_path)
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if (want_resize)
-            apply_resize();
         now = now_ms();
-        if ((want_frame || (animating && now >= deadline_ms)) && step(now) != 0) {
+        if ((want_resize || want_frame || (animating && now >= deadline_ms)) && step(now) != 0) {
             status = 1;
             break;
         }
