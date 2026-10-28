@@ -2068,9 +2068,15 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
     const desktop_art_t *art = desktop_art_current();
     rmgui_fb_t expected = {0};
     rmgui_rect_t track = {0};
+    rmgui_color_t socket_base;
     int i, clients = 0, globes = 0;
     if (!art || !art->wallpaper || rmgui_fb_alloc(&expected, WIDTH, HEIGHT) != 0) return -1;
     if (strcmp(skin, "experience") == 0) {
+        socket_base = shell_glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 256);
+        socket_base = (rmgui_color_t){
+            (uint8_t)((224u * socket_base.r + 32u * g.style.colors.accent.r) / 256u),
+            (uint8_t)((224u * socket_base.g + 32u * g.style.colors.accent.g) / 256u),
+            (uint8_t)((224u * socket_base.b + 32u * g.style.colors.accent.b) / 256u), 255};
         rmgui_draw_vgrad_stop_t stops[] = {
             {0, shell_glass_stop(art, DESKTOP_CHROME_NAV_TOP, 112)},
             {bar.h / 2 - 1, shell_glass_stop(art, DESKTOP_CHROME_NAV_MIDDLE, 192)},
@@ -2079,7 +2085,11 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         };
         rmgui_fb_blit_filtered(&expected, art->wallpaper,
             (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
-        rmgui_draw_vgrad(&expected, bar, stops, 4);
+        for (int y = 0; y < bar.h; ++y) {
+            rmgui_color_t color = rmgui_draw_vgrad_color(stops, 4, y);
+            color.a = (uint8_t)(176 + 48 * y / (bar.h - 1));
+            rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y + y, bar.w, 1}, color);
+        }
     }
     if (strcmp(skin, "lion") == 0) {
         rmgui_style_resolved_t rs;
@@ -2116,7 +2126,20 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
                 const uint8_t *want = strcmp(skin, "experience") != 0 && item.icon &&
                     !(strcmp(skin, "lion") == 0 && item.icon == 1 && inside(track, x, y)) ?
                     (const uint8_t *)&g.style.colors.background : pixel(&expected, x, y);
-                if (!item.icon && y < bar.y) continue;
+                if (!item.icon && strcmp(skin, "experience") == 0) {
+                    int dx = 2 * (x - item.rect.x) + 1 - item.rect.w;
+                    int dy = 2 * (y - item.rect.y) + 1 - item.rect.h;
+                    int inner = 30 * g.scale_percent / 100;
+                    int outer = 42 * g.scale_percent / 100;
+                    int distance = dx * dx + dy * dy;
+                    const uint8_t *socket = pixel(item.underlay, x - item.rect.x, y - item.rect.y);
+                    if (distance < inner * inner) {
+                        ++samples;
+                        different += memcmp(socket, &socket_base, 4) != 0;
+                        continue;
+                    }
+                    if (distance <= outer * outer) continue;
+                }
                 ++samples;
                 different += memcmp(pixel(item.underlay, x - item.rect.x, y - item.rect.y), want, 4) != 0;
             }

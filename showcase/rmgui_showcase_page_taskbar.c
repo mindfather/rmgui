@@ -2,6 +2,7 @@
  * Period shells choose their own fixed menu, Dock and taskbar geometry. */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_assets.h"
+#include "rmgui_showcase_chrome.h"
 #include <rmgui/mesh_large.h>
 #include <rmgui/mesh_large_paint.h>
 
@@ -544,8 +545,10 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
     update_active();
     style = SHOW(rmgui_mesh_style_default)();
     if (icon == 0) {
-        style.outline_width = 0;
-        style.supersample = 1;
+        int vista = desktop_period_active() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA;
+        style.outline_width = vista ? 1 : 0;
+        if (vista) style.outline = window->text;
+        style.supersample = vista ? 2 : 1;
     }
     if (minimized) {
         float disabled[3] = {linear_byte(window->text_disabled.r), linear_byte(window->text_disabled.g), linear_byte(window->text_disabled.b)};

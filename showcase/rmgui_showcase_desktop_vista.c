@@ -616,28 +616,75 @@ static void field(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
 static void paint_popup(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                          const desktop_shell_layout_t *l, rmgui_rect_t clip);
 
-static void paint_taskbar_glass(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+void desktop_vista_paint_taskbar_glass(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                                  const desktop_shell_layout_t *l, rmgui_rect_t clip)
 {
-    rmgui_rect_t orb = hit_rect(l, HIT_START);
+    rmgui_rect_t orb = hit_rect(l, HIT_START), bar = l->taskbar;
     rmgui_color_t top = dark_glass(f, DESKTOP_CHROME_NAV_TOP, 112);
     rmgui_color_t edge = blend(top, f->art->chrome[DESKTOP_CHROME_HIGHLIGHT], 48);
-    int radius = orb.w / 2 + px(f, 3), cx = orb.x + orb.w / 2;
-    int dy, half = 0, previous = -1;
-    gradient(t, p, l->taskbar, clip, top,
-        dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 192),
-        dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224));
-    for (dy = -radius; dy < 0; ++dy) {
-        while (half < radius && (half + 1) * (half + 1) + dy * dy <= radius * radius) ++half;
-        fill(t, p, box(cx - half, l->taskbar.y + dy, 2 * half + 1, 1), clip, top);
-        if (half > previous) {
-            fill(t, p, box(cx - half, l->taskbar.y + dy, half - previous, 1), clip, edge);
-            fill(t, p, box(cx + previous + 1, l->taskbar.y + dy, half - previous, 1), clip, edge);
-        }
-        previous = half;
+    rmgui_draw_vgrad_stop_t stops[] = {
+        {0, top}, {bar.h / 2 - 1, dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 192)},
+        {bar.h / 2, dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224)}
+    };
+    int32_t radius = orb.w * 32768 + f->scale_percent * 98304 / 100;
+    int extent = (radius + 65535) / 65536;
+    int cx = orb.x + orb.w / 2, cy = orb.y + orb.h / 2;
+    rmgui_draw_point_t centre = {
+        (cx - paint_origin_x) * 65536, (cy - paint_origin_y) * 65536
+    };
+    rmgui_rect_t arc_clip = rmgui_rect_intersect(clip, bar);
+    int y;
+    for (y = bar.y; y < bar.y + bar.h; ++y) {
+        rmgui_color_t color = rmgui_draw_vgrad_color(stops, 3, y - bar.y);
+        rmgui_rect_t row = rmgui_rect_intersect(clip, box(cx - extent, y, 2 * extent, 1));
+        color.a = (uint8_t)(176 + 48 * (y - bar.y) / (bar.h - 1));
+        if (y == bar.y) { color = edge; color.a = 208; }
+        fill(t, p, box(bar.x, y, cx - extent - bar.x, 1), clip, color);
+        fill(t, p, box(cx + extent, y, bar.x + bar.w - cx - extent, 1), clip, color);
+        row.x -= paint_origin_x; row.y -= paint_origin_y;
+        showcase_rmgui_draw_aa_ring(t, p, row, centre, radius * 2, radius,
+                                    color, RMGUI_DRAW_MODE_OVER);
     }
-    fill(t, p, box(l->taskbar.x, l->taskbar.y, cx - radius - l->taskbar.x, 1), clip, edge);
-    fill(t, p, box(cx + radius, l->taskbar.y, l->taskbar.x + l->taskbar.w - cx - radius, 1), clip, edge);
+    arc_clip.x -= paint_origin_x; arc_clip.y -= paint_origin_y;
+    edge.a = 144;
+    showcase_rmgui_draw_aa_ring(t, p, arc_clip, centre,
+        radius + f->scale_percent * 65536 / 100, radius, edge, RMGUI_DRAW_MODE_OVER);
+    edge = dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 256);
+    edge.a = 100;
+    showcase_rmgui_draw_aa_ring(t, p, arc_clip, centre, radius,
+        orb.w * 32768, edge, RMGUI_DRAW_MODE_OVER);
+}
+
+static void paint_orb_socket(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+                              const desktop_shell_hit_t *h, rmgui_rect_t clip)
+{
+    rmgui_rect_t r = h->rect;
+    rmgui_color_t core = blend(dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 256),
+        f->skin->palette.accent, 32);
+    rmgui_color_t glow = f->skin->palette.accent;
+    rmgui_color_t rim = blend(core, glow, 160);
+    rmgui_color_t light = f->art->chrome[DESKTOP_CHROME_HIGHLIGHT];
+    rmgui_draw_point_t centre = {
+        (r.x - paint_origin_x) * 65536 + r.w * 32768,
+        (r.y - paint_origin_y) * 65536 + r.h * 32768
+    };
+    int32_t radius = r.w * 32768;
+    int32_t pixel = f->scale_percent * 65536 / 100;
+    int hover = (hit_states(f, h) & RMGUI_STYLE_STATE_HOVER) != 0;
+    rmgui_rect_t upper = rmgui_rect_intersect(clip, box(r.x, r.y, r.w, r.h / 2));
+    clip.x -= paint_origin_x; clip.y -= paint_origin_y;
+    upper.x -= paint_origin_x; upper.y -= paint_origin_y;
+    core.a = 255; glow.a = hover ? 64 : 28;
+    rim.a = 220; light.a = hover ? 208 : 168;
+    showcase_rmgui_draw_aa_ring(t, p, clip, centre, radius + pixel, radius,
+        glow, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_disc(t, p, clip, centre, radius,
+        core, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_ring(t, p, clip, centre, radius - pixel / 2,
+        radius - pixel * 2, rim, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_ring(t, p, upper, centre, radius - pixel / 2,
+        radius - pixel * 2, light,
+        RMGUI_DRAW_MODE_OVER);
 }
 
 static void paint_taskbar(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
@@ -649,7 +696,7 @@ static void paint_taskbar(rmgui_target_t *t, int p, const desktop_shell_frame_t 
     rmgui_desktop_style_resolved_t ds;
     int meshes = resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
         rmgui_style_resolve_desktop(&g.style, f->scale_percent, &ds) == 0;
-    paint_taskbar_glass(t, p, f, l, clip);
+    desktop_vista_paint_taskbar_glass(t, p, f, l, clip);
     for (i = 0; i < l->hit_count; ++i) {
         const desktop_shell_hit_t *h = &l->hits[i];
         rmgui_rect_t r = h->rect;
@@ -687,6 +734,7 @@ static void paint_taskbar(rmgui_target_t *t, int p, const desktop_shell_frame_t 
          clip, "12:00", a->chrome[DESKTOP_CHROME_LIGHT_INK]);
     if (meshes) {
         const desktop_shell_hit_t *h = hit_id(l, HIT_START);
+        paint_orb_socket(t, p, f, h, clip);
         taskbar_icon_paint(t, p, 0, h->rect, clip, 0, vista.menu_open,
                           (hit_states(f, h) & RMGUI_STYLE_STATE_HOVER) != 0, &rs, &ds);
         focus(t, p, f, h, clip, a->chrome[DESKTOP_CHROME_LIGHT_INK]);

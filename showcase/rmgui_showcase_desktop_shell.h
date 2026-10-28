@@ -143,6 +143,11 @@ void desktop_vista_paint(rmgui_target_t *target, int prepare,
                          const desktop_shell_frame_t *frame,
                          const desktop_shell_layout_t *layout,
                          desktop_shell_layer_t layer, rmgui_rect_t clip);
+/* Paint only Vista's translucent taskbar surface, excluding the circular
+ * Start socket. The start hit supplies the circle; clip is device px. */
+void desktop_vista_paint_taskbar_glass(rmgui_target_t *target, int prepare,
+    const desktop_shell_frame_t *frame, const desktop_shell_layout_t *layout,
+    rmgui_rect_t clip);
 /* Paint the representative local client's toolbar/status/content only;
  * window_id must identify an open snapshot window. Engine paints its frame. */
 void desktop_tiger_paint_window(rmgui_target_t *target, int prepare,

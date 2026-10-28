@@ -278,15 +278,22 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
         };
         rmgui_fb_blit_filtered(&expected, art->wallpaper,
             (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
-        rmgui_draw_vgrad(&expected, bar, stops, 4);
+        for (int y = 0; y < bar.h; ++y) {
+            rmgui_color_t color = rmgui_draw_vgrad_color(stops, 4, y);
+            color.a = (uint8_t)(176 + 48 * y / (bar.h - 1));
+            rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y + y, bar.w, 1}, color);
+        }
         {
             rmgui_color_t top = glass_stop(art, DESKTOP_CHROME_NAV_TOP, 112);
             rmgui_color_t light = art->chrome[DESKTOP_CHROME_HIGHLIGHT];
             rmgui_color_t edge = {
                 (uint8_t)((208u * top.r + 48u * light.r) / 256u),
                 (uint8_t)((208u * top.g + 48u * light.g) / 256u),
-                (uint8_t)((208u * top.b + 48u * light.b) / 256u), top.a
+                (uint8_t)((208u * top.b + 48u * light.b) / 256u), 208
             };
+            rmgui_fb_blit_filtered(&expected, art->wallpaper,
+                (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height},
+                desktop, (rmgui_rect_t){bar.x, bar.y, bar.w, 1});
             rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1}, edge);
         }
     }
@@ -313,8 +320,8 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
         if (item.icon == 0) {
             ++globe_count;
             if (strcmp(skin, "experience") != 0 || item.rect.w != (36 * g.scale_percent + 50) / 100 ||
-                item.rect.h != item.rect.w || item.style.start_orb || item.style.outline_width ||
-                item.style.supersample != 1) goto done;
+                item.rect.h != item.rect.w || item.style.start_orb || item.style.outline_width != 1 ||
+                item.style.supersample != 2) goto done;
         } else {
             ++client_count;
         }
@@ -917,6 +924,76 @@ static int forced_fallback_cases(void)
     return failed;
 }
 
+static int notch_geometry(const rmgui_fb_t *fb, rmgui_rect_t bar, rmgui_rect_t orb, int scale)
+{
+    int cx = orb.x + orb.w / 2, cy = orb.y + orb.h / 2;
+    int radius = 39 * scale / 2, partial = 0;
+    int x, y;
+    for (y = bar.y - 22 * scale; y < bar.y; ++y)
+        for (x = bar.x; x < bar.x + 48 * scale; ++x)
+            if (pixel(fb, x, y)[3] != 0) return -1;
+    for (x = cx - 12 * scale; x <= cx + 12 * scale; x += 4 * scale) {
+        int first = -1, dx = x - cx;
+        for (y = bar.y; y < bar.y + bar.h; ++y) {
+            unsigned alpha = pixel(fb, x, y)[3];
+            if (alpha > 150 && first < 0) first = y;
+            if (alpha > 0 && alpha < 100) ++partial;
+        }
+        if (first < 0 || first == bar.y ||
+            dx * dx + (first - cy) * (first - cy) < (radius - 2) * (radius - 2) ||
+            dx * dx + (first - cy) * (first - cy) > (radius + 2) * (radius + 2))
+            return -1;
+    }
+    for (x = cx + 24 * scale; x < bar.x + 100 * scale; ++x)
+        if (pixel(fb, x, bar.y)[3] != 208) return -1;
+    if (!partial || pixel(fb, cx, cy + 8 * scale)[3] != 0 ||
+        pixel(fb, cx, cy + 19 * scale - 1)[3] >= 160 ||
+        pixel(fb, cx, cy + 22 * scale)[3] < 176) return -1;
+    return 0;
+}
+
+static int vista_notch(void)
+{
+    int scale, failed = 0;
+    for (scale = 1; scale <= 4; ++scale) {
+        desktop_shell_frame_t frame = {0};
+        desktop_shell_layout_t layout;
+        rmgui_fb_t surface = {0};
+        rmgui_target_t target;
+        rmgui_rect_t orb, expected;
+        if (rmgui_showcase_init(1180 * scale, 760 * scale, 100 * scale) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin("experience") != 0 || rmgui_showcase_frame() != 0)
+            return globe_failure("Vista notch setup");
+        frame.desktop = (rmgui_rect_t){0, 0, 360 * scale, 220 * scale};
+        frame.scale_percent = 100 * scale;
+        frame.art = desktop_art_current();
+        frame.skin = skins_art_context(g.skin);
+        if (desktop_vista_arrange(&frame, &layout) != 0 ||
+            rmgui_fb_alloc(&surface, frame.desktop.w, frame.desktop.h) != 0) return -1;
+        orb = layout.hits[0].rect;
+        expected = (rmgui_rect_t){4 * scale, 178 * scale, 36 * scale, 36 * scale};
+        rmgui_fb_clear(&surface, (rmgui_color_t){0, 0, 0, 0});
+        target = rmgui_target_cpu(&surface);
+        desktop_vista_paint_taskbar_glass(&target, 0, &frame, &layout, frame.desktop);
+        if (layout.hits[0].id != 1 || memcmp(&orb, &expected, sizeof orb) != 0 ||
+            notch_geometry(&surface, layout.taskbar, orb, scale) != 0) {
+            fprintf(stderr, "tray-icons: Vista concave transparent AA notch scale=%d FAIL\n", scale * 100);
+            ++failed;
+        }
+        rmgui_draw_fill_rect(&surface, layout.taskbar, (rmgui_color_t){120, 124, 125, 255});
+        if (notch_geometry(&surface, layout.taskbar, orb, scale) == 0)
+            ++failed;
+        else
+            printf("NEGATIVE signature=straight-bar-grey-ring scale=%d verdict=FAIL\n", scale * 100);
+        printf("VISTA-NOTCH scale=%d radius=orb+1.5 gap=wallpaper-through edge=coverage-aa hit=unchanged\n",
+            scale * 100);
+        rmgui_fb_free(&surface);
+        rmgui_showcase_shutdown();
+    }
+    return failed ? globe_failure("Vista notch reference geometry") : 0;
+}
+
 int main(int argc, char **argv)
 {
     static const char *const skins[] = {
@@ -928,12 +1005,14 @@ int main(int argc, char **argv)
     static const int scales[] = {100, 150, 200, 300, 400};
     static fit_snapshot_t baseline[2][4][5][2];
     if (argc == 2 && strcmp(argv[1], "--popups") == 0) return vista_popups() != 0;
+    if (argc == 2 && strcmp(argv[1], "--notch") == 0) return vista_notch() != 0;
     if (argc != 1) return 2;
     if (globe_state() != 0) {
         fprintf(stderr, "tray-icons: FAIL globe mesh, Hover loop, pressed state or rest sprite cache\n");
         return 1;
     }
     failures += forced_fallback_cases();
+    failures += vista_notch();
     failures += vista_popups();
     for (extent = 0; extent < (int)NAMES_COUNT(extents); ++extent)
       for (skin = 0; skin < (int)NAMES_COUNT(skins); ++skin)
