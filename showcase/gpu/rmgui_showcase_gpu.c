@@ -16,16 +16,24 @@
 #include <string.h>
 
 /* Limits are device pixels. Native storage is recreated outside passes when
- * viewport, texture tiers or geometry capacities change. */
+ * texture tiers or geometry capacities grow. */
 enum { ITEMS = 5, COMMANDS = 65536, RESOURCES = SHOWCASE_NATIVE_RESOURCES,
        IMAGE_RESOURCES = SHOWCASE_NATIVE_BINDINGS, INSTANCES = SHOWCASE_NATIVE_INSTANCES,
        PAYLOAD_BYTES = 16 * 1024 * 1024 };
+typedef struct {
+    rmgui_rect_t rect, clip;
+    int icon, hovered, notification_count, underlay_width, underlay_height;
+} receipt_item_t;
 static struct {
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
     rmgui_native_t *native;
     showcase_native_capacity_t native_capacity;
     rmgui_showcase_native_mesh_t *native_mesh;
     rmgui_showcase_native_mesh_stats_t native_mesh_stats;
+    receipt_item_t receipt_items[ITEMS];
+    rmgui_native_stats_t receipt_stats;
+    int receipt_count, receipt_dirty, receipt_control, animated;
+    size_t receipt_cpu_surfaces;
     int output_valid, refused;
     unsigned refused_opcode;
     size_t refused_command;
@@ -51,6 +59,7 @@ static struct {
     showcase_pools_t pools;
     unsigned frames, native_creates;
     int width, height, failed, ready, inspect, control, control_applied;
+    int output_width, output_height;
     int control_command, control_second, control_op;
     rmgui_rect_t control_rect;
     double prepare_ms, pool_prepare_ms, consume_ms;
@@ -100,7 +109,7 @@ static void trace_draw_ex(int first, int vertices, int instances, int vertex, in
     (void)vertex; (void)instance; trace_draw(first, vertices, instances, user);
 }
 
-static void release_surface(void)
+static void release_image(void)
 {
     host.output_valid = 0;
     if (host.output_texture.id) sg_destroy_view(host.output_texture);
@@ -108,6 +117,11 @@ static void release_surface(void)
     if (host.output.id) sg_destroy_image(host.output);
     host.output_texture = host.output_attachment = (sg_view){0};
     host.output = (sg_image){0};
+    host.output_width = host.output_height = 0;
+}
+static void release_surface(void)
+{
+    release_image();
     showcase_native_provenance_release(host.provenance); host.provenance = NULL;
     host.width = host.height = 0;
 }
@@ -169,13 +183,20 @@ static void present_output(int width, int height)
         .views[0] = host.output_texture, .samplers[0] = host.sampler});
     sg_draw(0, 3, 1);
 }
-static int resize_output(int width, int height, const showcase_pools_t *pools, int recreate)
+static void retain_surface(int width, int height)
 {
-    release_surface();
+    if (host.output_width == width && host.output_height == height) return;
+    release_image();
     host.output = sg_make_image(&(sg_image_desc){.width = width, .height = height,
         .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true});
     host.output_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.output});
     host.output_texture = sg_make_view(&(sg_view_desc){.texture.image = host.output});
+    host.output_width = width; host.output_height = height;
+}
+static int resize_output(int width, int height, const showcase_pools_t *pools, int recreate)
+{
+    host.output_valid = 0;
+    showcase_native_provenance_release(host.provenance); host.provenance = NULL;
     if (recreate) {
         rmgui_native_release(host.native); host.native = NULL;
         host.pools = *pools;
@@ -417,7 +438,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
     rmgui_showcase_set_present_hook(report_present);
     host.ready = 1; return 0;
 }
-static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_native_stats_t stats)
+static int receipt(const receipt_item_t *items, int count, rmgui_native_stats_t stats)
 {
     int used = snprintf(host.info, sizeof host.info,
         "{\"mode\":\"native\",\"native\":true,\"supported\":true,\"frames\":%u,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"poolPrepareMs\":%.6f,\"nativeCreates\":%u,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"second\":%d,\"fixture\":%s,\"reason\":\"%s\"},\"regions\":[",
@@ -428,19 +449,19 @@ static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_nat
         host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.pool_slots_used,
         host.recorded_images, host.source_width, host.source_height, showcase_pools_bytes(&host.pools),
         host.pools.root_width, host.pools.root_height,
-        host.control, host.control_applied ? "true" : "false", host.control_command,
+        host.receipt_control, host.control_applied ? "true" : "false", host.control_command,
         host.control_op, host.control_rect.x, host.control_rect.y, host.control_rect.w,
         host.control_rect.h, host.control_second,
-        host.control >= 3 ? "true" : "false",
-        host.control_applied || !host.control ? "" : "No applicable recorded command");
+        host.receipt_control >= 3 ? "true" : "false",
+        host.control_applied || !host.receipt_control ? "" : "No applicable recorded command");
     for (int i = 0; i < count && used > 0 && (size_t)used < sizeof host.info; ++i) {
-        const rmgui_showcase_mesh_item_t *item = &items[i];
+        const receipt_item_t *item = &items[i];
         rmgui_rect_t r = rmgui_rect_intersect(item->rect, item->clip);
         int n = snprintf(host.info + used, sizeof host.info - (size_t)used,
             "%s{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"kind\":\"%s\",\"icon\":%d,\"meshDraws\":%zu,\"slot\":\"%s\",\"hovered\":%d,\"count\":%d,\"underlayWidth\":%d,\"underlayHeight\":%d,\"underlayPixels\":0,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"clip\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}}",
             i ? "," : "", r.x, r.y, r.w, r.h, item->icon ? "mesh" : "globe", item->icon, host.mesh_draws[i],
             item->icon ? "tray" : "start", item->hovered, item->notification_count,
-            item->underlay->width, item->underlay->height, item->rect.x, item->rect.y, item->rect.w, item->rect.h,
+            item->underlay_width, item->underlay_height, item->rect.x, item->rect.y, item->rect.w, item->rect.h,
             item->clip.x, item->clip.y, item->clip.w, item->clip.h);
         if (n < 0 || (size_t)n >= sizeof host.info - (size_t)used) return fail("GPU receipt capacity exceeded");
         used += n;
@@ -448,7 +469,7 @@ static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_nat
     if (used < 0 || (size_t)used >= sizeof host.info) return fail("GPU receipt capacity exceeded");
     int n = snprintf(host.info + used, sizeof host.info - (size_t)used,
         "],\"glyphUploadBytes\":%zu,\"cpuFallbacks\":%zu,\"cpuDynamicSurfaces\":%zu,\"provenance\":{\"edgeSource\":\"standalone\",\"pixels\":%u,\"width\":%d,\"height\":%d,\"sets\":[",
-        host.glyph_upload_bytes, host.cpu_fallbacks, show_native_cpu_surfaces(),
+        host.glyph_upload_bytes, host.cpu_fallbacks, host.receipt_cpu_surfaces,
         (unsigned)(uintptr_t)(host.provenance ? host.provenance->pixels : NULL), host.width, host.height);
     if (n < 0 || (size_t)n >= sizeof host.info - (size_t)used) return fail("GPU receipt capacity exceeded");
     used += n;
@@ -479,6 +500,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     (void)dt;
     if (!host.ready || host.failed) return -1;
     int width = rmgui_showcase_width(), height = rmgui_showcase_height();
+    if ((w <= 0 || h <= 0) && host.width == width && host.height == height)
+        return host.animated;
     rmgui_showcase_mesh_item_t items[ITEMS];
     rmgui_native_external_binding_t underlays[ITEMS];
     int count = rmgui_showcase_mesh_item_count(), animated = 0;
@@ -488,6 +511,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         animated |= items[i].hovered && (items[i].icon == 0 || items[i].icon >= 2);
         underlays[i] = (rmgui_native_external_binding_t){.source = items[i].underlay};
     }
+    host.animated = animated;
     if (host.stream.phase == 1 && control_fixture(&host.stream) != 0) return -1;
     double pool_start = emscripten_get_now();
     static showcase_pools_t need, next;
@@ -557,6 +581,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         }
         double start = emscripten_get_now();
         int retained = damage.x != 0 || damage.y != 0 || damage.w != width || damage.h != height;
+        if (retained) retain_surface(width, height);
         if (retained && !host.output_valid) { damage = (rmgui_rect_t){0, 0, width, height}; }
         size_t external_count = 0;
         const rmgui_native_external_t *external = rmgui_showcase_native_mesh_external(host.native_mesh, &external_count);
@@ -602,7 +627,14 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         if (retained) ++host.frame_draws;
         rmgui_native_stats_t stats = rmgui_native_stats(host.native);
         host.glyph_upload_bytes = stats.glyph_upload_bytes; host.cpu_fallbacks = stats.cpu_fallbacks;
-        if (receipt(items, count, stats) != 0) return -1;
+        for (int i = 0; i < count; ++i) {
+            host.receipt_items[i] = (receipt_item_t){.rect = items[i].rect, .clip = items[i].clip,
+                .icon = items[i].icon, .hovered = items[i].hovered,
+                .notification_count = items[i].notification_count,
+                .underlay_width = items[i].underlay->width, .underlay_height = items[i].underlay->height};
+        }
+        host.receipt_count = count; host.receipt_stats = stats; host.receipt_dirty = 1;
+        host.receipt_control = host.control; host.receipt_cpu_surfaces = show_native_cpu_surfaces();
     }
     if (!host.output_valid) { sg_commit(); return animated ? 1 : 0; }
     sg_begin_pass(&(sg_pass){.swapchain = {.width = width, .height = height, .sample_count = 1,
@@ -623,6 +655,11 @@ EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_info(void)
             "{\"mode\":\"native\",\"native\":true,\"supported\":false,\"refused\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":%zu,\"unsupported\":\"%s\",\"opcode\":%u,\"command\":%zu,\"frames\":%u,\"regions\":[]}",
             show_native_cpu_surfaces(), showcase_native_op_name(host.refused_opcode), host.refused_opcode, host.refused_command, host.frames);
         return host.info;
+    }
+    if (host.frames && host.receipt_dirty) {
+        if (receipt(host.receipt_items, host.receipt_count, host.receipt_stats) != 0)
+            return "{\"mode\":\"native\",\"native\":true,\"supported\":false,\"regions\":[]}";
+        host.receipt_dirty = 0;
     }
     return host.frames ? host.info :
         "{\"mode\":\"native\",\"native\":true,\"frames\":0,\"supported\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":0,\"regions\":[]}";
