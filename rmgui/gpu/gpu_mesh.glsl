@@ -16,6 +16,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec2 texcoord;
 out vec3 world_normal;
 out vec2 uv;
+out float surface_depth;
 void main() {
     vec3 relative = (world * vec4(position, 1.0)).xyz - eye.xyz;
     world_normal = (normal_world * vec4(normal, 0.0)).xyz;
@@ -31,6 +32,7 @@ void main() {
     gl_Position = vec4((pixel.x / target.x) * 2.0 - 1.0,
                       1.0 - (pixel.y / target.y) * 2.0,
                       dot(relative, camera_forward.xyz) * projection.y, 1.0);
+    surface_depth = dot(relative, camera_forward.xyz);
     uv = texcoord + uv_translation.xy;
 }
 @end
@@ -55,6 +57,7 @@ layout(binding=0) uniform texture2D atlas;
 layout(binding=0) uniform sampler atlas_sampler;
 in vec3 world_normal;
 in vec2 uv;
+in float surface_depth;
 out vec4 frag_color;
 vec3 decode_srgb(vec3 encoded) {
     return mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)),
@@ -98,6 +101,11 @@ void main() {
     vec3 scaled_normal = world_normal / max(max(abs(world_normal.x), abs(world_normal.y)), abs(world_normal.z));
     vec3 n = normalize(scaled_normal);
     if (!gl_FrontFacing) n = -n;
+    if (flags.w > 1.5) {
+        frag_color = flags.w < 2.5 ? vec4(n, outline.x) :
+            vec4(surface_depth, dFdx(surface_depth), -dFdy(surface_depth), 1.0);
+        return;
+    }
     vec4 color;
     if (flags.z > 0.5) {
         color = outline;

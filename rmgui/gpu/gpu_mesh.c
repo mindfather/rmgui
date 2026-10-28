@@ -44,6 +44,7 @@ struct rmgui_gpu_mesh {
     uint8_t *projected;
     sg_shader shader;
     sg_pipeline pipelines[5];
+    sg_pipeline surface_pipelines[2];
     sg_buffer vertices, indices;
     sg_image atlas;
     sg_view atlas_view;
@@ -52,7 +53,7 @@ struct rmgui_gpu_mesh {
     float normals[RMGUI_MESH_MAX_NODES][9];
     float uv_translation[RMGUI_MESH_MAX_PRIMITIVES][2];
     mesh_draw_t draws[MESH_DRAWS];
-    int draw_count, active, encode_output;
+    int draw_count, active, encode_output, surface_mode;
 };
 
 static const rmgui_mesh_material_t mesh_white = {{1, 1, 1, 1}, 0, 0, 0};
@@ -199,6 +200,8 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
     if (sg_isvalid()) {
         for (int i = 0; i < 5; ++i)
             if (g->pipelines[i].id) sg_destroy_pipeline(g->pipelines[i]);
+        for (int i = 0; i < 2; ++i)
+            if (g->surface_pipelines[i].id) sg_destroy_pipeline(g->surface_pipelines[i]);
         if (g->atlas_view.id) sg_destroy_view(g->atlas_view);
         if (g->atlas.id) sg_destroy_image(g->atlas);
         if (g->sampler.id) sg_destroy_sampler(g->sampler);
@@ -209,6 +212,24 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
     free(g->depths);
     free(g->projected);
     free(g);
+}
+
+/* Private retained-mesh surface output: 0 restores color, 1 writes normal/material,
+ * 2 depth/slopes. Called outside passes; allocates bounded pipelines on first use. */
+int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *g, int mode)
+{
+    if (!g || mode < 0 || mode > 2 || sg_query_pass_state() != SG_PASSSTATE_NONE) return -1;
+    if (mode)
+        for (int i = 0; i < 2; ++i) {
+            if (!g->surface_pipelines[i].id) {
+                sg_pipeline_desc p = sg_query_pipeline_desc(g->pipelines[i]);
+                p.colors[0].pixel_format = SG_PIXELFORMAT_RGBA32F;
+                g->surface_pipelines[i] = sg_make_pipeline(&p);
+            }
+            if (sg_query_pipeline_state(g->surface_pipelines[i]) != SG_RESOURCESTATE_VALID) return -1;
+        }
+    g->surface_mode = mode;
+    return 0;
 }
 
 static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
@@ -608,11 +629,15 @@ static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
     f->flags[0] = material->textured ? (g->model->large ? 2.0f : 1.0f) : 0.0f;
     f->flags[1] = (float)!!material->blend;
     f->flags[2] = (float)hull;
+    if (g->surface_mode) {
+        f->flags[3] = (float)(g->surface_mode + 1);
+        f->outline[0] = (float)(primitive->material + 2);
+    }
     const char *name = g->model->nodes[draw->node].name;
     f->atlas_step[2] = material->textured && material->blend &&
         (!strcmp(name, "BadgeDigitOnes") || !strcmp(name, "BadgeDigitTens"));
     int pipeline = hull ? 4 : (!!material->blend * 2 + !!material->double_sided);
-    sg_apply_pipeline(g->pipelines[pipeline]);
+    sg_apply_pipeline(g->surface_mode ? g->surface_pipelines[pipeline] : g->pipelines[pipeline]);
     sg_apply_bindings(&(sg_bindings){
         .vertex_buffers[0] = g->vertices, .index_buffer = g->indices,
         .views[0] = g->atlas_view, .samplers[0] = g->sampler
@@ -672,7 +697,7 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
     for (int i = 0; i < g->draw_count; ++i)
         if (!mesh_material(g->model, g->draws[i].primitive)->blend)
             mesh_submit(g, instance, &g->draws[i], 0, 0, &v, &f);
-    if (style->outline_width && style->outline.a)
+    if (!g->surface_mode && style->outline_width && style->outline.a)
         for (int i = 0; i < g->draw_count; ++i)
             if (!mesh_material(g->model, g->draws[i].primitive)->blend)
                 mesh_submit(g, instance, &g->draws[i], 1, style->outline_width, &v, &f);
@@ -686,7 +711,7 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
         g->draws[j] = draw;
     }
     for (int i = 0; i < g->draw_count; ++i)
-        if (mesh_material(g->model, g->draws[i].primitive)->blend)
+        if (!g->surface_mode && mesh_material(g->model, g->draws[i].primitive)->blend)
             mesh_submit(g, instance, &g->draws[i], 0, 0, &v, &f);
     return RMGUI_GPU_OK;
 }

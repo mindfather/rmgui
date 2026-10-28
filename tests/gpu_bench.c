@@ -453,7 +453,9 @@ typedef struct {
 
 static int mesh_scene(const bench_scene_t *s)
 {
-    return s->kind == KIND_SHOWCASE && strcmp(rmgui_showcase_page_label(s->index), "Desktop Environment") == 0;
+    return s->kind == KIND_SHOWCASE &&
+        strcmp(rmgui_showcase_page_label(s->index), "Desktop Environment") == 0 &&
+        strcmp(rmgui_showcase_skin_name(g.skin), "lion") != 0;
 }
 
 static void showcase_scene_name(bench_scene_t *s, int hover)
@@ -469,9 +471,16 @@ static int mesh_animated(const bench_scene_t *s)
     return mesh_scene(s) && strstr(s->name, "-hover") != NULL;
 }
 
-static void mesh_step(const bench_scene_t *s)
+static int gesture_x, gesture_y, gesture_phase;
+
+static void scene_step(const bench_scene_t *s)
 {
     if (mesh_animated(s)) (void)rmgui_showcase_advance(17);
+    if (strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@")) {
+        gesture_phase ^= 1;
+        rmgui_showcase_pointer_move(gesture_x - gesture_phase * 4 * s->scale,
+            gesture_y - gesture_phase * 2 * s->scale);
+    }
 }
 
 typedef struct {
@@ -1202,7 +1211,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     native_run_t *run = batch_native ? &diagnostic : &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
     double t0 = now_ms();
-    if (!verify) mesh_step(s);
+    if (!verify) scene_step(s);
     const char *refused = NULL;
     show_native_mode(1);
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
@@ -1585,7 +1594,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         changed_frame_phase=i&1;
         int verify = i >= warmup + frames + 1;
         if (verify) {
-            mesh_step(s);
+            scene_step(s);
             const rmgui_fb_t *fb = cpu_paint(s);
             memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
             if (changed_frames) {
@@ -1706,7 +1715,7 @@ static void measure_cpu(const bench_scene_t *s, gpu_t *gpu, int frames, int warm
 {
     for (int i = 0; i < warmup + frames + 1; ++i) {
         double t0 = now_ms(), upload, draw, gpu_ms;
-        mesh_step(s);
+        scene_step(s);
         const rmgui_fb_t *fb = cpu_paint(s);
         double t1 = now_ms();
         int verify = i == warmup + frames; /* extra verified frame, not timed */
@@ -2251,7 +2260,9 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         rmgui_native_result_t opened = gpu_open(&gpu, s->width, s->height, &result.desc);
         if (opened == RMGUI_NATIVE_OK) {
             measure_cpu(s, &gpu, frames, warmup);
-            if (s->kind == KIND_SHOWCASE && !strcmp(result.status, "PASS"))
+            if (s->kind == KIND_SHOWCASE && !strcmp(result.status, "PASS") &&
+                !strstr(s->name, "Desktop-Environment-lion-") &&
+                !strstr(s->name, "Desktop-Environment-experience-"))
                 for (int which = 0; which < 3; ++which)
                     measure_damage(s, &gpu, &result.damage[result.damages++], which, frames, warmup);
         } else {
@@ -2331,6 +2342,63 @@ static void write_gpu_json(const char *dir)
     json = saved;
 }
 
+static void bench_hotspot(const char *name, int *x, int *y)
+{
+    for (int i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        char found[128];
+        const char *center = strstr(line, " center=");
+        if (sscanf(line, "hotspot=%127s", found) == 1 && !strcmp(found, name) &&
+            center && sscanf(center, " center=%d,%d", x, y) == 2) return;
+    }
+    FATAL(!"missing benchmark hotspot");
+}
+
+static void run_glass_scenes(int frames, int warmup)
+{
+    static const char *const skins[] = {"lion", "experience"};
+    static const char *const states[] = {"rest", "drag", "resize", "settings", "drag-live", "resize-live"};
+    for (size_t skin = 0; skin < sizeof skins / sizeof *skins; ++skin)
+        for (int scale = 1; scale <= 2; ++scale) {
+            FATAL(rmgui_showcase_init(1180 * scale, 760 * scale, 100 * scale) == 0);
+            int page = -1;
+            for (int i = 0; i < rmgui_showcase_page_count(); ++i)
+                if (!strcmp(rmgui_showcase_page_label(i), "Desktop Environment")) page = i;
+            FATAL(page >= 0 && rmgui_showcase_select_skin(skins[skin]) == 0 &&
+                rmgui_showcase_select_page(page) == 0);
+            if (settings_is_open()) settings_toggle();
+            rmgui_showcase_pointer_leave();
+            (void)rmgui_showcase_advance(2000);
+            FATAL(rmgui_showcase_frame() == 0);
+            for (size_t state = 0; state < sizeof states / sizeof *states; ++state) {
+                int x = 0, y = 0;
+                int gesture = state == 1 || state == 2 || state == 4 || state == 5;
+                if (state == 4 && settings_is_open()) {
+                    settings_toggle();
+                    FATAL(rmgui_showcase_frame() == 0);
+                }
+                if (gesture) {
+                    bench_hotspot(state == 1 || state == 4 ? "desk-title-volume" : "desk-resize-volume", &x, &y);
+                    rmgui_showcase_pointer_move(x, y);
+                    rmgui_showcase_pointer_button(x, y, 1);
+                    x += 24 * scale; y += 12 * scale;
+                    rmgui_showcase_pointer_move(x, y);
+                } else if (state == 3) settings_toggle();
+                FATAL(rmgui_showcase_frame() == 0);
+                gesture_x = x; gesture_y = y; gesture_phase = 0;
+                bench_scene_t s = {KIND_SHOWCASE, page, scale, 1180 * scale, 760 * scale, ""};
+                snprintf(s.name, sizeof s.name, "showcase/Desktop-Environment-%s-%s@%dx",
+                    skins[skin], states[state], scale);
+                run_scene(&s, frames, warmup);
+                if (gesture) rmgui_showcase_pointer_button(x, y, 0);
+                rmgui_showcase_pointer_leave();
+                (void)rmgui_showcase_advance(2000);
+                FATAL(rmgui_showcase_frame() == 0);
+            }
+            rmgui_showcase_shutdown();
+        }
+}
+
 static void run_scenes(int frames, int warmup)
 {
     for (size_t i = 0; i < sizeof scenes / sizeof *scenes; ++i) {
@@ -2378,6 +2446,7 @@ static void run_scenes(int frames, int warmup)
         }
     }
     rmgui_showcase_shutdown();
+    run_glass_scenes(frames, warmup);
 }
 
 int main(int argc, char **argv)

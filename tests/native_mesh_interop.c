@@ -103,12 +103,12 @@ static void mesh_layout(int state)
         CHECK(rmgui_mesh_large_instance_init(&poses[i], &models[model]) == RMGUI_MESH_OK);
         if (state == 1 && i == MI - 1)
             CHECK(rmgui_mesh_large_sample(&poses[i], models[model].duration * 0.25f, 0) == RMGUI_MESH_OK);
-        rmgui_mesh_style_t style = rmgui_mesh_style_default(); style.supersample = 1;
+        rmgui_mesh_style_t style = rmgui_mesh_style_default(); style.supersample = state == 4 ? 2 : 1;
         rmgui_mesh_camera_t camera = rmgui_mesh_camera_default(); camera.scale = 2.2f;
-        if (model == 0) style.outline_width = 0;
+        if (model == 0 && state != 4) style.outline_width = 0;
         if (state == 3 && i == 2) for (int band = 0; band < 3; ++band)
             for (int c = 0; c < 3; ++c) style.bands[band][c] *= 0.6f;
-        int side = (model == 0 ? 72 : 48) * mesh_scale;
+        int side = (state == 4 ? (model == 0 ? 36 : 16) : (model == 0 ? 72 : 48)) * mesh_scale;
         int x = (8 + i * 60) * mesh_scale, y = (model == 0 ? 28 : 52) * mesh_scale;
         placeholders[i] = (rmgui_fb_t){side, side, placeholder_pixels[i]};
         mesh_items[i] = (rmgui_showcase_mesh_item_t){.icon = model,
@@ -154,7 +154,7 @@ static void mesh_oracle(void)
             memcpy(underlays[i] + (size_t)y * (size_t)p->rect.w * 4,
                 fb.pixels + ((size_t)(p->rect.y + y) * (size_t)mesh_width + (size_t)p->rect.x) * 4,
                 (size_t)p->rect.w * 4);
-        size_t bytes = rmgui_mesh_large_scratch_size(p->instance->model, p->rect.w, p->rect.h, 1);
+        size_t bytes = rmgui_mesh_large_scratch_size(p->instance->model, p->rect.w, p->rect.h, p->style.supersample);
         void *memory = malloc(bytes); CHECK(memory);
         CHECK(rmgui_mesh_large_paint(&fb, p->rect, p->clip, p->instance, &p->camera,
             &p->style, memory, bytes) == RMGUI_MESH_OK); free(memory);
@@ -301,7 +301,7 @@ static void mesh_compare_ui(void)
         (native_image){ui_gpu, mesh_width, mesh_height, (size_t)mesh_width * 4}, NULL, &report));
 }
 
-static void mesh_retention(rmgui_showcase_native_mesh_t *bridge)
+static void mesh_retention(rmgui_showcase_native_mesh_t *bridge, int animated)
 {
     size_t buffers = mesh_buffer_creates, images = mesh_image_creates, draws = traced_draws;
     native_mesh_guard = 1;
@@ -312,6 +312,7 @@ static void mesh_retention(rmgui_showcase_native_mesh_t *bridge)
     CHECK(s.damage.w == 0 && s.damage.h == 0 && mesh_buffer_creates == buffers &&
         mesh_image_creates == images && traced_draws == draws && mesh_raster_calls == 0);
     sg_commit();
+    if (!animated) return;
     for (int step = 1; step <= 2; ++step) {
         CHECK(rmgui_mesh_large_sample(&poses[MI - 1], models[0].duration * (0.3f + 0.1f * step), 0) == RMGUI_MESH_OK);
         CHECK(rmgui_showcase_native_mesh_prepare(bridge, mesh_items, MI) == 0);
@@ -379,7 +380,8 @@ int main(void)
     CHECK(context_open()); mesh_load();
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
         .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger,
-        .image_pool_size = 256, .view_pool_size = 512, .buffer_pool_size = 128});
+        .image_pool_size = 256, .view_pool_size = 512, .buffer_pool_size = 128,
+        .pipeline_pool_size = 256});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex,
         .make_buffer = mesh_trace_buffer, .make_image = mesh_trace_image});
@@ -392,10 +394,10 @@ int main(void)
         .resource_width = 384, .resource_height = 384, .image_resources = 8},
         .vertices = 32, .indices = 64, .parameters = 128, .runs = 32, .passes = 8, .dependencies = 8};
     CHECK(rmgui_native_create(&native, &desc) == RMGUI_NATIVE_OK);
-    for (mesh_scale = 1; mesh_scale <= 2; ++mesh_scale) for (int state = 0; state < 4; ++state) {
+    for (mesh_scale = 1; mesh_scale <= 2; ++mesh_scale) for (int state = 0; state < 5; ++state) {
         mesh_layout(state); mesh_oracle(); mesh_render(native, bridge, 0);
         for (int i = 0; i < MI; ++i) CHECK(mesh_compare_insertion(i, 1));
-        mesh_compare_ui(); mesh_retention(bridge);
+        mesh_compare_ui(); mesh_retention(bridge, state != 4);
         if (state == 0) {
             mesh_layout(state); mesh_oracle();
             for (int control = 1; control <= 3; ++control) {

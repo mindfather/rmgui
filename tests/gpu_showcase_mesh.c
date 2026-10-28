@@ -15,17 +15,19 @@
 
 /* Write one byte per insertion pixel, marking reference owning-triangle edges
  * within one reported raster-grid unit plus floating projection epsilon.
- * GPU pixels never enter this calculation. Single-sample meshes and 4..16
- * subpixel bits only; return 0, or -1 on invalid input/allocation/refusal. */
+ * GPU pixels never enter this calculation. Supports 1x/2x/4x sampling and
+ * 4..16 subpixel bits; return 0, or -1 on invalid input/allocation/refusal. */
 int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bits)
 {
     rmgui_showcase_mesh_item_t item;
     paint_context_t context = {0};
     if (rmgui_showcase_mesh_item(index, &item) != 0 || !out || bits < 4 || bits > 16 ||
-        item.style.supersample != 1 || item.rect.w <= 0 || item.rect.h <= 0 ||
+        (item.style.supersample != 1 && item.style.supersample != 2 &&
+         item.style.supersample != 4) || item.rect.w <= 0 || item.rect.h <= 0 ||
         (size_t)item.rect.w * (size_t)item.rect.h > capacity)
         return -1;
-    size_t count = (size_t)item.rect.w * (size_t)item.rect.h;
+    int samples = item.style.supersample;
+    size_t count = (size_t)item.rect.w * (size_t)item.rect.h * (size_t)samples * (size_t)samples;
     if (count > SIZE_MAX / (2 * sizeof(float))) return -1;
     float *depths = malloc(count * 2 * sizeof *depths);
     if (!depths) return -1;
@@ -37,13 +39,13 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
         .owner_size = sizeof *item.instance};
     context.model = &model; context.instance = &pose;
     context.camera = &item.camera; context.style = &item.style;
-    context.width = item.rect.w; context.height = item.rect.h;
+    context.width = item.rect.w * samples; context.height = item.rect.h * samples;
     if (!paint_camera_setup(&context) || paint_model_valid(&context) != RMGUI_MESH_OK ||
         !paint_collect_draws(&context)) goto fail;
-    memset(out, 0, count);
+    memset(out, 0, (size_t)item.rect.w * (size_t)item.rect.h);
     for (size_t i = 0; i < count * 2; ++i) depths[i] = INFINITY;
     float tolerance = 1.0f / (float)(1u << bits) +
-        8.0f * FLT_EPSILON * (float)(item.rect.w + item.rect.h);
+        8.0f * FLT_EPSILON * (float)(context.width + context.height);
     for (int d = 0; d < context.draw_count; ++d) {
         const paint_draw_t *draw = &context.draws[d];
         const rmgui_mesh_primitive_t *primitive = &model.primitives[draw->primitive];
@@ -84,9 +86,13 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
                 }
         }
     }
-    for (size_t i = 0; i < count; ++i)
-        out[i] = (unsigned char)(isfinite(edge_depths[i]) &&
-            edge_depths[i] <= depths[i] + 8.0f * FLT_EPSILON * fmaxf(1.0f, depths[i]));
+    for (int y = 0; y < context.height; ++y)
+        for (int x = 0; x < context.width; ++x) {
+            size_t i = (size_t)y * (size_t)context.width + (size_t)x;
+            size_t pixel = (size_t)(y / samples) * (size_t)item.rect.w + (size_t)(x / samples);
+            out[pixel] |= (unsigned char)(isfinite(edge_depths[i]) &&
+                edge_depths[i] <= depths[i] + 8.0f * FLT_EPSILON * fmaxf(1.0f, depths[i]));
+        }
     free(depths);
     return 0;
 fail:

@@ -124,7 +124,8 @@ native_accept()
         . as $s | (.name | sub("^showcase/";"") | sub("@[12]x$";"")) as $page |
         (budgets[$page] // null) as $budget |
         (.name | startswith("synthetic/dense-text-translucent-windows@")) as $dense |
-        ($page=="Desktop-Environment" or $page=="Desktop-Environment-hover") as $taskbar |
+        (($page|startswith("Desktop-Environment")) and
+         ($page|startswith("Desktop-Environment-lion-")|not)) as $taskbar |
         (if $budget then $budget[.dpr-1] elif $dense then (if .dpr==1 then 8 else 18 end) else null end) as $target |
         (if $budget then $budget[2] elif $dense then 32 else null end) as $ceiling |
         ratio(.native.end_to_end.median_ms;.cpu_raster.total.median_ms) as $median |
@@ -151,7 +152,9 @@ native_accept()
          target_pass:($target==null or (.native.end_to_end.median_ms!=null and .native.end_to_end.median_ms<=$target)),
          status:.native.status}
       ] as $rows |
-      [budgets|keys[] as $page | 1,2 | "showcase/\($page)@\(.)x"] as $expected |
+      ([budgets|keys[] as $page | 1,2 | "showcase/\($page)@\(.)x"] +
+       ["lion","experience" | . as $skin | "rest","drag","resize","settings","drag-live","resize-live" |
+        . as $state | 1,2 | "showcase/Desktop-Environment-\($skin)-\($state)@\(.)x"]) as $expected |
       ($expected - [$rows[].name]) as $missing |
       ($hardware and ($missing|length)==0 and
        ([$rows[]|select(.required)]|length)>0 and
@@ -170,7 +173,8 @@ if [ "${1:-}" = --self-test-native ]; then
     trap 'exit 143' HUP TERM
     jq 'def timing: {n:30,median_ms:0.01,p95_ms:0.02,min_ms:0.001,max_ms:0.03,mean_ms:0.01};
       .hardware_evidence=true | .scenes |= map(
-      (.name|test("^showcase/Desktop-Environment(-hover)?@[12]x$")) as $taskbar |
+      ((.name|startswith("showcase/Desktop-Environment")) and
+       (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
       (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
@@ -191,7 +195,7 @@ if [ "${1:-}" = --self-test-native ]; then
     native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance positive fixture' >&2; exit 1;
     }
-    for control in refused median p95 draws dense glyph software missing timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first; do
+    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
@@ -201,6 +205,7 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="glyph" then .scenes |= map(.native.counters_steady.glyph_upload_bytes=1)
           elif $control=="software" then .hardware_evidence=false
           elif $control=="missing" then .scenes |= map(select(.name!="showcase/BUTTON@1x"))
+          elif $control=="missing_glass" then .scenes |= map(select(.name!="showcase/Desktop-Environment-experience-settings@2x"))
           elif $control=="timer" then .scenes |= map(.native.gpu=null)
           elif $control=="fallback" then .scenes |= map(.native.counters_steady.cpu_fallbacks=1)
           elif $control=="pixels" then .scenes |= map(.native.check.status="FAIL")

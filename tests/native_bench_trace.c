@@ -834,6 +834,40 @@ static size_t mesh_control_image(const bench_mesh_oracle *o, native_image refere
 }
 
 
+static int mesh_isolated_control(const bench_mesh_oracle *o, size_t index, int kind,
+    size_t *changed, bench_mesh_metrics *metrics)
+{
+    static bench_mesh_oracle isolated;
+    rmgui_showcase_mesh_item_t item;
+    if (rmgui_showcase_mesh_item((int)index, &item) != 0) return 0;
+    size_t pixels = (size_t)o->rect.w * (size_t)o->rect.h, bytes = pixels * 4;
+    size_t scratch_bytes = rmgui_mesh_large_scratch_size(item.instance->model,
+        o->rect.w, o->rect.h, item.style.supersample);
+    uint8_t *images = malloc(bytes * 2);
+    void *scratch = malloc(scratch_bytes);
+    if (!images || !scratch) { free(images); free(scratch); return 0; }
+    isolated.icon = o->icon;
+    isolated.rect = isolated.region = (rmgui_rect_t){0, 0, o->rect.w, o->rect.h};
+    memcpy(isolated.underlay, o->underlay, bytes);
+    memcpy(isolated.edges, o->edges, pixels);
+    memset(isolated.overlay, 0, pixels);
+    memset(isolated.final_over, 0, pixels);
+    memset(isolated.mesh_epoch, 1, pixels);
+    memcpy(images, o->underlay, bytes);
+    rmgui_fb_t fb = {o->rect.w, o->rect.h, images};
+    int painted = rmgui_mesh_large_paint(&fb, isolated.rect, isolated.rect, item.instance,
+        &item.camera, &item.style, scratch, scratch_bytes) == RMGUI_MESH_OK;
+    if (painted) {
+        native_image reference = {images, fb.width, fb.height, (size_t)fb.width * 4};
+        native_image corrupted = reference;
+        corrupted.rgba = images + bytes;
+        *changed = mesh_control_image(&isolated, reference, corrupted, kind == 5 ? 1 : 3, 0);
+        *metrics = mesh_measure(&isolated, reference, corrupted, 0);
+    }
+    free(scratch); free(images);
+    return painted;
+}
+
 int native_bench_mesh_compare(native_image reference, native_image candidate, int native_overlay)
 {
     if (!mesh_oracle_valid || (native_overlay && !mesh_provenance_valid) ||
@@ -864,9 +898,16 @@ int native_bench_mesh_compare(native_image reference, native_image candidate, in
                 bench_mesh_metrics control = mesh_measure(o, reference, corrupted, native_overlay);
                 const char *failure = mesh_failure(&control);
                 int rejected = changed && failure[0];
+                const char *domain = "composed";
+                if (!rejected && badge && k >= 4 && m.occluded &&
+                    mesh_isolated_control(o, i, k, &changed, &control)) {
+                    failure = mesh_failure(&control);
+                    rejected = changed && failure[0];
+                    domain = "isolated-before-overlay";
+                }
                 controls_ok &= rejected;
-                printf("NATIVE_MESH_CONTROL item=%zu kind=%s applicable=1 changed=%zu rejected=%d metric=%s max=%u,%u,%u mae=%.9g/%.9g iou=%.9g/%.9g loss=%.9g",
-                    i, badge ? badge_names[k] : control_names[k], changed, rejected,
+                printf("NATIVE_MESH_CONTROL domain=%s item=%zu kind=%s applicable=1 changed=%zu rejected=%d metric=%s max=%u,%u,%u mae=%.9g/%.9g iou=%.9g/%.9g loss=%.9g",
+                    domain, i, badge ? badge_names[k] : control_names[k], changed, rejected,
                     failure[0] ? failure : "none", control.max[0], control.max[1], control.max[2],
                     control.mae, control.limit, control.iou, control.minimum_iou, control.support_loss);
                 mesh_margins(&control);

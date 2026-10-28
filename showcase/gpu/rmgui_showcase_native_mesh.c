@@ -1,11 +1,15 @@
 #include "rmgui_showcase_native_mesh.h"
 #include <rmgui/gpu_mesh.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CAP RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY
 #define SIDE RMGUI_SHOWCASE_NATIVE_MESH_SIDE
+#define SAMPLE_SIDE (SIDE * 2)
+
+int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *gpu, int mode);
 
 typedef struct {
     const rmgui_fb_t *source;
@@ -26,6 +30,8 @@ struct rmgui_showcase_native_mesh {
     mesh_slot slots[CAP];
     sg_image linear, depth;
     sg_view linear_attachment, linear_texture, depth_attachment;
+    sg_image surface[2];
+    sg_view surface_attachment[2], surface_texture[2];
     sg_shader shader;
     sg_pipeline pipeline;
     sg_sampler sampler;
@@ -49,9 +55,40 @@ static sg_shader encode_shader(void)
 {
 #define MESH_TRANSFER_VERTEX "in vec2 position;out vec2 uv;void main(){" \
     "gl_Position=vec4(position,0,1);uv=position*0.5+0.5;}"
-#define MESH_TRANSFER_FRAGMENT "uniform sampler2D picture;uniform vec4 extent;" \
-    "in vec2 uv;out vec4 color;void main(){" \
-    "vec4 p=texture(picture,vec2(uv.x*extent.x,1.0-(1.0-uv.y)*extent.y));" \
+#define MESH_TRANSFER_FRAGMENT "uniform sampler2D picture;uniform sampler2D normals;" \
+    "uniform sampler2D depths;uniform vec4 extent;uniform vec4 ink;uniform vec4 edge;" \
+    "in vec2 uv;out vec4 color;" \
+    "bool valid(ivec2 q){ivec2 size=textureSize(picture,0);" \
+    "return q.x>=0&&q.x<int(extent.x*float(size.x)+0.5)&&q.y>=size.y-int(extent.w)&&q.y<size.y;}" \
+    "vec4 normal_at(ivec2 q){return valid(q)?texelFetch(normals,q,0):vec4(0);}" \
+    "vec4 depth_at(ivec2 q){return valid(q)?texelFetch(depths,q,0):vec4(0);}" \
+    "bool depth_edge(vec4 a,vec4 b,ivec2 d){" \
+    "float difference=b.x-a.x;vec2 delta=vec2(d.x,-d.y);" \
+    "return min(abs(difference-dot(a.yz,delta)),abs(difference-dot(b.yz,delta)))>max(edge.y,edge.z);}" \
+    "bool marks(ivec2 a,ivec2 b,bool second){" \
+    "vec4 na=normal_at(a),nb=normal_at(b);if(na.w==0.0||nb.w==0.0)return false;" \
+    "vec4 da=depth_at(a),db=depth_at(b);bool de=depth_edge(da,db,b-a);" \
+    "bool marked=na.w!=nb.w||de||dot(na.xyz,nb.xyz)<0.5;" \
+    "return marked&&((de&&db.x<da.x)==second);}" \
+    "bool seed(ivec2 q){return marks(q,q+ivec2(1,0),false)||marks(q,q+ivec2(0,-1),false)||" \
+    "marks(q-ivec2(1,0),q,true)||marks(q-ivec2(0,-1),q,true);}" \
+    "vec4 sample_at(ivec2 q){" \
+    "vec4 p=texelFetch(picture,q,0);if(edge.w==0.0)return p;" \
+    "vec4 n=normal_at(q),d=depth_at(q);bool inside=n.w!=0.0;" \
+    "int radius=int(edge.x)-(inside?1:0),best=10000;ivec2 nearest=q;" \
+    "for(int y=radius;y>=-radius;--y)for(int x=-radius;x<=radius;++x){" \
+    "int distance=x*x+y*y;if(distance>radius*radius||distance>=best)continue;" \
+    "ivec2 at=q+ivec2(x,y);vec4 candidate=normal_at(at);" \
+    "if(inside?seed(at):candidate.w!=0.0){best=distance;nearest=at;}}" \
+    "if(best==10000)return p;" \
+    "if(inside){vec4 other=normal_at(nearest);" \
+    "if(n.w!=other.w||dot(n.xyz,other.xyz)<0.9||depth_edge(depth_at(nearest),d,q-nearest))return p;}" \
+    "return vec4(ink.rgb*ink.a,ink.a)+p*(1.0-ink.a);}" \
+    "void main(){vec4 p;if(extent.z==2.0){" \
+    "ivec2 at=ivec2(gl_FragCoord.xy)*2+ivec2(0,textureSize(picture,0).y-int(extent.w));" \
+    "p=(sample_at(at)+sample_at(at+ivec2(1,0))+" \
+    "sample_at(at+ivec2(0,1))+sample_at(at+ivec2(1,1)))*0.25;" \
+    "}else p=texture(picture,vec2(uv.x*extent.x,1.0-(1.0-uv.y)*extent.y));" \
     "vec3 c=p.a>0.0?clamp(p.rgb/p.a,0.0,1.0):vec3(0);" \
     "c=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055," \
     "step(vec3(0.0031308),c));color=vec4(c*p.a,p.a);}"
@@ -66,20 +103,31 @@ static sg_shader encode_shader(void)
         .vertex_func.source = es ? vertex_es : vertex_gl,
         .fragment_func.source = es ? fragment_es : fragment_gl,
         .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position"},
-        .uniform_blocks[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .size = 16,
-            .glsl_uniforms[0] = {.glsl_name = "extent", .type = SG_UNIFORMTYPE_FLOAT4}},
+        .uniform_blocks[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .size = 48,
+            .glsl_uniforms = {
+                {.glsl_name = "extent", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "ink", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "edge", .type = SG_UNIFORMTYPE_FLOAT4}}},
         .views[0].texture = {.stage = SG_SHADERSTAGE_FRAGMENT,
+            .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
+        .views[1].texture = {.stage = SG_SHADERSTAGE_FRAGMENT,
+            .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
+        .views[2].texture = {.stage = SG_SHADERSTAGE_FRAGMENT,
             .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
         .samplers[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING},
         .texture_sampler_pairs[0] = {.stage = SG_SHADERSTAGE_FRAGMENT,
-            .view_slot = 0, .sampler_slot = 0, .glsl_name = "picture"}});
+            .view_slot = 0, .sampler_slot = 0, .glsl_name = "picture"},
+        .texture_sampler_pairs[1] = {.stage = SG_SHADERSTAGE_FRAGMENT,
+            .view_slot = 1, .sampler_slot = 0, .glsl_name = "normals"},
+        .texture_sampler_pairs[2] = {.stage = SG_SHADERSTAGE_FRAGMENT,
+            .view_slot = 2, .sampler_slot = 0, .glsl_name = "depths"}});
 }
 
 static int create_attachments(rmgui_showcase_native_mesh_t *m)
 {
-    m->linear = sg_make_image(&(sg_image_desc){.width = SIDE, .height = SIDE,
+    m->linear = sg_make_image(&(sg_image_desc){.width = SAMPLE_SIDE, .height = SAMPLE_SIDE,
         .pixel_format = SG_PIXELFORMAT_SRGB8A8, .usage.color_attachment = true});
-    m->depth = sg_make_image(&(sg_image_desc){.width = SIDE, .height = SIDE,
+    m->depth = sg_make_image(&(sg_image_desc){.width = SAMPLE_SIDE, .height = SAMPLE_SIDE,
         .pixel_format = SG_PIXELFORMAT_DEPTH, .usage.depth_stencil_attachment = true});
     m->linear_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = m->linear});
     m->linear_texture = sg_make_view(&(sg_view_desc){.texture.image = m->linear});
@@ -92,6 +140,23 @@ static int create_attachments(rmgui_showcase_native_mesh_t *m)
     return 0;
 }
 
+static int create_surface_attachments(rmgui_showcase_native_mesh_t *m)
+{
+    if (m->surface[0].id || m->surface[1].id)
+        return sg_query_view_state(m->surface_texture[0]) == SG_RESOURCESTATE_VALID &&
+            sg_query_view_state(m->surface_texture[1]) == SG_RESOURCESTATE_VALID ? 0 : -1;
+    for (int i = 0; i < 2; ++i) {
+        m->surface[i] = sg_make_image(&(sg_image_desc){.width = SAMPLE_SIDE, .height = SAMPLE_SIDE,
+            .pixel_format = SG_PIXELFORMAT_RGBA32F, .usage.color_attachment = true});
+        m->surface_attachment[i] = sg_make_view(&(sg_view_desc){.color_attachment.image = m->surface[i]});
+        m->surface_texture[i] = sg_make_view(&(sg_view_desc){.texture.image = m->surface[i]});
+        if (sg_query_image_state(m->surface[i]) != SG_RESOURCESTATE_VALID ||
+            sg_query_view_state(m->surface_attachment[i]) != SG_RESOURCESTATE_VALID ||
+            sg_query_view_state(m->surface_texture[i]) != SG_RESOURCESTATE_VALID) return -1;
+    }
+    return 0;
+}
+
 void rmgui_showcase_native_mesh_release(rmgui_showcase_native_mesh_t *m)
 {
     if (!m) return;
@@ -101,6 +166,11 @@ void rmgui_showcase_native_mesh_release(rmgui_showcase_native_mesh_t *m)
         if (s->attachment.id) sg_destroy_view(s->attachment);
         if (s->texture.id) sg_destroy_view(s->texture);
         if (s->tile.id) sg_destroy_image(s->tile);
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (m->surface_attachment[i].id) sg_destroy_view(m->surface_attachment[i]);
+        if (m->surface_texture[i].id) sg_destroy_view(m->surface_texture[i]);
+        if (m->surface[i].id) sg_destroy_image(m->surface[i]);
     }
     if (m->linear_attachment.id) sg_destroy_view(m->linear_attachment);
     if (m->linear_texture.id) sg_destroy_view(m->linear_texture);
@@ -202,16 +272,34 @@ static int size_tile(mesh_slot *s, int width, int height)
 static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     const rmgui_showcase_mesh_item_t *p, size_t index)
 {
-    rmgui_rect_t local = {0, 0, p->rect.w, p->rect.h};
+    int samples = p->style.supersample == 2 ? 2 : 1;
+    rmgui_rect_t local = {0, 0, p->rect.w * samples, p->rect.h * samples};
+    rmgui_mesh_style_t style = p->style;
+    if (samples == 2) style.outline_width = 0;
+    if (samples == 2 && p->style.outline_width && p->style.outline.a &&
+        create_surface_attachments(m) != 0) return -1;
     size_t before = m->desc.draw_count(m->desc.user);
     sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->linear_attachment,
         .depth_stencil = m->depth_attachment}, .action = {.colors[0] = {
         .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
         .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
-    rmgui_gpu_frame_t frame = {SIDE, SIDE};
+    rmgui_gpu_frame_t frame = {SAMPLE_SIDE, SAMPLE_SIDE};
     rmgui_gpu_mesh_begin(s->gpu, &frame);
-    int result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &p->style);
+    int result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &style);
     rmgui_gpu_mesh_end(s->gpu); sg_end_pass();
+    if (result == RMGUI_GPU_OK && samples == 2 && p->style.outline_width && p->style.outline.a)
+        for (int pass = 0; pass < 2; ++pass) {
+            if (rmgui__gpu_mesh_surface_mode(s->gpu, pass + 1) != 0) return -1;
+            sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->surface_attachment[pass],
+                .depth_stencil = m->depth_attachment}, .action = {.colors[0] = {
+                    .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
+                    .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
+            rmgui_gpu_mesh_begin(s->gpu, &frame);
+            result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &style);
+            rmgui_gpu_mesh_end(s->gpu); sg_end_pass();
+            if (result != RMGUI_GPU_OK) break;
+        }
+    if (rmgui__gpu_mesh_surface_mode(s->gpu, 0) != 0) return -1;
     size_t draws = m->desc.draw_count(m->desc.user) - before;
     m->stats.item_draws[index] = draws; m->stats.draws += draws;
     if (result != RMGUI_GPU_OK) { s->valid = 0; return -1; }
@@ -221,9 +309,23 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     sg_apply_viewport(0, 0, p->rect.w, p->rect.h, true);
     sg_apply_scissor_rect(0, 0, p->rect.w, p->rect.h, true);
     sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = m->triangle,
-        .views[0] = m->linear_texture, .samplers[0] = m->sampler});
-    float extent[4] = {(float)p->rect.w / SIDE, (float)p->rect.h / SIDE, 0, 0};
-    sg_apply_uniforms(0, &SG_RANGE(extent));
+        .views = {m->linear_texture,
+            m->surface_texture[0].id ? m->surface_texture[0] : m->linear_texture,
+            m->surface_texture[1].id ? m->surface_texture[1] : m->linear_texture},
+        .samplers[0] = m->sampler});
+    float uniforms[12] = {(float)local.w / SAMPLE_SIDE, (float)local.h / SAMPLE_SIDE,
+        (float)samples, (float)local.h};
+    const uint8_t channels[] = {p->style.outline.r, p->style.outline.g, p->style.outline.b};
+    for (int channel = 0; channel < 3; ++channel) {
+        float value = (float)channels[channel] / 255.0f;
+        uniforms[4 + channel] = value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
+    }
+    uniforms[7] = (float)p->style.outline.a / 255.0f;
+    uniforms[8] = (float)(p->style.outline_width * samples);
+    uniforms[9] = p->camera.scale * 0.002f;
+    uniforms[10] = 1.5f * p->camera.scale / (float)local.h;
+    uniforms[11] = samples == 2 && p->style.outline_width && p->style.outline.a;
+    sg_apply_uniforms(0, &SG_RANGE(uniforms));
     sg_draw(0, 3, 1); sg_end_pass(); ++m->stats.conversion_draws;
     s->pose = *p->instance; s->camera = p->camera; s->style = p->style;
     s->width = p->rect.w; s->height = p->rect.h; s->valid = 1;
