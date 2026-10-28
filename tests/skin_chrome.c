@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define SKINS 7
 #define SCHEMES 5
@@ -35,7 +36,7 @@ static int settings_view(int shown)
         if (rmgui_showcase_frame() != 0) return -1;
         rmgui_showcase_pointer_button(x, y, 1);
         rmgui_showcase_pointer_button(x, y, 0);
-        return rmgui_showcase_frame();
+        return rmgui_showcase_frame() == 0 && settings_is_open() == shown ? 0 : -1;
     }
     return -1;
 }
@@ -90,7 +91,13 @@ static int background_matches(rmgui_rect_t rect)
     for (y = rect.y; y < rect.y + rect.h; ++y)
         for (x = rect.x; x < rect.x + rect.w; ++x)
             if (memcmp(fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4,
-                &background, 4) != 0) return 0;
+                &background, 4) != 0) {
+                const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+                fprintf(stderr, "skin-chrome: margin pixel=%d,%d actual=%u,%u,%u,%u expected=%u,%u,%u,%u size=%d,%d scale=%d\n",
+                    x, y, p[0], p[1], p[2], p[3], background.r, background.g, background.b, background.a,
+                    fb->width, fb->height, g.scale_percent);
+                return 0;
+            }
     return rect.w > 0 && rect.h > 0;
 }
 
@@ -417,18 +424,147 @@ static void tiger_segment_dividers(void)
                 ++failures;
             }
         }
+        for (i = 0; i < PANEL_TABS; ++i) {
+            unsigned long red = 0, blue = 0;
+            int x, background = 0;
+            for (y = tabs[i].y + 2 * unit; y < tabs[i].y + tabs[i].h - 2 * unit; ++y)
+                for (x = tabs[i].x + 4 * unit; x < tabs[i].x + tabs[i].w - 4 * unit; ++x) {
+                    const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+                    background += memcmp(p, &g.style.colors.background, 4) == 0;
+                    red += p[0]; blue += p[2];
+                }
+            if (background || (i == g.panel_tabs.selected &&
+                (red >= blue || (blue - red) * 100 < blue * 38))) {
+                fprintf(stderr, "skin-chrome: Aqua segment %d background=%d blue-saturation=%lu%%\n",
+                    i, background, blue ? (blue - red) * 100 / blue : 0);
+                ++failures;
+            }
+        }
         rmgui_showcase_shutdown();
     }
 }
 
-int main(void)
+static void aqua_reference_surfaces(void)
+{
+    int scale;
+    settings_report_checkpoint(0);
+    for (scale = 100; scale <= 300; scale += 100) {
+        int unit = scale / 100, x, y, part;
+        rmgui_fb_t surface = {0};
+        rmgui_style_resolved_t rs;
+        rmgui_window_frame_window_t window;
+        showcase_chrome_spec_t spec = {SHOWCASE_CHROME_TIGER, scale, 0, 0, 0};
+        rmgui_rect_t bounds = {0, 0, 600 * unit, 100 * unit};
+        rmgui_target_t target;
+        settings_report_checkpoint(1);
+        if (rmgui_showcase_init(1180 * unit, 760 * unit, scale) != 0 ||
+            rmgui_showcase_select_skin("lion") != 0 ||
+            rmgui_showcase_select_scheme("aqua") != 0 ||
+            rmgui_fb_alloc(&surface, bounds.w, bounds.h) != 0 ||
+            resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) != 0 ||
+            showcase_chrome_arrange(&rs, &spec, bounds, 0, 0, 0, &window, NULL) != 0) {
+            ++failures;
+            settings_report_checkpoint(1);
+            return;
+        }
+        target = rmgui_target_cpu(&surface);
+        rmgui_fb_clear(&surface, (rmgui_color_t){0});
+        showcase_rmgui_window_frame_paint(&target, 0, NULL, &rs, &window, bounds, NULL, NULL);
+        for (y = 3 * unit; y < window.content.y - unit; ++y) {
+            for (x = 12 * unit; x < bounds.w - 12 * unit; x += unit) {
+                const uint8_t *p = surface.pixels +
+                    ((size_t)y * (size_t)surface.width + (size_t)x) * 4;
+                const uint8_t *previous = p - (size_t)surface.width * 4;
+                if (abs((int)p[0] - previous[0]) > 8 ||
+                    abs((int)p[1] - previous[1]) > 8 ||
+                    abs((int)p[2] - previous[2]) > 8) {
+                    fprintf(stderr, "skin-chrome: Aqua title has a second edge scale=%d pixel=%d,%d\n", scale, x, y);
+                    ++failures;
+                    break;
+                }
+            }
+            if (x < bounds.w - 12 * unit) break;
+        }
+        for (part = RMGUI_SKIN_PART_CLOSE; part <= RMGUI_SKIN_PART_MAXIMIZE; ++part) {
+            const rmgui_skin_binding_t *binding = &g.assets.binding;
+            size_t i;
+            int rim = 0, levels[256] = {0}, distinct = 0;
+            for (i = 0; i < binding->count; ++i) {
+                const rmgui_skin_bound_t *b = &binding->entries[i];
+                const rmgui_skin_t *e = b->declaration;
+                if (e->target != RMGUI_SKIN_TARGET_WINDOW || e->part != part ||
+                    e->states != RMGUI_STYLE_STATE_INACTIVE || e->tier_percent != 100)
+                    continue;
+                for (y = 0; y < e->source.h; ++y) for (x = 0; x < e->source.w; ++x) {
+                    const uint8_t *p = b->sheet->pixels +
+                        ((size_t)(e->source.y + y) * (size_t)b->sheet->width + (size_t)(e->source.x + x)) * 4;
+                    if (p[3] > 0 && p[3] < 255) { ++rim; levels[p[3]] = 1; }
+                }
+                for (x = 1; x < 255; ++x) distinct += levels[x];
+                break;
+            }
+            if (rim < 24 || distinct < 6) {
+                fprintf(stderr, "skin-chrome: Aqua 14px marble coverage rim=%d levels=%d\n", rim, distinct);
+                ++failures;
+            }
+        }
+        if (rmgui_showcase_select_page(23) != 0 || rmgui_showcase_frame() != 0 ||
+            settings_view(1) != 0) {
+            ++failures;
+        } else {
+            rmgui_rect_t tabs[RMGUI_TAB_MAX];
+            part_rects(ROLE_GROUP_TAB, SPEC_STATIC, tabs, RMGUI_TAB_MAX);
+            for (part = 0; part + 1 < g.group_tabs.count; ++part)
+                if (tabs[part].x + tabs[part].w != tabs[part + 1].x) {
+                    fprintf(stderr, "skin-chrome: Settings Aqua tabs have a layout gap scale=%d\n", scale);
+                    ++failures;
+                }
+            for (part = 0; part < rmgui_showcase_hotspot_count(); ++part) {
+                const char *line = rmgui_showcase_hotspot_line(part);
+                const char *center = strstr(line, "center=");
+                int cx, cy;
+                if (strncmp(line, "hotspot=interface-tab ", 22) != 0 || !center ||
+                    sscanf(center + 7, "%d,%d", &cx, &cy) != 2) continue;
+                rmgui_showcase_pointer_move(cx, cy);
+                if (rmgui_showcase_frame() != 0) ++failures;
+                rmgui_showcase_pointer_button(cx, cy, 1);
+                rmgui_showcase_pointer_button(cx, cy, 0);
+                break;
+            }
+            if (rmgui_showcase_frame() != 0) ++failures;
+            else {
+                const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
+                rmgui_rect_t selected = tabs[g.group_tabs.count - 1];
+                const uint8_t *p = fb->pixels +
+                    ((size_t)(selected.y + selected.h - 3 * unit) * (size_t)fb->width +
+                        (size_t)(selected.x + unit)) * 4;
+                if (p[2] <= p[0] + 48 || p[2] <= p[1] + 20) {
+                    fprintf(stderr, "skin-chrome: selected Settings segment has an uncoloured inner edge scale=%d rgb=%u,%u,%u\n",
+                        scale, p[0], p[1], p[2]);
+                    ++failures;
+                }
+            }
+        }
+        rmgui_fb_free(&surface);
+        rmgui_showcase_shutdown();
+    }
+    settings_report_checkpoint(1);
+}
+
+int main(int argc, char **argv)
 {
     static const int pages[] = {0, 1, 5, 6, 9, 11, 14, 15, 23};
     size_t page;
     int settings, skin, scheme, other;
+    if (argc == 2 && strcmp(argv[1], "--aqua-reference") == 0) {
+        tiger_segment_dividers();
+        aqua_reference_surfaces();
+        return failures ? 1 : 0;
+    }
     painted_label_ink();
     tiger_chrome();
     tiger_segment_dividers();
+    aqua_reference_surfaces();
     wallpaper_cache();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)
         for (settings = 0; settings < 2; ++settings) {
@@ -463,6 +599,7 @@ int main(void)
                     for (other = 0; other < skin; ++other)
                         compare(skin, scheme, other, scheme, pages[page], settings);
                     rmgui_showcase_shutdown();
+                    if (failures) return 1;
                 }
         }
     if (failures) return 1;

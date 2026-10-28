@@ -484,6 +484,9 @@ static rmgui_style_class_t animated_class(size_t index)
 {
     const node_role_t *role = &g.roles[index];
     int slot;
+    if (role->role == ROLE_GROUP_TAB &&
+        strcmp(rmgui_showcase_skin_name(g.skin), "lion") == 0)
+        return RMGUI_STYLE_CLASS_COUNT;
 
     switch (role->role) {
     case ROLE_PAGE_TAB:

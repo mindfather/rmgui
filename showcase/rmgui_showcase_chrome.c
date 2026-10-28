@@ -323,6 +323,21 @@ int showcase_chrome_paint_vista(rmgui_target_t *target, int prepare,
     rmgui_color_t color, halo;
     int radius, dx, dy, suffix_x = -1;
     size_t length, take;
+    if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER && window != NULL &&
+        window->card_radius == 0) {
+        if (prepare) {
+            if (font != NULL && title != NULL &&
+                rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0)
+                note_diagnostic("Aqua title preparation failed");
+            return 1;
+        }
+        show_local_window(&local, target, window);
+        local.title = (rmgui_rect_t){local.frame.x, local.frame.y,
+            local.frame.w, local.content.y - local.frame.y};
+        rmgui_window_frame_paint_to(target, font, rs, &local,
+            show_scope_clip(target, clip), title, self);
+        return 1;
+    }
     if (showcase_chrome_active() != SHOWCASE_CHROME_VISTA || window == NULL ||
         window->card_radius != 0) return 0;
     if (prepare) {

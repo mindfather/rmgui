@@ -50,13 +50,18 @@ static int rounded(int x, int y, int w, int h, int radius, unsigned corners)
     int dx = right ? w - 1 - x : x, dy = bottom ? h - 1 - y : y;
     int hit = 0, sx, sy;
     if (!(corners & (unsigned)bit) || dx >= radius || dy >= radius) return 255;
-    for (sy = 0; sy < 2; ++sy)
-        for (sx = 0; sx < 2; ++sx) {
-            int64_t a = 4 * (int64_t)(radius - dx) - 1 - 2 * sx;
-            int64_t b = 4 * (int64_t)(radius - dy) - 1 - 2 * sy;
-            hit += a * a + b * b <= 16 * (int64_t)radius * radius;
+    {
+        int64_t a = radius - dx, b = radius - dy, rr = (int64_t)radius * radius;
+        if (a * a + b * b <= rr) return 255;
+        if ((a - 1) * (a - 1) + (b - 1) * (b - 1) >= rr) return 0;
+    }
+    for (sy = 0; sy < 8; ++sy)
+        for (sx = 0; sx < 8; ++sx) {
+            int64_t a = 16 * (int64_t)(radius - dx) - 1 - 2 * sx;
+            int64_t b = 16 * (int64_t)(radius - dy) - 1 - 2 * sy;
+            hit += a * a + b * b <= 256 * (int64_t)radius * radius;
         }
-    return (hit * 255 + 2) / 4;
+    return (hit * 255 + 32) / 64;
 }
 
 static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t *p,
@@ -114,12 +119,29 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
             } else {
                 c = blend(base, p->shadow, t / 6);
                 if (id == DESKTOP_MATERIAL_AQUA_CAPSULE) {
+                    int selected = (s->states & (GS | GA)) != 0;
+                    int sphere = r.w == r.h && radius == r.h / 2;
+                    int segmented = s->rounded_corners != DESKTOP_MATERIAL_CORNERS_ALL;
                     int band = t < 112 ? 190 - t * 3 / 4 :
                         t > 176 ? (t - 176) * 3 / 2 : 0;
-                    c = blend(base, p->shadow, t / (s->states & (GS | GA) ? 8 : 3));
+                    c = blend(base, p->shadow, t / (selected ? 8 : 3));
+                    if (segmented) {
+                        band = selected ? (t < 112 ? 100 - t / 3 : 0) :
+                            (t < 112 ? 60 - t / 2 : 0);
+                        c = selected ? blend(base, p->focus, t / 3) :
+                            blend(blend(hi, base, 16 + t / 2), p->shadow, t / 4);
+                    }
+                    if (sphere) {
+                        int u = (2 * x + 1 - r.w) * 256 / r.w;
+                        int v = (2 * y + 1 - r.h) * 256 / r.h;
+                        int glow = 256 - (u * u + (v - 128) * (v - 128) * 4) / 256;
+                        band = 256 - (u * u * 3 + (v + 128) * (v + 128) * 12) / 256;
+                        band = band > 0 ? band * 7 / 8 : 0;
+                        c = blend(base, hi, 32);
+                        if (glow > 0) c = blend(c, hi, glow / 2);
+                    }
                     if (s->states & GD) band /= 4;
-                    band = band * gloss_scale / 256;
-                    c = blend(c, hi, band);
+                    c = blend(c, hi, band * gloss_scale / 256);
                     if (s->vertical) {
                         int row = (int)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
                         if (row % 4 == 0) c = blend(c, hi, 32);

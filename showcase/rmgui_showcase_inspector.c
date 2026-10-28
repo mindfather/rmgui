@@ -380,7 +380,7 @@ static int add_group_strip(rmgui_layout_node_t *node, int column,
     int group;
 
     node_init(node, node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    node->gap = dpx(VAR_GAP);
+    node->gap = showcase_tabs_segmented(tab_rs) ? 0 : dpx(VAR_GAP);
     node->preferred_h = dpx(GROUP_TAB_H);
     if (node_append(node, column, &strip_index) != 0)
         return -1;
