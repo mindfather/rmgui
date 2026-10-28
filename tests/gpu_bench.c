@@ -1203,6 +1203,25 @@ static rmgui_rect_t changed_frame_rect(const bench_scene_t *s)
     return (rmgui_rect_t){s->width-8+2*changed_frame_phase,s->height-8,2,2};
 }
 
+static size_t native_capture_inventory(const rmgui_draw_stream_t *stream,
+    const rmgui_fb_t **captures, size_t count, unsigned depth)
+{
+    FATAL(depth < 16);
+    for (size_t i = 0; i < stream->resource_count; ++i) {
+        const rmgui_draw_resource_t *r = &stream->resources[i];
+        if (r->kind == RMGUI_RESOURCE_SUBSTREAM)
+            count = native_capture_inventory(r->borrowed, captures, count, depth + 1);
+        if (r->kind != RMGUI_RESOURCE_CAPTURE_RGBA) continue;
+        size_t j = 0;
+        while (j < count && captures[j] != r->borrowed) ++j;
+        if (j == count) {
+            FATAL(count < BIG_RESOURCES);
+            captures[count++] = r->borrowed;
+        }
+    }
+    return count;
+}
+
 static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_t *native, int verify, size_t *corrupted,
     frame_times_t *t, rmgui_native_stats_t *c)
@@ -1234,11 +1253,16 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         }
     } else if (verify) FATAL(native_bench_aggregate_census(stream, &run->aggregate));
     if (verify && !corrupted && mesh_scene(s)) FATAL(native_bench_mesh_provenance(stream));
-    const rmgui_fb_t *gpu_only[] = {&mx_captures[1]};
+    static const rmgui_fb_t *gpu_only[BIG_RESOURCES];
+    size_t capture_count = 0;
+    if (s->kind == KIND_MIXED) gpu_only[capture_count++] = &mx_captures[1];
+    /* Match the showcase presenter's GPU-only capture ownership. */
+    if (s->kind == KIND_SHOWCASE)
+        capture_count = native_capture_inventory(stream, gpu_only, 0, 0);
     rmgui_native_prepare_desc_t desc = {.width = s->width, .height = s->height,
         .transparent_initial = 1,
-        .gpu_only_captures = s->kind == KIND_MIXED ? gpu_only : NULL,
-        .gpu_only_capture_count = s->kind == KIND_MIXED ? 1 : 0};
+        .gpu_only_captures = capture_count ? gpu_only : NULL,
+        .gpu_only_capture_count = capture_count};
     timer_begin();
     desc.external_resources = mesh_prepare(gpu, s, &desc.external_resource_count);
     rmgui_showcase_native_mesh_stats_t mesh_stats = rmgui_showcase_native_mesh_stats(gpu->mesh);
@@ -2015,12 +2039,26 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                 if (record->is_pass) fputs("null", json); else json_string(label);
                 fputs(",\"members\":[", json);
                 size_t kinds[256] = {0};
-                for (size_t j = 0; j < record->count; ++j)
-                    ++kinds[native->writer.instances[record->first + j].flags & RMGUI_NATIVE_KIND_MASK];
+                double quad_pixels[256] = {0};
+                for (size_t j = 0; j < record->count; ++j) {
+                    const rmgui__native_instance_t *instance = &native->writer.instances[record->first + j];
+                    unsigned kind = instance->flags & RMGUI_NATIVE_KIND_MASK;
+                    ++kinds[kind];
+                    double lo_x = fmax(instance->rect[0], instance->clip[0]);
+                    double lo_y = fmax(instance->rect[1], instance->clip[1]);
+                    double hi_x = fmin(instance->rect[0] + instance->rect[2], instance->clip[2]);
+                    double hi_y = fmin(instance->rect[1] + instance->rect[3], instance->clip[3]);
+                    double width = fmax(0, ceil(hi_x - .5) - ceil(lo_x - .5));
+                    double height = fmax(0, ceil(hi_y - .5) - ceil(lo_y - .5));
+                    quad_pixels[kind] += width * height;
+                }
                 int first = 1;
                 for (unsigned k = 0; k < 256; ++k) if (kinds[k]) {
-                    fprintf(json, "%s{\"family_kind\":%u,\"instance_count\":%zu}",
+                    fprintf(json, "%s{\"family_kind\":%u,\"instance_count\":%zu",
                         first ? "" : ",", k, kinds[k]);
+                    if (!strstr(label, "geometry"))
+                        fprintf(json, ",\"quad_bbox_pixels\":%.0f", quad_pixels[k]);
+                    fputc('}', json);
                     first = 0;
                 }
                 fputs("],\"elapsed_gpu_ns\":", json);

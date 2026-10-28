@@ -65,9 +65,12 @@ uint64_t rmgui__target_content_hash(const void *bytes, size_t count)
     if (left >= 32) {
         uint64_t v[4] = {hash_prime[HASH_P1] + hash_prime[HASH_P2],
             hash_prime[HASH_P2], 0, 0 - hash_prime[HASH_P1]};
-        for (; left >= 32; p += 32, left -= 32)
-            for (int i = 0; i < 4; ++i)
-                v[i] = hash_round(v[i], load64(p + 8 * i));
+        for (; left >= 32; p += 32, left -= 32) {
+            v[0] = hash_round(v[0], load64(p));
+            v[1] = hash_round(v[1], load64(p + 8));
+            v[2] = hash_round(v[2], load64(p + 16));
+            v[3] = hash_round(v[3], load64(p + 24));
+        }
         hash = rotate(v[0], 1) + rotate(v[1], 7) + rotate(v[2], 12) + rotate(v[3], 18);
         for (int i = 0; i < 4; ++i)
             hash = (hash ^ hash_round(0, v[i])) * hash_prime[HASH_P1] + hash_prime[HASH_P4];
