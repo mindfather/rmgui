@@ -1081,8 +1081,9 @@ bench-skins-large: $(N)/test-skin_perf
 	$(N)/test-skin_perf --large
 
 .PHONY: check-skins-damage
-check-skins-damage: showcase-native
+check-skins-damage: showcase-native $(N)/test-skin_perf
 	$(NODE) tests/skin_perf.cjs damage $(N)/rmgui-showcase
+	$(N)/test-skin_perf --damage
 
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \

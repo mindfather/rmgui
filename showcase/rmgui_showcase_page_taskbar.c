@@ -407,29 +407,39 @@ static float linear_byte(uint8_t value)
     return encoded <= 0.04045f ? encoded / 12.92f : powf((encoded + 0.055f) / 1.055f, 2.4f);
 }
 
-static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_resolved_t *window)
-{
+typedef struct {
+    rmgui_rect_t rect;
     char digits[12];
-    int font_px = window->font_px > dpx(12) ? window->font_px : dpx(12);
-    int line_h = rmgui_font_line_height(font_px);
-    int text_w, height, width;
-    rmgui_rect_t badge;
+    int font_px, line_h, text_w;
+} taskbar_badge_t;
+
+static taskbar_badge_t badge_prepare(rmgui_rect_t rect, const rmgui_style_resolved_t *window)
+{
+    taskbar_badge_t badge = {0};
+    int height, width;
+    if (!tb.count) return badge;
+    badge.font_px = window->font_px > dpx(12) ? window->font_px : dpx(12);
+    badge.line_h = rmgui_font_line_height(badge.font_px);
+    (void)snprintf(badge.digits, sizeof badge.digits, "%d", tb.count);
+    badge.text_w = rmgui_font_measure(&g.font, badge.digits, strlen(badge.digits), badge.font_px);
+    height = badge.line_h + dpx(2);
+    width = badge.text_w + dpx(8);
+    if (width < height) width = height;
+    badge.rect = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
+    return badge;
+}
+
+static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t clip, const taskbar_badge_t *badge)
+{
+    rmgui_rect_t rect = badge->rect;
     rmgui_draw_point_t from, to;
-    if (!tb.count)
-        return;
-    (void)snprintf(digits, sizeof digits, "%d", tb.count);
-    text_w = rmgui_font_measure(&g.font, digits, strlen(digits), font_px);
-    height = line_h + dpx(2);
-    width = text_w + dpx(8);
-    if (width < height)
-        width = height;
-    badge = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
-    from = (rmgui_draw_point_t){badge.x * 65536 + height * 32768, badge.y * 65536 + height * 32768};
-    to = (rmgui_draw_point_t){(badge.x + width) * 65536 - height * 32768, from.y_q16};
-    showcase_rmgui_draw_aa_line(target, prepare, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
+    if (rect.w <= 0 || rect.h <= 0) return;
+    from = (rmgui_draw_point_t){rect.x * 65536 + rect.h * 32768, rect.y * 65536 + rect.h * 32768};
+    to = (rmgui_draw_point_t){(rect.x + rect.w) * 65536 - rect.h * 32768, from.y_q16};
+    showcase_rmgui_draw_aa_line(target, prepare, clip, from, to, rect.h * 65536, RMGUI_DRAW_CAP_ROUND,
                        (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_paint_text(target, prepare, &g.font, badge, clip, badge.x + (width - text_w) / 2,
-                     badge.y + (height - line_h) / 2, digits, strlen(digits), font_px,
+    showcase_rmgui_paint_text(target, prepare, &g.font, rect, clip, rect.x + (rect.w - badge->text_w) / 2,
+                     rect.y + (rect.h - badge->line_h) / 2, badge->digits, strlen(badge->digits), badge->font_px,
                      (rmgui_color_t){255, 255, 255, 255});
 }
 
@@ -507,6 +517,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
 {
     rmgui_mesh_camera_t camera = SHOW(rmgui_mesh_camera_default)();
     rmgui_mesh_style_t style;
+    taskbar_badge_t badge = {0};
     float seconds;
     int band, channel;
     if (!tb.loaded || icon < 0 || icon >= ICONS)
@@ -525,9 +536,6 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
         declaration->desktop = *desktop;
         return;
     }
-    if (!presenter.enabled &&
-        (rmgui_rect_intersect(rect, clip).w <= 0 || rmgui_rect_intersect(rect, clip).h <= 0))
-        return;
     {
         int side = rect.w < rect.h ? rect.w : rect.h;
         int maximum = dpx(taskbar_icon_size());
@@ -540,6 +548,16 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
         rect.x += (rect.w - side) / 2;
         rect.y += (rect.h - side) / 2;
         rect.w = rect.h = side;
+    }
+    if (icon == 2) badge = badge_prepare(rect, window);
+    if (!presenter.enabled) {
+        rmgui_rect_t visible = rmgui_rect_intersect(rect, clip);
+        rmgui_rect_t badge_visible = rmgui_rect_intersect(badge.rect, clip);
+        if (visible.w <= 0 || visible.h <= 0) {
+            if (badge_visible.w > 0 && badge_visible.h > 0)
+                paint_badge(target, prepare, clip, &badge);
+            return;
+        }
     }
     camera.scale = icon == 0 && active ? 2.3f : 2.2f;
     update_active();
@@ -596,7 +614,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
                              window->text_disabled);
     }
     if (icon == 2)
-        paint_badge(target, prepare, rect, clip, window);
+        paint_badge(target, prepare, clip, &badge);
 }
 
 static void line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row, const char *text)
