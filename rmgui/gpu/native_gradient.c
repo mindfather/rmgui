@@ -139,6 +139,31 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         memcpy(&gradient,c->stream->payload+array.offset,sizeof gradient);
         count=gradient.count;
     } else memcpy(&backdrop,c->stream->payload+array.offset,sizeof backdrop);
+    if (kind==0 && (count==2 || count==3)) {
+        size_t first=c->writer->instance_count;
+        rmgui__native_instance_t *v=NULL;
+        rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&v);
+        if (result!=RMGUI_NATIVE_OK) return result;
+        if (v) {
+            *v=(rmgui__native_instance_t){.flags=RMGUI_NATIVE_QUAD_VGRAD,
+                .resource=(uint32_t)count};
+            v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
+            v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
+            float *tuples[3]={v->p0,v->p1,v->uv};
+            for (int i=0;i<count;++i) {
+                rmgui_draw_vgrad_stop_t stop;
+                memcpy(&stop,c->stream->payload+array.offset+(size_t)i*sizeof stop,sizeof stop);
+                field_color(tuples[i],stop.color,1);
+                tuples[i][3]=(float)((int64_t)stop.row+cmd->rect.y-box[1]);
+            }
+        }
+        rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,
+            .blend=RMGUI_NATIVE_BLEND_OVER,.target=c->target,
+            .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
+            .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
+            .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
+        return rmgui__native_batch_append(c,&key,first,1,1u<<4);
+    }
     size_t rows=count ? (size_t)count*2 : 2;
     field_program_t *program=c->native->family_state[FIELD_STATE];
     size_t parameter=c->writer->parameter_count,first=c->writer->instance_count;

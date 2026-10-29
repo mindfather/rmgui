@@ -391,6 +391,15 @@ static rmgui_native_result_t blur_surface(rmgui__native_context_t *c,
         if (!rmgui__gpu_store_view(c->store,source,&view)) return RMGUI_NATIVE_INVALID;
         key.alpha=view.representation;
     }
+    if (instance->flags==RMGUI_NATIVE_SURFACE_DISTANCE_FRAME &&
+        blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED && tint.r==0 && tint.g==0 && tint.b==0) {
+        key=(rmgui__native_run_key_t){.program=RMGUI_NATIVE_PROGRAM_CHEAP,
+            .blend=RMGUI_NATIVE_BLEND_OVER,.target=c->target,
+            .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
+            .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
+            .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
+        if (out) out->flags=RMGUI_NATIVE_QUAD_FRAME_SHADOW;
+    }
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
 }
 

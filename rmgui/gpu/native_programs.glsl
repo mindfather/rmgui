@@ -1,3 +1,4 @@
+@include native_blur.glsl
 @include native_cheap.glsl
 @include native_quad.glsl
 @program cheap native_quad_vs native_quad_fs
@@ -12,6 +13,5 @@
 @program polygon native_polygon_vs native_polygon_fs
 @include native_effects.glsl
 @program effects native_effects_vs native_effects_fs
-@include native_blur.glsl
 @program blur native_blur_vs native_blur_fs
 @program blur_surface native_blur_surface_vs native_blur_surface_fs

@@ -505,6 +505,67 @@ static void nf_batch_contract(rmgui_native_t *native)
     puts("PASS native run key program/blend/attachment/source/mask/samplers/alpha");
 }
 
+static void nf_carrier_pair_paint(rmgui_target_t *target,int kind,int neighbor,
+    int reverse,int scale,int opaque,int changed)
+{
+    rmgui_rect_t all={0,0,target->width,target->height};
+    if (opaque) rmgui_draw_fill_rect_to(target,all,(rmgui_color_t){23,37,61,255});
+    for (int step=0;step<2;++step) {
+        if (step==reverse) {
+            if (kind==0) {
+                rmgui_draw_vgrad_stop_t stops[]={{0,{239,17,71,0}},
+                    {17*scale,{31,211,53,7}},{35*scale,{19,43,227,131}}};
+                if (changed) stops[1].color=(rmgui_color_t){211,113,29,255};
+                rmgui_draw_vgrad_to(target,(rmgui_rect_t){(6+changed)*scale,
+                    7*scale,39*scale,35*scale},stops,3);
+            } else {
+                rmgui_draw_frame_shadow_to(target,(rmgui_rect_t){12*scale,10*scale,31*scale,28*scale},
+                    (rmgui_rect_t){(3+changed)*scale,5*scale,49*scale,43*scale},6*scale,12*scale,
+                    (rmgui_color_t){0,0,0,(uint8_t)(changed ? 197 : 110)});
+            }
+        } else if (neighbor==0) {
+            rmgui_draw_fill_rect_to(target,(rmgui_rect_t){18*scale,16*scale,31*scale,27*scale},
+                (rmgui_color_t){197,29,137,173});
+        } else if (neighbor==1) {
+            static uint8_t pixels[]={31,197,113,181, 211,71,19,127, 73,43,227,255, 17,113,193,211};
+            static rmgui_fb_t image={2,2,pixels};
+            rmgui_fb_blit_stretch_to(target,&image,(rmgui_rect_t){18*scale,16*scale,31*scale,27*scale});
+        } else if (neighbor==2) {
+            rmgui_gradient_stop_t stops[]={{0,{197,29,137,173}},{65535,{41,193,71,137}}};
+            CHECK(rmgui_gradient_linear_to(target,all,
+                (rmgui_rect_t){18*scale,16*scale,31*scale,27*scale},
+                (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){0,56*scale*Q},
+                stops,2,RMGUI_DRAW_MODE_OVER)==0);
+        } else {
+            rmgui_draw_line_to(target,5*scale,44*scale,54*scale,9*scale,
+                (rmgui_color_t){197,29,137,173});
+        }
+    }
+}
+
+static void nf_carrier_pairs(rmgui_native_t *native)
+{
+    for (int kind=0;kind<2;++kind) for (int neighbor=0;neighbor<4;++neighbor)
+        for (int reverse=0;reverse<2;++reverse) for (int scale=1;scale<=2;++scale)
+            for (int opaque=0;opaque<=1;++opaque) for (int frame=0;frame<4;++frame) {
+                CHECK(native_fixture_build(&nf,NATIVE_RECT,scale,0,0));
+                memset(nf.rgba,0,nf.reference.stride*(size_t)nf.reference.height);
+                rmgui_fb_t fb={nf.reference.width,nf.reference.height,nf.rgba};
+                rmgui_target_t cpu=rmgui_target_cpu(&fb);
+                rmgui_target_t target=record_begin(&nf_record,fb.width,fb.height);
+                nf_carrier_pair_paint(&cpu,kind,neighbor,reverse,scale,opaque,frame==3);
+                nf_carrier_pair_paint(&target,kind,neighbor,reverse,scale,opaque,frame==3);
+                CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+                nf_render_tiles(native);
+                nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
+                native_report report;
+                int good=nf_compare(nf_pixels,NULL,&report);
+                if (!good) { native_report_print(stderr,nf.op,&report); fputc('\n',stderr); }
+                CHECK(good);
+            }
+    puts("PASS native carrier painter order across cheap/paint/field/geometry fresh recordings");
+}
+
 static void nf_late_refusal(rmgui_native_t *native)
 {
     rmgui_target_t t=record_begin(&nf_record,W,H);
@@ -547,6 +608,7 @@ int main(void)
     nf_opaque_replace_batch(native);
     nf_tile_pair(&desc);
     nf_sprite_bridge(&desc);
+    nf_carrier_pairs(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",

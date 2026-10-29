@@ -5,14 +5,18 @@
 /* Family encoders reserve instances, fill the common 96-byte records, then
  * append their contiguous prefix here. Only adjacent equal keys merge; clip
  * and tint/opacity live in instances. Preflight/encode issue no sg calls.
- * CHEAP kinds: SOLID=0, OUTLINE=1, ROUNDED=2, GLYPH=3. rect is x,y,w,h;
- * clip is device left,top,right,bottom; uv is atlas x,y,w,h in texels.
- * ROUNDED p0.x is clamped device radius. Glyph coverage multiplies tint alpha
+ * CHEAP kinds: SOLID=0, OUTLINE=1, ROUNDED=2, GLYPH=3, VGRAD=4,
+ * FRAME_SHADOW=5. rect is x,y,w,h; clip is device left,top,right,bottom.
+ * GLYPH uv is atlas x,y,w,h in texels; ROUNDED p0.x is clamped radius.
+ * VGRAD p0/p1/uv are RGB,row tuples, resource is stop count. FRAME_SHADOW
+ * p0/p1 are frame rect/radii, resource is support. Both use parameter=0.
+ * Glyph coverage multiplies tint alpha
  * and uses the frame's independent linear R8 atlas binding at view slot 0.
  * New programs add their stage blocks to native_programs.glsl and create all
  * blend pipelines in backend_create, never during encode or consume. */
 enum { RMGUI_NATIVE_QUAD_SOLID, RMGUI_NATIVE_QUAD_OUTLINE,
-    RMGUI_NATIVE_QUAD_ROUNDED, RMGUI_NATIVE_QUAD_GLYPH };
+    RMGUI_NATIVE_QUAD_ROUNDED, RMGUI_NATIVE_QUAD_GLYPH,
+    RMGUI_NATIVE_QUAD_VGRAD, RMGUI_NATIVE_QUAD_FRAME_SHADOW };
 rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *,
     const rmgui__native_run_key_t *, size_t first, size_t count, uint32_t classes);
 rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *);
