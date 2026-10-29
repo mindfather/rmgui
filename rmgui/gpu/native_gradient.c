@@ -219,7 +219,7 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         v->p1[3]=(float)row;
         v->tint=program->cache[row].opaque;
     }
-    rmgui__native_blend_t blend=kind==0 ? RMGUI_NATIVE_BLEND_OVER :
+    rmgui__native_blend_t blend=kind==0 ? RMGUI_NATIVE_BLEND_REPLACE :
         cmd->flags ? RMGUI_NATIVE_BLEND_ADD : RMGUI_NATIVE_BLEND_OVER;
     v->flags=(unsigned)kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_FIELD,.blend=blend,
