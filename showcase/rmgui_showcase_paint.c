@@ -1302,8 +1302,6 @@ void paint_frame(const rmgui_style_snapshot_t *style)
         g.frame_damage = (rmgui_rect_t){0, 0, 0, 0};
         return;
     }
-    if (rmgui_showcase_mesh_item_count() > 0)
-        whole = 1;
     if (presenter_stream != NULL) {
         record_presenter_frame();
         anim_frame_done();
@@ -1314,6 +1312,8 @@ void paint_frame(const rmgui_style_snapshot_t *style)
         g.presented = join(g.presented, g.frame_damage);
         return;
     }
+    if (rmgui_showcase_mesh_item_count() > 0)
+        whole = 1;
     if (!whole) {
         int taken;
         if (desktop_is_taskbar() && damage_region_count > 0)
