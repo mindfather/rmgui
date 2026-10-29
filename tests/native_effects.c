@@ -15,6 +15,7 @@ static rmgui_mask_t effect_mask;
 static GLuint effect_readback_fbo;
 static size_t effect_readback_calls, effect_frames, effect_cases, effect_controls, effect_failures;
 static size_t effect_frame_passes;
+static size_t effect_buffer_writes;
 static size_t effect_consumed_frames,effect_consumed_instances;
 static size_t effect_consumed_root_copies,effect_consumed_capture_copies,effect_consumed_copied_pixels;
 static size_t effect_consumed_readbacks,effect_consumed_readback_bytes;
@@ -74,6 +75,12 @@ static void effect_trace_draw_ex(int base,int count,int instances,int vertex,int
 {
     (void)vertex; (void)instance;
     effect_trace_draw(base,count,instances,user);
+}
+
+static void effect_trace_buffer_write(const sg_write_buffer_desc *desc,void *user)
+{
+    (void)desc; (void)user;
+    ++effect_buffer_writes;
 }
 
 static rmgui_native_result_t effect_readback(void *user, sg_image image,
@@ -1298,6 +1305,76 @@ static void effect_black_frames(rmgui_native_t *native)
             }
 }
 
+static int effect_encoded_support,effect_encoded_changed;
+
+static rmgui_rect_t effect_encoded_clip(void)
+{
+    int s=effect_fixture.scale;
+    return (rmgui_rect_t){(effect_encoded_changed ? 7 : 3)*s,5*s,49*s,43*s};
+}
+
+static void effect_encoded_frame_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    int s=effect_fixture.scale;
+    rmgui_draw_frame_shadow_to(target,(rmgui_rect_t){31*s,27*s,s,s},effect_encoded_clip(),0,64,
+        (rmgui_color_t){0,0,0,255});
+    rmgui_draw_command_t *command=&effect_record.commands[effect_record.stream.command_count-1];
+    rmgui_target_array_args_t array;
+    rmgui_target_shadow_args_t shadow;
+    memcpy(&array,command->data,sizeof array);
+    memcpy(&shadow,effect_record.payload.bytes+array.offset,sizeof shadow);
+    shadow.blur=effect_encoded_support;
+    memcpy(effect_record.payload.bytes+array.offset,&shadow,sizeof shadow);
+}
+
+static void effect_encoded_frames(rmgui_native_t *native)
+{
+    unsigned positive=0,negative=0,refused=0;
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+        for (int frame=0;frame<4;++frame) {
+            effect_custom_begin(NATIVE_FRAME_SHADOW,scale,opaque,0);
+            effect_encoded_changed=frame==3;
+            int width=effect_fixture.reference.width,height=effect_fixture.reference.height;
+            size_t pixels=(size_t)width*(size_t)height,bytes=pixels*4;
+            memcpy(effect_fixture.rgba,effect_fixture.initial,bytes);
+            rmgui_fb_t expected={width,height,effect_fixture.rgba};
+            rmgui_target_t cpu=rmgui_target_cpu(&expected);
+            rmgui_draw_fill_rect_to(&cpu,effect_encoded_clip(),(rmgui_color_t){0,0,0,255});
+            for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+                effect_fixture.coverage[(size_t)y*(size_t)width+(size_t)x]=
+                    contains(effect_encoded_clip(),x,y) ? 255 : 0;
+            effect_encoded_support=16384;
+            effect_custom_frame(native,effect_encoded_frame_paint,-1);
+            CHECK(memcmp(effect_pixels,effect_fixture.rgba,bytes)==0);
+            CHECK(memcmp(effect_coverage,effect_fixture.coverage,pixels)==0);
+            ++positive; ++effect_cases;
+            effect_encoded_support=64;
+            effect_custom_frame(native,effect_encoded_frame_paint,-1);
+            CHECK(memcmp(effect_coverage,effect_fixture.coverage,pixels)!=0);
+            ++negative; ++effect_controls;
+            for (int invalid=0;invalid<2;++invalid) {
+                effect_encoded_support=invalid ? 16385 : -1;
+                rmgui_target_t target=record_begin(&effect_record,width,height);
+                rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){0,0,width,height},
+                    (rmgui_color_t){239,17,37,255});
+                effect_encoded_frame_paint(&target,-1);
+                CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+                size_t draws=traced_draws,passes=traced_passes,uploads=traced_upload_copies;
+                size_t writes=effect_buffer_writes;
+                rmgui_native_prepare_desc_t f={.width=width,.height=height,.transparent_initial=1};
+                CHECK(rmgui_native_prepare(native,&effect_record.stream,&f)==RMGUI_NATIVE_REFUSED);
+                rmgui_native_status_t status=rmgui_native_status(native);
+                CHECK(status.opcode==RMGUI_CMD_FRAME_SHADOW && status.command_index==1);
+                CHECK(traced_draws==draws && traced_passes==passes && traced_upload_copies==uploads);
+                CHECK(effect_buffer_writes==writes);
+                ++refused; ++effect_cases; ++effect_frames;
+            }
+        }
+    printf("PASS native-effects case=encoded-frame-support16384 exact-color-and-standalone-coverage=%u wrong-support64-rejected=%u invalid-minus1-and16385-refused-before-prefix=%u traced-buffer-writes=%zu\n",
+        positive,negative,refused,effect_buffer_writes);
+}
+
 static int effect_affine_shadow_kind,effect_affine_empty,effect_affine_identity;
 static rmgui_layer_filter_t effect_affine_filter;
 static uint8_t effect_hollow_geometry[BYTES];
@@ -1614,6 +1691,7 @@ int main(void)
     glGenFramebuffers(1,&effect_readback_fbo);
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=effect_trace_draw,.draw_ex=effect_trace_draw_ex,
         .begin_pass=effect_trace_pass,.copy_buffer_to_image=trace_upload_copy,
+        .write_buffer_transient=effect_trace_buffer_write,
         .apply_viewport=effect_trace_viewport,.apply_scissor_rect=effect_trace_scissor});
     rmgui_native_pool_t images[]={{128,128,8}},masks[]={{64,64,4}},surfaces[]={{256,256,48}};
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=128,.upload_bytes=4*1024*1024,
@@ -1633,6 +1711,7 @@ int main(void)
     effect_large_shadows(native);
     effect_frame_precision(native);
     effect_black_frames(native);
+    effect_encoded_frames(native);
     effect_affine_layers(native);
     effect_bounded_roots(native,"oversized");
     effect_root_refusals(native);
