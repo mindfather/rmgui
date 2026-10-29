@@ -287,45 +287,6 @@ static size_t batch_diagnostic_failures;
 static int batch_json_full;
 static size_t batch_json_frames, batch_json_batches, batch_json_omitted_frames, batch_json_omitted_batches;
 static size_t batch_log_bytes;
-static const char *shader_source_dir;
-static int shader_source_seen;
-
-static void shader_source_file(const char *name, const char *bytes, size_t size)
-{
-    char path[4096];
-    int n = snprintf(path, sizeof path, "%s/%s", shader_source_dir, name);
-    FATAL(n > 0 && n < (int)sizeof path);
-    FILE *file = fopen(path, "wbx");
-    FATAL(file != NULL);
-    size_t written = fwrite(bytes, 1, size, file);
-    int closed = fclose(file);
-    FATAL(written == size && closed == 0);
-}
-
-static void shader_source_capture(const sg_shader_desc *desc, sg_shader shader)
-{
-    if (!shader_source_dir || !desc->label ||
-        strcmp(desc->label, "rmgui_native410_cheap_shader")) return;
-    FATAL(!shader_source_seen);
-    FATAL(desc->vertex_func.source && desc->fragment_func.source);
-    size_t vertex = strnlen(desc->vertex_func.source, 65537);
-    size_t fragment = strnlen(desc->fragment_func.source, 65537);
-    FATAL(vertex > 0 && vertex <= 65536 && fragment > 0 && fragment <= 65536);
-    sg_gl_shader_info gl = sg_gl_query_shader_info(shader);
-    FATAL(gl.prog != 0);
-    shader_source_file("cheap.vert", desc->vertex_func.source, vertex);
-    shader_source_file("cheap.frag", desc->fragment_func.source, fragment);
-    char metadata[1024];
-    int n = snprintf(metadata, sizeof metadata,
-        "{\"label\":\"%s\",\"sokol_shader_id\":%u,\"gl_program\":%u,"
-        "\"source_files\":2,\"provenance_files\":1,\"file_count\":3,"
-        "\"vertex_bytes\":%zu,\"fragment_bytes\":%zu,"
-        "\"source_byte_limit\":65536,\"metadata_byte_limit\":1024}\n",
-        desc->label, (unsigned)shader.id, (unsigned)gl.prog, vertex, fragment);
-    FATAL(n > 0 && n < (int)sizeof metadata);
-    shader_source_file("cheap-source.json", metadata, (size_t)n);
-    shader_source_seen = 1;
-}
 
 static const char *batch_label(const batch_timer_label_t *labels, size_t count, GLuint id)
 {
@@ -337,8 +298,6 @@ static const char *batch_label(const batch_timer_label_t *labels, size_t count, 
 static void batch_trace_shader(const sg_shader_desc *desc, sg_shader shader, void *user)
 {
     (void)user;
-    shader_source_capture(desc, shader);
-    if (!batch_timer_enabled) return;
     FATAL(batch_shader_count < sizeof batch_shaders / sizeof *batch_shaders);
     batch_timer_label_t *label = &batch_shaders[batch_shader_count++];
     label->id = shader.id;
@@ -465,8 +424,10 @@ static sg_trace_hooks bench_trace_hooks(int diagnostic)
 {
     sg_trace_hooks hooks = {.draw = trace_draw, .draw_ex = trace_draw_ex,
         .apply_pipeline = trace_pipeline, .begin_pass = trace_pass, .copy_buffer_to_image = trace_copy};
-    if (batch_timer_enabled || shader_source_dir) hooks.make_shader = batch_trace_shader;
-    if (batch_timer_enabled) hooks.make_pipeline = batch_trace_make_pipeline;
+    if (batch_timer_enabled) {
+        hooks.make_shader = batch_trace_shader;
+        hooks.make_pipeline = batch_trace_make_pipeline;
+    }
     if (diagnostic) {
         hooks.draw = batch_trace_draw;
         hooks.draw_ex = batch_trace_draw_ex;
@@ -3301,8 +3262,6 @@ int main(int argc, char **argv)
     changed_frames=changed && !strcmp(changed,"1");
     const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
     batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
-    shader_source_dir = getenv("RMGUI_BENCH_SHADER_SOURCES");
-    if (shader_source_dir) FATAL(shader_source_dir[0] != '\0');
     int frames = atoi(argv[2]), warmup = atoi(argv[3]);
     FATAL(frames >= 1 && frames <= MAX_SAMPLES && warmup >= 0 && warmup <= 100);
     if (retained_capture_only) {
@@ -3375,7 +3334,6 @@ int main(int argc, char **argv)
     FATAL(fclose(json) == 0);
     batch_timers_close();
     context_close();
-    if (shader_source_dir) FATAL(shader_source_seen == 1);
 
     printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "Native scene (median ms)", "status",
         "A:cpu+upl", "B:record", "C:prep", "C:cons", "D:e2e", "gpu(A)", "gpu(D)", "A/D");

@@ -52,9 +52,6 @@
 # gpu-batches.jsonl retains a whole-record raw prefix within 5 MiB and reports
 # omitted frame/batch serialization counts. Query measurement continues.
 # Diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
-# TestLab also runs one cold mixed/all-families child for exact CHEAP sources,
-# one matching Mesa linked container and at most 3 MiB of native compiler stderr.
-# Compiler hashes/statistics remain raw; source-to-native identity is unverified.
 # RMGUI_BENCH_FRAMES (default 30) timed frames after RMGUI_BENCH_WARMUP
 # (default 5) per measurement. A software renderer prints
 # HARDWARE_EVIDENCE=no and fails unless RMGUI_BENCH_ALLOW_SOFTWARE=1.
@@ -439,151 +436,6 @@ if [ "${1:-}" = --native-accept ]; then
     native_accept "$2"
     exit
 fi
-compiler_capture()
-{
-    existing=0
-    for file in "$out"/*; do
-        [ -f "$file" ] || continue
-        bytes=$(wc -c < "$file") || exit 1
-        existing=$((existing + bytes))
-    done
-    reserve=524288
-    available=$((8060928 - existing - reserve))
-    if [ "$available" -lt 4096 ]; then
-        echo "COMPILER_CAPTURE unavailable: artifact budget existing=$existing reserve=$reserve" >&2
-        status=1
-        return
-    fi
-    [ "$available" -le 3145728 ] || available=3145728
-    blocks=$((available / 4096))
-    limit=$((blocks * 4096))
-    mkdir "$work/shader-out" "$work/cap" "$work/provenance" || exit 1
-    {
-        child_status=0
-        env -u MESA_SHADER_READ_PATH INTEL_DEBUG=vs,fs MESA_SHADER_CACHE_DISABLE=true \
-            MESA_SHADER_CAPTURE_PATH="$work/cap" \
-            RMGUI_BENCH_SHADER_SOURCES="$work/provenance" RMGUI_BENCH_GPU_BATCH_TIMERS=0 \
-            "$bin" "$work/shader-out" 1 0 mixed/all-families \
-            2>&1 > /dev/null || child_status=$?
-        printf '%s\n' "$child_status" > "$work/compiler-status"
-    } | {
-        drain_status=0
-        dd bs=4096 count="$blocks" iflag=fullblock status=none \
-            of="$out/cheap-native.txt" || drain_status=1
-        wc -c > "$work/compiler-remainder" || drain_status=1
-        printf '%s\n' "$drain_status" > "$work/compiler-drain"
-    }
-    child_status=$(cat "$work/compiler-status") || exit 1
-    drain_status=$(cat "$work/compiler-drain") || exit 1
-    remainder=$(cat "$work/compiler-remainder") || exit 1
-    retained=$(wc -c < "$out/cheap-native.txt") || exit 1
-    total=$((retained + remainder))
-    reason=none
-    [ "$child_status" -eq 0 ] || reason=child_failure
-    [ "$drain_status" -eq 0 ] || reason=stderr_io_failure
-    source_files=0
-    source_ok=false
-    for name in cheap.vert cheap.frag cheap-source.json; do
-        file=$work/provenance/$name
-        [ -f "$file" ] && [ ! -L "$file" ] || continue
-        bytes=$(wc -c < "$file") || exit 1
-        bound=65536
-        [ "$name" != cheap-source.json ] || bound=1024
-        [ "$bytes" -gt 0 ] && [ "$bytes" -le "$bound" ] || continue
-        cp "$file" "$out/$name" || exit 1
-        source_files=$((source_files + 1))
-    done
-    if [ "$source_files" -eq 3 ] &&
-        jq -e --argjson vertex "$(wc -c < "$out/cheap.vert")" \
-            --argjson fragment "$(wc -c < "$out/cheap.frag")" '
-            .label=="rmgui_native410_cheap_shader" and .gl_program>0 and
-            .source_files==2 and .provenance_files==1 and .file_count==3 and
-            .vertex_bytes==$vertex and .fragment_bytes==$fragment
-        ' "$out/cheap-source.json" > /dev/null; then
-        source_ok=true
-        (cd "$out" && sha256sum cheap.vert cheap.frag cheap-source.json) \
-            > "$out/cheap-source.sha256" || exit 1
-    else
-        reason=missing_or_invalid_sources
-    fi
-    capture_files=0
-    matching_files=0
-    matched=
-        for file in "$work/cap"/*; do
-            [ -f "$file" ] && [ ! -L "$file" ] || continue
-            capture_files=$((capture_files + 1))
-            [ "$source_ok" = true ] || continue
-            bytes=$(wc -c < "$file") || exit 1
-            [ "$bytes" -le 262144 ] || continue
-            if jq -e -Rs --rawfile vertex "$out/cheap.vert" --rawfile fragment "$out/cheap.frag" '
-                def stage($source):
-                    startswith($source) and
-                    (ltrimstr($source) | .=="" or .=="\n" or .=="\n\n");
-                split("[vertex shader]\n") as $v |
-                ($v[1] // "" | split("[fragment shader]\n")) as $s |
-                ($v|length)==2 and ($v[0]|startswith("[require]\n")) and
-                ($s|length)==2 and ($s[0]|stage($vertex)) and ($s[1]|stage($fragment))
-            ' "$file" > /dev/null; then
-                matching_files=$((matching_files + 1))
-                if [ -z "$matched" ]; then
-                    matched=${file##*/}
-                    cp "$file" "$out/cheap-linked.shader_test" || exit 1
-                fi
-            fi
-        done
-    [ "$matching_files" -gt 0 ] || {
-        [ "$reason" != none ] || reason=missing_exact_linked_stages
-    }
-    vertex_headers=$(grep -Ec 'Native code for .*vertex shader' "$out/cheap-native.txt") ||
-        { [ "$?" -eq 1 ] || exit 1; }
-    fragment_headers=$(grep -Ec 'Native code for .*fragment shader' "$out/cheap-native.txt") ||
-        { [ "$?" -eq 1 ] || exit 1; }
-    if [ "$vertex_headers" -eq 0 ] || [ "$fragment_headers" -eq 0 ] ||
-        ! grep -q 'src_hash' "$out/cheap-native.txt" ||
-        ! grep -q 'sha1' "$out/cheap-native.txt"; then
-        [ "$reason" != none ] || reason=native_compiler_headers_unavailable
-    fi
-    [ "$child_status" -eq 0 ] || reason=child_failure
-    [ "$drain_status" -eq 0 ] || reason=stderr_io_failure
-    # A retained prefix cannot establish a complete CHEAP assembly variant.
-    jq -n --arg reason "$reason" --arg linked "$matched" \
-        --argjson child "$child_status" --argjson drain "$drain_status" \
-        --argjson total "$total" --argjson retained "$retained" --argjson limit "$limit" \
-        --argjson files "$source_files" --argjson captures "$capture_files" \
-        --argjson matches "$matching_files" --argjson vs "$vertex_headers" \
-        --argjson fs "$fragment_headers" --argjson existing "$existing" \
-        --argjson source_ok "$source_ok" '
-        {status:(if $reason=="none" then "raw_capture" else "unavailable" end),
-         reason:$reason, child_exit:$child, stderr_io_status:$drain,
-         stderr_byte_accounting_complete:($drain==0),
-         stderr_total_bytes:(if $drain==0 then $total else null end),
-         stderr_retained_bytes:$retained,
-         stderr_omitted_bytes:(if $drain==0 then $total-$retained else null end),
-         stderr_limit_bytes:$limit,
-         stderr_truncated:(if $drain==0 then $total>$retained else null end),
-         ordinary_artifact_bytes:$existing, reserve_bytes:524288,
-         source_provenance_files_retained:$files, sources_valid:$source_ok,
-         artifact_files_retained:($files+2+(if $source_ok then 1 else 0 end)+
-             (if $matches>0 then 1 else 0 end)),
-         mesa_files_observed:$captures, exact_linked_matches:$matches,
-         linked_original_filename:$linked, retained_vertex_headers:$vs,
-         retained_fragment_headers:$fs, source_native_join:"unverified",
-         complete_cheap_native_variant:"unverified",
-         linked_identity:"exact stage bytes; Mesa envelope and filename are opaque",
-         native_statistics:"raw static compiler estimates, not runtime counters",
-         metadata_byte_limit:65536}
-    ' > "$work/compiler.json" || exit 1
-    metadata_bytes=$(wc -c < "$work/compiler.json") || exit 1
-    for file in "$out/cheap-source.json" "$out/cheap-source.sha256"; do
-        [ -f "$file" ] || continue
-        bytes=$(wc -c < "$file") || exit 1
-        metadata_bytes=$((metadata_bytes + bytes))
-    done
-    [ "$metadata_bytes" -le 65536 ] || exit 1
-    cp "$work/compiler.json" "$out/cheap-compiler.json" || exit 1
-    echo "COMPILER_CAPTURE $reason child=$child_status stderr=$total retained=$retained linked=$matching_files join=unverified"
-    [ "$reason" = none ] || status=1
-}
 [ "$#" -eq 1 ] || { echo 'usage: gpu_bench.sh BINARY' >&2; exit 2; }
 bin=$1
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
@@ -600,11 +452,6 @@ case $frames in ''|*[!0-9]*) echo "FAIL RMGUI_BENCH_FRAMES=$frames" >&2; exit 2 
 case $warmup in ''|*[!0-9]*) echo "FAIL RMGUI_BENCH_WARMUP=$warmup" >&2; exit 2 ;; esac
 mkdir -p "$out"
 rm -f "$out/gpu.json" "$out/bench.json" "$out/bench.log" "$out/gpu-batches.jsonl"
-if [ -n "${TESTLAB_OUT:-}" ]; then
-    rm -f "$out/cheap.vert" "$out/cheap.frag" "$out/cheap-source.json" \
-        "$out/cheap-source.sha256" "$out/cheap-linked.shader_test" \
-        "$out/cheap-native.txt" "$out/cheap-compiler.json"
-fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/gpu-bench.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
@@ -642,8 +489,4 @@ sh tests/gpu_bench_contract.sh $allow --self-test "$out" "$out/bench.log"
 sh tests/gpu_bench.sh --self-test-native "$out"
 [ "$status" -eq 0 ] || echo "FAIL benchmark exit $status (see FAIL/ERROR scenes above)" >&2
 if [ "${RMGUI_BENCH_NATIVE_ACCEPT:-0}" = 1 ]; then native_accept "$out" || status=1; fi
-if [ -n "${TESTLAB_OUT:-}" ]; then
-    compiler_capture
-    sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
-fi
 exit "$status"
