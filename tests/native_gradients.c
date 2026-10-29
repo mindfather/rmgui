@@ -206,7 +206,6 @@ static void field_vgrad_order(rmgui_native_t *native)
         CHECK(native_fixture_build(&field_fixture,NATIVE_VGRAD,scale,opaque,0));
         int width=field_fixture.reference.width,height=field_fixture.reference.height;
         size_t bytes=field_fixture.reference.stride*(size_t)height;
-        memcpy(field_fixture.rgba,field_fixture.initial,bytes);
         rmgui_fb_t fb={width,height,field_fixture.rgba};
         recording *records[]={&field_child,&field_record};
         rmgui_rect_t rect={8*scale,7*scale,41*scale,37*scale};
@@ -214,34 +213,35 @@ static void field_vgrad_order(rmgui_native_t *native)
         rmgui_color_t gradient={73,111,193,255};
         for (int y=0;y<5*scale;++y) for (int x=0;x<4*scale;++x)
             coverage[y*4*scale+x]=(unsigned char)((x+y)%3 ? 231 : 17);
-        for (unsigned t=0;t<2;++t) {
-            rmgui_target_t target=record_begin(records[t],width,height);
-            rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){9*scale,8*scale,36*scale,32*scale},
-                (rmgui_color_t){33,55,77,91});
-            rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){11*scale,9*scale,18*scale,19*scale},
-                5*scale,(rmgui_color_t){193,17,113,137});
-            rmgui_draw_rect_to(&target,(rmgui_rect_t){11*scale,10*scale,20*scale,20*scale},
-                (rmgui_color_t){31,193,47,201});
-            captured_glyph(&target,105+(uint64_t)scale,coverage,
-                4*scale,5*scale,18*scale,13*scale);
-            rmgui_draw_vgrad_stop_t stops[]={{0,{73,111,193,0}},
-                {13*scale+1,{73,111,193,7}},{32*scale+1,{73,111,193,131}}};
-            rmgui_draw_vgrad_to(&target,rect,stops,3);
-            captured_glyph(&target,105+(uint64_t)scale,coverage,
-                4*scale,5*scale,22*scale,19*scale);
-            rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){26*scale,21*scale,8*scale,10*scale},
-                (rmgui_color_t){17,173,29,151});
-            rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){34*scale,5*scale,12*scale,40*scale},
-                4*scale,(rmgui_color_t){193,17,113,137});
-            rmgui_draw_rect_to(&target,(rmgui_rect_t){30*scale,20*scale,14*scale,19*scale},
-                (rmgui_color_t){31,193,47,201});
-            for (size_t i=0;i<records[t]->stream.command_count;++i)
-                records[t]->commands[i].clip=clip;
-            CHECK(rmgui_target_finish(&records[t]->stream)==RMGUI_TARGET_OK);
-        }
-        CHECK(rmgui_target_submit(&field_child.stream,&fb,NULL,0)==RMGUI_TARGET_OK);
-        field_fixture.meta=(native_roi){.roi={0,0,width,height}};
         for (int frame=0;frame<2;++frame) {
+            memcpy(field_fixture.rgba,field_fixture.initial,bytes);
+            for (unsigned t=0;t<2;++t) {
+                rmgui_target_t target=record_begin(records[t],width,height);
+                rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){9*scale,8*scale,36*scale,32*scale},
+                    (rmgui_color_t){33,55,77,91});
+                rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){11*scale,9*scale,18*scale,19*scale},
+                    5*scale,(rmgui_color_t){193,17,113,137});
+                rmgui_draw_rect_to(&target,(rmgui_rect_t){11*scale,10*scale,20*scale,20*scale},
+                    (rmgui_color_t){31,193,47,201});
+                captured_glyph(&target,105+(uint64_t)scale,coverage,
+                    4*scale,5*scale,18*scale,13*scale);
+                rmgui_draw_vgrad_stop_t stops[]={{0,{73,111,193,0}},
+                    {13*scale+1,{73,111,193,7}},{32*scale+1,{73,111,193,131}}};
+                rmgui_draw_vgrad_to(&target,rect,stops,3);
+                captured_glyph(&target,105+(uint64_t)scale,coverage,
+                    4*scale,5*scale,22*scale,19*scale);
+                rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){26*scale,21*scale,8*scale,10*scale},
+                    (rmgui_color_t){17,173,29,151});
+                rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){34*scale,5*scale,12*scale,40*scale},
+                    4*scale,(rmgui_color_t){193,17,113,137});
+                rmgui_draw_rect_to(&target,(rmgui_rect_t){30*scale,20*scale,14*scale,19*scale},
+                    (rmgui_color_t){31,193,47,201});
+                for (size_t i=0;i<records[t]->stream.command_count;++i)
+                    records[t]->commands[i].clip=clip;
+                CHECK(rmgui_target_finish(&records[t]->stream)==RMGUI_TARGET_OK);
+            }
+            CHECK(rmgui_target_submit(&field_child.stream,&fb,NULL,0)==RMGUI_TARGET_OK);
+            field_fixture.meta=(native_roi){.roi={0,0,width,height}};
             field_render(native); field_check("opaque-vgrad-clipped-glyph-shape-order");
             for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
                 size_t at=((size_t)y*(size_t)width+(size_t)x)*4;
