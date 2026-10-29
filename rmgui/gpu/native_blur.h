@@ -38,6 +38,9 @@ rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
  * all source bytes; conversion produces encoded premultiplied RGBA. */
 rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int);
+/* Only the draw scissor changes; source mapping, target extent and clear stay intact. */
+rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int,rmgui_rect_t);
 /* Count variance-composing true-paired stages at working sigma in [0,4].
  * Zero returns zero; positive sigma returns ceil((sigma/(8/3))^2), increased
  * only if float-rounded stage support would exceed eight texels per side. */

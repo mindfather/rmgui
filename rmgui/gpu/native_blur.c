@@ -41,9 +41,9 @@ static int blur_sigma(float sigma)
     return isfinite(sigma) && sigma>=0 && sigma<=BLUR_SIGMA_MAX;
 }
 
-static rmgui_native_result_t blur_task(rmgui__native_context_t *c,
+static rmgui_native_result_t blur_task_scissored(rmgui__native_context_t *c,
     rmgui__gpu_slot_id source,rmgui__gpu_slot_id target,int width,int height,
-    rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4])
+    rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4],rmgui_rect_t draw_region)
 {
     rmgui__native_writer_t *w=c->writer;
     if (width<=0 || height<=0 || (!w->counting && source==target))
@@ -60,7 +60,7 @@ static rmgui_native_result_t blur_task(rmgui__native_context_t *c,
         .after_run=w->run_count,.parameter=parameter};
     result=rmgui__native_enqueue_dependency(c,&d);
     if (result!=RMGUI_NATIVE_OK) return result;
-    rmgui__native_pass_t pass={.kind=kind,.target=target,.region={0,0,width,height},
+    rmgui__native_pass_t pass={.kind=kind,.target=target,.region=draw_region,
         .first_dependency=dependency,.dependency_count=1,.scope=c->scope,
         .width=width,.height=height};
     result=rmgui__native_write_pass(w,&pass);
@@ -71,9 +71,17 @@ static rmgui_native_result_t blur_task(rmgui__native_context_t *c,
     return result;
 }
 
-rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
+static rmgui_native_result_t blur_task(rmgui__native_context_t *c,
+    rmgui__gpu_slot_id source,rmgui__gpu_slot_id target,int width,int height,
+    rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4])
+{
+    return blur_task_scissored(c,source,target,width,height,kind,rows,
+        (rmgui_rect_t){0,0,width,height});
+}
+
+rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t *c,
     rmgui__gpu_slot_id source,rmgui_rect_t region,rmgui__gpu_slot_id target,
-    int width,int height,int exact)
+    int width,int height,int exact,rmgui_rect_t draw_region)
 {
     if (!blur_precise(region)) return RMGUI_NATIVE_REFUSED;
     float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
@@ -85,7 +93,15 @@ rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
         blur_rect(rows[1],(rmgui_rect_t){0,0,view.width,view.height});
     }
     rows[2][0]=exact ? RMGUI_NATIVE_BLUR_EXACT : RMGUI_NATIVE_BLUR_CONVERT;
-    return blur_task(c,source,target,width,height,RMGUI_NATIVE_PASS_COPY,rows);
+    return blur_task_scissored(c,source,target,width,height,RMGUI_NATIVE_PASS_COPY,rows,draw_region);
+}
+
+rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
+    rmgui__gpu_slot_id source,rmgui_rect_t region,rmgui__gpu_slot_id target,
+    int width,int height,int exact)
+{
+    return rmgui__native_blur_copy_scissored(c,source,region,target,width,height,exact,
+        (rmgui_rect_t){0,0,width,height});
 }
 
 /* The residual-variance stage precedes the widest supported stages, so later

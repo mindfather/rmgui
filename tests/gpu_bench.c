@@ -1095,6 +1095,14 @@ typedef struct {
     const char *name, *reason;
     int attempted, applicable, pass, negative_detected, cpu_checked, api_only, mesh_damage_excluded;
     rmgui_rect_t damage, production_damage;
+    int production_native, transition_count;
+    struct {
+        int entering, retained;
+        rmgui_rect_t production, mesh, damage;
+        rmgui_rect_t differing_bounds, outside_bounds;
+        uint64_t partial_hash, full_hash, previous_hash;
+        size_t differing, outside_differing, outside_changed, changed;
+    } transitions[3];
     size_t differing, outside_differing, outside_changed, changed_pixels, negative_differing;
     size_t root_pixels, snapshot_pixels, verification_readbacks;
     uint64_t partial_hash, full_hash, previous_hash;
@@ -1140,7 +1148,7 @@ typedef struct {
     series_t a_total, a_raster, a_upload, a_draw, a_gpu;
     check_t a_check;
     native_run_t native;
-    retained_run_t retained[2];
+    retained_run_t retained[4];
     int retained_count;
     damage_run_t damage[3];
 } result_t;
@@ -1291,8 +1299,10 @@ typedef struct {
     rmgui_rect_t damage;
     sg_image initial;
     sg_view initial_view;
+    int mesh_union, production_native;
+    rmgui_rect_t mesh_damage;
 } retained_input_t;
-static const retained_input_t *retained_input;
+static retained_input_t *retained_input;
 static int retained_measurement;
 static native_run_t evidence_run;
 
@@ -1345,6 +1355,26 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     timer_begin();
     desc.external_resources = mesh_prepare(gpu, s, &desc.external_resource_count);
     rmgui_showcase_native_mesh_stats_t mesh_stats = rmgui_showcase_native_mesh_stats(gpu->mesh);
+    if (retained_input && retained_input->mesh_union) {
+        retained_input->mesh_damage = mesh_stats.damage;
+        rmgui_rect_t a = retained_input->damage, b = mesh_stats.damage;
+        if (a.w <= 0 || a.h <= 0) a = b;
+        else if (b.w > 0 && b.h > 0) {
+            int right = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+            int bottom = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+            a.x = a.x < b.x ? a.x : b.x; a.y = a.y < b.y ? a.y : b.y;
+            a.w = right - a.x; a.h = bottom - a.y;
+        }
+        retained_input->damage = rmgui_rect_intersect(a,
+            (rmgui_rect_t){0, 0, s->width, s->height});
+    }
+    int retained = retained_input && (!retained_input->production_native ||
+        (size_t)retained_input->damage.w * retained_input->damage.h < (size_t)s->width * s->height);
+    if (!retained) {
+        desc.initial = (sg_image){0};
+        desc.initial_view = (sg_view){0};
+        desc.initial_v_up = 0;
+    }
     if (!corrupted) {
         run->mesh_insertions = desc.external_resource_count;
         run->mesh_cpu_rasterizations += mesh_stats.cpu_rasterizations;
@@ -1362,7 +1392,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         return r;
     }
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = gpu->att_r,
-        .action.colors[0] = {.load_action = retained_input ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
+        .action.colors[0] = {.load_action = retained ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE}});
     double t3 = now_ms();
     if (verify) allocation_guard = 1;
@@ -1947,13 +1977,69 @@ static rmgui_rect_t retained_step(const bench_scene_t *s, int which, int live, i
     return (rmgui_rect_t){x, y, w, h};
 }
 
+static void pixel_bounds_add(rmgui_rect_t *bounds, int x, int y)
+{
+    if (bounds->w <= 0) { *bounds = (rmgui_rect_t){x, y, 1, 1}; return; }
+    int right = bounds->x + bounds->w, bottom = bounds->y + bounds->h;
+    if (x >= right) right = x + 1;
+    if (y >= bottom) bottom = y + 1;
+    if (x < bounds->x) bounds->x = x;
+    if (y < bounds->y) bounds->y = y;
+    bounds->w = right - bounds->x; bounds->h = bottom - bounds->y;
+}
+
+static const char *const PRIMARY_DAMAGE_NAMES[] = {
+    "tray-hover", "start-hover", "bell-badge-corner", "window-exposure"
+};
+
+static int primary_damage_case(const bench_scene_t *s)
+{
+    for (int i = 0; i < 4; ++i) {
+        char suffix[64];
+        snprintf(suffix, sizeof suffix, "-damage-%s@", PRIMARY_DAMAGE_NAMES[i]);
+        if (strstr(s->name, suffix)) return i;
+    }
+    return -1;
+}
+
+static void primary_damage_action(const bench_scene_t *s, int which, int phase, int x, int y)
+{
+    if (which == 3)
+        rmgui_showcase_pointer_move(x + phase * 4 * s->scale, y + phase * 2 * s->scale);
+    else if (phase) rmgui_showcase_pointer_move(x, y);
+    else rmgui_showcase_pointer_leave();
+}
+
+/* Real record-presenter damage from actual input, without excluding mesh
+ * items, replaying events or changing full-damage policy. native_frame unions
+ * the native mesh host's old/new tile bounds before preparing the same frame.
+ * Full damage is a legitimate pre-cutover baseline, not an oracle exemption. */
+static rmgui_rect_t primary_damage_step(const bench_scene_t *s, int which, int phase,
+    int x, int y)
+{
+    show_native_mode(1);
+    rmgui_showcase_mesh_presenter(1);
+    rmgui_showcase_record_presenter(&big.stream);
+    FATAL(rmgui_showcase_frame() == 0);
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    primary_damage_action(s, which, phase, x, y);
+    FATAL(rmgui_showcase_frame() == 0);
+    rmgui_rect_t damage = {0};
+    (void)rmgui_showcase_damage(&damage.x, &damage.y, &damage.w, &damage.h);
+    rmgui_showcase_record_presenter(NULL);
+    show_native_mode(0);
+    return damage;
+}
+
 static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native,
     int frames, int warmup)
 {
     int live = strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@");
-    if (strstr(s->name, "Desktop-Environment") && !live) return;
+    int selected = primary_damage_case(s);
+    int primary = selected >= 0 || strstr(s->name, "Desktop-Environment-experience-rest@");
+    if (strstr(s->name, "Desktop-Environment") && !live && !primary) return;
     const char *page = rmgui_showcase_page_label(s->index);
-    if (!live && strcmp(page, "TEXT_FIELD") && strcmp(page, "SCROLL") && strcmp(page, "LAYOUT")) return;
+    if (!live && !primary && strcmp(page, "TEXT_FIELD") && strcmp(page, "SCROLL") && strcmp(page, "LAYOUT")) return;
     size_t pixels = (size_t)s->width * s->height, bytes = pixels * 4;
     unsigned char *previous = malloc(bytes), *partial = malloc(bytes), *full = malloc(bytes);
     FATAL(previous && partial && full);
@@ -1962,43 +2048,82 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
     sg_view initial = sg_make_view(&(sg_view_desc){.texture.image = gpu->out_a});
     FATAL(fbo && sg_query_view_state(initial) == SG_RESOURCESTATE_VALID);
     retained_measurement = 1;
-    for (int which = live ? 2 : 0; which < (live ? 3 : 2); ++which) {
+    int first = primary ? selected >= 0 ? selected : 0 : live ? 2 : 0;
+    int end = primary ? selected >= 0 ? selected + 1 : 4 : live ? 3 : 2;
+    for (int which = first; which < end; ++which) {
         retained_run_t *d = &result.retained[result.retained_count++];
         d->attempted = 1;
-        d->name = live ? strstr(s->name, "-drag-live@") ? "live_drag" : "live_resize" :
+        d->name = primary ? PRIMARY_DAMAGE_NAMES[which] :
+            live ? strstr(s->name, "-drag-live@") ? "live_drag" : "live_resize" :
             which == 0 ? "caret_blink" : "scroll";
         d->pass = 1;
         d->api_only = live;
+        d->production_native = primary;
         d->mesh_damage_excluded = live && mesh_scene(s);
-        if (!live && which == 0 && (strcmp(page, "TEXT_FIELD") || focused_node() < 0)) {
+        int x = 0, y = 0;
+        if (primary) {
+            rmgui_showcase_pointer_leave();
+            rmgui_showcase_mesh_presenter(1);
+            FATAL(rmgui_showcase_frame() == 0);
+            if (which == 3) {
+                bench_hotspot("desk-title-volume", &x, &y);
+                rmgui_showcase_pointer_move(x, y);
+                rmgui_showcase_pointer_button(x, y, 1);
+            } else {
+                int icon = which == 0 ? 1 : which == 1 ? 0 : 2, found = 0;
+                for (int j = 0; j < rmgui_showcase_mesh_item_count(); ++j) {
+                    rmgui_showcase_mesh_item_t item;
+                    FATAL(rmgui_showcase_mesh_item(j, &item) == 0);
+                    if (item.icon != icon) continue;
+                    x = item.rect.x + (which == 2 ? item.rect.w - 2 * s->scale : item.rect.w / 2);
+                    y = item.rect.y + (which == 2 ? 2 * s->scale : item.rect.h / 2);
+                    FATAL(which != 2 || item.notification_count > 0);
+                    found = 1; break;
+                }
+                FATAL(found);
+            }
+        }
+        if (!live && !primary && which == 0 && (strcmp(page, "TEXT_FIELD") || focused_node() < 0)) {
             d->reason = "no focused entry"; continue;
         }
-        if (!live && which == 1 && !find_scroll()) { d->reason = "no scroll hotspot"; continue; }
+        if (!live && !primary && which == 1 && !find_scroll()) { d->reason = "no scroll hotspot"; continue; }
         FATAL(rmgui_showcase_frame() == 0);
         (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
         frame_times_t t = {0};
         rmgui_native_stats_t c = {0};
         if (live) d->production_damage = retained_step(s, which, live, 0);
+        if (primary)
+            printf("NATIVE_RETAINED_BASELINE scene=%s case=%s input_kind=%d input_trail_count=%d\n",
+                s->name, d->name, (int)g.input.kind, g.input.trail_count);
         FATAL(native_frame(s, gpu, native, 1, NULL, &t, &c) == RMGUI_NATIVE_OK);
         d->verification_readbacks = 1;
-        int samples = frames < 3 ? frames : 3, skipped = warmup ? 1 : 0;
+        int samples = primary ? 2 : frames < 3 ? frames : 3, skipped = primary ? 1 : warmup ? 1 : 0;
         for (int i = 0; i < samples + skipped; ++i) {
             memcpy(previous, readback_pixels, bytes);
             double copy_ms = snapshot_output(gpu, fbo, gpu->out_r, gpu->out_a);
-            rmgui_rect_t damage = retained_step(s, which, live, live);
+            rmgui_rect_t damage = primary ?
+                primary_damage_step(s, which, !(i & 1), x, y) :
+                retained_step(s, which, live, live);
             if (!live) d->production_damage = damage;
-            if (damage.w <= 0 || damage.h <= 0) { d->reason = "action produced no damage"; break; }
-            if ((size_t)damage.w * damage.h >= pixels) { d->reason = "showcase repaints the whole sheet"; break; }
+            if (!primary && (damage.w <= 0 || damage.h <= 0)) {
+                d->reason = "action produced no damage"; break;
+            }
+            if (!primary && (size_t)damage.w * damage.h >= pixels) {
+                d->reason = "showcase repaints the whole sheet"; break;
+            }
             d->applicable = 1;
             d->damage = damage;
             const rmgui_fb_t *cpu = cpu_paint(s);
             memcpy(reference_pixels, cpu->pixels, bytes);
             if (mesh_scene(s)) mesh_oracle(s);
-            retained_input_t input = {damage, gpu->out_a, initial};
+            retained_input_t input = {.damage = damage, .initial = gpu->out_a,
+                .initial_view = initial, .mesh_union = primary, .production_native = primary};
             retained_input = &input;
             rmgui_native_result_t r = native_frame(s, gpu, native, 0, NULL, &t, &c);
             retained_input = NULL;
             if (r != RMGUI_NATIVE_OK) { d->pass = 0; d->reason = result_name(r); break; }
+            damage = input.damage;
+            d->damage = damage;
             read_output(gpu);
             memcpy(partial, readback_pixels, bytes);
             d->counters = c;
@@ -2015,11 +2140,16 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
             }
             FATAL(native_frame(s, gpu, native, 1, NULL, &t, &c) == RMGUI_NATIVE_OK);
             memcpy(full, readback_pixels, bytes);
-            size_t differing = different_pixels(partial, full, pixels), outside = 0, unchanged = 0;
+            size_t differing = 0, outside = 0, unchanged = 0;
+            rmgui_rect_t differing_bounds = {0}, outside_bounds = {0};
             for (int y = 0; y < s->height; ++y) for (int x = 0; x < s->width; ++x) {
                 size_t at = ((size_t)(s->height - 1 - y) * s->width + x) * 4;
+                int differs = memcmp(partial + at, full + at, 4) != 0;
+                differing += differs;
+                if (differs) pixel_bounds_add(&differing_bounds, x, y);
                 if (x < damage.x || y < damage.y || x >= damage.x + damage.w || y >= damage.y + damage.h) {
-                    outside += memcmp(partial + at, full + at, 4) != 0;
+                    outside += differs;
+                    if (differs) pixel_bounds_add(&outside_bounds, x, y);
                     unchanged += memcmp(partial + at, previous + at, 4) != 0;
                 }
             }
@@ -2039,9 +2169,43 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
                 (native_image){readback_scratch, s->width, s->height, (size_t)s->width * 4}, &d->cpu_check);
             d->cpu_checked = 1;
             d->pass &= !differing && !outside && !unchanged && d->cpu_check.pass;
+            if (primary) {
+                int at = d->transition_count++;
+                FATAL(at < 3);
+                d->transitions[at].entering = !(i & 1);
+                d->transitions[at].production = d->production_damage;
+                d->transitions[at].retained = (size_t)damage.w * damage.h < pixels;
+                d->transitions[at].mesh = input.mesh_damage;
+                d->transitions[at].damage = damage;
+                d->transitions[at].partial_hash = d->partial_hash;
+                d->transitions[at].full_hash = d->full_hash;
+                d->transitions[at].previous_hash = d->previous_hash;
+                d->transitions[at].differing_bounds = differing_bounds;
+                d->transitions[at].outside_bounds = outside_bounds;
+                if (outside) {
+                    const rmgui_layout_snapshot_t *layout = rmgui_layout_snapshot(&g.kernel);
+                    for (size_t node = 0; layout && node < layout->node_count; ++node) {
+                        rmgui_rect_t overlap = rmgui_rect_intersect(outside_bounds, layout->nodes[node].rect);
+                        if (g.roles[node].role != ROLE_STATUS || overlap.w <= 0 || overlap.h <= 0) continue;
+                        rmgui_rect_t status = layout->nodes[node].rect;
+                        printf("NATIVE_RETAINED_ATTRIBUTION scene=%s step=%d role=STATUS "
+                            "status_rect=%d,%d,%d,%d outside_bounds=%d,%d,%d,%d "
+                            "input_kind=%d input_trail_count=%d\n", s->name, i,
+                            status.x, status.y, status.w, status.h,
+                            outside_bounds.x, outside_bounds.y, outside_bounds.w, outside_bounds.h,
+                            (int)g.input.kind, g.input.trail_count);
+                    }
+                }
+                d->transitions[at].differing = differing;
+                d->transitions[at].outside_differing = outside;
+                d->transitions[at].outside_changed = unchanged;
+                d->transitions[at].changed = d->changed_pixels;
+                d->pass &= d->changed_pixels > 0;
+            }
             if (i == samples + skipped - 1) {
                 (void)snapshot_output(gpu, fbo, gpu->out_a, gpu->out_r);
                 input.damage = (rmgui_rect_t){0, 0, 1, 1};
+                input.mesh_union = 0;
                 retained_input = &input;
                 r = native_frame(s, gpu, native, 1, NULL, &t, &c);
                 retained_input = NULL;
@@ -2060,6 +2224,14 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
             d->damage.x, d->damage.y, d->damage.w, d->damage.h, d->differing, d->outside_differing,
             d->outside_changed, d->changed_pixels, d->negative_differing,
             (unsigned long long)d->partial_hash, (unsigned long long)d->full_hash, d->reason ? d->reason : "-");
+        if (primary && which == 3) {
+            primary_damage_action(s, which, 0, x, y);
+            rmgui_showcase_pointer_button(x, y, 0);
+        }
+        if (primary) {
+            rmgui_showcase_pointer_leave();
+            FATAL(rmgui_showcase_frame() == 0);
+        }
     }
     retained_measurement = 0;
     sg_destroy_view(initial);
@@ -2549,6 +2721,11 @@ static void json_native(const bench_scene_t *s)
         "\"reason\":\"family-kind GPU batches are in gpu-batches.jsonl; metric classes are not opcode classes\"}}", json);
 }
 
+static void json_rect(rmgui_rect_t rect)
+{
+    fprintf(json, "[%d,%d,%d,%d]", rect.x, rect.y, rect.w, rect.h);
+}
+
 static void json_retained(void)
 {
     fputs(",\"native_retained\":[", json);
@@ -2561,12 +2738,47 @@ static void json_retained(void)
         fprintf(json, ",\"damage_provenance\":\"%s\",\"production_probe\":\"%s\","
             "\"production_damage_rect\":[%d,%d,%d,%d],\"production_damage_pixels\":%zu,"
             "\"mesh_excluded_from_api_damage_collection\":%s,"
-            "\"performance_scope\":\"native API only; no product dirty-region savings or idle-host claim\"",
-            d->api_only ? "synthetic-api-only" : "showcase-native-presenter",
+            "\"performance_scope\":\"%s\"",
+            d->production_native ? "showcase-native-presenter-plus-native-mesh-union" :
+                d->api_only ? "synthetic-api-only" : "showcase-native-presenter",
             d->api_only ? "preceding independent live action; normal mesh presenter" : "same action",
             d->production_damage.x, d->production_damage.y, d->production_damage.w, d->production_damage.h,
             (size_t)d->production_damage.w * d->production_damage.h,
-            d->mesh_damage_excluded ? "true" : "false");
+            d->mesh_damage_excluded ? "true" : "false",
+            d->production_native ? "production native frame API exercise; no idle-host claim" :
+                "native API only; no product dirty-region savings or idle-host claim");
+        if (d->production_native) {
+            fputs(",\"production_native\":true,"
+                "\"transition_scope\":\"enter/leave/enter; bell pointer crosses the visible badge corner; "
+                "window first PRESS-to-MOVE/return/move exposes old bounds\","
+                "\"transitions\":[", json);
+            for (int step = 0; step < d->transition_count; ++step) {
+                fprintf(json, "%s{\"phase\":\"%s\",\"production_damage_rect\":",
+                    step ? "," : "", d->transitions[step].entering ? "enter-or-move" : "leave-or-return");
+                json_rect(d->transitions[step].production);
+                fputs(",\"native_mesh_damage_rect\":", json);
+                json_rect(d->transitions[step].mesh);
+                fputs(",\"damage_rect\":", json);
+                json_rect(d->transitions[step].damage);
+                fprintf(json, ",\"load_action\":\"%s\",\"initial_prior_output\":%s",
+                    d->transitions[step].retained ? "LOAD" : "CLEAR",
+                    d->transitions[step].retained ? "true" : "false");
+                fputs(",\"differing_bounds_top_down\":", json);
+                json_rect(d->transitions[step].differing_bounds);
+                fputs(",\"outside_damage_differing_bounds_top_down\":", json);
+                json_rect(d->transitions[step].outside_bounds);
+                fprintf(json, ",\"previous_fnv1a64\":\"%016llx\"",
+                    (unsigned long long)d->transitions[step].previous_hash);
+                fprintf(json, ",\"partial_fnv1a64\":\"%016llx\",\"full_fnv1a64\":\"%016llx\","
+                    "\"differing_pixels\":%zu,\"outside_damage_differing_pixels\":%zu,"
+                    "\"outside_damage_changed_pixels\":%zu,\"changed_pixels\":%zu}",
+                    (unsigned long long)d->transitions[step].partial_hash,
+                    (unsigned long long)d->transitions[step].full_hash,
+                    d->transitions[step].differing, d->transitions[step].outside_differing,
+                    d->transitions[step].outside_changed, d->transitions[step].changed);
+            }
+            fputc(']', json);
+        }
         if (d->applicable) {
             fprintf(json, ",\"damage_rect\":[%d,%d,%d,%d],\"damage_pixels\":%zu,"
                 "\"root_ui_pass_pixels\":%zu,\"snapshot_copy_pixels\":%zu,"
@@ -2718,7 +2930,8 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
     if (retained_capture_only) {
         FATAL(sized && s->kind == KIND_SHOWCASE &&
             (!strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD") ||
-             strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@")));
+             strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@") ||
+             primary_damage_case(s) >= 0));
         retained_probe(s, frames, warmup);
         FATAL(result.retained_count > 0);
         int bad = 0, applicable = 0;
@@ -2767,6 +2980,7 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
         if (!scene_filter && !strcmp(result.status, "PASS") && s->kind == KIND_SHOWCASE && !changed_frames &&
             (strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@") ||
+             strstr(s->name, "Desktop-Environment-experience-rest@") ||
              !strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD") ||
              !strcmp(rmgui_showcase_page_label(s->index), "SCROLL"))) {
             retained_probe(s, frames, warmup);
@@ -2892,6 +3106,13 @@ static void run_glass_scenes(int frames, int warmup)
                 snprintf(s.name, sizeof s.name, "showcase/Desktop-Environment-%s-%s@%dx",
                     skins[skin], states[state], scale);
                 run_scene(&s, frames, warmup);
+                if (retained_capture_only && skin == 1 && state == 0)
+                    for (int which = 0; which < 4; ++which) {
+                        snprintf(s.name, sizeof s.name,
+                            "showcase/Desktop-Environment-experience-damage-%s@%dx",
+                            PRIMARY_DAMAGE_NAMES[which], scale);
+                        run_scene(&s, frames, warmup);
+                    }
                 if (gesture) rmgui_showcase_pointer_button(x, y, 0);
                 rmgui_showcase_pointer_leave();
                 (void)rmgui_showcase_advance(2000);

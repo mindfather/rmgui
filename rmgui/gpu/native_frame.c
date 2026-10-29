@@ -123,8 +123,8 @@ static rmgui_native_result_t encode_scope(rmgui_native_t *g,
         if (result!=RMGUI_NATIVE_OK) return result;
     }
     int root=target==rmgui__native_root_target(g) && scope==0;
-    rmgui_rect_t region=scope==0 && target==RMGUI_GPU_SLOT_INVALID ? g->damage :
-        (rmgui_rect_t){0,0,stream->width,stream->height};
+    rmgui_rect_t region=scope==0 ? (target==RMGUI_GPU_SLOT_INVALID ? g->damage :
+        rmgui__native_root_region(g)) : (rmgui_rect_t){0,0,stream->width,stream->height};
     rmgui__native_scope_enter(g,target,scope,stream->width,stream->height,region,
         target==RMGUI_GPU_SLOT_INVALID || (root && g->frame.initial_view.id));
     for (size_t i=0;i<stream->command_count;++i) {

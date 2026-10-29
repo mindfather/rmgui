@@ -18,6 +18,7 @@ typedef struct {
     unsigned char *capture_pixels;
     unsigned char *surface_class;
     rmgui__gpu_slot_id root;
+    rmgui_rect_t root_region;
     uint32_t counting_target;
 } native_effect_state;
 
@@ -70,6 +71,7 @@ void rmgui__native_effects_frame_begin(rmgui_native_t *g)
     s->depth=s->capture_count=s->capture_bytes=s->preflight_capture_bytes=0;
     s->counting_target=2; s->root=RMGUI_GPU_SLOT_INVALID;
     s->ordered_command=SIZE_MAX;
+    s->root_region=(rmgui_rect_t){0};
     if (s->surface_class) memset(s->surface_class,0,g->store->slot_count);
 }
 
@@ -132,6 +134,25 @@ rmgui_native_result_t rmgui__native_scope_flush(rmgui__native_context_t *c)
     return RMGUI_NATIVE_OK;
 }
 
+static void root_include(native_effect_state *s, rmgui_rect_t r, int width, int height)
+{
+    if (r.w<=0 || r.h<=0) return;
+    int64_t left=r.x, top=r.y, right=(int64_t)r.x+r.w, bottom=(int64_t)r.y+r.h;
+    if (left<0) left=0;
+    if (top<0) top=0;
+    if (right>width) right=width;
+    if (bottom>height) bottom=height;
+    if (left>=right || top>=bottom) return;
+    rmgui_rect_t old=s->root_region;
+    if (old.w>0 && old.h>0) {
+        if (old.x<left) left=old.x;
+        if (old.y<top) top=old.y;
+        if ((int64_t)old.x+old.w>right) right=(int64_t)old.x+old.w;
+        if ((int64_t)old.y+old.h>bottom) bottom=(int64_t)old.y+old.h;
+    }
+    s->root_region=(rmgui_rect_t){(int)left,(int)top,(int)(right-left),(int)(bottom-top)};
+}
+
 rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
     rmgui_rect_t region, rmgui__gpu_slot_id *out)
 {
@@ -142,6 +163,8 @@ rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
         result=rmgui__native_effect_target(c,region.w,region.h,out);
     if (result==RMGUI_NATIVE_OK)
         result=rmgui__native_blur_copy(c,c->target,region,*out,region.w,region.h,1);
+    if (result==RMGUI_NATIVE_OK && c->writer->counting && c->scope==0)
+        root_include(state(c->native),region,c->width,c->height);
     if (result==RMGUI_NATIVE_OK && !c->writer->counting) {
         if (c->scope==0) ++c->native->pending_stats.root_copies;
         c->native->pending_stats.copied_pixels+=(size_t)region.w*(size_t)region.h;
@@ -229,6 +252,9 @@ void rmgui__native_effects_publish(rmgui_native_t *g)
 rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *g)
 { return state(g)->root; }
 
+rmgui_rect_t rmgui__native_root_region(rmgui_native_t *g)
+{ return state(g)->root_region; }
+
 rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *g)
 {
     size_t ordered=state(g)->ordered_command;
@@ -236,7 +262,9 @@ rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *g)
     g->status.opcode=g->stream->commands[ordered].op;
     g->status.command_index=ordered;
     if (!g->frame.initial_view.id && !g->frame.transparent_initial) return RMGUI_NATIVE_REFUSED;
-    g->pending_stats.dependency_pixels+=(size_t)g->frame.width*(size_t)g->frame.height;
+    root_include(state(g),g->damage,g->frame.width,g->frame.height);
+    rmgui_rect_t region=state(g)->root_region;
+    g->pending_stats.dependency_pixels+=(size_t)region.w*(size_t)region.h;
     rmgui__native_context_t c={.native=g,.store=g->store,.writer=&g->writer,
         .stream=g->stream,.width=g->frame.width,.height=g->frame.height};
     rmgui_native_result_t result=rmgui__native_effect_target(&c,c.width,c.height,&state(g)->root);
@@ -251,8 +279,8 @@ rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *g)
     rmgui__gpu_slot_id initial;
     result=rmgui__gpu_store_external(g->store,&external,&initial);
     if (result!=RMGUI_NATIVE_OK) return result;
-    return rmgui__native_blur_copy(&c,initial,(rmgui_rect_t){0,0,c.width,c.height},
-        state(g)->root,c.width,c.height,1);
+    return rmgui__native_blur_copy_scissored(&c,initial,(rmgui_rect_t){0,0,c.width,c.height},
+        state(g)->root,c.width,c.height,1,region);
 }
 
 void rmgui__native_effects_resource_stats(rmgui_native_t *g)
