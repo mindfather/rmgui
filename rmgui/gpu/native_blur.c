@@ -398,7 +398,10 @@ static rmgui_native_result_t blur_surface(rmgui__native_context_t *c,
             .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
             .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
             .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
-        if (out) out->flags=RMGUI_NATIVE_QUAD_FRAME_SHADOW;
+        if (out) {
+            out->flags=RMGUI_NATIVE_QUAD_FRAME_SHADOW;
+            out->uv[0]=instance->p1[0];
+        }
     }
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
 }

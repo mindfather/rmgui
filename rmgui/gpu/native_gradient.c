@@ -149,7 +149,7 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
                 .resource=(uint32_t)count};
             v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
             v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
-            float *tuples[3]={v->p0,v->p1,v->uv};
+            float *tuples[3]={v->p0,v->clip,v->uv};
             for (int i=0;i<count;++i) {
                 rmgui_draw_vgrad_stop_t stop;
                 memcpy(&stop,c->stream->payload+array.offset+(size_t)i*sizeof stop,sizeof stop);

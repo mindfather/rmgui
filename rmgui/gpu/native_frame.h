@@ -6,10 +6,11 @@
  * append their contiguous prefix here. Only adjacent equal keys merge; clip
  * and tint/opacity live in instances. Preflight/encode issue no sg calls.
  * CHEAP kinds: SOLID=0, OUTLINE=1, ROUNDED=2, GLYPH=3, VGRAD=4,
- * FRAME_SHADOW=5. rect is x,y,w,h; clip is device left,top,right,bottom.
- * GLYPH uv is atlas x,y,w,h in texels; ROUNDED p0.x is clamped radius.
- * VGRAD p0/p1/uv are RGB,row tuples, resource is stop count. FRAME_SHADOW
- * p0/p1 are frame rect/radii, resource is support. Both use parameter=0.
+ * FRAME_SHADOW=5. rect is x,y,w,h; clip is device left,top,right,bottom
+ * except for VGRAD. GLYPH uv is atlas x,y,w,h in texels; ROUNDED p0.x is
+ * clamped radius. VGRAD p0/clip/uv are RGB,row tuples, resource is stop
+ * count (2 or 3). FRAME_SHADOW p0 is frame rect, uv.x is uniform clamped
+ * radius, resource is support. p1 and parameter are unused by CHEAP.
  * Glyph coverage multiplies tint alpha
  * and uses the frame's independent linear R8 atlas binding at view slot 0.
  * New programs add their stage blocks to native_programs.glsl and create all
