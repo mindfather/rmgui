@@ -226,6 +226,39 @@ static void nf_opaque_replace_batch(rmgui_native_t *native)
     puts("PASS native opaque REPLACE/OVER coalescing preserves partial-alpha and hidden-RGB copy");
 }
 
+static void nf_quad_diagonal(rmgui_native_t *native)
+{
+    CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
+    int width=nf.reference.width,height=nf.reference.height;
+    rmgui_rect_t clip={2,1,26,12};
+    const rmgui_rect_t boxes[]={{-3,-2,17,17},{14,-2,17,17}};
+    const rmgui_color_t colors[]={{231,17,193,153},{31,223,41,102}};
+    rmgui_target_t target=record_begin(&nf_record,width,height);
+    rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){0,0,width,height},
+        (rmgui_color_t){0,0,0,85});
+    for (size_t i=0;i<2;++i) {
+        rmgui_draw_fill_rect_to(&target,boxes[i],colors[i]);
+        nf_record.commands[nf_record.stream.command_count-1].clip=clip;
+    }
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+    nf_render(native,nf_pixels,0,0);
+    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+        unsigned expected[4]={0,0,0,85};
+        int interior=0;
+        for (size_t i=0;i<2;++i) if (contains(clip,x,y) && contains(boxes[i],x,y)) {
+            const unsigned source[4]={colors[i].r,colors[i].g,colors[i].b,colors[i].a};
+            for (unsigned c=0;c<4;++c)
+                expected[c]=(source[c]*(c==3 ? 255 : source[3])+
+                    expected[c]*(255-source[3])+127)/255;
+            interior=1;
+        }
+        size_t p=4*((size_t)y*(size_t)width+(size_t)x);
+        for (unsigned c=0;c<4;++c)
+            CHECK(abs((int)nf_pixels[p+c]-(int)expected[c])<=(interior && c!=3 ? 1 : 0));
+    }
+    puts("PASS native adjacent clipped odd translucent quads preserve diagonal OVER RGBA and exterior");
+}
+
 static void nf_render_tiles(rmgui_native_t *native)
 {
     int width=nf.reference.width,height=nf.reference.height;
@@ -610,6 +643,7 @@ int main(void)
     nf_blend_variants(native);
     nf_boundaries(native);
     nf_opaque_replace_batch(native);
+    nf_quad_diagonal(native);
     nf_tile_pair(&desc);
     nf_sprite_bridge(&desc);
     nf_carrier_pairs(native);
