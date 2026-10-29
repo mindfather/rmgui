@@ -80,7 +80,7 @@ void main() {
         bool filled=blur_frame_inside(position,params,glyph_uv.x);
         vec4 color=vec4(filled ? 1.0 : blur_falloff(distance,float(quad_resource)));
         float coverage=1.0,opacity=1.0;
-        frag_color=vec4(vec3(0.0),(color.a*tint.a)*(coverage*opacity));
+        frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
         return;
     }
     vec2 p=device_position;
