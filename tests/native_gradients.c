@@ -199,6 +199,66 @@ static void field_boundaries(rmgui_native_t *native)
     }
 }
 
+static void field_vgrad_order(rmgui_native_t *native)
+{
+    static unsigned char coverage[8*10];
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque) {
+        CHECK(native_fixture_build(&field_fixture,NATIVE_VGRAD,scale,opaque,0));
+        int width=field_fixture.reference.width,height=field_fixture.reference.height;
+        size_t bytes=field_fixture.reference.stride*(size_t)height;
+        memcpy(field_fixture.rgba,field_fixture.initial,bytes);
+        rmgui_fb_t fb={width,height,field_fixture.rgba};
+        recording *records[]={&field_child,&field_record};
+        rmgui_rect_t rect={8*scale,7*scale,41*scale,37*scale};
+        rmgui_rect_t clip={13*scale,11*scale,27*scale,25*scale};
+        rmgui_color_t gradient={73,111,193,255};
+        for (int y=0;y<5*scale;++y) for (int x=0;x<4*scale;++x)
+            coverage[y*4*scale+x]=(unsigned char)((x+y)%3 ? 231 : 17);
+        for (unsigned t=0;t<2;++t) {
+            rmgui_target_t target=record_begin(records[t],width,height);
+            rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){9*scale,8*scale,36*scale,32*scale},
+                (rmgui_color_t){33,55,77,91});
+            rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){11*scale,9*scale,18*scale,19*scale},
+                5*scale,(rmgui_color_t){193,17,113,137});
+            rmgui_draw_rect_to(&target,(rmgui_rect_t){11*scale,10*scale,20*scale,20*scale},
+                (rmgui_color_t){31,193,47,201});
+            captured_glyph(&target,105+(uint64_t)scale,coverage,
+                4*scale,5*scale,18*scale,13*scale);
+            rmgui_draw_vgrad_stop_t stops[]={{0,{73,111,193,0}},
+                {13*scale+1,{73,111,193,7}},{32*scale+1,{73,111,193,131}}};
+            rmgui_draw_vgrad_to(&target,rect,stops,3);
+            captured_glyph(&target,105+(uint64_t)scale,coverage,
+                4*scale,5*scale,22*scale,19*scale);
+            rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){26*scale,21*scale,8*scale,10*scale},
+                (rmgui_color_t){17,173,29,151});
+            rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){34*scale,5*scale,12*scale,40*scale},
+                4*scale,(rmgui_color_t){193,17,113,137});
+            rmgui_draw_rect_to(&target,(rmgui_rect_t){30*scale,20*scale,14*scale,19*scale},
+                (rmgui_color_t){31,193,47,201});
+            for (size_t i=0;i<records[t]->stream.command_count;++i)
+                records[t]->commands[i].clip=clip;
+            CHECK(rmgui_target_finish(&records[t]->stream)==RMGUI_TARGET_OK);
+        }
+        CHECK(rmgui_target_submit(&field_child.stream,&fb,NULL,0)==RMGUI_TARGET_OK);
+        field_fixture.meta=(native_roi){.roi={0,0,width,height}};
+        for (int frame=0;frame<2;++frame) {
+            field_render(native); field_check("opaque-vgrad-clipped-glyph-shape-order");
+            for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+                size_t at=((size_t)y*(size_t)width+(size_t)x)*4;
+                int inside=x>=clip.x && x<clip.x+clip.w && y>=clip.y && y<clip.y+clip.h;
+                if (!inside) CHECK(!memcmp(field_pixels+at,field_fixture.initial+at,4));
+                else {
+                    CHECK(field_pixels[at+3]==255);
+                    if (x<22*scale || (y<19*scale && x<34*scale))
+                        CHECK(!memcmp(field_pixels+at,&gradient,4));
+                }
+            }
+            if (frame) CHECK(!memcmp(field_uncached,field_pixels,bytes));
+            else memcpy(field_uncached,field_pixels,bytes);
+        }
+    }
+}
+
 static void field_batch_and_cache(rmgui_native_t *native)
 {
     size_t cold=0;
@@ -527,6 +587,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
+    field_vgrad_order(native);
     field_radial_pair(native);
     field_retained_frames(native);
     field_translucent_repeat(native);

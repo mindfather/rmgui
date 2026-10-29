@@ -5,12 +5,6 @@
  * diagnostic frames. Ordinary timing series exclude diagnostics.
  * Prints GL_RENDERER and a human table. Exit 0 iff
  * no scene or diagnostic errored or failed; REFUSED/CAPACITY scenes are nonfatal. */
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-#ifndef __linux__
-#error "CPU_CLOCK diagnostic requires Linux perf_event_open and thread CPU clocks"
-#endif
 #define _POSIX_C_SOURCE 200809L
 #ifndef SOKOL_GLES3
 #define SOKOL_GLES3
@@ -32,20 +26,14 @@
 #include "gpu/rmgui_showcase_native_mesh.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <errno.h>
-#include <inttypes.h>
-#include <linux/perf_event.h>
 #include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <sys/ioctl.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 /* The nine painter scenes of the record oracle, verbatim (static scenes[],
@@ -1318,208 +1306,12 @@ static retained_input_t *retained_input;
 static int retained_measurement;
 static native_run_t evidence_run;
 
-enum { CPU_CLOCK_RECORD, CPU_CLOCK_PREPARE, CPU_CLOCK_CONSUME, CPU_CLOCK_RASTER, CPU_CLOCK_PHASES };
-typedef struct {
-    uint64_t cycles, refcycles, enabled_ns, running_ns, cpu_ns;
-    int cpu;
-} cpu_clock_stamp_t;
-typedef struct {
-    uint64_t cycles, refcycles, cpu_ns, wall_ns, enabled_ns, running_ns;
-    int cpu_start, cpu_end;
-} cpu_clock_sample_t;
-static struct {
-    char scene[96];
-    int count[CPU_CLOCK_PHASES];
-    cpu_clock_sample_t samples[CPU_CLOCK_PHASES][MAX_SAMPLES];
-} cpu_clock_cases[2];
-static int cpu_clock_fds[2] = {-1, -1};
-static uint64_t cpu_clock_ids[2];
-static int cpu_clock_native_case = -1;
-static const char *cpu_clock_inactive_reason = "not_configured";
-
-static void cpu_clock_close(void)
-{
-    int error = 0;
-    for (int i = 1; i >= 0; --i) {
-        if (cpu_clock_fds[i] < 0) continue;
-        int fd = cpu_clock_fds[i];
-        cpu_clock_fds[i] = -1;
-        if (close(fd) != 0 && !error) error = errno;
-    }
-    if (error) {
-        fprintf(stderr, "CPU_CLOCK unavailable: close errno=%d (%s)\n", error, strerror(error));
-        _Exit(2);
-    }
-}
-
-static _Noreturn void cpu_clock_unavailable(const char *facility, int error)
-{
-    fprintf(stderr, "CPU_CLOCK unavailable: %s errno=%d (%s)\n",
-        facility, error, strerror(error));
-    cpu_clock_close();
-    exit(2);
-}
-
-static cpu_clock_stamp_t cpu_clock_stamp(void)
-{
-    struct {
-        uint64_t nr, enabled_ns, running_ns;
-        struct { uint64_t value, id; } events[2];
-    } group;
-    ssize_t bytes = read(cpu_clock_fds[0], &group, sizeof group);
-    if (bytes < 0) cpu_clock_unavailable("perf group read", errno);
-    if ((size_t)bytes != sizeof group || group.nr != 2)
-        cpu_clock_unavailable("perf group read size/nr", EPROTO);
-    cpu_clock_stamp_t stamp = {.enabled_ns = group.enabled_ns, .running_ns = group.running_ns};
-    unsigned int found = 0;
-    for (int i = 0; i < 2; ++i) {
-        unsigned int bit = group.events[i].id == cpu_clock_ids[0] ? 1u :
-            group.events[i].id == cpu_clock_ids[1] ? 2u : 0u;
-        if (!bit || (found & bit)) cpu_clock_unavailable("perf group event IDs", EPROTO);
-        found |= bit;
-        if (bit == 1u) stamp.cycles = group.events[i].value;
-        else stamp.refcycles = group.events[i].value;
-    }
-    if (found != 3u || group.running_ns > group.enabled_ns)
-        cpu_clock_unavailable("perf group coverage/IDs", EPROTO);
-    struct timespec ts;
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0)
-        cpu_clock_unavailable("CLOCK_THREAD_CPUTIME_ID", errno);
-    stamp.cpu_ns = (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
-    stamp.cpu = sched_getcpu();
-    if (stamp.cpu < 0) cpu_clock_unavailable("sched_getcpu", errno);
-    return stamp;
-}
-
-static void cpu_clock_open(void)
-{
-    FATAL(atexit(cpu_clock_close) == 0);
-    struct perf_event_attr attr = {0};
-    attr.type = PERF_TYPE_HARDWARE;
-    attr.size = sizeof attr;
-    attr.disabled = 1;
-    attr.exclude_kernel = 1;
-    attr.exclude_hv = 1;
-    attr.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_ID |
-        PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
-    const uint64_t config[2] = {PERF_COUNT_HW_CPU_CYCLES, PERF_COUNT_HW_REF_CPU_CYCLES};
-    const char *const names[2] = {"perf_event_open cycles:u", "perf_event_open ref-cycles:u"};
-    for (int i = 0; i < 2; ++i) {
-        attr.config = config[i];
-        cpu_clock_fds[i] = (int)syscall(SYS_perf_event_open, &attr, 0, -1,
-            i ? cpu_clock_fds[0] : -1, PERF_FLAG_FD_CLOEXEC);
-        if (cpu_clock_fds[i] < 0) cpu_clock_unavailable(names[i], errno);
-        if (ioctl(cpu_clock_fds[i], PERF_EVENT_IOC_ID, &cpu_clock_ids[i]) != 0)
-            cpu_clock_unavailable("PERF_EVENT_IOC_ID", errno);
-    }
-    if (cpu_clock_ids[0] == cpu_clock_ids[1])
-        cpu_clock_unavailable("distinct perf event IDs", EPROTO);
-    if (ioctl(cpu_clock_fds[0], PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP) != 0)
-        cpu_clock_unavailable("PERF_EVENT_IOC_RESET group", errno);
-    if (ioctl(cpu_clock_fds[0], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP) != 0)
-        cpu_clock_unavailable("PERF_EVENT_IOC_ENABLE group", errno);
-    (void)cpu_clock_stamp();
-}
-
-static int cpu_clock_case(const bench_scene_t *s)
-{
-    if (cpu_clock_inactive_reason || s->kind != KIND_SYNTHETIC || s->index != 0 ||
-        s->scale < 1 || s->scale > 2 || changed_frames || batch_native ||
-        retained_measurement || retained_input || native_profile_only ||
-        retained_profile_only || retained_capture_only) return -1;
-    int which = s->scale - 1;
-    copy_string(cpu_clock_cases[which].scene, sizeof cpu_clock_cases[which].scene, s->name);
-    return which;
-}
-
-static void cpu_clock_save(int which, int phase, const cpu_clock_stamp_t *start,
-    const cpu_clock_stamp_t *end, double wall_ms)
-{
-    if (end->cycles < start->cycles || end->refcycles < start->refcycles ||
-        end->cpu_ns < start->cpu_ns || end->enabled_ns < start->enabled_ns ||
-        end->running_ns < start->running_ns)
-        cpu_clock_unavailable("nonmonotonic phase counters", EPROTO);
-    uint64_t enabled_ns = end->enabled_ns - start->enabled_ns;
-    uint64_t running_ns = end->running_ns - start->running_ns;
-    if (!enabled_ns || !running_ns || running_ns != enabled_ns) {
-        fprintf(stderr, "CPU_CLOCK invalid: case=%d phase=%d enabled_ns=%" PRIu64
-            " running_ns=%" PRIu64 " (zero or multiplexed coverage)\n",
-            which, phase, enabled_ns, running_ns);
-        cpu_clock_unavailable("invalid phase coverage", EPROTO);
-    }
-    int at = cpu_clock_cases[which].count[phase];
-    FATAL(at >= 0 && at < MAX_SAMPLES && wall_ms >= 0);
-    cpu_clock_cases[which].samples[phase][at] = (cpu_clock_sample_t){
-        .cycles = end->cycles - start->cycles, .refcycles = end->refcycles - start->refcycles,
-        .cpu_ns = end->cpu_ns - start->cpu_ns, .wall_ns = (uint64_t)(wall_ms * 1e6 + 0.5),
-        .enabled_ns = end->enabled_ns - start->enabled_ns,
-        .running_ns = end->running_ns - start->running_ns,
-        .cpu_start = start->cpu, .cpu_end = end->cpu};
-    ++cpu_clock_cases[which].count[phase];
-}
-
-static void cpu_clock_emit(int frames, int warmup)
-{
-    const char *const phases[CPU_CLOCK_PHASES] = {
-        "native_record", "native_prepare", "native_consume", "cpu_raster"};
-    enum { OUTPUT_BYTES = 60 * 1024 };
-    static char output[OUTPUT_BYTES + 1];
-    int bytes;
-    if (cpu_clock_inactive_reason) {
-        bytes = snprintf(output, sizeof output,
-            "CPU_CLOCK_META diagnostic=1 active=0 reason=%s frames=%d warmup=%d "
-            "perf_opened=0 raw_records=0 latency_qualification=0\n",
-            cpu_clock_inactive_reason, frames, warmup);
-    } else {
-        bytes = snprintf(output, sizeof output,
-            "CPU_CLOCK_META diagnostic=1 active=1 reason=normal_unfiltered_30_5 "
-            "perturbed=1 pid=0 cpu=-1 inherit=0 "
-            "type=hardware events=cycles:u,ref-cycles:u group=1 exclude_kernel=1 exclude_hv=1 "
-            "read_format=GROUP|ID|TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING "
-            "cycles_id=%" PRIu64 " refcycles_id=%" PRIu64 " frames=%d warmup=%d "
-            "cpu_clock=CLOCK_THREAD_CPUTIME_ID wall_clock=CLOCK_MONOTONIC "
-            "wall_ns=rounded_existing_ms stamp_order=perf_read,thread_clock,getcpu "
-            "boundary_skew=1 residual_counter_overhead=1 cpu_endpoints_not_migration_count=1 "
-            "coverage=raw_unscaled require_enabled_eq_running=1 zero_coverage=invalid "
-            "latency_qualification=0\n",
-            cpu_clock_ids[0], cpu_clock_ids[1], frames, warmup);
-    }
-    FATAL(bytes >= 0 && (size_t)bytes < sizeof output);
-    size_t used = (size_t)bytes;
-    if (!cpu_clock_inactive_reason) {
-        for (int which = 0; which < 2; ++which) {
-            FATAL(cpu_clock_cases[which].scene[0]);
-            for (int phase = 0; phase < CPU_CLOCK_PHASES; ++phase) {
-                FATAL(cpu_clock_cases[which].count[phase] == frames);
-                for (int i = 0; i < frames; ++i) {
-                    const cpu_clock_sample_t *s = &cpu_clock_cases[which].samples[phase][i];
-                    size_t available = sizeof output - used;
-                    bytes = snprintf(output + used, available,
-                        "CPU_CLOCK scene=%s phase=%s sample=%d cycles=%" PRIu64
-                        " refcycles=%" PRIu64 " cpu_ns=%" PRIu64 " wall_ns=%" PRIu64
-                        " enabled_ns=%" PRIu64 " running_ns=%" PRIu64 " cpu_start=%d cpu_end=%d\n",
-                        cpu_clock_cases[which].scene, phases[phase], i, s->cycles, s->refcycles,
-                        s->cpu_ns, s->wall_ns, s->enabled_ns, s->running_ns, s->cpu_start, s->cpu_end);
-                    FATAL(bytes >= 0 && (size_t)bytes < available);
-                    used += (size_t)bytes;
-                }
-            }
-        }
-    }
-    FATAL(used <= OUTPUT_BYTES);
-    FATAL(fwrite(output, 1, used, stdout) == used);
-    FATAL(fflush(stdout) == 0);
-}
-
 static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_t *native, int verify, size_t *corrupted,
     frame_times_t *t, rmgui_native_stats_t *c)
 {
     native_run_t *run = batch_native || retained_measurement ? &evidence_run : &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
-    int clock_case = cpu_clock_native_case;
-    cpu_clock_stamp_t stamps[5];
-    if (clock_case >= 0) stamps[0] = cpu_clock_stamp();
     double t0 = now_ms();
     if (!verify && !retained_input) scene_step(s);
     const char *refused = NULL;
@@ -1537,7 +1329,6 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         FATAL(rmgui_target_finish(stream)==RMGUI_TARGET_OK);
     }
     double t1 = now_ms();
-    if (clock_case >= 0) stamps[1] = cpu_clock_stamp();
     if (corrupted) {
         if (!native_corrupt_rect_sources(stream, 0, corrupted) || !*corrupted) {
             rmgui_target_discard(stream);
@@ -1594,7 +1385,6 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         run->verdict_valid = 1;
     }
     double t2 = now_ms();
-    if (clock_case >= 0) stamps[2] = cpu_clock_stamp();
     if (r != RMGUI_NATIVE_OK) {
         double ignored;
         if (!corrupted) run->stage = "prepare";
@@ -1604,13 +1394,11 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = gpu->att_r,
         .action.colors[0] = {.load_action = retained ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE}});
-    if (clock_case >= 0) stamps[3] = cpu_clock_stamp();
     double t3 = now_ms();
     if (verify) allocation_guard = 1;
     r = rmgui_native_consume(native);
     allocation_guard = 0;
     double t4 = now_ms();
-    if (clock_case >= 0) stamps[4] = cpu_clock_stamp();
     if (r == RMGUI_NATIVE_OK && verify) {
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, s->width, s->height, GL_RGBA, GL_UNSIGNED_BYTE, readback_pixels);
@@ -1623,11 +1411,6 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     *c = native_bench_counters(before, rmgui_native_stats(native));
     if (!corrupted && !verify) run->mesh_steady = mesh_stats;
     if (r != RMGUI_NATIVE_OK && !corrupted) run->stage = "consume";
-    if (clock_case >= 0 && r == RMGUI_NATIVE_OK) {
-        cpu_clock_save(clock_case, CPU_CLOCK_RECORD, &stamps[0], &stamps[1], t->record);
-        cpu_clock_save(clock_case, CPU_CLOCK_PREPARE, &stamps[1], &stamps[2], t->prepare);
-        cpu_clock_save(clock_case, CPU_CLOCK_CONSUME, &stamps[3], &stamps[4], t->consume);
-    }
     return r;
 }
 
@@ -1954,7 +1737,6 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
         return;
     }
-    int clock_case = cpu_clock_case(s);
     for (int i = 0; r == RMGUI_NATIVE_OK && i < warmup + frames + 2 + changed_frames; ++i) {
         changed_frame_phase=i&1;
         int verify = i >= warmup + frames + 1;
@@ -1971,9 +1753,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         }
         frame_times_t t = {0};
         rmgui_native_stats_t c = {0};
-        cpu_clock_native_case = i > warmup && !verify ? clock_case : -1;
         r = native_frame(s, &gpu, native, verify, NULL, &t, &c);
-        cpu_clock_native_case = -1;
         if (r != RMGUI_NATIVE_OK) break;
         run->cpu_fallbacks_observed += c.cpu_fallbacks;
         if (i == 0) {
@@ -2081,23 +1861,17 @@ static int size_capacity(const bench_scene_t *s)
 
 static void measure_cpu(const bench_scene_t *s, gpu_t *gpu, int frames, int warmup)
 {
-    int clock_case = cpu_clock_case(s);
     for (int i = 0; i < warmup + frames + 1; ++i) {
-        int clock_sample = clock_case >= 0 && i >= warmup && i < warmup + frames;
-        cpu_clock_stamp_t start, end;
-        if (clock_sample) start = cpu_clock_stamp();
         double t0 = now_ms(), upload, draw, gpu_ms;
         scene_step(s);
         const rmgui_fb_t *fb = cpu_paint(s);
         double t1 = now_ms();
-        if (clock_sample) end = cpu_clock_stamp();
         int verify = i == warmup + frames; /* extra verified frame, not timed */
         present_cpu(gpu, fb, (rmgui_rect_t){0, 0, s->width, s->height}, verify ? readback_pixels : NULL,
             &upload, &draw, &gpu_ms);
         double t2 = now_ms();
         if (verify) compare_frame(&result.a_check, fb->pixels, readback_pixels, s->width, s->height);
         if (i < warmup || verify) continue;
-        if (clock_sample) cpu_clock_save(clock_case, CPU_CLOCK_RASTER, &start, &end, t1 - t0);
         add(&result.a_total, t2 - t0); add(&result.a_raster, t1 - t0);
         add(&result.a_upload, upload); add(&result.a_draw, draw);
         if (gpu_ms >= 0) add(&result.a_gpu, gpu_ms);
@@ -3447,10 +3221,6 @@ int main(int argc, char **argv)
             "negative_restore_finish=11 negative_partial_finish=12 "
             "native_finish=after_sg_commit no_earlier_finish_inside_native_frame");
     }
-    cpu_clock_inactive_reason = scene_filter ? "filtered_run" :
-        frames != 30 || warmup != 5 ? "requires_frames30_warmup5" :
-        changed_frames ? "changed_frames" : NULL;
-    if (!cpu_clock_inactive_reason) cpu_clock_open();
     big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
     big.payload = malloc(BIG_PAYLOAD);
     big.resources = calloc(BIG_RESOURCES, sizeof *big.resources);
@@ -3511,8 +3281,6 @@ int main(int argc, char **argv)
     FATAL(fclose(json) == 0);
     batch_timers_close();
     context_close();
-    cpu_clock_close();
-    cpu_clock_emit(frames, warmup);
 
     printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "Native scene (median ms)", "status",
         "A:cpu+upl", "B:record", "C:prep", "C:cons", "D:e2e", "gpu(A)", "gpu(D)", "A/D");
