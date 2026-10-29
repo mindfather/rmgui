@@ -7,16 +7,14 @@ in vec4 instance_uv;
 in vec4 instance_tint;
 in uint instance_flags;
 in vec4 instance_p0;
-in vec4 instance_p1;
-in uvec2 instance_indices;
+in uint instance_resource;
 out vec2 device_position;
 flat out vec4 shape;
 flat out vec4 clip_rect;
 flat out vec4 glyph_uv;
 flat out vec4 tint;
 flat out vec4 params;
-flat out vec4 params1;
-flat out uvec2 indices;
+flat out uint resource;
 flat out float kind;
 void main() {
     vec2 lo,hi;
@@ -31,7 +29,7 @@ void main() {
     else device_position=p;
     shape=instance_rect; clip_rect=instance_clip;
     glyph_uv=instance_uv; tint=instance_tint; params=instance_p0;
-    params1=instance_p1; indices=instance_indices;
+    resource=instance_resource;
     kind=mod(float(instance_flags),256.0);
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
 }
@@ -47,21 +45,20 @@ flat in vec4 clip_rect;
 flat in vec4 glyph_uv;
 flat in vec4 tint;
 flat in vec4 params;
-flat in vec4 params1;
-flat in uvec2 indices;
+flat in uint resource;
 flat in float kind;
 out vec4 frag_color;
 @include_block native_cheap_coverage
 @include_block native_blur_distance
 vec4 cheap_stop(int index) {
-    return index==0 ? params : index==1 ? params1 : glyph_uv;
+    return index==0 ? params : index==1 ? clip_rect : glyph_uv;
 }
 vec4 cheap_stop_color(float position) {
     vec4 stop=cheap_stop(0);
     float a=stop.w;
     vec4 color=vec4(stop.rgb,1.0);
     if (position<=a) return color;
-    for (int i=1;i<int(indices.x);++i) {
+    for (int i=1;i<int(resource);++i) {
         stop=cheap_stop(i);
         float b=stop.w;
         vec4 other=vec4(stop.rgb,1.0);
@@ -79,9 +76,9 @@ void main() {
     }
     if (kind==5.0) {
         vec2 position=floor(device_position)+vec2(0.5);
-        float distance=blur_distance(position,params,params1);
-        bool filled=blur_frame_inside(position,params,params1.x);
-        vec4 color=vec4(filled ? 1.0 : blur_falloff(distance,float(indices.x)));
+        float distance=blur_distance(position,params,vec4(glyph_uv.x));
+        bool filled=blur_frame_inside(position,params,glyph_uv.x);
+        vec4 color=vec4(filled ? 1.0 : blur_falloff(distance,float(resource)));
         float coverage=1.0,opacity=1.0;
         frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
         return;
