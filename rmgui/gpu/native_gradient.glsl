@@ -134,6 +134,7 @@ void main() {
         }
     }
     if (field_kind!=0u && color.a>0.0) color.rgb/=color.a;
+    if (field_kind==0u) color.a=1.0;
     frag_color=color;
 }
 @end
