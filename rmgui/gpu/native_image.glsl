@@ -53,7 +53,7 @@ void main() {
 }
 @end
 
-@fs native_image_fs
+@block native_image_fragment
 layout(binding=1) uniform native_image_fragment_params {
     vec4 image_extent;
     vec4 mask_extent;
@@ -64,10 +64,8 @@ layout(binding=0) uniform texture2D glyph_atlas;
 layout(binding=0) uniform sampler glyph_sampler;
 layout(binding=1) uniform texture2D source_image;
 layout(binding=2) uniform texture2D shape_image;
-layout(binding=4) uniform texture2D straight_image;
 layout(binding=1) uniform sampler source_sampler;
 layout(binding=2) uniform sampler shape_sampler;
-layout(binding=4) uniform sampler straight_sampler;
 in vec2 device_position;
 flat in vec4 shape;
 flat in vec4 source_rect;
@@ -84,6 +82,34 @@ flat in vec4 shade_middle;
 flat in vec4 shade_high;
 out vec4 frag_color;
 @include_block native_cheap_coverage
+@end
+
+@block native_image_cheap
+    if (control.x<0.0) {
+        float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
+            -control.x-1.0,control.y);
+        frag_color=vec4(tint.rgb,tint.a*coverage);
+        return;
+    }
+@end
+
+@block native_image_coverage
+    float coverage=1.0;
+    if (control.y>0.0) {
+        vec2 q=abs(device_position-rounded.xy-rounded.zw*0.5)-(rounded.zw*0.5-vec2(control.y));
+        float distance=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-control.y;
+        coverage=clamp(0.5-distance,0.0,1.0);
+    }
+    if (control.z>0.0) {
+        vec2 uv=(floor((floor(device_position)-mask_rect.xy)/mask_rect.zw*mask_extent.zw)+vec2(0.5))/mask_extent.xy;
+        if (settings.w>0.0) uv.y=1.0-uv.y;
+        coverage*=texture(sampler2D(shape_image,shape_sampler),uv).r;
+    }
+    frag_color=vec4(color.rgb,color.a*coverage);
+@end
+
+@fs native_image_nearest_fs
+@include_block native_image_fragment
 float stretch(float i,float source_count,float destination_count) {
     if (destination_count<=1.0) return 0.0;
     return floor(i*(source_count-1.0)/(destination_count-1.0)+0.5);
@@ -93,6 +119,50 @@ vec3 sprite_cell(float i,float destination_count,float source_count,float near_s
     if (i>=destination_count-far_dest) return vec3(i-destination_count+far_dest,far_source,far_dest);
     return vec3(i-near_dest,source_count-near_source-far_source,destination_count-near_dest-far_dest);
 }
+void main() {
+@include_block native_image_cheap
+    vec2 local=floor(device_position-shape.xy);
+    vec2 pixel=source_rect.xy;
+    if (control.x==3.0) {
+        vec3 x=sprite_cell(local.x,shape.z,source_rect.z,borders.x,borders.z,destination_borders.x,destination_borders.z);
+        vec3 y=sprite_cell(local.y,shape.w,source_rect.w,borders.y,borders.w,destination_borders.y,destination_borders.w);
+        bool center_x=local.x>=destination_borders.x && local.x<shape.z-destination_borders.z;
+        bool center_y=local.y>=destination_borders.y && local.y<shape.w-destination_borders.w;
+        if (x.y<=0.0 || y.y<=0.0 || (center_x && center_y && options.z>0.0)) discard;
+        bool tiled=center_x && center_y ? options.y>=2.0 : mod(options.y,2.0)>0.0;
+        vec2 period=max(vec2(1.0),floor(vec2(x.y,y.y)*options.x/100.0+vec2(0.5)));
+        float sx=center_x && tiled ? floor(mod(x.x,period.x)*x.y/period.x) : stretch(x.x,x.y,x.z);
+        float sy=center_y && tiled ? floor(mod(y.x,period.y)*y.y/period.y) : stretch(y.x,y.y,y.z);
+        if (local.x>=destination_borders.x) sx+=center_x ? borders.x : source_rect.z-borders.z;
+        if (local.y>=destination_borders.y) sy+=center_y ? borders.y : source_rect.w-borders.w;
+        pixel+=vec2(sx,sy)+vec2(0.5);
+    } else if (control.x==4.0) {
+        pixel+=floor(mod(floor(device_position)-tile.xy,tile.zw)*source_rect.zw/tile.zw)+vec2(0.5);
+    } else if (control.x==1.0) {
+        pixel+=vec2(stretch(local.x,source_rect.z,shape.z),stretch(local.y,source_rect.w,shape.w))+vec2(0.5);
+    } else pixel+=floor(local*source_rect.zw/shape.zw)+vec2(0.5);
+    vec4 color;
+    vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
+    if (settings.z>0.0) uv.y=1.0-uv.y;
+    color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+    if (settings.y>0.0) color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
+    float stops=options.w;
+    if (stops>0.0) {
+        float luminance=dot(color.rgb,vec3(54.0,183.0,19.0))/256.0;
+        vec4 ramp;
+        if (stops==2.0) ramp=mix(shade_low,shade_high,luminance);
+        else if (luminance<=128.0/255.0) ramp=mix(shade_low,shade_middle,luminance*255.0/128.0);
+        else ramp=mix(shade_middle,shade_high,(luminance*255.0-128.0)/127.0);
+        color=vec4(ramp.rgb,color.a*ramp.a);
+    } else color*=tint;
+@include_block native_image_coverage
+}
+@end
+
+@fs native_image_filtered_fs
+@include_block native_image_fragment
+layout(binding=4) uniform texture2D straight_image;
+layout(binding=4) uniform sampler straight_sampler;
 vec4 fetch_source(vec2 pixel) {
     vec2 uv=pixel/image_extent.xy;
     if (settings.z>0.0) uv.y=1.0-uv.y;
@@ -147,73 +217,22 @@ vec4 filtered_source(vec2 pixel) {
     return result;
 }
 void main() {
-    if (control.x<0.0) {
-        float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
-            -control.x-1.0,control.y);
-        frag_color=vec4(tint.rgb,tint.a*coverage);
-        return;
-    }
-    vec2 local=floor(device_position-shape.xy);
+@include_block native_image_cheap
     vec2 pixel=source_rect.xy;
-    if (control.x==3.0) {
-        vec3 x=sprite_cell(local.x,shape.z,source_rect.z,borders.x,borders.z,destination_borders.x,destination_borders.z);
-        vec3 y=sprite_cell(local.y,shape.w,source_rect.w,borders.y,borders.w,destination_borders.y,destination_borders.w);
-        bool center_x=local.x>=destination_borders.x && local.x<shape.z-destination_borders.z;
-        bool center_y=local.y>=destination_borders.y && local.y<shape.w-destination_borders.w;
-        if (x.y<=0.0 || y.y<=0.0 || (center_x && center_y && options.z>0.0)) discard;
-        bool tiled=center_x && center_y ? options.y>=2.0 : mod(options.y,2.0)>0.0;
-        vec2 period=max(vec2(1.0),floor(vec2(x.y,y.y)*options.x/100.0+vec2(0.5)));
-        float sx=center_x && tiled ? floor(mod(x.x,period.x)*x.y/period.x) : stretch(x.x,x.y,x.z);
-        float sy=center_y && tiled ? floor(mod(y.x,period.y)*y.y/period.y) : stretch(y.x,y.y,y.z);
-        if (local.x>=destination_borders.x) sx+=center_x ? borders.x : source_rect.z-borders.z;
-        if (local.y>=destination_borders.y) sy+=center_y ? borders.y : source_rect.w-borders.w;
-        pixel+=vec2(sx,sy)+vec2(0.5);
-    } else if (control.x==4.0) {
-        pixel+=floor(mod(floor(device_position)-tile.xy,tile.zw)*source_rect.zw/tile.zw)+vec2(0.5);
-    } else if (control.x==1.0) {
-        pixel+=vec2(stretch(local.x,source_rect.z,shape.z),stretch(local.y,source_rect.w,shape.w))+vec2(0.5);
-    } else if (control.x==2.0) {
-        pixel+=(device_position-shape.xy)*source_rect.zw/shape.zw;
-    } else pixel+=floor(local*source_rect.zw/shape.zw)+vec2(0.5);
+    pixel+=(device_position-shape.xy)*source_rect.zw/shape.zw;
     vec4 color;
-    if (control.x==2.0 && settings.y==0.0) color=straight_bilinear(pixel);
-    else if (control.x==2.0) color=filtered_source(pixel);
-    else {
-        vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
+    if (settings.y==0.0) color=straight_bilinear(pixel);
+    else color=filtered_source(pixel);
+    color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
+    vec2 point=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5));
+    if (color.a==0.0 && all(lessThanEqual(source_rect.zw/shape.zw,vec2(2.0))) &&
+        all(lessThan(abs(fract(point-vec2(0.5))),vec2(0.00001)))) {
+        vec2 uv=point/image_extent.xy;
         if (settings.z>0.0) uv.y=1.0-uv.y;
-        color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+        color.rgb=textureLod(sampler2D(straight_image,straight_sampler),uv,0.0).rgb;
     }
-    if (settings.y>0.0 || control.x==2.0) color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
-    if (control.x==2.0) {
-        vec2 point=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5));
-        if (color.a==0.0 && all(lessThanEqual(source_rect.zw/shape.zw,vec2(2.0))) &&
-            all(lessThan(abs(fract(point-vec2(0.5))),vec2(0.00001)))) {
-            vec2 uv=point/image_extent.xy;
-            if (settings.z>0.0) uv.y=1.0-uv.y;
-            color.rgb=textureLod(sampler2D(straight_image,straight_sampler),uv,0.0).rgb;
-        }
-        color.a=floor(color.a*255.0+0.5001)/255.0;
-    }
-    float stops=options.w;
-    if (stops>0.0) {
-        float luminance=dot(color.rgb,vec3(54.0,183.0,19.0))/256.0;
-        vec4 ramp;
-        if (stops==2.0) ramp=mix(shade_low,shade_high,luminance);
-        else if (luminance<=128.0/255.0) ramp=mix(shade_low,shade_middle,luminance*255.0/128.0);
-        else ramp=mix(shade_middle,shade_high,(luminance*255.0-128.0)/127.0);
-        color=vec4(ramp.rgb,color.a*ramp.a);
-    } else color*=tint;
-    float coverage=1.0;
-    if (control.y>0.0) {
-        vec2 q=abs(device_position-rounded.xy-rounded.zw*0.5)-(rounded.zw*0.5-vec2(control.y));
-        float distance=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-control.y;
-        coverage=clamp(0.5-distance,0.0,1.0);
-    }
-    if (control.z>0.0) {
-        vec2 uv=(floor((floor(device_position)-mask_rect.xy)/mask_rect.zw*mask_extent.zw)+vec2(0.5))/mask_extent.xy;
-        if (settings.w>0.0) uv.y=1.0-uv.y;
-        coverage*=texture(sampler2D(shape_image,shape_sampler),uv).r;
-    }
-    frag_color=vec4(color.rgb,color.a*coverage);
+    color.a=floor(color.a*255.0+0.5001)/255.0;
+    color*=tint;
+@include_block native_image_coverage
 }
 @end

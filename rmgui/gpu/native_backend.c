@@ -140,10 +140,10 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
     sg_apply_scissor_rect(pass->region.x,pass->region.y,pass->region.w,pass->region.h,true);
     ++g->pending_stats.scissor_changes;
     int pipeline=-1;
-    rmgui__native_paint_draw_state_t paint={.blend=-1};
+    rmgui__native_paint_draw_state_t paint={.pipeline=-1};
     for (size_t i=pass->first_run;i<pass->first_run+pass->run_count;++i) {
         const rmgui__native_run_t *run=&g->writer.runs[i];
-        if (run->key.program!=RMGUI_NATIVE_PROGRAM_PAINT) paint.blend=-1;
+        if (run->key.program!=RMGUI_NATIVE_PROGRAM_PAINT) paint.pipeline=-1;
         if (run->key.program==RMGUI_NATIVE_PROGRAM_FIELD) { rmgui__native_field_program_draw(g,pass,run); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) {
             rmgui__native_paint_program_draw(g,pass,run,&paint); pipeline=-1; continue;
