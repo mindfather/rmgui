@@ -81,12 +81,29 @@
 # phase_ms values use the same timing objects as above. gpu_wait_and_sync is
 # measured per frame as end_to_end - record - prepare - consume, then summarized;
 # it includes pass/commit overhead plus glFinish waiting, not pure GPU time.
+# Experience rest native_retained adds tray-hover, start-hover, bell-badge-corner,
+# and window-exposure at both DPRs. Each records enter/leave/enter (move/return/
+# move), actual normal record-presenter damage and native mesh old/new tile
+# damage from the same input. Scored damage is their union, never derived from
+# pixels; no mesh-count exclusion or event replay. Full damage is a legitimate
+# before-policy baseline (CLEAR, no initial), partial damage uses LOAD and a
+# separately owned prior output. First PRESS-to-MOVE is preserved. Bell pointer
+# crosses the visible badge corner; notification count is unchanged.
+# Exact filtered capture entrypoints:
+# native-retained/showcase/Desktop-Environment-experience-damage-CASE@{1,2}x
+# use FRAMES=2 WARMUP=1 and the existing twelve glFinish boundaries.
 # Native storage is fixed at creation, including 131072 instances.
 # Pool preflight failures retain their native capacity diagnostic.
 set -eu
 native_evidence()
 {
     jq -e '
+      def joined($a;$b):
+        if $a[2]<=0 or $a[3]<=0 then $b
+        elif $b[2]<=0 or $b[3]<=0 then $a
+        else [([$a[0],$b[0]]|min),([$a[1],$b[1]]|min),
+          ([$a[0]+$a[2],$b[0]+$b[2]]|max),([$a[1]+$a[3],$b[1]+$b[3]]|max)] |
+          [.[0],.[1],.[2]-.[0],.[3]-.[1]] end;
       . as $root |
       all(.scenes[] | select(.native.check != null);
         .native.output_fingerprint as $f |
@@ -119,6 +136,26 @@ native_evidence()
             .partial_fnv1a64==.full_fnv1a64 and .cpu_check.status=="PASS" and
             .counters.damage_pixels==.damage_pixels and .end_to_end.n>0 and
             .counters.cpu_fallbacks==0)) and
+        all(1,2; . as $scale |
+          any($root.scenes[]; .name=="showcase/Desktop-Environment-experience-rest@\($scale)x" and
+            ([.native_retained[].case]|sort)==
+              (["tray-hover","start-hover","bell-badge-corner","window-exposure"]|sort) and
+            all(.native_retained[];
+              .applicable and .status=="PASS" and
+              .production_native==true and
+              .damage_provenance=="showcase-native-presenter-plus-native-mesh-union" and
+              (.mesh_excluded_from_api_damage_collection|not) and
+              .damage_pixels>0 and .damage_pixels<=($scale*$scale*1180*760) and
+              ([.transitions[].phase]==["enter-or-move","leave-or-return","enter-or-move"]) and
+              all(.transitions[];
+                .production_damage_rect[2]>0 and .production_damage_rect[3]>0 and
+                .damage_rect==joined(.production_damage_rect;.native_mesh_damage_rect) and
+                .load_action==(if .damage_rect==[0,0,1180*$scale,760*$scale] then "CLEAR" else "LOAD" end) and
+                .initial_prior_output==(.load_action=="LOAD") and
+                .differing_pixels==0 and .outside_damage_differing_pixels==0 and
+                .outside_damage_changed_pixels==0 and .changed_pixels>0 and
+                (.partial_fnv1a64|test("^[0-9a-f]{16}$")) and
+                .partial_fnv1a64==.full_fnv1a64)))) and
         all(.scenes[] | select(.name|test("experience-(drag|resize)-live@"));
           . as $scene | all(.native_retained[];
             .damage_provenance=="synthetic-api-only" and .mesh_excluded_from_api_damage_collection and
@@ -227,6 +264,17 @@ if [ "${1:-}" = --self-test-native ]; then
         changed_pixels:1,negative:{detected:true,differing_pixels:1},
         partial_fnv1a64:"0000000000000000",full_fnv1a64:"0000000000000000",
         cpu_check:{status:"PASS"},counters:{damage_pixels:1,cpu_fallbacks:0},end_to_end:{n:30}};
+      def primary($case;$width;$height):
+        retained($case;"showcase-native-presenter-plus-native-mesh-union") |
+        .production_native=true | .mesh_excluded_from_api_damage_collection=false |
+        .production_damage_rect=[0,0,$width,$height] | .damage_pixels=($width*$height) |
+        .counters.damage_pixels=.damage_pixels |
+        .transitions=(["enter-or-move","leave-or-return","enter-or-move"] |
+          map({phase:.,production_damage_rect:[0,0,$width,$height],
+            native_mesh_damage_rect:[0,0,0,0],load_action:"CLEAR",initial_prior_output:false,
+            damage_rect:[0,0,$width,$height],differing_pixels:0,outside_damage_differing_pixels:0,
+            outside_damage_changed_pixels:0,changed_pixels:1,
+            partial_fnv1a64:"0000000000000000",full_fnv1a64:"0000000000000000"}));
       .hardware_evidence=true | .changed_frames=false | .scenes |= map(
       ((.name|startswith("showcase/Desktop-Environment")) and
        (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
@@ -239,6 +287,9 @@ if [ "${1:-}" = --self-test-native ]; then
         elif (.name|test("^showcase/Desktop-Environment-(lion|experience)-(drag|resize)-live@[12]x$"))
         then [retained((if (.name|contains("-drag-live@")) then "live_drag" else "live_resize" end);
           "synthetic-api-only")]
+        elif (.name|test("^showcase/Desktop-Environment-experience-rest@[12]x$"))
+        then . as $scene | ["tray-hover","start-hover","bell-badge-corner","window-exposure"] |
+          map(primary(.;$scene.width;$scene.height))
         else [] end) |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
@@ -267,7 +318,7 @@ if [ "${1:-}" = --self-test-native ]; then
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance changed-frame positive fixture' >&2; exit 1;
     }
     echo 'NATIVE_ACCEPT_CONTROL PASS changed_frames_without_retained'
-    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_changed_missing_fill evidence_changed_draws; do
+    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary evidence_changed_missing_fill evidence_changed_draws; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
@@ -303,6 +354,18 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="evidence_missing_retained" then .scenes |= map(if .name=="showcase/TEXT_FIELD@2x" then .native_retained=[] else . end)
           elif $control=="evidence_missing_retained_fingerprints" then .scenes |= map(if .name=="showcase/TEXT_FIELD@2x" then .native_retained[0] |= del(.partial_fnv1a64,.full_fnv1a64) else . end)
           elif $control=="evidence_mismatched_retained" then .scenes |= map(if .name=="showcase/Desktop-Environment-experience-drag-live@1x" then .native_retained[0].partial_fnv1a64="0000000000000001" else . end)
+          elif $control=="evidence_missing_primary" then .scenes |= map(
+            if .name=="showcase/Desktop-Environment-experience-rest@1x" then .native_retained=[] else . end)
+          elif $control=="evidence_primary_leave" then .scenes |= map(
+            if .name=="showcase/Desktop-Environment-experience-rest@2x"
+            then .native_retained[0].transitions[1].differing_pixels=1 else . end)
+          elif $control=="evidence_primary_union" then .scenes |= map(
+            if .name=="showcase/Desktop-Environment-experience-rest@1x"
+            then .native_retained[1].transitions[0].damage_rect=[0,0,1,1] else . end)
+          elif $control=="evidence_nonproduction_primary" then .scenes |= map(
+            if .name=="showcase/Desktop-Environment-experience-rest@2x"
+            then .native_retained[0] |= (.production_native=false | .damage_provenance="synthetic-api-only")
+            else . end)
           elif $control=="evidence_changed_missing_fill" then .changed_frames=true | .scenes |= map(
             select(.name!="synthetic/fill-solid@1x") | .native_retained=[] |
             if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
