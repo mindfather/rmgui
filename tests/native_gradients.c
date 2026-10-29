@@ -342,12 +342,11 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
         rmgui_fb_blit_to(&cpu,&image,0,0);
         rmgui_rect_t rect={0,0,64,56};
         if (ramp) {
-            rmgui_gradient_stop_t stops[]={{0,{11,71,193,255}},{0,{11,71,193,255}},
-                {65535,{219,193,43,255}},{65535,{219,193,43,255}}};
+            rmgui_gradient_stop_t stops[]={{0,{11,71,193,255}},{65535,{219,193,43,255}}};
             CHECK(rmgui_gradient_linear_to(&target,rect,rect,(rmgui_draw_point_t){0,0},
-                (rmgui_draw_point_t){0,56*Q},stops,4,RMGUI_DRAW_MODE_OVER)==0);
+                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
             CHECK(rmgui_gradient_linear_to(&cpu,rect,rect,(rmgui_draw_point_t){0,0},
-                (rmgui_draw_point_t){0,56*Q},stops,4,RMGUI_DRAW_MODE_OVER)==0);
+                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
         } else {
             rmgui_draw_vgrad_stop_t stops[]={{0,{11,71,193,255}},{0,{11,71,193,255}},
                 {55,{219,193,43,255}},{55,{219,193,43,255}}};
@@ -358,7 +357,7 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
         field_fixture.meta=(native_roi){.roi={rect.x,rect.y,rect.w,rect.h}};
         field_render(native);
         CHECK(rmgui_native_stats(native).instances==images+1);
-        CHECK(native->writer.parameter_count==mixed.parameters);
+        CHECK(native->writer.parameter_count==images*RMGUI_NATIVE_BLIT_ROWS+(ramp ? 4u : 8u));
         CHECK(rmgui_native_status(native).images==1);
         field_check(ramp ? "mixed-image-ramp-parameters" : "mixed-image-vgrad-parameters");
     }
