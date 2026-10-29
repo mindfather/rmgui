@@ -214,7 +214,7 @@ static void effect_result(const char *name, int negative)
         ++effect_failures;
     }
     if (negative) ++effect_controls; else ++effect_cases;
-    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu centroid=%.9g alpha-energy-error-percent=%.9g reference-alpha-energy=%.9g candidate-alpha-energy=%.9g reference-alpha-max=%.9g candidate-alpha-max=%.9g\n",
+    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu centroid=%.9g alpha-energy-error-percent=%.9g reference-alpha-energy=%.9g candidate-alpha-energy=%.9g reference-alpha-max=%.9g candidate-alpha-max=%.9g contract=display-unorm-v1\n",
         good ? "PASS" : "FAIL",name,native_tolerances[effect_fixture.op].name,
         effect_fixture.scale,effect_fixture.opaque,effect_fixture.variant,negative,
         report.failed_metric ? report.failed_metric : "none",report.failed_value,report.failed_threshold,
@@ -805,7 +805,7 @@ static void effect_ordered_blurs(rmgui_native_t *native)
             effect_external=NULL;
             sg_destroy_view(view); sg_destroy_image(image);
             ++effect_cases;
-            printf("PASS native-effects case=ordered-backdrop-vs-straight-native-prefix sigma=%g scale=%d opaque=%d exact-output-bytes=%zu exact-capture-bytes=%zu\n",
+            printf("PASS native-effects case=ordered-backdrop-vs-straight-native-prefix sigma=%g scale=%d opaque=%d exact-output-bytes=%zu exact-capture-bytes=%zu contract=display-unorm-v1\n",
                 (double)effect_sigma,scale,opaque,bytes,sizeof effect_capture_expected);
         }
 }
@@ -846,7 +846,7 @@ static void effect_captures(rmgui_native_t *native)
                 effect_result(mode ? "cpu-capture-publication-order-oob-alpha" : "gpu-only-capture-order-zero-readback",0);
             } else {
                 ++effect_cases;
-                puts("PASS native-effects case=cancel-cpu-capture-untouched");
+                puts("PASS native-effects case=cancel-cpu-capture-untouched contract=display-unorm-v1");
             }
         }
     }
@@ -1005,15 +1005,11 @@ static void effect_thin_blurs(rmgui_native_t *native)
     effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
     effect_custom_frame(native,effect_blur_paint,-1);
     effect_result("visible-energy-blur-centroid-positive",0);
-    double visible_energy=0;
-    for (int i=0;i<effect_fixture.reference.width*effect_fixture.reference.height;++i)
-        visible_energy+=effect_fixture.coverage[i];
-    CHECK(visible_energy>=255);
     effect_custom_frame(native,effect_blur_paint,EFFECT_SHIFT_BLUR);
     native_report shifted;
     CHECK(!effect_compare(&shifted) && shifted.centroid_shift>0.5);
     printf("MEASURED native-effects sigma=4 control=visible-energy-shift reference-alpha-energy=%.9g centroid=%.9g\n",
-        visible_energy,shifted.centroid_shift);
+        shifted.reference_alpha_energy,shifted.centroid_shift);
     effect_result("visible-energy-blur-centroid-shift",1);
     effect_sigma=4;
     for (int opaque=0;opaque<=1;++opaque) {
@@ -1183,7 +1179,7 @@ static void effect_capture_failures(rmgui_native_t *native)
         for (size_t i=0;i<sizeof second_pixels;++i) CHECK(second_pixels[i]==0xA7);
         effect_readback_fail_at=0;
         sg_commit(); ++effect_cases; ++effect_frames;
-        printf("PASS native-effects case=capture-callback-failure-original-index index=%zu\n",status.command_index);
+        printf("PASS native-effects case=capture-callback-failure-original-index index=%zu contract=display-unorm-v1\n",status.command_index);
     }
 }
 
@@ -1266,29 +1262,58 @@ static void effect_frame_precision(rmgui_native_t *native)
     rmgui_native_stats_t after=rmgui_native_stats(native);
     CHECK(memcmp(&before,&after,sizeof before)==0);
     ++effect_cases; ++effect_frames;
-    puts("PASS native-effects case=frame-radius2049-refused-before-prefix-gpu-work");
+    puts("PASS native-effects case=frame-radius2049-refused-before-prefix-gpu-work contract=display-unorm-v1");
 }
 
 static int effect_black_case,effect_black_changed;
+static const struct { int alpha,support,radius; rmgui_rect_t rect; } effect_black_cases[]={
+    {0,12,6,{12,10,32,28}}, {1,1,0,{12,10,32,28}},
+    {110,12,6,{12,10,32,28}}, {255,0,-7,{12,10,32,28}},
+    {255,16384,1000,{31,27,1,1}}, {110,12,2048,{-2048,8,4096,4096}},
+    {255,1,0,{-40,-30,1,1}}, {110,12,6,{-7,-5,32,28}}};
+
+static rmgui_rect_t effect_black_rect(void)
+{
+    int s=effect_fixture.scale;
+    rmgui_rect_t rect=effect_black_cases[effect_black_case].rect;
+    if (effect_black_case!=5) {
+        rect.x*=s; rect.y*=s; rect.w*=s; rect.h*=s;
+    }
+    return rect;
+}
+
+static rmgui_rect_t effect_black_clip(void)
+{
+    int s=effect_fixture.scale;
+    return (rmgui_rect_t){(effect_black_changed ? 7 : 3)*s,5*s,49*s,43*s};
+}
+
+static void effect_frame_coverage_exact(rmgui_rect_t rect,rmgui_rect_t clip,int radius)
+{
+    native_fixture *f=&effect_fixture;
+    if (radius>rect.w/2) radius=rect.w/2;
+    if (radius>rect.h/2) radius=rect.h/2;
+    if (radius<0) radius=0;
+    clip=rmgui_rect_intersect(clip,fixture_clip(f,-1));
+    for (int y=0;y<f->reference.height;++y) for (int x=0;x<f->reference.width;++x) {
+        if (!contains(clip,x,y) || !contains(rect,x,y)) continue;
+        int64_t row=(int64_t)y-rect.y,edge=rect.h-1-row;
+        int64_t column=(int64_t)x-rect.x,near_x=rect.w-1-column;
+        if (row<edge) edge=row;
+        if (column<near_x) near_x=column;
+        int64_t dx=radius-near_x,dy=radius-edge;
+        if (edge>=radius || near_x>=radius || dx*dx+dy*dy<=(int64_t)radius*radius)
+            f->regions[(size_t)y*(size_t)f->reference.width+(size_t)x]|=NATIVE_REGION_COVERAGE_EXACT;
+    }
+}
 
 static void effect_black_frame_paint(rmgui_target_t *target,int fault)
 {
     (void)fault;
-    static const struct { int alpha,support,radius; rmgui_rect_t rect; } cases[]={
-        {0,12,6,{12,10,32,28}}, {1,1,0,{12,10,32,28}},
-        {110,12,6,{12,10,32,28}}, {255,0,-7,{12,10,32,28}},
-        {255,16384,1000,{31,27,1,1}}, {110,12,2048,{-2048,8,4096,4096}},
-        {255,1,0,{-40,-30,1,1}}, {110,12,6,{-7,-5,32,28}}};
-    int s=effect_fixture.scale;
-    rmgui_rect_t rect=cases[effect_black_case].rect;
-    if (effect_black_case!=5) {
-        rect.x*=s; rect.y*=s; rect.w*=s; rect.h*=s;
-    }
-    rmgui_rect_t clip={(effect_black_changed ? 7 : 3)*s,5*s,49*s,43*s};
-    rmgui_color_t color={0,0,0,(uint8_t)cases[effect_black_case].alpha};
+    rmgui_color_t color={0,0,0,(uint8_t)effect_black_cases[effect_black_case].alpha};
     if (effect_black_changed) color.a=(uint8_t)(255-color.a);
-    rmgui_draw_frame_shadow_to(target,rect,clip,cases[effect_black_case].radius,
-        cases[effect_black_case].support,color);
+    rmgui_draw_frame_shadow_to(target,effect_black_rect(),effect_black_clip(),
+        effect_black_cases[effect_black_case].radius,effect_black_cases[effect_black_case].support,color);
 }
 
 static void effect_black_frames(rmgui_native_t *native)
@@ -1300,8 +1325,36 @@ static void effect_black_frames(rmgui_native_t *native)
                 effect_custom_begin(NATIVE_FRAME_SHADOW,scale,opaque,0);
                 rmgui_rect_t all={0,0,effect_fixture.reference.width,effect_fixture.reference.height};
                 effect_custom_reference(effect_black_frame_paint,all,0);
+                effect_frame_coverage_exact(effect_black_rect(),effect_black_clip(),
+                    effect_black_cases[effect_black_case].radius);
                 effect_custom_frame(native,effect_black_frame_paint,-1);
                 effect_result("black-frame-alpha-support-radius-clip-fresh-frame",0);
+                if (effect_black_case==1 && frame==0) for (int raised=0;raised<=1;++raised) {
+                    effect_custom_frame(native,effect_black_frame_paint,-1);
+                    size_t changed=0,retained=0;
+                    int local_max=0,width=effect_fixture.reference.width;
+                    rmgui_rect_t rect=effect_black_rect();
+                    for (int y=0;y<effect_fixture.reference.height;++y) for (int x=0;x<width;++x) {
+                        size_t p=(size_t)y*(size_t)width+(size_t)x;
+                        if ((effect_fixture.regions[p]&NATIVE_REGION_COVERAGE_EXACT) &&
+                            x<rect.x+rect.w/2) {
+                            CHECK(effect_fixture.coverage[p]==1 && effect_coverage[p]==1);
+                            effect_coverage[p]=(uint8_t)(raised ? 2 : 0);
+                            ++changed;
+                        } else if (effect_coverage[p]) ++retained;
+                        int delta=abs((int)effect_fixture.coverage[p]-effect_coverage[p]);
+                        if (delta>local_max) local_max=delta;
+                    }
+                    CHECK(changed>0 && retained>0 && local_max==1);
+                    CHECK(memcmp(effect_pixels,effect_saved,effect_fixture.reference.stride*
+                        (size_t)effect_fixture.reference.height)==0);
+                    native_report report;
+                    CHECK(!effect_compare(&report) && report.failed_metric &&
+                        strcmp(report.failed_metric,"exact_coverage_max")==0 &&
+                        report.failed_value==1 && report.failed_threshold==0);
+                    effect_result(raised ? "standalone-exact-alpha1-interior-raised-to2" :
+                        "standalone-exact-alpha1-interior-erased-other-coverage-retained",1);
+                }
             }
 }
 
@@ -1344,15 +1397,17 @@ static void effect_encoded_frames(rmgui_native_t *native)
             for (int y=0;y<height;++y) for (int x=0;x<width;++x)
                 effect_fixture.coverage[(size_t)y*(size_t)width+(size_t)x]=
                     contains(effect_encoded_clip(),x,y) ? 255 : 0;
+            effect_custom_metadata((rmgui_rect_t){0,0,width,height},0);
+            effect_frame_coverage_exact(effect_encoded_clip(),effect_encoded_clip(),0);
             effect_encoded_support=16384;
             effect_custom_frame(native,effect_encoded_frame_paint,-1);
             CHECK(memcmp(effect_pixels,effect_fixture.rgba,bytes)==0);
             CHECK(memcmp(effect_coverage,effect_fixture.coverage,pixels)==0);
-            ++positive; ++effect_cases;
+            ++positive; effect_result("encoded-frame-support16384-authored-clip-coverage",0);
             effect_encoded_support=64;
             effect_custom_frame(native,effect_encoded_frame_paint,-1);
             CHECK(memcmp(effect_coverage,effect_fixture.coverage,pixels)!=0);
-            ++negative; ++effect_controls;
+            ++negative; effect_result("encoded-frame-wrong-support64",1);
             for (int invalid=0;invalid<2;++invalid) {
                 effect_encoded_support=invalid ? 16385 : -1;
                 rmgui_target_t target=record_begin(&effect_record,width,height);
@@ -1371,7 +1426,7 @@ static void effect_encoded_frames(rmgui_native_t *native)
                 ++refused; ++effect_cases; ++effect_frames;
             }
         }
-    printf("PASS native-effects case=encoded-frame-support16384 exact-color-and-standalone-coverage=%u wrong-support64-rejected=%u invalid-minus1-and16385-refused-before-prefix=%u traced-buffer-writes=%zu\n",
+    printf("PASS native-effects case=encoded-frame-support16384 exact-color-and-standalone-coverage=%u wrong-support64-rejected=%u invalid-minus1-and16385-refused-before-prefix=%u traced-buffer-writes=%zu contract=display-unorm-v1\n",
         positive,negative,refused,effect_buffer_writes);
 }
 
@@ -1646,7 +1701,7 @@ static void effect_bounded_roots(rmgui_native_t *native,const char *pool)
         CHECK(effect_stats.copied_pixels-bounded.copied_pixels==canvas);
         CHECK(effect_stats.capture_copies==bounded.capture_copies+1);
         CHECK(effect_stats.readbacks==bounded.readbacks+1);
-        printf("PASS native-effects case=bounded-root-%s pool=%s opaque=%d exact-output-bytes=%zu exact-capture-bytes=%zu root=%d,%d,%d,%d root-scissor-area=%zu full-root-scissor-area=%zu dependency-pixels=%zu full-dependency-pixels=%zu\n",
+        printf("PASS native-effects case=bounded-root-%s pool=%s opaque=%d exact-output-bytes=%zu exact-capture-bytes=%zu root=%d,%d,%d,%d root-scissor-area=%zu full-root-scissor-area=%zu dependency-pixels=%zu full-dependency-pixels=%zu contract=display-unorm-v1\n",
             test->name,pool,opaque,bytes,capture_bytes,test->root.x,test->root.y,test->root.w,
             test->root.h,bounded_area,full_area,bounded.dependency_pixels,effect_stats.dependency_pixels);
         ++effect_cases;
@@ -1678,7 +1733,7 @@ static void effect_root_refusals(rmgui_native_t *native)
     CHECK(statuses[0].result==statuses[1].result && statuses[0].opcode==statuses[1].opcode &&
         statuses[0].command_index==statuses[1].command_index && statuses[0].capacity==statuses[1].capacity);
     ++effect_cases;
-    printf("PASS native-effects case=bounded-root-empty-missing-initial-preserves-refusal-and-capture\n");
+    printf("PASS native-effects case=bounded-root-empty-missing-initial-preserves-refusal-and-capture contract=display-unorm-v1\n");
 }
 
 int main(void)
@@ -1723,7 +1778,7 @@ int main(void)
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
-    printf("%s native-effects software acceptance cases=%zu negative-controls=%zu frames=%zu metric-failures=%zu\n",
+    printf("%s native-effects software acceptance cases=%zu negative-controls=%zu frames=%zu metric-failures=%zu contract=display-unorm-v1\n",
         effect_failures ? "FAIL" : "PASS",effect_cases,effect_controls,effect_frames,effect_failures);
     printf("MEASURED native-effects scope=consumed-including-standalone-coverage-and-controls frames=%zu instances=%zu root-copies=%zu capture-copies=%zu copied-pixels=%zu readbacks=%zu readback-bytes=%zu\n",
         effect_consumed_frames,effect_consumed_instances,effect_consumed_root_copies,
