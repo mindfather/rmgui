@@ -2390,7 +2390,7 @@ static void batch_timers_open(const char *dir)
         "\"draw_span\":\"before sg_draw to next traced GL command\","
         "\"pass_span\":\"before sg_begin_pass to next traced GL command; includes attachment setup and clear\","
         "\"timestamp_span_limit\":\"may include GPU idle awaiting host submission and profiler synchronization; not pure shader execution or isolated clear; ordinary benchmark is authoritative end-to-end\","
-        "\"attribution\":\"instance offsets, family-kind flags, paint parameter modes; shade/mask/rounded/nine_tiled counts overlap modes; clip is left/top/right/bottom; blend is native blend enum\","
+        "\"attribution\":\"instance offsets, family-kind flags, paint parameter modes; shade/mask/rounded/nine_tiled counts overlap modes; clip is left/top/right/bottom, or null for CHEAP VGRAD whose rect is effective geometry with no extra clip; bbox areas count half-open pixel centers; blend is native blend enum\","
         "\"serialization\":\"whole-record JSONL prefix; omitted frame/batch counts in final summary\","
         "\"json_byte_limit\":%u,\"diagnostic_stdout_byte_limit\":%u}\n",
         batch_renderer_class, batch_timer_bits, BATCH_TIMER_RECORDS, BATCH_TIMER_SAMPLES,
@@ -2442,32 +2442,85 @@ static void batch_timers_close(void)
     FATAL(fclose(batch_json) == 0);
 }
 
-static double instance_bbox(const rmgui__native_instance_t *v)
+static const rmgui__native_run_t *batch_run(const rmgui_native_t *native,
+    const batch_timer_record_t *record)
 {
-    double x = fmax(v->rect[0], v->clip[0]), y = fmax(v->rect[1], v->clip[1]);
-    double right = fmin(v->rect[0] + v->rect[2], v->clip[2]);
-    double bottom = fmin(v->rect[1] + v->rect[3], v->clip[3]);
+    if (record->is_pass) return NULL;
+    for (size_t i = 0; i < native->writer.run_count; ++i) {
+        const rmgui__native_run_t *run = &native->writer.runs[i];
+        if (record->first >= run->first && record->first - run->first < run->count) return run;
+    }
+    return NULL;
+}
+
+static int instance_has_clip(const rmgui__native_instance_t *v, const rmgui__native_run_t *run)
+{
+    return !run || run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP ||
+        (v->flags & RMGUI_NATIVE_KIND_MASK) != RMGUI_NATIVE_QUAD_VGRAD;
+}
+
+static double instance_bbox(const rmgui__native_instance_t *v, const rmgui__native_run_t *run)
+{
+    double x = v->rect[0], y = v->rect[1];
+    double right = v->rect[0] + v->rect[2], bottom = v->rect[1] + v->rect[3];
+    if (instance_has_clip(v, run)) {
+        x = fmax(x, v->clip[0]); y = fmax(y, v->clip[1]);
+        right = fmin(right, v->clip[2]); bottom = fmin(bottom, v->clip[3]);
+    }
     return fmax(0, ceil(right - .5) - ceil(x - .5)) *
         fmax(0, ceil(bottom - .5) - ceil(y - .5));
 }
 
-static void batch_attribution(const rmgui_native_t *native, const batch_timer_record_t *record)
+static void batch_bbox_self_check(void)
+{
+    static const struct {
+        unsigned program, kind;
+        float rect[4], clip[4];
+        double pixels;
+    } cases[] = {
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 131072},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, 0,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 0},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {-.5f, -.5f, 3, 2}, {.5f, -.5f, 2.5f, 1.5f}, 4},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD | 256u,
+            {.5f, .5f, 2, 3}, {0, 0, 0, 0}, 6},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {.75f, .75f, .5f, .5f}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {.25f, .25f, .5f, .5f}, {0, 0, 0, 0}, 1},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {0, 0, 0, 4}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {2, 2, -1, 4}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {0, 0, 4, 4}, {3, 0, 2, 4}, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        rmgui__native_run_t run = {.key = {.program = cases[i].program}};
+        rmgui__native_instance_t v = {.flags = cases[i].kind};
+        memcpy(v.rect, cases[i].rect, sizeof v.rect);
+        memcpy(v.clip, cases[i].clip, sizeof v.clip);
+        FATAL(instance_bbox(&v, &run) == cases[i].pixels);
+    }
+}
+
+static void batch_attribution(const rmgui_native_t *native, const batch_timer_record_t *record,
+    const rmgui__native_run_t *run)
 {
     static const char *const names[] = {"blit", "stretch", "filtered", "nine", "tile",
         "promoted_cheap", "shade", "mask", "rounded", "nine_tiled"};
     size_t counts[10] = {0}, large = 0, omitted = 0;
     double areas[10] = {0};
-    const rmgui__native_run_t *run = NULL;
-    for (size_t i = 0; i < native->writer.run_count; ++i) {
-        const rmgui__native_run_t *r = &native->writer.runs[i];
-        if (record->first >= r->first && record->first - r->first < r->count) { run = r; break; }
-    }
     if (record->is_pass || !run || (run->key.program != RMGUI_NATIVE_PROGRAM_PAINT &&
         run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP)) return;
     int paint = run->key.program == RMGUI_NATIVE_PROGRAM_PAINT;
     for (size_t i = 0; paint && i < record->count; ++i) {
         const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
-        double area = instance_bbox(v);
+        double area = instance_bbox(v, run);
         int mode = 5, shade = 0, mask = 0, rounded = 0;
         if (v->p0[0] >= 0) {
             size_t base = (size_t)v->p0[0];
@@ -2496,15 +2549,18 @@ static void batch_attribution(const rmgui_native_t *native, const batch_timer_re
     fputs("],\"large\":[", json);
     for (size_t i = 0; i < record->count; ++i) {
         const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
-        double area = instance_bbox(v);
+        double area = instance_bbox(v, run);
         if (area < 65536 && run->key.blend != RMGUI_NATIVE_BLEND_REPLACE) continue;
         if (large >= 64) { ++omitted; continue; }
         const char *mode = !paint ? "cheap" : v->p0[0] < 0 ? names[5] :
             names[(int)native->writer.parameters[(size_t)v->p0[0]][0]];
-        fprintf(json, "%s{\"instance\":%zu,\"rect\":[%.4f,%.4f,%.4f,%.4f],"
-            "\"clip\":[%.4f,%.4f,%.4f,%.4f],\"mode\":\"%s\",\"blend\":%u,\"bbox_pixels\":%.0f}",
-            large++ ? "," : "", record->first + i, v->rect[0], v->rect[1], v->rect[2], v->rect[3],
-            v->clip[0], v->clip[1], v->clip[2], v->clip[3], mode, (unsigned)run->key.blend, area);
+        fprintf(json, "%s{\"instance\":%zu,\"rect\":[%.4f,%.4f,%.4f,%.4f],\"clip\":",
+            large++ ? "," : "", record->first + i, v->rect[0], v->rect[1], v->rect[2], v->rect[3]);
+        if (instance_has_clip(v, run))
+            fprintf(json, "[%.4f,%.4f,%.4f,%.4f]", v->clip[0], v->clip[1], v->clip[2], v->clip[3]);
+        else fputs("null", json);
+        fprintf(json, ",\"mode\":\"%s\",\"blend\":%u,\"bbox_pixels\":%.0f}",
+            mode, (unsigned)run->key.blend, area);
     }
     fprintf(json, "],\"large_omitted\":%zu", omitted);
 }
@@ -2563,17 +2619,12 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                 fputs(",\"members\":[", json);
                 size_t kinds[256] = {0};
                 double quad_pixels[256] = {0};
+                const rmgui__native_run_t *run = batch_run(native, record);
                 for (size_t j = 0; j < record->count; ++j) {
                     const rmgui__native_instance_t *instance = &native->writer.instances[record->first + j];
                     unsigned kind = instance->flags & RMGUI_NATIVE_KIND_MASK;
                     ++kinds[kind];
-                    double lo_x = fmax(instance->rect[0], instance->clip[0]);
-                    double lo_y = fmax(instance->rect[1], instance->clip[1]);
-                    double hi_x = fmin(instance->rect[0] + instance->rect[2], instance->clip[2]);
-                    double hi_y = fmin(instance->rect[1] + instance->rect[3], instance->clip[3]);
-                    double width = fmax(0, ceil(hi_x - .5) - ceil(lo_x - .5));
-                    double height = fmax(0, ceil(hi_y - .5) - ceil(lo_y - .5));
-                    quad_pixels[kind] += width * height;
+                    quad_pixels[kind] += instance_bbox(instance, run);
                 }
                 int first = 1;
                 for (unsigned k = 0; k < 256; ++k) if (kinds[k]) {
@@ -2585,7 +2636,7 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                     first = 0;
                 }
                 fputc(']', json);
-                batch_attribution(native, record);
+                batch_attribution(native, record, run);
                 fputs(",\"elapsed_gpu_ns\":", json);
                 if (!strcmp(status, "ok")) fprintf(json, "%llu", (unsigned long long)elapsed);
                 else fputs("null", json);
@@ -3200,6 +3251,7 @@ int main(int argc, char **argv)
         return 2;
     }
     FATAL(native_bench_self_check());
+    batch_bbox_self_check();
     if (argc == 5) scene_filter = argv[4];
     if (scene_filter && !strncmp(scene_filter, "native-retained/", 16)) {
         retained_capture_only = 1;
