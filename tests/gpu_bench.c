@@ -12,6 +12,7 @@
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
 #include "native_internal.h"
+#include "native_frame.h"
 #include "gpu_sokol.h"
 #include "rmgui_showcase_internal.h"
 #include "target_effects.h"
