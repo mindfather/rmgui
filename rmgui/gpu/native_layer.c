@@ -153,18 +153,25 @@ static void root_include(native_effect_state *s, rmgui_rect_t r, int width, int 
     s->root_region=(rmgui_rect_t){(int)left,(int)top,(int)(right-left),(int)(bottom-top)};
 }
 
-rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
-    rmgui_rect_t region, rmgui__gpu_slot_id *out)
+rmgui_native_result_t rmgui__native_effect_read(rmgui__native_context_t *c,
+    rmgui_rect_t region)
 {
     if (c->writer->counting && c->scope==0 && state(c->native)->ordered_command==SIZE_MAX)
         state(c->native)->ordered_command=c->command_index;
     rmgui_native_result_t result=rmgui__native_scope_flush(c);
+    if (result==RMGUI_NATIVE_OK && c->writer->counting && c->scope==0)
+        root_include(state(c->native),region,c->width,c->height);
+    return result;
+}
+
+rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
+    rmgui_rect_t region, rmgui__gpu_slot_id *out)
+{
+    rmgui_native_result_t result=rmgui__native_effect_read(c,region);
     if (result==RMGUI_NATIVE_OK)
         result=rmgui__native_effect_target(c,region.w,region.h,out);
     if (result==RMGUI_NATIVE_OK)
         result=rmgui__native_blur_copy(c,c->target,region,*out,region.w,region.h,1);
-    if (result==RMGUI_NATIVE_OK && c->writer->counting && c->scope==0)
-        root_include(state(c->native),region,c->width,c->height);
     if (result==RMGUI_NATIVE_OK && !c->writer->counting) {
         if (c->scope==0) ++c->native->pending_stats.root_copies;
         c->native->pending_stats.copied_pixels+=(size_t)region.w*(size_t)region.h;

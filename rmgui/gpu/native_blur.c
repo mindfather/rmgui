@@ -1,4 +1,5 @@
 #include "native_blur.h"
+#include "native_effects.h"
 #include "target_native_effects.h"
 #include <limits.h>
 #include <math.h>
@@ -568,15 +569,14 @@ static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
     rmgui_rect_t region=a.src;
     rmgui_native_result_t result;
     if (backdrop) {
-        result=rmgui__native_effect_snapshot(c,a.src,&source);
+        result=rmgui__native_effect_read(c,a.src);
         if (result!=RMGUI_NATIVE_OK) return result;
-        region=(rmgui_rect_t){0,0,a.src.w,a.src.h};
+        source=c->target;
     } else if (!c->writer->counting) source=c->resource_map[cmd->resource];
     int straight_child=!backdrop && c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM;
     result=blur_source_as(c,source,region,args.sigma,
         backdrop || straight_child ? RMGUI_NATIVE_STRAIGHT_RGBA : -1,&output);
     if (result!=RMGUI_NATIVE_OK) return result;
-    if (backdrop) rmgui__native_effect_target_release(c,source);
     rmgui__gpu_slot_id mask=RMGUI_GPU_SLOT_WHITE;
     if (!c->writer->counting && args.shape_resource!=UINT32_MAX) mask=c->resource_map[args.shape_resource];
     rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_MASKED,.resource=(uint32_t)args.radius};

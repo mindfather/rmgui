@@ -697,9 +697,8 @@ static void effect_blur_budget(void)
         CHECK(effect_frame_passes<=8+levels+2*(stages-1)+(size_t)effect_blur_child);
     }
     CHECK(effect_stats.readbacks==0);
-    if (effect_fixture.op==NATIVE_BACKDROP_BLUR)
-        CHECK(effect_stats.root_copies==1 && effect_stats.copied_pixels==area);
-    else CHECK(effect_stats.root_copies==0 && effect_stats.copied_pixels==0);
+    if (effect_fixture.op==NATIVE_IMAGE_BLUR)
+        CHECK(effect_stats.root_copies==0 && effect_stats.copied_pixels==0);
 }
 
 static void effect_blurs(rmgui_native_t *native)
@@ -728,6 +727,80 @@ static void effect_blurs(rmgui_native_t *native)
     effect_custom_frame(native,effect_blur_paint,-1); effect_blur_budget();
     CHECK(effect_stats.layers_rendered==1); effect_result("isolated-image-blur-source",0);
     effect_blur_child=0;
+}
+
+static void effect_ordered_blur_paint(rmgui_target_t *target,int phase)
+{
+    int s=effect_fixture.scale;
+    rmgui_rect_t all={0,0,target->width,target->height};
+    rmgui_fb_fill_rect_to(target,all,(rmgui_color_t){211,37,139,71});
+    rmgui_draw_fill_rounded_to(target,(rmgui_rect_t){9*s,7*s,29*s,31*s},9*s,
+        (rmgui_color_t){13,239,73,137});
+    rmgui_draw_fill_rounded_to(target,(rmgui_rect_t){4*s,3*s,39*s,27*s},11*s,
+        (rmgui_color_t){251,179,17,113});
+    if (phase==0) {
+        rmgui_capture_to(target,all,&effect_source);
+        return;
+    }
+    rmgui_rect_t dst={25*s,24*s,29*s,21*s};
+    rmgui_blur_desc_t desc={.source_rect={7*s,5*s,31*s,23*s},.rect=dst,
+        .clip=all,.mask=dst,.shape_rect=dst,.sigma=effect_sigma,
+        .tint={251,193,229,191}};
+    if (phase==1)
+        CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+    else {
+        rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+        CHECK(rmgui_image_blur_to(target,&source,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+    }
+    rmgui_fb_fill_rect_to(target,(rmgui_rect_t){8*s,6*s,9*s,7*s},(rmgui_color_t){239,17,53,193});
+    rmgui_capture_to(target,(rmgui_rect_t){28*s,27*s,16,16},&effect_capture);
+}
+
+static void effect_ordered_blurs(rmgui_native_t *native)
+{
+    const float sigmas[]={0,4,12};
+    for (size_t i=0;i<sizeof sigmas/sizeof sigmas[0];++i)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque) {
+            effect_custom_begin(NATIVE_BACKDROP_BLUR,scale,opaque,0);
+            int width=63*scale,height=55*scale;
+            size_t bytes=(size_t)width*(size_t)height*4;
+            effect_fixture.reference=(native_image){effect_fixture.rgba,width,height,(size_t)width*4};
+            effect_source=(rmgui_fb_t){width,height,effect_source_pixels};
+            effect_sigma=sigmas[i];
+            rmgui_target_t target=record_begin(&effect_record,width,height);
+            effect_ordered_blur_paint(&target,0);
+            CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+            effect_render(native);
+            /* Both readbacks are normalized top-left RGBA8, without unpremultiplication. */
+            CHECK(memcmp(effect_source_pixels,effect_pixels,bytes)==0);
+            sg_image image=sg_make_image(&(sg_image_desc){.width=width,.height=height,
+                .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={effect_source_pixels,bytes}});
+            sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
+            rmgui_native_external_t external={.binding={.source=&effect_source,.image=image,
+                .view=view,.width=width,.height=height,.v_up=0},
+                .representation=RMGUI_NATIVE_STRAIGHT_RGBA};
+            for (int phase=1;phase<=2;++phase) {
+                effect_external=phase==2 ? &external : NULL;
+                memset(effect_capture_pixels,0xA7,sizeof effect_capture_pixels);
+                target=record_begin(&effect_record,width,height);
+                effect_ordered_blur_paint(&target,phase);
+                CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+                effect_render(native);
+                CHECK(effect_stats.readbacks==1 && effect_stats.capture_copies==1);
+                if (phase==1) {
+                    memcpy(effect_saved,effect_pixels,bytes);
+                    memcpy(effect_capture_expected,effect_capture_pixels,sizeof effect_capture_expected);
+                } else {
+                    CHECK(memcmp(effect_saved,effect_pixels,bytes)==0);
+                    CHECK(memcmp(effect_capture_expected,effect_capture_pixels,sizeof effect_capture_expected)==0);
+                }
+            }
+            effect_external=NULL;
+            sg_destroy_view(view); sg_destroy_image(image);
+            ++effect_cases;
+            printf("PASS native-effects case=ordered-backdrop-vs-straight-native-prefix sigma=%g scale=%d opaque=%d exact-output-bytes=%zu exact-capture-bytes=%zu\n",
+                (double)effect_sigma,scale,opaque,bytes,sizeof effect_capture_expected);
+        }
 }
 
 static void effect_capture_paint(rmgui_target_t *target,int fault)
@@ -1041,7 +1114,6 @@ static void effect_outside_damage(rmgui_native_t *native)
         effect_custom_begin(NATIVE_BACKDROP_BLUR,1,opaque,0); effect_damage=&damage;
         effect_custom_reference(effect_outside_damage_paint,damage,0);
         effect_custom_frame(native,effect_outside_damage_paint,-1);
-        CHECK(effect_stats.root_copies==1 && effect_stats.copied_pixels==32u*28u);
         CHECK(effect_stats.damage_pixels==64 && effect_stats.dependency_pixels>=32u*28u);
         CHECK(effect_stats.readbacks==0);
         effect_result("ordered-root-source-outside-output-damage",0);
@@ -1517,6 +1589,7 @@ int main(void)
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
+    effect_ordered_blurs(native);
     effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
@@ -1524,7 +1597,7 @@ int main(void)
     effect_large_shadows(native);
     effect_frame_precision(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==503 && effect_controls==27 && effect_frames==1051);
+    CHECK(effect_cases==515 && effect_controls==27 && effect_frames==1087);
     effect_bounded_roots(native,"oversized");
     effect_root_refusals(native);
     rmgui_native_release(native);
