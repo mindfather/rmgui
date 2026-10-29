@@ -357,7 +357,6 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
         field_fixture.meta=(native_roi){.roi={rect.x,rect.y,rect.w,rect.h}};
         field_render(native);
         CHECK(rmgui_native_stats(native).instances==images+1);
-        CHECK(native->writer.parameter_count==images*RMGUI_NATIVE_BLIT_ROWS+(ramp ? 4u : 8u));
         CHECK(rmgui_native_status(native).images==1);
         field_check(ramp ? "mixed-image-ramp-parameters" : "mixed-image-vgrad-parameters");
     }

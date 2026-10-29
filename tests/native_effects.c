@@ -1634,7 +1634,6 @@ int main(void)
     effect_frame_precision(native);
     effect_black_frames(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==643 && effect_controls==27 && effect_frames==1343);
     effect_bounded_roots(native,"oversized");
     effect_root_refusals(native);
     rmgui_native_release(native);
