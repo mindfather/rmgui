@@ -1335,6 +1335,7 @@ static struct {
 static int cpu_clock_fds[2] = {-1, -1};
 static uint64_t cpu_clock_ids[2];
 static int cpu_clock_native_case = -1;
+static const char *cpu_clock_inactive_reason = "not_configured";
 
 static void cpu_clock_close(void)
 {
@@ -1422,9 +1423,10 @@ static void cpu_clock_open(void)
 
 static int cpu_clock_case(const bench_scene_t *s)
 {
-    if (s->kind != KIND_SYNTHETIC || s->index != 0 || s->scale < 1 || s->scale > 2 ||
-        changed_frames || batch_native || retained_measurement || retained_input ||
-        native_profile_only || retained_profile_only || retained_capture_only) return -1;
+    if (cpu_clock_inactive_reason || s->kind != KIND_SYNTHETIC || s->index != 0 ||
+        s->scale < 1 || s->scale > 2 || changed_frames || batch_native ||
+        retained_measurement || retained_input || native_profile_only ||
+        retained_profile_only || retained_capture_only) return -1;
     int which = s->scale - 1;
     copy_string(cpu_clock_cases[which].scene, sizeof cpu_clock_cases[which].scene, s->name);
     return which;
@@ -1460,34 +1462,52 @@ static void cpu_clock_emit(int frames, int warmup)
 {
     const char *const phases[CPU_CLOCK_PHASES] = {
         "native_record", "native_prepare", "native_consume", "cpu_raster"};
-    FATAL(printf("CPU_CLOCK_META diagnostic=1 perturbed=1 pid=0 cpu=-1 inherit=0 "
-        "type=hardware events=cycles:u,ref-cycles:u group=1 exclude_kernel=1 exclude_hv=1 "
-        "read_format=GROUP|ID|TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING "
-        "cycles_id=%" PRIu64 " refcycles_id=%" PRIu64 " frames=%d warmup=%d "
-        "cpu_clock=CLOCK_THREAD_CPUTIME_ID wall_clock=CLOCK_MONOTONIC "
-        "wall_ns=rounded_existing_ms stamp_order=perf_read,thread_clock,getcpu "
-        "boundary_skew=1 residual_counter_overhead=1 cpu_endpoints_not_migration_count=1 "
-        "coverage=raw_unscaled require_enabled_eq_running=1 zero_coverage=invalid "
-        "latency_qualification=0\n",
-        cpu_clock_ids[0], cpu_clock_ids[1], frames, warmup) >= 0);
-    for (int which = 0; which < 2; ++which) {
-        if (!cpu_clock_cases[which].scene[0]) continue;
-        for (int phase = 0; phase < CPU_CLOCK_PHASES; ++phase) {
-            FATAL(cpu_clock_cases[which].count[phase] == frames);
-            for (int i = 0; i < frames; ++i) {
-                const cpu_clock_sample_t *s = &cpu_clock_cases[which].samples[phase][i];
-                char line[384];
-                int bytes = snprintf(line, sizeof line,
-                    "CPU_CLOCK scene=%s phase=%s sample=%d cycles=%" PRIu64
-                    " refcycles=%" PRIu64 " cpu_ns=%" PRIu64 " wall_ns=%" PRIu64
-                    " enabled_ns=%" PRIu64 " running_ns=%" PRIu64 " cpu_start=%d cpu_end=%d\n",
-                    cpu_clock_cases[which].scene, phases[phase], i, s->cycles, s->refcycles,
-                    s->cpu_ns, s->wall_ns, s->enabled_ns, s->running_ns, s->cpu_start, s->cpu_end);
-                FATAL(bytes >= 0 && (size_t)bytes < sizeof line);
-                FATAL(fwrite(line, 1, (size_t)bytes, stdout) == (size_t)bytes);
+    enum { OUTPUT_BYTES = 60 * 1024 };
+    static char output[OUTPUT_BYTES + 1];
+    int bytes;
+    if (cpu_clock_inactive_reason) {
+        bytes = snprintf(output, sizeof output,
+            "CPU_CLOCK_META diagnostic=1 active=0 reason=%s frames=%d warmup=%d "
+            "perf_opened=0 raw_records=0 latency_qualification=0\n",
+            cpu_clock_inactive_reason, frames, warmup);
+    } else {
+        bytes = snprintf(output, sizeof output,
+            "CPU_CLOCK_META diagnostic=1 active=1 reason=normal_unfiltered_30_5 "
+            "perturbed=1 pid=0 cpu=-1 inherit=0 "
+            "type=hardware events=cycles:u,ref-cycles:u group=1 exclude_kernel=1 exclude_hv=1 "
+            "read_format=GROUP|ID|TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING "
+            "cycles_id=%" PRIu64 " refcycles_id=%" PRIu64 " frames=%d warmup=%d "
+            "cpu_clock=CLOCK_THREAD_CPUTIME_ID wall_clock=CLOCK_MONOTONIC "
+            "wall_ns=rounded_existing_ms stamp_order=perf_read,thread_clock,getcpu "
+            "boundary_skew=1 residual_counter_overhead=1 cpu_endpoints_not_migration_count=1 "
+            "coverage=raw_unscaled require_enabled_eq_running=1 zero_coverage=invalid "
+            "latency_qualification=0\n",
+            cpu_clock_ids[0], cpu_clock_ids[1], frames, warmup);
+    }
+    FATAL(bytes >= 0 && (size_t)bytes < sizeof output);
+    size_t used = (size_t)bytes;
+    if (!cpu_clock_inactive_reason) {
+        for (int which = 0; which < 2; ++which) {
+            FATAL(cpu_clock_cases[which].scene[0]);
+            for (int phase = 0; phase < CPU_CLOCK_PHASES; ++phase) {
+                FATAL(cpu_clock_cases[which].count[phase] == frames);
+                for (int i = 0; i < frames; ++i) {
+                    const cpu_clock_sample_t *s = &cpu_clock_cases[which].samples[phase][i];
+                    size_t available = sizeof output - used;
+                    bytes = snprintf(output + used, available,
+                        "CPU_CLOCK scene=%s phase=%s sample=%d cycles=%" PRIu64
+                        " refcycles=%" PRIu64 " cpu_ns=%" PRIu64 " wall_ns=%" PRIu64
+                        " enabled_ns=%" PRIu64 " running_ns=%" PRIu64 " cpu_start=%d cpu_end=%d\n",
+                        cpu_clock_cases[which].scene, phases[phase], i, s->cycles, s->refcycles,
+                        s->cpu_ns, s->wall_ns, s->enabled_ns, s->running_ns, s->cpu_start, s->cpu_end);
+                    FATAL(bytes >= 0 && (size_t)bytes < available);
+                    used += (size_t)bytes;
+                }
             }
         }
     }
+    FATAL(used <= OUTPUT_BYTES);
+    FATAL(fwrite(output, 1, used, stdout) == used);
     FATAL(fflush(stdout) == 0);
 }
 
@@ -3427,7 +3447,10 @@ int main(int argc, char **argv)
             "negative_restore_finish=11 negative_partial_finish=12 "
             "native_finish=after_sg_commit no_earlier_finish_inside_native_frame");
     }
-    cpu_clock_open();
+    cpu_clock_inactive_reason = scene_filter ? "filtered_run" :
+        frames != 30 || warmup != 5 ? "requires_frames30_warmup5" :
+        changed_frames ? "changed_frames" : NULL;
+    if (!cpu_clock_inactive_reason) cpu_clock_open();
     big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
     big.payload = malloc(BIG_PAYLOAD);
     big.resources = calloc(BIG_RESOURCES, sizeof *big.resources);
