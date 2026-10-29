@@ -199,6 +199,44 @@ static void field_boundaries(rmgui_native_t *native)
     }
 }
 
+static void field_short_vertical(rmgui_native_t *native)
+{
+    for (int count=1;count<=4;++count) for (int rows=0;rows<4;++rows)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+            for (int frame=0;frame<4;++frame) {
+                CHECK(native_fixture_build(&field_fixture,NATIVE_VGRAD,scale,opaque,0));
+                size_t bytes=field_fixture.reference.stride*(size_t)field_fixture.reference.height;
+                memcpy(field_fixture.rgba,field_fixture.initial,bytes);
+                rmgui_fb_t fb={field_fixture.reference.width,field_fixture.reference.height,field_fixture.rgba};
+                rmgui_target_t cpu=rmgui_target_cpu(&fb);
+                rmgui_target_t target=record_begin(&field_record,fb.width,fb.height);
+                rmgui_draw_vgrad_stop_t stops[]={{19*scale,{239,17,71,0}},
+                    {37*scale,{31,211,53,7}},{55*scale,{19,43,227,131}},
+                    {63*scale,{197,163,11,255}}};
+                if (rows==1) stops[1].row=stops[0].row;
+                if (rows==2) stops[count-1].row=stops[count>1 ? count-2 : 0].row;
+                if (rows==3) {
+                    stops[0].row=INT_MIN;
+                    if (count>1) stops[count-1].row=INT_MAX;
+                }
+                if (frame==3) { stops[0].color=(rmgui_color_t){13,193,251,255}; }
+                rmgui_rect_t rect={-13*scale,-9*scale,83*scale,71*scale};
+                rmgui_rect_t clip={(7+(frame==3))*scale,(5+(frame==3))*scale,43*scale,39*scale};
+                rmgui_draw_vgrad_to(&cpu,rect,stops,count);
+                rmgui_draw_vgrad_to(&target,rect,stops,count);
+                for (size_t i=0;i<field_record.stream.command_count;++i)
+                    field_record.commands[i].clip=rmgui_rect_intersect(field_record.commands[i].clip,clip);
+                for (int y=0;y<fb.height;++y) for (int x=0;x<fb.width;++x)
+                    if (!contains(clip,x,y)) {
+                        size_t at=4*((size_t)y*(size_t)fb.width+(size_t)x);
+                        memcpy(fb.pixels+at,field_fixture.initial+at,4);
+                    }
+                CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+                field_fixture.meta=(native_roi){.roi={0,0,fb.width,fb.height}};
+                field_render(native); field_check("short-vgrad-rows-alpha-clip-fresh-frame");
+            }
+}
+
 static void field_batch_and_cache(rmgui_native_t *native)
 {
     size_t cold=0;
@@ -286,7 +324,7 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
     CHECK(commands);
     rmgui_native_desc_t mixed=*desc;
     mixed.storage.instances=images+1;
-    mixed.parameters=images*RMGUI_NATIVE_BLIT_ROWS+4;
+    mixed.parameters=images*RMGUI_NATIVE_BLIT_ROWS+8;
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&mixed)==RMGUI_NATIVE_OK);
     unsigned char pixel[]={29,71,113,255};
@@ -304,15 +342,17 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
         rmgui_fb_blit_to(&cpu,&image,0,0);
         rmgui_rect_t rect={0,0,64,56};
         if (ramp) {
-            rmgui_gradient_stop_t stops[]={{0,{11,71,193,255}},{65535,{219,193,43,255}}};
+            rmgui_gradient_stop_t stops[]={{0,{11,71,193,255}},{0,{11,71,193,255}},
+                {65535,{219,193,43,255}},{65535,{219,193,43,255}}};
             CHECK(rmgui_gradient_linear_to(&target,rect,rect,(rmgui_draw_point_t){0,0},
-                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+                (rmgui_draw_point_t){0,56*Q},stops,4,RMGUI_DRAW_MODE_OVER)==0);
             CHECK(rmgui_gradient_linear_to(&cpu,rect,rect,(rmgui_draw_point_t){0,0},
-                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+                (rmgui_draw_point_t){0,56*Q},stops,4,RMGUI_DRAW_MODE_OVER)==0);
         } else {
-            rmgui_draw_vgrad_stop_t stops[]={{0,{11,71,193,255}},{55,{219,193,43,255}}};
-            rmgui_draw_vgrad_to(&target,rect,stops,2);
-            rmgui_draw_vgrad_to(&cpu,rect,stops,2);
+            rmgui_draw_vgrad_stop_t stops[]={{0,{11,71,193,255}},{0,{11,71,193,255}},
+                {55,{219,193,43,255}},{55,{219,193,43,255}}};
+            rmgui_draw_vgrad_to(&target,rect,stops,4);
+            rmgui_draw_vgrad_to(&cpu,rect,stops,4);
         }
         CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
         field_fixture.meta=(native_roi){.roi={rect.x,rect.y,rect.w,rect.h}};
@@ -527,6 +567,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
+    field_short_vertical(native);
     field_radial_pair(native);
     field_retained_frames(native);
     field_translucent_repeat(native);

@@ -1262,6 +1262,42 @@ static void effect_frame_precision(rmgui_native_t *native)
     puts("PASS native-effects case=frame-radius2049-refused-before-prefix-gpu-work");
 }
 
+static int effect_black_case,effect_black_changed;
+
+static void effect_black_frame_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    static const struct { int alpha,support,radius; rmgui_rect_t rect; } cases[]={
+        {0,12,6,{12,10,32,28}}, {1,1,0,{12,10,32,28}},
+        {110,12,6,{12,10,32,28}}, {255,0,-7,{12,10,32,28}},
+        {255,16384,1000,{31,27,1,1}}, {110,12,2048,{-2048,8,4096,4096}},
+        {255,1,0,{-40,-30,1,1}}, {110,12,6,{-7,-5,32,28}}};
+    int s=effect_fixture.scale;
+    rmgui_rect_t rect=cases[effect_black_case].rect;
+    if (effect_black_case!=5) {
+        rect.x*=s; rect.y*=s; rect.w*=s; rect.h*=s;
+    }
+    rmgui_rect_t clip={(effect_black_changed ? 7 : 3)*s,5*s,49*s,43*s};
+    rmgui_color_t color={0,0,0,(uint8_t)cases[effect_black_case].alpha};
+    if (effect_black_changed) color.a=(uint8_t)(255-color.a);
+    rmgui_draw_frame_shadow_to(target,rect,clip,cases[effect_black_case].radius,
+        cases[effect_black_case].support,color);
+}
+
+static void effect_black_frames(rmgui_native_t *native)
+{
+    for (effect_black_case=0;effect_black_case<8;++effect_black_case)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+            for (int frame=0;frame<4;++frame) {
+                effect_black_changed=frame==3;
+                effect_custom_begin(NATIVE_FRAME_SHADOW,scale,opaque,0);
+                rmgui_rect_t all={0,0,effect_fixture.reference.width,effect_fixture.reference.height};
+                effect_custom_reference(effect_black_frame_paint,all,0);
+                effect_custom_frame(native,effect_black_frame_paint,-1);
+                effect_result("black-frame-alpha-support-radius-clip-fresh-frame",0);
+            }
+}
+
 static int effect_affine_shadow_kind,effect_affine_empty,effect_affine_identity;
 static rmgui_layer_filter_t effect_affine_filter;
 static uint8_t effect_hollow_geometry[BYTES];
@@ -1596,8 +1632,9 @@ int main(void)
     effect_zero_captures(native); effect_capture_failures(native);
     effect_large_shadows(native);
     effect_frame_precision(native);
+    effect_black_frames(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==515 && effect_controls==27 && effect_frames==1087);
+    CHECK(effect_cases==643 && effect_controls==27 && effect_frames==1343);
     effect_bounded_roots(native,"oversized");
     effect_root_refusals(native);
     rmgui_native_release(native);
