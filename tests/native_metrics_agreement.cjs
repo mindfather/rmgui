@@ -96,6 +96,8 @@ function checkCoverage(names) {
     'support-alpha-one-balanced-quantization', 'support-alpha-two-compensated-energy',
     'support-alpha-two-uncompensated', 'effect-exact-alpha-one-omitted',
     'effect-exact-alpha-one-raised', 'effect-opaque-root-exact-standalone',
+    'effect-one-code-bar-shift', 'effect-one-code-disappearance', 'effect-one-code-appearance',
+    'effect-two-code-disappearance', 'effect-two-code-appearance',
     'effect-two-code-bar-shift', 'effect-peak-three-shift', 'effect-peak-three-doubling',
     ...metrics.classes.filter(row => row.policy === 'EFFECT').flatMap(row =>
       [4, 32].map(area => `effect-one-code-falloff-${area}-${row.name}`))]) {

@@ -294,8 +294,35 @@ static void effect_large_differences(void)
     native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
     native_roi m={.roi={0,0,W,1},.regions=regions};
     for (int x=0;x<W;++x) regions[x]=NATIVE_REGION_EFFECT;
+    for (int x=5;x<=12;++x) { a[x*4+3]=1; b[(x+10)*4+3]=1; }
+    native_report r=compare_case("effect-one-code-bar-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==10 &&
+        r.reference_alpha_energy==8 && r.candidate_alpha_energy==8 &&
+        r.alpha_energy_error_percent==0 && r.max_error==1,
+        "one-code translation with two nonzero masses rejects centroid");
+    memset(b,0,sizeof b);
+    r=compare_case("effect-one-code-disappearance",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==8 && r.candidate_alpha_energy==0 &&
+        r.alpha_energy_error_percent==100 && r.centroid_shift==hypot(W,1) &&
+        r.max_error==1,"one-code disappearance retains raw energy and undefined centroid");
+    r=compare_case("effect-one-code-appearance",NATIVE_IMAGE_BLUR,ib,ia,&m,1);
+    assertion(r.reference_alpha_energy==0 && r.candidate_alpha_energy==8 &&
+        r.alpha_energy_error_percent==100 && r.centroid_shift==hypot(W,1) &&
+        r.max_error==1,"one-code appearance retains raw energy and undefined centroid");
+    for (int x=5;x<=12;++x) a[x*4+3]=2;
+    r=compare_case("effect-two-code-disappearance",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==hypot(W,1) &&
+        r.reference_alpha_energy==16 && r.candidate_alpha_energy==0 &&
+        r.alpha_energy_error_percent==100 && r.max_error==2,
+        "two-code disappearance cannot bypass undefined centroid");
+    r=compare_case("effect-two-code-appearance",NATIVE_IMAGE_BLUR,ib,ia,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==hypot(W,1) &&
+        r.reference_alpha_energy==0 && r.candidate_alpha_energy==16 &&
+        r.alpha_energy_error_percent==100 && r.max_error==2,
+        "two-code appearance cannot bypass undefined centroid");
+    memset(a,0,sizeof a);
     for (int x=1;x<=8;++x) { a[x*4+3]=2; b[(x+1)*4+3]=2; }
-    native_report r=compare_case("effect-two-code-bar-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    r=compare_case("effect-two-code-bar-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
     assertion(r.reference_alpha_energy==16 && r.candidate_alpha_energy==16 &&
         r.centroid_shift==1 && r.alpha_energy_error_percent==0,
         "two-code bar translation retains centroid rejection");

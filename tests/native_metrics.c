@@ -82,10 +82,13 @@ static int gates(native_class op, const native_roi *m, native_report *r,
         r->coverage_error_pixels>t->coverage_pixels) {
         if (failure(r,"coverage_error_percent",r->coverage_error_percent,t->coverage_percent)) return 0;
     }
-    if (t->policy!=NATIVE_EFFECT || coverage_max>1) {
+    /* One-code EFFECT coverage may bypass relative energy, but a centroid
+     * defined by two nonzero masses remains subject to its spatial limit. */
+    if (t->policy!=NATIVE_EFFECT || coverage_max>1 ||
+        (r->reference_alpha_energy>0 && r->candidate_alpha_energy>0))
         GATE(centroid_shift,t->centroid);
+    if (t->policy!=NATIVE_EFFECT || coverage_max>1)
         GATE(alpha_energy_error_percent,t->energy);
-    }
     if (t->policy==NATIVE_EFFECT) GATE(omitted_support,0);
     if (m->require_fractional && (r->edge_pixels || r->legacy_edge_pixels) && r->fractional_pixels==0) {
         r->pass=0; r->failed_metric="fractional_pixels";

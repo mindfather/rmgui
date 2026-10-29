@@ -170,8 +170,12 @@
     if (t.coverage_percent >= 0 && report.coverage_error_percent > t.coverage_percent &&
         report.coverage_error_pixels > t.coverage_pixels &&
         fail('coverage_error_percent', t.coverage_percent)) return;
+    // One-code EFFECT coverage may bypass relative energy, not a defined centroid.
+    if ((t.policy !== 'EFFECT' || coverageMax > 1 ||
+        (report.reference_alpha_energy > 0 && report.candidate_alpha_energy > 0)) &&
+        fail('centroid_shift', t.centroid)) return;
     if ((t.policy !== 'EFFECT' || coverageMax > 1) &&
-        (fail('centroid_shift', t.centroid) || fail('alpha_energy_error_percent', t.energy))) return;
+        fail('alpha_energy_error_percent', t.energy)) return;
     if (t.policy === 'EFFECT' && fail('omitted_support', 0)) return;
     if (meta.require_fractional && (report.edge_pixels || report.legacy_edge_pixels) && !report.fractional_pixels) {
       report.pass = false;

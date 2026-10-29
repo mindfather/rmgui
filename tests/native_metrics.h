@@ -31,9 +31,11 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * LEGACY_STREAK with EDGE marks only a reference-derived binary particle
  * streak's one-pixel capsule boundary. Only PARTICLES uses the existing LINE
  * legacy edge max/MAE there; other edges and all interiors retain their row.
- * EFFECT rows apply centroid/relative-energy limits only when the selected
- * standalone per-pixel coverage difference exceeds one code value. All other
- * gates remain active. Centroid and both energies are always reported.
+ * EFFECT rows bypass relative-energy limits only when selected standalone
+ * per-pixel coverage differs by at most one code value. Centroid limits still
+ * apply when both selected alpha masses are nonzero; only one-code EFFECT
+ * coverage may bypass an undefined centroid. All other gates remain active.
+ * Centroid and both energies are always reported.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
  * crop=1 enforces only class-local gates, while still reporting aggregate
  * measurements. A caller using crop mode must separately compare the complete
@@ -57,7 +59,8 @@ typedef struct {
  * Low-pass is [1,2,1] outer-product /16, clamped at image edges, no rounding.
  * Coverage error is abs(sum(reference)-sum(candidate)), in percent of reference
  * sum and /255 pixel equivalents; disagreement is the sum of absolute per-pixel
- * differences in those units. Centroid uses standalone coverage weights.
+ * differences in those units. Centroid uses standalone coverage weights;
+ * exactly one zero mass reports hypot(width,height), both zero report zero.
  * reference_alpha_energy/candidate_alpha_energy are selected ROI standalone
  * alpha sums in code values; reference_alpha_max/candidate_alpha_max are their
  * standalone alpha maxima.

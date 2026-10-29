@@ -10,8 +10,10 @@
  * PARTICLES retains RELIEF except reference LEGACY_STREAK|EDGE pixels, whose
  * max/MAE use LINE's existing LEGACY edge limits independently.
  * EFFECT requires exact coverage at reference-authored COVERAGE_EXACT sites.
- * Centroid/energy limits apply when selected standalone coverage differs by
- * more than one code value at any pixel; all other gates remain active.
+ * EFFECT relative-energy limits apply when selected standalone coverage differs
+ * by more than one code value at any pixel. Centroid limits also apply whenever
+ * both selected alpha masses are nonzero; an undefined centroid may be bypassed
+ * only for one-code EFFECT coverage. All other gates remain active.
  * NINE/TILE are nearest authored skins; shade variants use sampled policy. */
 typedef enum {
     NATIVE_REPLACE, NATIVE_RECT, NATIVE_PIXEL, NATIVE_HLINE, NATIVE_VLINE,
