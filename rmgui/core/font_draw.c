@@ -816,13 +816,12 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
                     rmgui_target_command(target, RMGUI_CMD_GLYPH);
                 if (command == NULL)
                     return;
-                rmgui_target_basic_args_t args = {0};
-                args.color = color;
                 command->resource = id;
                 command->rect = (rmgui_rect_t){(int)gx, (int)gy, g->width, g->height};
                 command->clip = (rmgui_rect_t){window.left, window.top,
                     window.right - window.left, window.bottom - window.top};
-                memcpy(command->data, &args, sizeof args);
+                memcpy(command->data + offsetof(rmgui_target_basic_args_t, color),
+                       &color, sizeof color);
                 ++stream->glyph_placements;
             }
         }
