@@ -537,7 +537,7 @@ static void nf_carrier_pair_paint(rmgui_target_t *target,int kind,int neighbor,
                 (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){0,56*scale*Q},
                 stops,2,RMGUI_DRAW_MODE_OVER)==0);
         } else {
-            rmgui_draw_line_to(target,5*scale,44*scale,54*scale,9*scale,
+            rmgui_draw_line_to(target,5*scale,30*scale,54*scale,30*scale,
                 (rmgui_color_t){197,29,137,173});
         }
     }
@@ -560,7 +560,11 @@ static void nf_carrier_pairs(rmgui_native_t *native)
                 nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
                 native_report report;
                 int good=nf_compare(nf_pixels,NULL,&report);
-                if (!good) { native_report_print(stderr,nf.op,&report); fputc('\n',stderr); }
+                if (!good) {
+                    fprintf(stderr,"native carrier pair kind=%d neighbor=%d reverse=%d scale=%d opaque=%d frame=%d\n",
+                        kind,neighbor,reverse,scale,opaque,frame);
+                    native_report_print(stderr,nf.op,&report); fputc('\n',stderr);
+                }
                 CHECK(good);
             }
     puts("PASS native carrier painter order across cheap/paint/field/geometry fresh recordings");
