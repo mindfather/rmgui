@@ -73,14 +73,9 @@ void main() {
     }
     if (kind==5.0) {
         vec2 position=floor(device_position)+vec2(0.5);
+        float distance=blur_distance(position,params,vec4(glyph_uv.x));
         bool filled=blur_frame_inside(position,params,glyph_uv.x);
-        vec4 color;
-        if (filled) {
-            color=vec4(1.0);
-        } else {
-            float distance=blur_distance(position,params,vec4(glyph_uv.x));
-            color=vec4(blur_falloff(distance,float(quad_resource)));
-        }
+        vec4 color=vec4(filled ? 1.0 : blur_falloff(distance,float(quad_resource)));
         float coverage=1.0,opacity=1.0;
         frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
         return;
