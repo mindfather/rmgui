@@ -84,11 +84,58 @@
 # Native storage is fixed at creation, including 131072 instances.
 # Pool preflight failures retain their native capacity diagnostic.
 set -eu
+native_evidence()
+{
+    jq -e '
+      . as $root |
+      all(.scenes[] | select(.native.check != null);
+        .native.output_fingerprint as $f |
+        $f.algorithm=="fnv1a64" and ($f.value|test("^[0-9a-f]{16}$")) and
+        $f.format=="RGBA8" and $f.row_order=="GL-bottom-up" and
+        $f.region==[0,0,.width,.height]) and
+      ([.scenes[] | select(.name|startswith("synthetic/fill-"))] as $fill |
+        ([$fill[].name]|sort)==(["solid","blit","stretch","filtered-up","filtered-down",
+          "nine-stretch","nine-tile","nine-shade","masked-rounded" |
+          "synthetic/fill-\(.)@1x"]|sort) and
+        all($fill[]; .status=="PASS" and .native.status=="PASS" and
+          .native.check.status=="PASS" and .stream.commands==1 and
+          .native.steady_max.ui_draws==(if $root.changed_frames==true and
+            (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
+            then 2 else 1 end))) and
+      (if .changed_frames==true then true else
+        (["showcase/TEXT_FIELD@1x","showcase/TEXT_FIELD@2x"] +
+          ["lion","experience" | . as $skin | "drag","resize" | . as $action |
+            1,2 | "showcase/Desktop-Environment-\($skin)-\($action)-live@\(.)x"]) as $expected |
+        all($expected[]; . as $name |
+          any($root.scenes[]; .name==$name and any(.native_retained[]; .applicable))) and
+        ([.scenes[].native_retained[] | select(.applicable)] as $retained |
+          any($retained[]; .case=="caret_blink" and .damage_provenance=="showcase-native-presenter") and
+          any(.scenes[].native_retained[]; .case=="scroll" and .production_damage_pixels>0) and
+          ([$retained[] | select(.case=="live_drag" or .case=="live_resize")]|length)==8 and
+          all($retained[]; .status=="PASS" and .differing_pixels==0 and
+            .outside_damage_differing_pixels==0 and .outside_damage_changed_pixels==0 and
+            .changed_pixels>0 and .negative.detected and .negative.differing_pixels>0 and
+            (.partial_fnv1a64|test("^[0-9a-f]{16}$")) and
+            .partial_fnv1a64==.full_fnv1a64 and .cpu_check.status=="PASS" and
+            .counters.damage_pixels==.damage_pixels and .end_to_end.n>0 and
+            .counters.cpu_fallbacks==0)) and
+        all(.scenes[] | select(.name|test("experience-(drag|resize)-live@"));
+          . as $scene | all(.native_retained[];
+            .damage_provenance=="synthetic-api-only" and .mesh_excluded_from_api_damage_collection and
+            .production_damage_rect==[0,0,$scene.width,$scene.height]))
+      end)
+    ' "$1/bench.json" > /dev/null || {
+        echo 'NATIVE_EVIDENCE FAIL fingerprints/fill ladder/retained parity (see bench.json)' >&2
+        return 1
+    }
+    echo 'NATIVE_EVIDENCE PASS fingerprints/fill-ladder; retained required unless changed_frames=true'
+}
 native_accept()
 {
     [ -f "$1/bench.json" ] && [ -f "$1/gpu.json" ] || {
         echo 'NATIVE_ACCEPT FAIL missing bench.json/gpu.json' >&2; return 1;
     }
+    native_evidence "$1" || return 1
     jq -r --slurpfile gpu "$1/gpu.json" '
       def budgets: {
         BUTTON:[1.2,3.5,8], DROPDOWN:[1.2,3.5,8], SLIDER:[1.2,3.5,8],
@@ -172,13 +219,30 @@ if [ "${1:-}" = --self-test-native ]; then
     trap 'exit 130' INT
     trap 'exit 143' HUP TERM
     jq 'def timing: {n:30,median_ms:0.01,p95_ms:0.02,min_ms:0.001,max_ms:0.03,mean_ms:0.01};
-      .hardware_evidence=true | .scenes |= map(
+      def retained($case;$provenance): {
+        case:$case,applicable:true,status:"PASS",damage_provenance:$provenance,
+        production_damage_rect:(if $provenance=="synthetic-api-only" then [0,0,.width,.height] else [0,0,1,1] end),
+        production_damage_pixels:1,mesh_excluded_from_api_damage_collection:($provenance=="synthetic-api-only"),
+        damage_pixels:1,differing_pixels:0,outside_damage_differing_pixels:0,outside_damage_changed_pixels:0,
+        changed_pixels:1,negative:{detected:true,differing_pixels:1},
+        partial_fnv1a64:"0000000000000000",full_fnv1a64:"0000000000000000",
+        cpu_check:{status:"PASS"},counters:{damage_pixels:1,cpu_fallbacks:0},end_to_end:{n:30}};
+      .hardware_evidence=true | .changed_frames=false | .scenes |= map(
       ((.name|startswith("showcase/Desktop-Environment")) and
        (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
       (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
+      .native.output_fingerprint as $fingerprint |
+      .native_retained=(if (.name|test("^showcase/TEXT_FIELD@[12]x$"))
+        then [retained("caret_blink";"showcase-native-presenter")]
+        elif (.name|test("^showcase/SCROLL@[12]x$"))
+        then [{case:"scroll",applicable:false,production_damage_pixels:1}]
+        elif (.name|test("^showcase/Desktop-Environment-(lion|experience)-(drag|resize)-live@[12]x$"))
+        then [retained((if (.name|contains("-drag-live@")) then "live_drag" else "live_resize" end);
+          "synthetic-api-only")]
+        else [] end) |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
-        check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
+        output_fingerprint:$fingerprint,check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
         gpu:{n:30},counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
           readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0},cpu_fallbacks_observed:0,
         mesh:{insertions:(if $taskbar then 5 else 0 end),mesh_draws:(if $hover then 2 else 0 end),
@@ -195,7 +259,15 @@ if [ "${1:-}" = --self-test-native ]; then
     native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance positive fixture' >&2; exit 1;
     }
-    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first; do
+    jq '.changed_frames=true | .scenes |= map(.native_retained=[] |
+      if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
+      then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)' \
+      "$fixture/good.json" > "$fixture/bench.json"
+    native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
+        cat "$fixture/control.log" >&2; echo 'FAIL native acceptance changed-frame positive fixture' >&2; exit 1;
+    }
+    echo 'NATIVE_ACCEPT_CONTROL PASS changed_frames_without_retained'
+    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_changed_missing_fill evidence_changed_draws; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
@@ -223,10 +295,29 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="mesh_submit" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.draw_submit_ms.n=0 else . end)
           elif $control=="mesh_timing" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.gpu_timing="excluded" else . end)
           elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.first_frame.conversions=0 else . end)
+          elif $control=="evidence_missing_fill" then .scenes |= map(select(.name!="synthetic/fill-solid@1x"))
+          elif $control=="evidence_failed_fill" then .scenes |= map(if .name=="synthetic/fill-solid@1x" then .status="FAIL" else . end)
+          elif $control=="evidence_missing_fingerprint" then .scenes |= map(if .name=="showcase/BUTTON@1x" then del(.native.output_fingerprint) else . end)
+          elif $control=="evidence_bad_fingerprint" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.output_fingerprint.value="not-a-hash" else . end)
+          elif $control=="evidence_fingerprint_region" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.output_fingerprint.region[2]+=1 else . end)
+          elif $control=="evidence_missing_retained" then .scenes |= map(if .name=="showcase/TEXT_FIELD@2x" then .native_retained=[] else . end)
+          elif $control=="evidence_missing_retained_fingerprints" then .scenes |= map(if .name=="showcase/TEXT_FIELD@2x" then .native_retained[0] |= del(.partial_fnv1a64,.full_fnv1a64) else . end)
+          elif $control=="evidence_mismatched_retained" then .scenes |= map(if .name=="showcase/Desktop-Environment-experience-drag-live@1x" then .native_retained[0].partial_fnv1a64="0000000000000001" else . end)
+          elif $control=="evidence_changed_missing_fill" then .changed_frames=true | .scenes |= map(
+            select(.name!="synthetic/fill-solid@1x") | .native_retained=[] |
+            if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
+            then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)
+          elif $control=="evidence_changed_draws" then .changed_frames=true | .scenes |= map(.native_retained=[])
           else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
         if native_accept "$fixture" > "$fixture/control.log" 2>&1; then
             echo "FAIL native acceptance accepted $control" >&2; exit 1
         fi
+        case $control in evidence_*)
+            grep -Fq 'NATIVE_EVIDENCE FAIL' "$fixture/control.log" || {
+                cat "$fixture/control.log" >&2
+                echo "FAIL native acceptance rejected $control outside evidence gate" >&2; exit 1;
+            } ;;
+        esac
         echo "NATIVE_ACCEPT_CONTROL PASS rejected=$control"
     done
     echo 'NATIVE_ACCEPT_CONTROL PASS positive_fixture'
@@ -284,34 +375,7 @@ if [ -f "$out/bench.json" ]; then
     jq --argjson evidence "$evidence" '.hardware_evidence = $evidence' "$out/bench.json" > "$work/bench.json"
     mv "$work/bench.json" "$out/bench.json"
 fi
-jq -e '
-  all(.scenes[] | select(.native.check != null);
-    .native.output_fingerprint as $f |
-    $f.algorithm=="fnv1a64" and ($f.value|test("^[0-9a-f]{16}$")) and
-    $f.format=="RGBA8" and $f.row_order=="GL-bottom-up" and
-    $f.region==[0,0,.width,.height]) and
-  ([.scenes[] | select(.name|startswith("synthetic/fill-"))] as $fill |
-    ($fill|length)==9 and all($fill[];
-      .status=="PASS" and .stream.commands==1 and .native.steady_max.ui_draws==1)) and
-  ([.scenes[].native_retained[] | select(.applicable)] as $retained |
-    any($retained[]; .case=="caret_blink" and .damage_provenance=="showcase-native-presenter") and
-    any(.scenes[].native_retained[]; .case=="scroll" and .production_damage_pixels>0) and
-    ([$retained[] | select(.case=="live_drag" or .case=="live_resize")]|length)==8 and
-    all($retained[]; .status=="PASS" and .differing_pixels==0 and
-      .outside_damage_differing_pixels==0 and .outside_damage_changed_pixels==0 and
-      .changed_pixels>0 and .negative.detected and .negative.differing_pixels>0 and
-      .partial_fnv1a64==.full_fnv1a64 and .cpu_check.status=="PASS" and
-      .counters.damage_pixels==.damage_pixels and .end_to_end.n>0 and
-      .counters.cpu_fallbacks==0))
-  and all(.scenes[] | select(.name|test("experience-(drag|resize)-live@"));
-    . as $scene | all(.native_retained[];
-      .damage_provenance=="synthetic-api-only" and .mesh_excluded_from_api_damage_collection and
-      .production_damage_rect==[0,0,$scene.width,$scene.height]))
-' "$out/bench.json" > /dev/null || {
-    echo 'NATIVE_EVIDENCE FAIL fingerprints/fill ladder/retained parity (see bench.json)' >&2
-    status=1
-}
-echo "NATIVE_EVIDENCE checked=fnv1a64,fill-ladder,retained-native-parity status=$status"
+native_evidence "$out" || status=1
 sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
 sh tests/gpu_bench_contract.sh $allow --self-test "$out" "$out/bench.log"
 sh tests/gpu_bench.sh --self-test-native "$out"
