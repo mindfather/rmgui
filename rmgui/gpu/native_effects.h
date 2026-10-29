@@ -35,5 +35,6 @@ void rmgui__native_scope_enter(rmgui_native_t *, rmgui__gpu_slot_id, uint32_t,
     int, int, rmgui_rect_t, int);
 void rmgui__native_scope_leave(rmgui_native_t *);
 rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *);
+rmgui_rect_t rmgui__native_root_region(rmgui_native_t *);
 rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *);
 #endif
