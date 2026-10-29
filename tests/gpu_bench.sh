@@ -284,6 +284,34 @@ if [ -f "$out/bench.json" ]; then
     jq --argjson evidence "$evidence" '.hardware_evidence = $evidence' "$out/bench.json" > "$work/bench.json"
     mv "$work/bench.json" "$out/bench.json"
 fi
+jq -e '
+  all(.scenes[] | select(.native.check != null);
+    .native.output_fingerprint as $f |
+    $f.algorithm=="fnv1a64" and ($f.value|test("^[0-9a-f]{16}$")) and
+    $f.format=="RGBA8" and $f.row_order=="GL-bottom-up" and
+    $f.region==[0,0,.width,.height]) and
+  ([.scenes[] | select(.name|startswith("synthetic/fill-"))] as $fill |
+    ($fill|length)==9 and all($fill[];
+      .status=="PASS" and .stream.commands==1 and .native.steady_max.ui_draws==1)) and
+  ([.scenes[].native_retained[] | select(.applicable)] as $retained |
+    any($retained[]; .case=="caret_blink" and .damage_provenance=="showcase-native-presenter") and
+    any(.scenes[].native_retained[]; .case=="scroll" and .production_damage_pixels>0) and
+    ([$retained[] | select(.case=="live_drag" or .case=="live_resize")]|length)==8 and
+    all($retained[]; .status=="PASS" and .differing_pixels==0 and
+      .outside_damage_differing_pixels==0 and .outside_damage_changed_pixels==0 and
+      .changed_pixels>0 and .negative.detected and .negative.differing_pixels>0 and
+      .partial_fnv1a64==.full_fnv1a64 and .cpu_check.status=="PASS" and
+      .counters.damage_pixels==.damage_pixels and .end_to_end.n>0 and
+      .counters.cpu_fallbacks==0))
+  and all(.scenes[] | select(.name|test("experience-(drag|resize)-live@"));
+    . as $scene | all(.native_retained[];
+      .damage_provenance=="synthetic-api-only" and .mesh_excluded_from_api_damage_collection and
+      .production_damage_rect==[0,0,$scene.width,$scene.height]))
+' "$out/bench.json" > /dev/null || {
+    echo 'NATIVE_EVIDENCE FAIL fingerprints/fill ladder/retained parity (see bench.json)' >&2
+    status=1
+}
+echo "NATIVE_EVIDENCE checked=fnv1a64,fill-ladder,retained-native-parity status=$status"
 sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
 sh tests/gpu_bench_contract.sh $allow --self-test "$out" "$out/bench.log"
 sh tests/gpu_bench.sh --self-test-native "$out"
