@@ -9,7 +9,7 @@ float cheap_coverage(vec2 local,vec2 extent,vec4 glyph_uv,float kind,float radiu
         float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
         if (q.x>0.0 && q.y>0.0) coverage=clamp(0.5-distance/width,0.0,1.0);
     } else if (kind==3.0) {
-        vec2 uv=(glyph_uv.xy+local/extent*glyph_uv.zw)/atlas_extent.xy;
+        vec2 uv=(glyph_uv.xy+local)/atlas_extent.xy;
         coverage=texture(sampler2D(glyph_atlas,glyph_sampler),uv).r;
     }
     return coverage;

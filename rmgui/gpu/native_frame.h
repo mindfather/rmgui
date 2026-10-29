@@ -11,8 +11,9 @@
  * clamped radius. VGRAD p0/clip/uv are RGB,row tuples, resource is stop
  * count (2 or 3). FRAME_SHADOW p0 is frame rect, uv.x is uniform clamped
  * radius, resource is support. p1 and parameter are unused by CHEAP.
- * Glyph coverage multiplies tint alpha
- * and uses the frame's independent linear R8 atlas binding at view slot 0.
+ * GLYPH destination and atlas-texel extents are equal, including the gutter.
+ * Glyph coverage multiplies tint alpha and uses the frame's independent
+ * linear R8 atlas binding at view slot 0.
  * New programs add their stage blocks to native_programs.glsl and create all
  * blend pipelines in backend_create, never during encode or consume. */
 enum { RMGUI_NATIVE_QUAD_SOLID, RMGUI_NATIVE_QUAD_OUTLINE,
