@@ -86,6 +86,7 @@ void main() {
     vec2 p=device_position;
     if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
     float coverage=cheap_coverage(p-shape.xy,shape.zw,glyph_uv,kind,params.x);
+    if (kind==3.0 && coverage==0.0) discard;
     frag_color=vec4(tint.rgb,tint.a*coverage);
 }
 @end

@@ -271,6 +271,62 @@ static void text_fractional(rmgui_native_t *native)
         report.ink_mae,report.ink_max);
 }
 
+static void text_zero_coverage(const rmgui_native_desc_t *desc)
+{
+    static const uint8_t levels[]={0,1,128,255};
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque) {
+        uint8_t coverage[8*4];
+        int width=4*scale,height=2*scale;
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+            coverage[y*width+x]=levels[x/scale];
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,desc)==RMGUI_NATIVE_OK);
+        text_width=32*scale; text_height=24*scale; text_translucent=!opaque;
+        uint8_t alpha=opaque ? 255 : 0;
+        for (int frame=0;frame<3;++frame) {
+            int x=(5+(frame==2 ? 3 : 0))*scale,y=(6+(frame==2 ? 2 : 0))*scale;
+            rmgui_rect_t clip=frame==2 ? (rmgui_rect_t){x,y+scale,width,scale} :
+                (rmgui_rect_t){0,0,text_width,text_height};
+            rmgui_target_t gpu=reset(&text_record,text_width,text_height);
+            uint32_t id=rmgui_target_glyph(&gpu,UINT64_C(1080)+(uint64_t)scale,42,height,
+                coverage,width,height,width,0,0);
+            CHECK(id!=UINT32_MAX);
+            rmgui_fb_clear_to(&gpu,(rmgui_color_t){0,0,0,alpha});
+            rmgui_fb_fill_rect_to(&gpu,(rmgui_rect_t){x,y,scale,height},
+                (rmgui_color_t){17,31,53,alpha});
+            rmgui_draw_command_t *c=rmgui_target_command(&gpu,RMGUI_CMD_GLYPH);
+            CHECK(c!=NULL);
+            c->resource=id;
+            c->rect=(rmgui_rect_t){x,y,width,height};
+            c->clip=clip;
+            rmgui_target_basic_args_t args={.color={255,255,255,255}};
+            memcpy(c->data,&args,sizeof args);
+            ++text_record.stream.glyph_placements;
+            CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
+            memset(text_cpu,0,sizeof text_cpu);
+            for (int row=0;row<text_height;++row) for (int column=0;column<text_width;++column) {
+                uint8_t *pixel=text_cpu+4*(row*text_width+column);
+                pixel[3]=alpha;
+                if (column>=x && column<x+scale && row>=y && row<y+height) {
+                    pixel[0]=17; pixel[1]=31; pixel[2]=53;
+                }
+                if (column>=x+scale && column<x+width && row>=y && row<y+height &&
+                    contains(clip,column,row)) {
+                    uint8_t value=levels[(column-x)/scale];
+                    pixel[0]=pixel[1]=pixel[2]=value;
+                    pixel[3]=opaque ? 255 : value;
+                }
+            }
+            text_render(native,0,0,0);
+            CHECK(!memcmp(text_cpu,text_gpu,(size_t)text_width*(size_t)text_height*4));
+            printf("PASS native-text exact-zero coverage=0,1,128,255 background=%s dpr=%d frame=%s hidden-rgb/gutter/clip exact\n",
+                opaque ? "opaque" : "transparent",scale,
+                frame==0 ? "cold" : frame==1 ? "warm" : "changed-position-clip");
+        }
+        rmgui_native_release(native);
+    }
+}
+
 int main(void)
 {
     CHECK(context_open()); initialize_pixels();
@@ -287,6 +343,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     text_dense_matrix(native); text_transactions(&desc); text_fractional(native);
+    text_zero_coverage(&desc);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     rmgui_font_fini(&text_font); free(text_font_bytes);
