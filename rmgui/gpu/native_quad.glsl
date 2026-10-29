@@ -50,22 +50,19 @@ flat in float kind;
 out vec4 frag_color;
 @include_block native_cheap_coverage
 @include_block native_blur_distance
-vec4 cheap_stop(int index) {
-    return index==0 ? params : index==1 ? clip_rect : glyph_uv;
-}
 vec4 cheap_stop_color(float position) {
-    vec4 stop=cheap_stop(0);
+    vec4 stop=params;
     float a=stop.w;
     vec4 color=vec4(stop.rgb,1.0);
     if (position<=a) return color;
-    for (int i=1;i<int(quad_resource);++i) {
-        stop=cheap_stop(i);
-        float b=stop.w;
-        vec4 other=vec4(stop.rgb,1.0);
-        if (position<b) return mix(color,other,clamp((position-a)/max(b-a,0.000000001),0.0,1.0));
-        a=b; color=other;
-    }
-    return color;
+    float b=clip_rect.w;
+    vec4 secondColor=vec4(clip_rect.rgb,1.0);
+    if (position<b) return mix(color,secondColor,clamp((position-a)/max(b-a,0.000000001),0.0,1.0));
+    if (quad_resource==2u) return secondColor;
+    float c=glyph_uv.w;
+    vec4 thirdColor=vec4(glyph_uv.rgb,1.0);
+    if (position<c) return mix(secondColor,thirdColor,clamp((position-b)/max(c-b,0.000000001),0.0,1.0));
+    return thirdColor;
 }
 void main() {
     if (kind==4.0) {
