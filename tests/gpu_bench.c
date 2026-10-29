@@ -1989,12 +1989,12 @@ static void pixel_bounds_add(rmgui_rect_t *bounds, int x, int y)
 }
 
 static const char *const PRIMARY_DAMAGE_NAMES[] = {
-    "tray-hover", "start-hover", "bell-badge-corner", "window-exposure"
+    "tray-hover", "start-hover", "bell-badge-corner", "window-exposure", "animated-hover"
 };
 
 static int primary_damage_case(const bench_scene_t *s)
 {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         char suffix[64];
         snprintf(suffix, sizeof suffix, "-damage-%s@", PRIMARY_DAMAGE_NAMES[i]);
         if (strstr(s->name, suffix)) return i;
@@ -2008,6 +2008,10 @@ static void primary_damage_action(const bench_scene_t *s, int which, int phase, 
         rmgui_showcase_pointer_move(x + phase * 4 * s->scale, y + phase * 2 * s->scale);
     else if (phase) rmgui_showcase_pointer_move(x, y);
     else rmgui_showcase_pointer_leave();
+    /* Only the legacy globe uses taskbar elapsed time; period-shell mesh poses
+     * are intentionally static. Leave samples pose zero; windows never step. */
+    if (phase && which == 4)
+        (void)rmgui_showcase_advance(100);
 }
 
 /* Real record-presenter damage from actual input, without excluding mesh
@@ -2036,7 +2040,8 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
 {
     int live = strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@");
     int selected = primary_damage_case(s);
-    int primary = selected >= 0 || strstr(s->name, "Desktop-Environment-experience-rest@");
+    int legacy = selected == 4 || strstr(s->name, "Desktop-Environment@");
+    int primary = selected >= 0 || legacy || strstr(s->name, "Desktop-Environment-experience-rest@");
     if (strstr(s->name, "Desktop-Environment") && !live && !primary) return;
     const char *page = rmgui_showcase_page_label(s->index);
     if (!live && !primary && strcmp(page, "TEXT_FIELD") && strcmp(page, "SCROLL") && strcmp(page, "LAYOUT")) return;
@@ -2048,8 +2053,8 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
     sg_view initial = sg_make_view(&(sg_view_desc){.texture.image = gpu->out_a});
     FATAL(fbo && sg_query_view_state(initial) == SG_RESOURCESTATE_VALID);
     retained_measurement = 1;
-    int first = primary ? selected >= 0 ? selected : 0 : live ? 2 : 0;
-    int end = primary ? selected >= 0 ? selected + 1 : 4 : live ? 3 : 2;
+    int first = primary ? selected >= 0 ? selected : legacy ? 4 : 0 : live ? 2 : 0;
+    int end = primary ? selected >= 0 ? selected + 1 : legacy ? 5 : 4 : live ? 3 : 2;
     for (int which = first; which < end; ++which) {
         retained_run_t *d = &result.retained[result.retained_count++];
         d->attempted = 1;
@@ -2070,7 +2075,7 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
                 rmgui_showcase_pointer_move(x, y);
                 rmgui_showcase_pointer_button(x, y, 1);
             } else {
-                int icon = which == 0 ? 1 : which == 1 ? 0 : 2, found = 0;
+                int icon = which == 0 ? 1 : which == 2 ? 2 : 0, found = 0;
                 for (int j = 0; j < rmgui_showcase_mesh_item_count(); ++j) {
                     rmgui_showcase_mesh_item_t item;
                     FATAL(rmgui_showcase_mesh_item(j, &item) == 0);
@@ -2124,6 +2129,10 @@ static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t 
             if (r != RMGUI_NATIVE_OK) { d->pass = 0; d->reason = result_name(r); break; }
             damage = input.damage;
             d->damage = damage;
+            if (primary && which == 4 && !(i & 1) &&
+                (input.mesh_damage.w <= 0 || input.mesh_damage.h <= 0)) {
+                d->pass = 0; d->reason = "animated legacy globe produced no native mesh damage";
+            }
             read_output(gpu);
             memcpy(partial, readback_pixels, bytes);
             d->counters = c;
@@ -2748,6 +2757,7 @@ static void json_retained(void)
             d->production_native ? "production native frame API exercise; no idle-host claim" :
                 "native API only; no product dirty-region savings or idle-host claim");
         if (d->production_native) {
+            if (!strcmp(d->name, "animated-hover")) fputs(",\"animation_advance_ms\":100", json);
             fputs(",\"production_native\":true,"
                 "\"transition_scope\":\"enter/leave/enter; bell pointer crosses the visible badge corner; "
                 "window first PRESS-to-MOVE/return/move exposes old bounds\","
@@ -2981,6 +2991,7 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         if (!scene_filter && !strcmp(result.status, "PASS") && s->kind == KIND_SHOWCASE && !changed_frames &&
             (strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@") ||
              strstr(s->name, "Desktop-Environment-experience-rest@") ||
+             strstr(s->name, "Desktop-Environment@") ||
              !strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD") ||
              !strcmp(rmgui_showcase_page_label(s->index), "SCROLL"))) {
             retained_probe(s, frames, warmup);
@@ -3152,6 +3163,11 @@ static void run_scenes(int frames, int warmup)
             FATAL(fb->width <= MAX_W && fb->height <= MAX_H);
             showcase_scene_name(&s, 0);
             run_scene(&s, frames, warmup);
+            if (retained_capture_only && mesh_scene(&s)) {
+                snprintf(s.name, sizeof s.name, "showcase/Desktop-Environment-damage-animated-hover@%dx", scale);
+                run_scene(&s, frames, warmup);
+                showcase_scene_name(&s, 0);
+            }
             if (mesh_scene(&s)) {
                 rmgui_showcase_mesh_presenter(1);
                 FATAL(rmgui_showcase_repaint() == 0);
