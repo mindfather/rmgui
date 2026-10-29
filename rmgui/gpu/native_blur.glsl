@@ -165,6 +165,16 @@ void main() {
     uint kind=attributes.x;
     bool affine=kind==1u || kind==3u;
     vec2 position=floor(device_position)+vec2(0.5);
+    if (kind==4u || kind==5u) {
+        bool filled=kind==5u && blur_frame_inside(position,mapping_x,mapping_y.x);
+        vec4 color=vec4(1.0);
+        if (!filled) {
+            float distance=blur_distance(position,mapping_x,mapping_y);
+            color=vec4(blur_falloff(distance,float(attributes.y)));
+        }
+        frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a);
+        return;
+    }
     vec2 local=position-destination_rect.xy;
     vec2 pixel=source_rect.xy+local*source_rect.zw/destination_rect.zw;
     vec2 shape_point=position;
@@ -176,8 +186,7 @@ void main() {
         if (any(lessThan(pixel,vec2(-0.5))) || any(greaterThan(pixel,source_rect.zw+vec2(0.5)))) discard;
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
     vec4 color;
-    if (kind==4u || kind==5u) color=vec4(1.0);
-    else if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
+    if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
     else if (affine) color=surface_bilinear(pixel,true);
     else if (settings.z>0.0 && kind!=2u) color=surface_bilinear(pixel,false);
     else color=surface_fetch(pixel,false);
@@ -195,10 +204,6 @@ void main() {
             if (settings.y>0.0) mask_uv.y=1.0-mask_uv.y;
             coverage*=textureLod(sampler2D(surface_mask,mask_sampler),mask_uv,0.0).r;
         }
-    } else if (kind==4u || kind==5u) {
-        float distance=blur_distance(position,mapping_x,mapping_y);
-        bool filled=kind==5u && blur_frame_inside(position,mapping_x,mapping_y.x);
-        color=vec4(filled ? 1.0 : blur_falloff(distance,float(attributes.y)));
     }
     float opacity=affine ? mapping_x.w : 1.0;
     if (kind==3u) {
