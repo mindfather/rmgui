@@ -5,7 +5,8 @@
 @program field native_field_vs native_field_fs
 @program field_cached native_field_cached_vs native_field_cached_fs
 @include native_image.glsl
-@program paint native_image_vs native_image_fs
+@program paint_nearest native_image_vs native_image_nearest_fs
+@program paint_filtered native_image_vs native_image_filtered_fs
 @include native_geometry.glsl
 @program geometry native_geometry_vs native_geometry_fs
 @program polygon native_polygon_vs native_polygon_fs

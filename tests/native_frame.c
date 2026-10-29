@@ -540,7 +540,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
-    CHECK(nf_pipeline_creates==25);
+    CHECK(nf_pipeline_creates==30);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);

@@ -310,6 +310,62 @@ static void image_multiple_filtered(rmgui_native_t *native)
     }
 }
 
+static void image_sampler_order(rmgui_native_t *native)
+{
+    native_fixture *f=&image_fixture;
+    const rmgui_rect_t destinations[]={{3,4,36,32},{20,12,34,34},{10,24,40,28}};
+    for (int first=0;first<2;++first) for (int up=-1;up<2;++up) {
+        memset(f,0,sizeof *f); f->scale=1; f->op=NATIVE_COMPOSITE;
+        f->reference=(native_image){f->rgba,64,56,64*4};
+        f->meta.roi=(native_rect){0,0,64,56};
+        for (int y=0;y<18;++y) for (int x=0;x<18;++x) {
+            uint8_t *p=image_source_pixels+4*(18*y+x);
+            p[0]=(uint8_t)(((x+y)&1) ? 241 : 13);
+            p[1]=(uint8_t)(y<9 ? 37 : 223);
+            p[2]=(uint8_t)(x<9 ? 71 : 197); p[3]=255;
+        }
+        CHECK(rmgui_mask_alloc(&image_mask,8,8)==0);
+        sg_image image={0};
+        sg_view view={0};
+        rmgui_native_external_t external={0};
+        if (up>=0) {
+            uint8_t pixels[18*18*4];
+            for (int y=0;y<18;++y)
+                memcpy(pixels+18*4*y,image_source_pixels+18*4*(up ? 17-y : y),18*4);
+            image=sg_make_image(&(sg_image_desc){.width=18,.height=18,.pixel_format=SG_PIXELFORMAT_RGBA8,
+                .data.mip_levels[0]={pixels,sizeof pixels}});
+            view=sg_make_view(&(sg_view_desc){.texture.image=image});
+            external=(rmgui_native_external_t){.binding={.source=&image_source,.image=image,.view=view,
+                .width=18,.height=18,.v_up=up},.representation=RMGUI_NATIVE_STRAIGHT_RGBA};
+            image_external=&external;
+        }
+        CHECK(rmgui_mask_rounded_rect(&image_mask,2)==0);
+        rmgui_fb_t cpu={64,56,f->rgba};
+        rmgui_target_t targets[]={rmgui_target_cpu(&cpu),record_begin(&image_record,64,56)};
+        for (unsigned t=0;t<2;++t) for (unsigned i=0;i<3;++i) {
+            rmgui_rect_t dst=destinations[i],clip={5,6,53,45};
+            rmgui_fb_composite_to(&targets[t],&image_source,(rmgui_rect_t){1,2,15,13},
+                dst,clip,dst,5,&image_mask,dst,(first+(int)i)%2,
+                (rmgui_color_t){255,255,255,181});
+            rmgui_draw_fill_rect_to(&targets[t],(rmgui_rect_t){dst.x+4,dst.y+6,5,7},
+                (rmgui_color_t){193,71,29,173});
+        }
+        CHECK(rmgui_target_finish(&image_record.stream)==RMGUI_TARGET_OK);
+        image_render(native,-1);
+        if (up>=0) {
+            image_external=NULL;
+            sg_destroy_view(view); sg_destroy_image(image);
+        }
+        native_image candidate={image_pixels,64,56,64*4};
+        native_report report;
+        int good=native_compare(NATIVE_COMPOSITE,f->reference,candidate,&f->meta,&report);
+        if (!good) { native_report_print(stderr,NATIVE_COMPOSITE,&report); fputc('\n',stderr); ++image_failures; }
+        CHECK(rmgui_native_stats(native).instances==6 && rmgui_native_stats(native).runs==3);
+        printf("%s native-images alternating-sampler first-nearest=%d external-v-up=%d cropped rounded masked cheap-order\n",
+            good ? "PASS" : "FAIL",first,up);
+    }
+}
+
 static void image_adjacent_sources(const rmgui_native_desc_t *base)
 {
     rmgui_native_pool_t pools[]={{32,32,2},{64,16,2}};
@@ -417,6 +473,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     image_multiple_filtered(native);
+    image_sampler_order(native);
     image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_composite(native);
     rmgui_native_release(native);
     image_adjacent_sources(&desc);
