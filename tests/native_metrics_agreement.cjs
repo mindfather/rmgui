@@ -8,6 +8,15 @@ const readline = require('node:readline');
 const metrics = require('./native_metrics.cjs');
 const showcase = require('./native_showcase.cjs');
 
+const reportKeys = (`class pass failed_metric failed_value failed_threshold max_channel percent_gt
+  max_error mae filtered_mae filtered_alpha_mae interior_max interior_mae interior_percent_gt8
+  interior_percent_gt16 edge_max edge_mae edge_percent_gt64 legacy_edge_max legacy_edge_mae
+  roi_filtered_mae alpha_interior_max boundary_displacement coverage_error_percent coverage_error_pixels
+  coverage_disagreement_percent coverage_disagreement_pixels centroid_shift alpha_energy_error_percent
+  ink_mae ink_max reference_alpha_energy candidate_alpha_energy reference_alpha_max candidate_alpha_max
+  locked_max untouched_max omitted_support fractional_pixels colored_fringe pixels interior_pixels
+  edge_pixels legacy_edge_pixels ink_pixels effect_pixels`).split(/\s+/).sort();
+
 function checkTable(header) {
   const text = fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const limits = new Map([...text.matchAll(/^#define NATIVE_LIMIT_(\w+)\s+([^\n]+)/gm)]
@@ -83,7 +92,13 @@ function checkCoverage(names) {
     'rounded-filtered-roi-stays-three', 'line-filtered-roi-over-five',
     'line-no-aa-still-rejected', 'crop-full-frame-still-rejects',
     'crop-class-local-pass', 'crop-class-local-corruption',
-    'crop-full-frame-filter-still-rejects']) {
+    'crop-full-frame-filter-still-rejects',
+    'support-alpha-one-balanced-quantization', 'support-alpha-two-compensated-energy',
+    'support-alpha-two-uncompensated', 'effect-exact-alpha-one-omitted',
+    'effect-exact-alpha-one-raised', 'effect-opaque-root-exact-standalone',
+    'effect-two-code-bar-shift', 'effect-peak-three-shift', 'effect-peak-three-doubling',
+    ...metrics.classes.filter(row => row.policy === 'EFFECT').flatMap(row =>
+      [4, 32].map(area => `effect-one-code-falloff-${area}-${row.name}`))]) {
     assert(names.has(name), `missing synthetic agreement case ${name}`);
   }
   const controls = new Set();
@@ -174,6 +189,11 @@ async function main() {
       assert(typeof entry.name === 'string' && !names.has(entry.name), `${label}: missing/duplicate case name`);
       names.add(entry.name);
       decodeCase(entry, label);
+      assert.deepEqual(Object.keys(entry.report).sort(), reportKeys, `${label}: report contract changed`);
+      if (/^effect-(?:exact-alpha-one-|opaque-root-exact-standalone)/.test(entry.name)) {
+        assert.equal(entry.meta.regions[4], metrics.COVERAGE_EXACT | 4,
+          `${label}: reference-authored exact provenance lost in metadata`);
+      }
       const report = metrics.compare(entry.class, entry.reference, entry.candidate, entry.meta);
       agreement(report, entry.report, label);
       agreement(JSON.parse(metrics.reportLine(entry.class, report)), entry.report, `${label}.reportLine`);

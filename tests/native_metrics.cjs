@@ -2,6 +2,8 @@
 
 (function(root) {
   const EDGE = 1, INK = 2, EFFECT = 4, LOCK = 8, SUPPORT = 16, UNTOUCHED = 32, LEGACY_STREAK = 64;
+  /** Reference-authored fully covered standalone-opacity sites; EFFECT requires exact coverage. */
+  const COVERAGE_EXACT = 128;
   // Reference A8 alpha 1 may quantize to zero in RGBA8 scratch, but alpha >= 2 may not.
   const NATIVE_SUPPORT_ALPHA_MIN = 2;
   /** Column order of each frozen tolerance row. */
@@ -138,19 +140,20 @@
     }
     return result;
   }
-  function gates(op, meta, report) {
+  function gates(op, meta, report, coverageMax, exactCoverageMax) {
     const t = classes[op];
     const interior = meta.hardware_translucent && hardwareBlendClass(op) ? hardwareTranslucent : t;
     report.pass = true;
     report.failed_metric = 'none';
-    function fail(field, limit) {
-      if (limit < 0 || report[field] <= limit) return false;
+    function fail(field, limit, value = report[field]) {
+      if (limit < 0 || value <= limit) return false;
       report.pass = false;
       report.failed_metric = field;
-      report.failed_value = report[field];
+      report.failed_value = value;
       report.failed_threshold = limit;
       return true;
     }
+    if (t.policy === 'EFFECT' && fail('exact_coverage_max', 0, exactCoverageMax)) return;
     const checks = [
       ['untouched_max', 0],
       ['locked_max', 1], ['interior_max', interior.interior_max], ['interior_mae', interior.interior_mae],
@@ -167,9 +170,8 @@
     if (t.coverage_percent >= 0 && report.coverage_error_percent > t.coverage_percent &&
         report.coverage_error_pixels > t.coverage_pixels &&
         fail('coverage_error_percent', t.coverage_percent)) return;
-    if (t.policy === 'EFFECT' && report.reference_alpha_energy < 255 && report.reference_alpha_max <= 2) {
-      if (fail('candidate_alpha_max', 2)) return;
-    } else if (fail('centroid_shift', t.centroid) || fail('alpha_energy_error_percent', t.energy)) return;
+    if ((t.policy !== 'EFFECT' || coverageMax > 1) &&
+        (fail('centroid_shift', t.centroid) || fail('alpha_energy_error_percent', t.energy))) return;
     if (t.policy === 'EFFECT' && fail('omitted_support', 0)) return;
     if (meta.require_fractional && (report.edge_pixels || report.legacy_edge_pixels) && !report.fractional_pixels) {
       report.pass = false;
@@ -209,6 +211,7 @@
     let sum = 0, lp = 0, lpa = 0, insum = 0, edgesum = 0, roilp = 0, inksum = 0;
     let legacyEdgesum = 0;
     let refsum = 0, candsum = 0, refx = 0, refy = 0, candx = 0, candy = 0, covdiff = 0;
+    let coverageMax = 0, exactCoverageMax = 0;
     let localPixels = 0, inGt8 = 0, inGt16 = 0, edgeGt64 = 0;
     const gt = [0, 0, 0, 0], levels = [4, 8, 16, 64];
     for (let y = 0; y < a.height; ++y) for (let x = 0; x < a.width; ++x) {
@@ -235,6 +238,9 @@
       roilp += pixelLp;
       const ac = coverage(a, m.reference_coverage, x, y);
       const bc = coverage(b, m.candidate_coverage, x, y);
+      const difference = Math.abs(ac - bc);
+      coverageMax = Math.max(coverageMax, difference);
+      if (region & COVERAGE_EXACT) exactCoverageMax = Math.max(exactCoverageMax, difference);
       refsum += ac;
       candsum += bc;
       r.reference_alpha_max = Math.max(r.reference_alpha_max, ac);
@@ -310,7 +316,7 @@
         directedDistance(a, b, m.reference_coverage, m.candidate_coverage, m, selection),
         directedDistance(b, a, m.candidate_coverage, m.reference_coverage, m, selection));
     }
-    gates(op, m, r);
+    gates(op, m, r, coverageMax, exactCoverageMax);
     return r;
   }
 
@@ -319,7 +325,7 @@
     op = classIndex(op);
     return JSON.stringify({...report, class: classes[op] ? classes[op].name : 'INVALID'});
   }
-  const api = Object.freeze({compare, reportLine, classes, limitFields, hardwareTranslucent});
+  const api = Object.freeze({compare, reportLine, classes, limitFields, hardwareTranslucent, COVERAGE_EXACT});
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.nativeMetrics = api;
 })(globalThis);

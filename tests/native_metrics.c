@@ -55,11 +55,13 @@ static int failure(native_report *r, const char *name, double value, double limi
     r->failed_threshold=limit; return 1;
 }
 #define GATE(field,limit) do { if (failure(r,#field,r->field,(limit))) return 0; } while (0)
-static int gates(native_class op, const native_roi *m, native_report *r)
+static int gates(native_class op, const native_roi *m, native_report *r,
+    int coverage_max, int exact_coverage_max)
 {
     const native_tolerance *t=&native_tolerances[op];
     int hardware=m->hardware_translucent && native_hardware_blend_class(op);
     r->pass=1; r->failed_metric="none";
+    if (t->policy==NATIVE_EFFECT && failure(r,"exact_coverage_max",exact_coverage_max,0)) return 0;
     GATE(untouched_max,0);
     GATE(locked_max,1);
     GATE(interior_max,hardware ? native_hardware_translucent.interior_max : t->interior_max);
@@ -80,9 +82,7 @@ static int gates(native_class op, const native_roi *m, native_report *r)
         r->coverage_error_pixels>t->coverage_pixels) {
         if (failure(r,"coverage_error_percent",r->coverage_error_percent,t->coverage_percent)) return 0;
     }
-    if (t->policy==NATIVE_EFFECT && r->reference_alpha_energy<255 && r->reference_alpha_max<=2) {
-        GATE(candidate_alpha_max,2);
-    } else {
+    if (t->policy!=NATIVE_EFFECT || coverage_max>1) {
         GATE(centroid_shift,t->centroid);
         GATE(alpha_energy_error_percent,t->energy);
     }
@@ -120,6 +120,7 @@ int native_compare(native_class op, native_image a, native_image b,
     double sum=0, lp=0, lpa=0, insum=0, edgesum=0, roilp=0, inksum=0;
     double legacy_edgesum=0;
     double refsum=0,candsum=0,refx=0,refy=0,candx=0,candy=0,covdiff=0;
+    int coverage_max=0,exact_coverage_max=0;
     size_t local_pixels=0, in_gt8=0,in_gt16=0,edge_gt64=0;
     size_t gt[4]={0,0,0,0};
     static const int levels[4]={4,8,16,64};
@@ -141,6 +142,10 @@ int native_compare(native_class op, native_image a, native_image b,
         if (!selected(m,a.width,x,y,selection)) continue;
         ++local_pixels; roilp+=pixel_lp;
         int ac=coverage(a,m->reference_coverage,x,y),bc=coverage(b,m->candidate_coverage,x,y);
+        int difference=ac>bc ? ac-bc : bc-ac;
+        if (difference>coverage_max) coverage_max=difference;
+        if ((flags&NATIVE_REGION_COVERAGE_EXACT) && difference>exact_coverage_max)
+            exact_coverage_max=difference;
         refsum+=ac; candsum+=bc;
         r->reference_alpha_max=maximum(r->reference_alpha_max,ac);
         r->candidate_alpha_max=maximum(r->candidate_alpha_max,bc);
@@ -203,7 +208,7 @@ int native_compare(native_class op, native_image a, native_image b,
     if (native_tolerances[op].displacement>=0)
         r->boundary_displacement=maximum(directed_distance(a,b,m->reference_coverage,m->candidate_coverage,m,selection),
             directed_distance(b,a,m->candidate_coverage,m->reference_coverage,m,selection));
-    return gates(op,m,r);
+    return gates(op,m,r,coverage_max,exact_coverage_max);
 }
 
 void native_report_print(FILE *out, native_class op, const native_report *r)

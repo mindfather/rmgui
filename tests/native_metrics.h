@@ -19,6 +19,8 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * UNTOUCHED requires byte equality (outside damage/clip and sigma-zero copies).
  * SUPPORT requires nonzero candidate standalone coverage when reference
  * coverage >= NATIVE_SUPPORT_ALPHA_MIN; energy and centroid still use all alpha.
+ * COVERAGE_EXACT marks reference-authored fully covered standalone-opacity
+ * sites; EFFECT first rejects any difference there as exact_coverage_max.
  * Coverage arrays are standalone A8, not framebuffer alpha on opaque roots.
  * Null coverage uses image alpha. Null regions means the entire ROI is interior.
  * Local metrics select INK pixels when any exist in ROI, otherwise EFFECT
@@ -29,11 +31,9 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * LEGACY_STREAK with EDGE marks only a reference-derived binary particle
  * streak's one-pixel capsule boundary. Only PARTICLES uses the existing LINE
  * legacy edge max/MAE there; other edges and all interiors retain their row.
- * EFFECT rows waive centroid/relative-energy limits only when selected reference
- * standalone alpha energy is <255 code values AND its peak alpha is <=2.
- * Such subvisible effects require candidate standalone peak alpha <=2; their
- * spread may widen through RGBA8 scratch. All other gates, including SUPPORT,
- * remain active. Centroid and both energies are always calculated/reported.
+ * EFFECT rows apply centroid/relative-energy limits only when the selected
+ * standalone per-pixel coverage difference exceeds one code value. All other
+ * gates remain active. Centroid and both energies are always reported.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
  * crop=1 enforces only class-local gates, while still reporting aggregate
  * measurements. A caller using crop mode must separately compare the complete
@@ -46,7 +46,7 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * into native_hardware_translucent; all other frozen limits remain active. */
 enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
        NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32,
-       NATIVE_REGION_LEGACY_STREAK=64 };
+       NATIVE_REGION_LEGACY_STREAK=64, NATIVE_REGION_COVERAGE_EXACT=128 };
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
