@@ -335,7 +335,7 @@ static void text_sampling_carriers(const rmgui_native_desc_t *large)
             memset(integer+4*(row*text_width+column),coverage[glyph][y*5+x],4);
         }
         text_sampling_active=1; text_sampling_program=programs[carrier];
-        text_sampling_sampler=carrier==4 ? RMGUI_NATIVE_LINEAR_MIPMAP : RMGUI_NATIVE_NEAREST;
+        text_sampling_sampler=carrier==4 ? RMGUI_NATIVE_LINEAR : RMGUI_NATIVE_NEAREST;
         for (int frame=0;frame<3;++frame) {
             int fractional=frame==2;
             rmgui_target_t gpu=reset(&text_record,text_width,text_height);

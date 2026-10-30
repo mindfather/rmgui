@@ -34,8 +34,7 @@ typedef enum {
     RMGUI_NATIVE_BLEND_ADD, RMGUI_NATIVE_BLEND_PREMULTIPLIED,
     RMGUI_NATIVE_BLEND_INVERT
 } rmgui__native_blend_t;
-typedef enum { RMGUI_NATIVE_NEAREST, RMGUI_NATIVE_LINEAR,
-    RMGUI_NATIVE_LINEAR_MIPMAP } rmgui__native_sampler_t;
+typedef enum { RMGUI_NATIVE_NEAREST, RMGUI_NATIVE_LINEAR } rmgui__native_sampler_t;
 /* flags low byte is family kind, next byte blend, next byte sampler;
  * high byte is family-specific. Color packs R in bits 0..7 through A 24..31.
  * p0/p1 and parameter rows are family-tagged, never interpreted by the store. */
