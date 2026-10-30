@@ -192,6 +192,61 @@ static void ng_matrix(rmgui_native_t *native)
             }
 }
 
+static void ng_clip_quad(rmgui_target_t *target, native_class op, int standalone)
+{
+    rmgui_rect_t rect={-3,-1,19,15};
+    rmgui_color_t ink={239,61,173,(uint8_t)(standalone ? 255 : 181)};
+    if (op==NATIVE_RECT) rmgui_draw_fill_rect_to(target,rect,ink);
+    else if (op==NATIVE_OUTLINE) rmgui_draw_rect_to(target,rect,ink);
+    else rmgui_draw_fill_rounded_to(target,rect,7,ink);
+}
+
+static void ng_quad_clip_edges(rmgui_native_t *native)
+{
+    static const native_class ops[]={NATIVE_RECT,NATIVE_OUTLINE,NATIVE_ROUNDED};
+    static const rmgui_rect_t clips[]={
+        {1,1,15,13},{15,6,1,2},{4,13,5,1},
+        {16,1,1,11},{1,14,13,1},{1,1,0,11}};
+    for (size_t op=0;op<sizeof ops/sizeof ops[0];++op)
+        for (size_t edge=0;edge<sizeof clips/sizeof clips[0];++edge)
+            for (int opaque=0;opaque<=1;++opaque) {
+                CHECK(native_fixture_build(&ng,ops[op],1,opaque,0));
+                int width=ng.reference.width,height=ng.reference.height;
+                size_t bytes=ng.reference.stride*(size_t)height;
+                memcpy(ng.rgba,ng.initial,bytes);
+                memset(ng_cpu_standalone,0,bytes);
+                for (int standalone=0;standalone<=1;++standalone) {
+                    rmgui_fb_t fb={width,height,standalone ? ng_cpu_standalone : ng.rgba};
+                    rmgui_target_t cpu=rmgui_target_cpu(&fb);
+                    rmgui_target_t gpu=record_begin(&ng_record,width,height);
+                    ng_clip_quad(&cpu,ops[op],standalone);
+                    ng_clip_quad(&gpu,ops[op],standalone);
+                    for (size_t i=0;i<ng_record.stream.command_count;++i)
+                        ng_record.commands[i].clip=clips[edge];
+                    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+                    ng_render(native,standalone ? ng_standalone : ng_pixels,standalone);
+                }
+                for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+                    size_t p=(size_t)y*(size_t)width+(size_t)x;
+                    if (!contains(clips[edge],x,y)) {
+                        memcpy(ng.rgba+4*p,ng.initial+4*p,4);
+                        memset(ng_cpu_standalone+4*p,0,4);
+                        CHECK(!memcmp(ng_pixels+4*p,ng.initial+4*p,4));
+                        CHECK(!memcmp(ng_standalone+4*p,ng_cpu_standalone+4*p,4));
+                    }
+                    ng.coverage[p]=ng_cpu_standalone[4*p+3];
+                    ng_coverage[p]=ng_standalone[4*p+3];
+                }
+                metadata(&ng);
+                for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+                    if (!contains(clips[edge],x,y))
+                        ng.regions[y*width+x]|=NATIVE_REGION_LOCK|NATIVE_REGION_UNTOUCHED;
+                char name[64];
+                snprintf(name,sizeof name,"quad-clip-edge-%zu",edge);
+                ng_result(name,ops[op]==NATIVE_ROUNDED && edge==0);
+            }
+}
+
 typedef enum {
     NG_LINE_HORIZONTAL, NG_LINE_VERTICAL, NG_LINE_STEEP, NG_LINE_REVERSE,
     NG_LINE_POINT, NG_LINE_LARGE, NG_LINE_CURVES,
@@ -642,7 +697,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
-    ng_matrix(native); ng_boundaries(native); ng_invalid_strokes();
+    ng_matrix(native); ng_quad_clip_edges(native); ng_boundaries(native); ng_invalid_strokes();
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);
     ng_draw_fan(native); ng_doubled_endpoints(native);
