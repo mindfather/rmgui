@@ -198,10 +198,11 @@ vec2 filter_pair(vec4 axis,int pair_index) {
 }
 vec4 filtered_source(vec2 pixel) {
     vec2 ratio=source_rect.zw/shape.zw;
+    vec2 lo=source_rect.xy+vec2(0.5),hi=source_rect.xy+source_rect.zw-vec2(0.5);
+    if (all(lessThanEqual(ratio,vec2(2.0)))) return fetch_source(clamp(pixel,lo,hi));
     int columns,rows;
     vec4 horizontal=filter_axis(pixel.x,ratio.x,columns);
     vec4 vertical=filter_axis(pixel.y,ratio.y,rows);
-    vec2 lo=source_rect.xy+vec2(0.5),hi=source_rect.xy+source_rect.zw-vec2(0.5);
     vec4 result=vec4(0.0);
     for (int y=0;y<rows;++y) {
         vec2 py=filter_pair(vertical,y);
