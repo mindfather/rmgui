@@ -107,11 +107,12 @@ void main() {
         int index=vertical ? destination.y : destination.x;
         int first=int(float(index)*float(extent)/float(count));
         // The quotient estimate is within two integers for extents <= 2^23.
-        // Low-word products preserve the exact signed residual (< 3*count).
+        // Low-word products preserve the exact residual in (-2*count,3*count).
         int remainder=int(uint(index)*uint(extent)-uint(first)*uint(count));
-        first+=remainder/count;
-        remainder%=count;
-        if (remainder<0) { --first; remainder+=count; }
+        for (int correction=0;correction<2;++correction) {
+            if (remainder<0) { --first; remainder+=count; }
+            else if (remainder>=count) { ++first; remainder-=count; }
+        }
         ivec2 texel=ivec2(rect.xy)+(vertical ?
             ivec2(destination.x,first) : ivec2(first,destination.y));
         int remaining=extent;
