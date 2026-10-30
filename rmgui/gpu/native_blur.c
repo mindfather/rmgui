@@ -120,9 +120,8 @@ unsigned rmgui__native_blur_stage_count(float working_sigma)
     return stages;
 }
 
-static void blur_kernel(float rows[RMGUI_NATIVE_BLUR_ROWS][4],float sigma,int vertical)
+static void blur_kernel(float rows[RMGUI_NATIVE_BLUR_ROWS][4],float sigma,int radius,int vertical)
 {
-    int radius=(int)ceil(3.0*(double)sigma);
     double total=1;
     rows[2][0]=RMGUI_NATIVE_BLUR_GAUSSIAN;
     rows[2][1]=vertical ? 0 : 1; rows[2][2]=vertical ? 1 : 0;
@@ -190,9 +189,39 @@ static rmgui_native_result_t blur_chain(rmgui__native_context_t *c,
     double resample_variance=factor>1 ? (5.0*factor*factor-2.0)/12.0 : 0.0;
     float working_sigma=(float)(sqrt((double)sigma*sigma-resample_variance)/factor);
     unsigned stages=rmgui__native_blur_stage_count(working_sigma);
+    if (stages>4) return RMGUI_NATIVE_INVALID;
     float maximum=nextafterf(8.0f/3.0f,0.0f);
     float residual=stages>1 ? (float)sqrt(fmax(0.0,(double)working_sigma*working_sigma-
         (stages-1)*(double)maximum*maximum)) : working_sigma;
+    int radii[2]={(int)ceil(3.0*(double)residual),
+        stages>1 ? (int)ceil(3.0*(double)maximum) : 0};
+    rmgui_rect_t regions[8];
+    int64_t lo_x=0,lo_y=0,hi_x=width-1,hi_y=height-1;
+    if (pad>0) {
+        int64_t divisor=2*(int64_t)factor;
+        lo_x=(2*(int64_t)pad+1-factor)/divisor-1;
+        lo_y=lo_x;
+        hi_x=(2*((int64_t)pad+output_w-1)+1-factor)/divisor+2;
+        hi_y=(2*((int64_t)pad+output_h-1)+1-factor)/divisor+2;
+        lo_x=lo_x<0 ? 0 : lo_x;
+        lo_y=lo_y<0 ? 0 : lo_y;
+        hi_x=hi_x>=width ? width-1 : hi_x;
+        hi_y=hi_y>=height ? height-1 : hi_y;
+    }
+    for (int vertical=1;vertical>=0;--vertical) {
+        for (unsigned stage=stages;stage-- >0;) {
+            regions[vertical*stages+stage]=(rmgui_rect_t){
+                (int)lo_x,(int)lo_y,(int)(hi_x-lo_x+1),(int)(hi_y-lo_y+1)};
+            if (vertical || stage) {
+                int dx=vertical ? 1 : radii[stage>0]+2;
+                int dy=vertical ? radii[stage>0]+2 : 1;
+                lo_x=lo_x<dx ? 0 : lo_x-dx;
+                lo_y=lo_y<dy ? 0 : lo_y-dy;
+                hi_x=hi_x+dx>=width ? width-1 : hi_x+dx;
+                hi_y=hi_y+dy>=height ? height-1 : hi_y+dy;
+            }
+        }
+    }
     float kernels[2][2][RMGUI_NATIVE_BLUR_ROWS][4]={{{{0}}}};
     for (int vertical=0;stages && vertical<2;++vertical) {
         for (int broad=0;broad<(stages>1 ? 2 : 1);++broad) {
@@ -200,7 +229,7 @@ static rmgui_native_result_t blur_chain(rmgui__native_context_t *c,
             memcpy(kernels[vertical][broad][1],kernels[vertical][broad][0],
                 sizeof kernels[vertical][broad][0]);
             if (!c->writer->counting)
-                blur_kernel(kernels[vertical][broad],broad ? maximum : residual,vertical);
+                blur_kernel(kernels[vertical][broad],broad ? maximum : residual,radii[broad],vertical);
             else kernels[vertical][broad][2][0]=RMGUI_NATIVE_BLUR_GAUSSIAN;
         }
     }
@@ -209,14 +238,15 @@ static rmgui_native_result_t blur_chain(rmgui__native_context_t *c,
             rmgui__gpu_slot_id next;
             result=rmgui__native_effect_target(c,width,height,&next);
             if (result!=RMGUI_NATIVE_OK) return result;
-            result=blur_task(c,current,next,width,height,
+            rmgui_rect_t region=regions[vertical*stages+stage];
+            result=blur_task_scissored(c,current,next,width,height,
                 vertical ? RMGUI_NATIVE_PASS_BLUR_V : RMGUI_NATIVE_PASS_BLUR_H,
-                kernels[vertical][stage>0]);
+                kernels[vertical][stage>0],region);
             if (result!=RMGUI_NATIVE_OK) return result;
             rmgui__native_effect_target_release(c,current); current=next;
             if (!c->writer->counting) {
                 c->native->pending_stats.blur_taps+=9;
-                c->native->pending_stats.blur_working_pixels+=(size_t)width*(size_t)height;
+                c->native->pending_stats.blur_working_pixels+=(size_t)region.w*(size_t)region.h;
             }
         }
     }
