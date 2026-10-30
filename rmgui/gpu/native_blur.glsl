@@ -65,6 +65,10 @@ vec4 blur_fetch(vec2 pixel) {
     if (settings.x>0.0) uv.y=1.0-uv.y;
     return textureLod(sampler2D(blur_source,blur_sampler),uv,0.0);
 }
+vec4 blur_texel(ivec2 pixel) {
+    if (settings.x>0.0) pixel.y=int(source_extent.y)-1-pixel.y;
+    return texelFetch(sampler2D(blur_source,blur_sampler),pixel,0);
+}
 void main() {
     vec4 rect=task_rows[0],kernel=task_rows[2];
     vec2 pixel=rect.xy+(floor(task_position*settings.zw)+vec2(0.5))*rect.zw/settings.zw;
@@ -76,7 +80,7 @@ void main() {
         if (kernel.y==1.0 || (kernel.y==0.0 && settings.y>0.0)) frag_color.rgb*=frag_color.a;
     } else if (kernel.x==2.0) {
         vec2 footprint=rect.zw/settings.zw;
-        vec2 offset=max(footprint-vec2(1.0),vec2(0.0))*(kernel.y>0.0 ? 0.75 : 0.5);
+        vec2 offset=max(footprint-vec2(1.0),vec2(0.0))*0.75;
         frag_color=(blur_fetch(pixel+vec2(-offset.x,-offset.y))+
             blur_fetch(pixel+vec2(offset.x,-offset.y))+
             blur_fetch(pixel+vec2(-offset.x,offset.y))+
@@ -95,6 +99,33 @@ void main() {
             vec2 offset=kernel.yz*tap.x;
             frag_color+=(blur_fetch(pixel-offset)+blur_fetch(pixel+offset))*tap.y;
         }
+    } else if (kernel.x==5.0) {
+        bool vertical=kernel.y>0.0;
+        ivec2 destination=ivec2(floor(task_position*settings.zw));
+        int extent=int(vertical ? rect.w : rect.z);
+        int count=int(vertical ? settings.w : settings.z);
+        int index=vertical ? destination.y : destination.x;
+        int first=int(float(index)*float(extent)/float(count));
+        // The quotient estimate is within two integers for extents <= 2^23.
+        // Low-word products preserve the exact signed residual (< 3*count).
+        int remainder=int(uint(index)*uint(extent)-uint(first)*uint(count));
+        first+=remainder/count;
+        remainder%=count;
+        if (remainder<0) { --first; remainder+=count; }
+        ivec2 texel=ivec2(rect.xy)+(vertical ?
+            ivec2(destination.x,first) : ivec2(first,destination.y));
+        int remaining=extent;
+        vec4 sum=vec4(0.0);
+        for (int tap=0;tap<extent && remaining>0;++tap) {
+            int weight=min(count-remainder,remaining);
+            vec4 sample_color=blur_texel(texel);
+            if (kernel.z==1.0) sample_color.rgb*=sample_color.a;
+            sum+=sample_color*float(weight);
+            remaining-=weight;
+            remainder=0;
+            texel+=vertical ? ivec2(0,1) : ivec2(1,0);
+        }
+        frag_color=sum/float(extent);
     } else frag_color=blur_fetch(pixel);
 }
 @end
