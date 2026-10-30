@@ -106,7 +106,7 @@ typedef struct {
  * parameters counts float4 rows;
  * runs/passes/dependencies bound scheduling. All capacities must be positive.
  * Pool lists are borrowed only during create; no frame-time growth occurs.
- * Native image paint additionally reserves one RGBA16F premultiplied mip chain
+ * Native image paint additionally reserves one premultiplied RGBA16F base image
  * per image-pool slot, a parameter texture and bounded upload scratch. Nearest
  * copy retains the original straight RGBA8 bytes. Isolated children use pooled
  * transparent premultiplied RGBA8 targets; external reductions and effects
