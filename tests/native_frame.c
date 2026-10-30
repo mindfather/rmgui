@@ -1,5 +1,6 @@
 #include "gpu_harness.c"
 #include "native_frame.h"
+#include "target_native_effects.h"
 #include "native_fixtures.c"
 
 static native_fixture nf;
@@ -622,6 +623,185 @@ static void nf_late_refusal(rmgui_native_t *native)
     puts("PASS native mixed-stream refusal before every upload/draw");
 }
 
+static uint8_t nf_blur_source[BYTES], nf_blur_capture[BYTES];
+static rmgui_fb_t nf_blur_image;
+static rmgui_native_t *nf_blur_preparing;
+static int nf_blur_reference,nf_blur_control,nf_blur_gaussian;
+static size_t nf_blur_pass_index,nf_blur_area,nf_blur_full,nf_blur_scissor_area;
+
+static void nf_blur_record(int width,int height,int backdrop,float sigma,int variant,
+    rmgui_fb_t *capture)
+{
+    nf_blur_image=(rmgui_fb_t){width,height,nf_blur_source};
+    rmgui_target_t target=record_begin(&nf_record,width,height);
+    rmgui_rect_t all={0,0,width,height},dst={3,5,width-7,height-9};
+    rmgui_rect_t src=variant ? (rmgui_rect_t){width-64,height-56,64,56} :
+        (rmgui_rect_t){0,0,31,27};
+    rmgui_fb_blit_to(&target,&nf_blur_image,0,0);
+    rmgui_blur_desc_t blur={.source_rect=src,.rect=dst,.clip=all,.mask=dst,
+        .shape_rect=dst,.sigma=sigma,.tint={251,193,229,191}};
+    if (backdrop) CHECK(rmgui_backdrop_blur_to(&target,&blur,NULL,0)==0);
+    else {
+        rmgui_composite_source_t input={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&nf_blur_image};
+        CHECK(rmgui_image_blur_to(&target,&input,&blur,NULL,0)==0);
+    }
+    rmgui_capture_to(&target,all,capture);
+    rmgui_fb_fill_rect_to(&target,all,(rmgui_color_t){239,17,53,193});
+    rmgui_fb_blit_to(&target,capture,0,0);
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+}
+
+/* The first prepare-time pass begins after the entire writer is encoded, but
+ * before its region is read for the actual scissor. No draw is replayed. */
+static void nf_blur_trace_pass(const sg_pass *pass,void *user)
+{
+    trace_pass(pass,user);
+    if (!nf_blur_preparing) return;
+    rmgui__native_writer_t *w=&nf_blur_preparing->writer;
+    if (!nf_blur_pass_index) {
+        size_t last=SIZE_MAX;
+        for (size_t i=0;i<w->pass_count;++i) {
+            rmgui__native_pass_t *p=&w->passes[i];
+            if (p->kind!=RMGUI_NATIVE_PASS_BLUR_H && p->kind!=RMGUI_NATIVE_PASS_BLUR_V) continue;
+            CHECK(p->region.x>=0 && p->region.y>=0 && p->region.w>0 && p->region.h>0);
+            CHECK(p->region.x+p->region.w<=p->width && p->region.y+p->region.h<=p->height);
+            nf_blur_area+=(size_t)p->region.w*(size_t)p->region.h;
+            nf_blur_full+=(size_t)p->width*(size_t)p->height;
+            if (nf_blur_reference) p->region=(rmgui_rect_t){0,0,p->width,p->height};
+            if ((nf_blur_control==1 && p->kind==RMGUI_NATIVE_PASS_BLUR_H) ||
+                (nf_blur_control==2 && p->kind==RMGUI_NATIVE_PASS_BLUR_V)) last=i;
+        }
+        if (nf_blur_control) {
+            CHECK(last!=SIZE_MAX);
+            rmgui__native_pass_t *p=&w->passes[last];
+            p->region=nf_blur_control==1 ? (rmgui_rect_t){p->width/2,0,1,p->height} :
+                (rmgui_rect_t){0,p->height/2,p->width,1};
+        }
+    }
+    while (nf_blur_pass_index<w->pass_count &&
+        w->passes[nf_blur_pass_index].target==RMGUI_GPU_SLOT_INVALID) ++nf_blur_pass_index;
+    CHECK(nf_blur_pass_index<w->pass_count);
+    const rmgui__native_pass_t *p=&w->passes[nf_blur_pass_index++];
+    rmgui__gpu_store_view_t view;
+    CHECK(rmgui__gpu_store_view(nf_blur_preparing->store,p->target,&view));
+    CHECK(view.attachment.id==pass->attachments.colors[0].id);
+    nf_blur_gaussian=p->kind==RMGUI_NATIVE_PASS_BLUR_H || p->kind==RMGUI_NATIVE_PASS_BLUR_V;
+}
+
+static void nf_blur_trace_scissor(int x,int y,int width,int height,bool top,void *user)
+{
+    (void)x; (void)y; (void)user;
+    if (!nf_blur_preparing || !nf_blur_gaussian) return;
+    CHECK(top && width>0 && height>0);
+    nf_blur_scissor_area+=(size_t)width*(size_t)height;
+}
+
+static size_t nf_blur_render(rmgui_native_t *native,rmgui_fb_t *capture,
+    uint8_t *pixels,int reference,int control,size_t *full_area)
+{
+    int width=capture->width,height=capture->height;
+    size_t row=(size_t)width*4;
+    const rmgui_fb_t *gpu_only[]={capture};
+    rmgui_native_prepare_desc_t frame={.width=width,.height=height,.transparent_initial=1,
+        .gpu_only_captures=gpu_only,.gpu_only_capture_count=1};
+    sg_image output=sg_make_image(&(sg_image_desc){.width=width,.height=height,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+    sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output});
+    CHECK(sg_query_view_state(attachment)==SG_RESOURCESTATE_VALID);
+    native->plan_valid=0;
+    native->plan_instances_valid=0;
+    nf_blur_preparing=native;
+    nf_blur_reference=reference; nf_blur_control=control; nf_blur_gaussian=0;
+    nf_blur_pass_index=nf_blur_area=nf_blur_full=nf_blur_scissor_area=0;
+    nf_guard(1);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_OK);
+    CHECK(!native->plan_reused);
+    nf_blur_preparing=NULL;
+    *full_area=nf_blur_full;
+    size_t area=nf_blur_area;
+    CHECK(area==native->pending_stats.blur_working_pixels);
+    if (control) CHECK(nf_blur_scissor_area<*full_area);
+    else CHECK(nf_blur_scissor_area==(reference ? *full_area : area));
+    while (nf_blur_pass_index<native->writer.pass_count &&
+        native->writer.passes[nf_blur_pass_index].target==RMGUI_GPU_SLOT_INVALID) ++nf_blur_pass_index;
+    CHECK(nf_blur_pass_index==native->writer.pass_count);
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+    nf_guard(0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,nf_readback);
+    sg_end_pass();
+    for (int y=0;y<height;++y)
+        memcpy(pixels+row*(size_t)y,nf_readback+row*(size_t)(height-1-y),row);
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
+    CHECK(stats.capture_copies==1 && stats.readbacks==0);
+    CHECK(stats.blur_working_pixels==area);
+    for (size_t i=0;i<row*(size_t)height;++i) CHECK(nf_blur_capture[i]==0xA7);
+    native->plan_valid=0;
+    native->plan_instances_valid=0;
+    sg_commit();
+    sg_destroy_view(attachment); sg_destroy_image(output);
+    return area;
+}
+
+static void nf_blur_scissors(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_pool_t images[]={{128,128,4}},surfaces[]={{256,256,24}};
+    rmgui_native_desc_t storage=*desc;
+    storage.storage.image_pools=images; storage.storage.image_pool_count=1;
+    storage.storage.surface_pools=surfaces; storage.storage.surface_pool_count=1;
+    storage.storage.resource_width=256; storage.storage.resource_height=256;
+    storage.parameters=512; storage.runs=128; storage.passes=64; storage.dependencies=64;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&storage)==RMGUI_NATIVE_OK);
+    const float sigmas[]={0,2,4,6,14,20};
+    size_t cases=0,reduced=0,controls=0;
+    for (int backdrop=0;backdrop<2;++backdrop)
+        for (size_t s=0;s<sizeof sigmas/sizeof sigmas[0];++s)
+            for (int variant=0;variant<2;++variant) for (int reuse=0;reuse<2;++reuse) {
+                int width=variant ? 128 : 63,height=variant ? 112 : 55;
+                size_t bytes=(size_t)width*(size_t)height*4;
+                uint32_t noise=UINT32_C(0xD61F29A3)+(uint32_t)(reuse+17*variant);
+                for (size_t i=0;i<bytes;++i) {
+                    noise=noise*UINT32_C(1664525)+UINT32_C(1013904223);
+                    nf_blur_source[i]=(uint8_t)(noise>>24);
+                }
+                for (size_t i=0;i<bytes/4;i+=7) nf_blur_source[4*i+3]=i%2 ? 0 : 255;
+                memset(nf_blur_capture,0xA7,bytes);
+                rmgui_fb_t capture={width,height,nf_blur_capture};
+                size_t full,reference_full;
+                nf_blur_record(width,height,backdrop,sigmas[s],variant,&capture);
+                size_t area=nf_blur_render(native,&capture,nf_pixels,0,0,&full);
+                nf_blur_record(width,height,backdrop,sigmas[s],variant,&capture);
+                CHECK(nf_blur_render(native,&capture,nf_standalone,1,0,&reference_full)==area);
+                CHECK(full==reference_full);
+                if (memcmp(nf_pixels,nf_standalone,bytes)) {
+                    fprintf(stderr,"Gaussian scissor mismatch backdrop=%d sigma=%.0f variant=%d reuse=%d\n",
+                        backdrop,sigmas[s],variant,reuse);
+                    CHECK(!memcmp(nf_pixels,nf_standalone,bytes));
+                }
+                CHECK(sigmas[s]>0 ? area>0 : area==0);
+                CHECK(area<=full);
+                reduced+=area<full;
+                ++cases;
+                printf("PASS native Gaussian scissors backdrop=%d sigma=%.0f size=%dx%d reuse=%d exact-output-bytes=%zu gaussian-area=%zu full-gaussian-area=%zu gpu-capture=1\n",
+                    backdrop,sigmas[s],width,height,reuse,bytes,area,full);
+                if (!backdrop && sigmas[s]==4 && !variant && !reuse)
+                    for (int control=1;control<=2;++control) {
+                        nf_blur_record(width,height,backdrop,sigmas[s],variant,&capture);
+                        (void)nf_blur_render(native,&capture,nf_standalone,1,control,&reference_full);
+                        CHECK(memcmp(nf_pixels,nf_standalone,bytes)!=0);
+                        ++controls;
+                    }
+            }
+    CHECK(reduced>0);
+    rmgui_native_release(native);
+    printf("PASS native Gaussian scissor oracle cases=%zu reduced=%zu undersized-axis-controls=%zu\n",
+        cases,reduced,controls);
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -630,8 +810,8 @@ int main(void)
         .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
-        .begin_pass=trace_pass,.make_pipeline=nf_create_pipeline,
-        .write_buffer_transient=nf_write_buffer});
+        .begin_pass=nf_blur_trace_pass,.make_pipeline=nf_create_pipeline,
+        .write_buffer_transient=nf_write_buffer,.apply_scissor_rect=nf_blur_trace_scissor});
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
         .upload_bytes=1024*1024,.atlas_width=128,.atlas_height=128,.glyphs=16,
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
@@ -647,6 +827,7 @@ int main(void)
     nf_tile_pair(&desc);
     nf_sprite_bridge(&desc);
     nf_carrier_pairs(native);
+    nf_blur_scissors(&desc);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",
