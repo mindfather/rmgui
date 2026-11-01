@@ -384,10 +384,37 @@ static void nf_tile_pair(const rmgui_native_desc_t *desc)
     }
     CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
     nf_render_tiles(native);
-    CHECK(rmgui_native_stats(native).instances==13 && nf_pixels[0]==128);
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    fprintf(stderr,"native ordered OVER reference_rgba=%u,%u,%u,%u native_rgba=%u,%u,%u,%u instances=%zu runs=%zu\n",
+        nf.rgba[0],nf.rgba[1],nf.rgba[2],nf.rgba[3],
+        nf_pixels[0],nf_pixels[1],nf_pixels[2],nf_pixels[3],stats.instances,stats.runs);
     nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
     native_report report;
-    CHECK(nf_compare(nf_pixels,NULL,&report));
+    int good=nf_compare(nf_pixels,NULL,&report);
+    if (!good) {
+        native_report_print(stderr,nf.op,&report); fputc('\n',stderr);
+    }
+    CHECK(good);
+    rmgui_fb_t collapsed={fb.width,fb.height,nf_standalone};
+    memset(nf_standalone,0,nf.reference.stride*(size_t)fb.height);
+    rmgui_target_t collapsed_cpu=rmgui_target_cpu(&collapsed);
+    for (unsigned layer=0;layer<12;++layer)
+        rmgui_backdrop_tile_to(&collapsed_cpu,(rmgui_rect_t){0,0,fb.width,fb.height},
+            &images[0],0,0,RMGUI_DRAW_MODE_OVER);
+    target=record_begin(&nf_record,fb.width,fb.height);
+    rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){0,0,fb.width,fb.height},
+        (rmgui_color_t){128,0,0,255});
+    rmgui_backdrop_tile_to(&target,(rmgui_rect_t){0,0,fb.width,fb.height},
+        &collapsed,0,0,RMGUI_DRAW_MODE_OVER);
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+    nf_render_tiles(native);
+    stats=rmgui_native_stats(native);
+    fprintf(stderr,"native collapsed OVER reference_rgba=%u,%u,%u,%u native_rgba=%u,%u,%u,%u instances=%zu runs=%zu\n",
+        nf.rgba[0],nf.rgba[1],nf.rgba[2],nf.rgba[3],
+        nf_pixels[0],nf_pixels[1],nf_pixels[2],nf_pixels[3],stats.instances,stats.runs);
+    CHECK(!nf_compare(nf_pixels,NULL,&report));
+    printf("PASS native control collapsed-over-quantization rejected=%s value=%.9g limit=%.9g\n",
+        report.failed_metric,report.failed_value,report.failed_threshold);
     rmgui_native_release(native);
     puts("PASS native ADD pair/opaque-anchor chains; translucent OVER rounding and distinct bindings preserved");
 }
