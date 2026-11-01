@@ -708,6 +708,55 @@ static void check_null_fb(void)
     rmgui_fb_free(&ref);
 }
 
+static int measure_face(const void *ud, const char *text, int px, int max_w, int *w, int *h)
+{
+    int width = (int)strlen(text) * *(const int *)ud;
+    (void)px;
+    *h = 10;
+    if (max_w > 0 && width > max_w) {
+        *h *= (width + max_w - 1) / max_w;
+        width = max_w;
+    }
+    *w = width;
+    return 0;
+}
+
+static void check_node_text_userdata(void)
+{
+    static rmgui_layout_t kernel;
+    static const int narrow = 4, wide = 8, fallback = 6;
+    rmgui_layout_node_t n = {0}, got;
+    const rmgui_layout_snapshot_node_t *a, *b;
+    size_t root = 0, first = 0, second = 0;
+    rmgui_layout_init(&kernel);
+    rmgui_layout_set_text_measure(&kernel, measure_face, &fallback);
+    n.id = 1; n.kind = RMGUI_LAYOUT_NODE_KIND_HBOX;
+    expect(rmgui_layout_add_root(&kernel, &n, &root) == 0, "text face root declared");
+    n.id = 2; n.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
+    n.text = "same"; n.font_px = 12; n.text_measure_userdata = &narrow;
+    expect(rmgui_layout_add_child(&kernel, root, &n, &first) == 0,
+           "per-node text userdata accepted by installed archive");
+    n.id = 3; n.text_measure_userdata = &wide;
+    expect(rmgui_layout_add_child(&kernel, root, &n, &second) == 0,
+           "second text face declared");
+    expect(rmgui_layout_arrange(&kernel, root, (rmgui_rect_t){0, 0, 100, 30}) == 0,
+           "mixed text faces arranged");
+    a = rmgui_layout_snapshot_node(&kernel, first);
+    b = rmgui_layout_snapshot_node(&kernel, second);
+    expect(a && b && a->rect.w == 16 && b->rect.w == 32 && b->rect.x == 16,
+           "identical text and size use distinct face metrics");
+    expect(rmgui_layout_node_get(&kernel, first, &got) == 0 &&
+           got.text_measure_userdata == &narrow, "text userdata roundtrip");
+    n.id = 2; n.text_measure_userdata = NULL;
+    expect(rmgui_layout_update(&kernel, first, &n) == 0, "text face override removed");
+    expect(rmgui_layout_arrange(&kernel, root, (rmgui_rect_t){0, 0, 100, 30}) == 0,
+           "text face pointer update arranged");
+    a = rmgui_layout_snapshot_node(&kernel, first);
+    b = rmgui_layout_snapshot_node(&kernel, second);
+    expect(a && b && a->rect.w == 24 && b->rect.w == 32 && b->rect.x == 24,
+           "NULL uses kernel userdata and invalidates ancestor arrangement");
+}
+
 int main(void)
 {
     rmgui_style_snapshot_t style = *rmgui_style_builtin();
@@ -733,6 +782,7 @@ int main(void)
     check_motion();
     check_card_percentages();
     check_null_fb();
+    check_node_text_userdata();
     if (failures)
         return 1;
     printf("consumer: rmgui %s ABI %d; schema-3 contract, schema-2 input PASS\n",

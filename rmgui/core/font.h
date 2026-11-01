@@ -25,9 +25,10 @@
  * font explicitly: painters take `rmgui_font_t *` as the parameter after the
  * framebuffer, measure functions take `const rmgui_font_t *` first. State
  * that measures between calls borrows a pointer that must outlive it: the
- * layout kernel through its text-measure userdata
- * (rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) and
- * the field through rmgui_field_metrics_t.font.
+ * layout kernel through its default text-measure userdata
+ * (rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) or a
+ * node's text_measure_userdata override, and the field through
+ * rmgui_field_metrics_t.font.
  *
  * Sizes (`font_px`) are integer pixel heights; coordinates and widths are
  * framebuffer pixels. A size below 1 measures 0 and draws nothing. Sizes
@@ -110,7 +111,8 @@ size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
                       size_t length, int font_px, int max_w);
 
 /* rmgui_text_measure_fn over the rmgui_font_t `font` points to (the
- * layout kernel's userdata). With `max_w` <= 0 it measures the
+ * node's text_measure_userdata, or the kernel's userdata when NULL).
+ * With `max_w` <= 0 it measures the
  * NUL-terminated `text` as one line: *out_w = width, *out_h = line height.
  * With `max_w` > 0 it wraps `text` exactly as the painters do, with
  * rmgui_text_flow_line_prefix over rmgui_font_measure_prefix: *out_w is the

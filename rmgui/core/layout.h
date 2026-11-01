@@ -163,6 +163,12 @@ typedef struct {
      * bytes, read at every arrangement until the node is updated or the
      * kernel reset. `font_px` is passed unchanged to the text callback. */
     const char *text;
+    /* Optional userdata for every text measurement, including wrapped text,
+     * ellipsis and scratch prefixes. NULL selects the kernel's userdata.
+     * Borrowed: keep it alive and immutable until replaced or the node is
+     * reset, and until snapshots measured with it are no longer consumed.
+     * Changing the pointer invalidates this node and ancestor measurements. */
+    const void *text_measure_userdata;
     /* Optional additional hit shape, stretched over the arranged rect.
      * NULL preserves rounded-rect hits. Borrowed, never copied: the mask
      * must remain allocated and unmodified and outlive every snapshot
@@ -268,6 +274,7 @@ typedef struct {
 typedef struct {
     uint64_t id;
     const char *text;
+    const void *text_measure_userdata;
     const rmgui_mask_t *shape;
     int32_t preferred_w, preferred_h, min_w, min_h, max_w, max_h;
     int32_t image_w, image_h;
@@ -327,9 +334,10 @@ int rmgui_layout_set_scale(rmgui_layout_t *k, int scale_percent);
  * measured with (NULL: text contributes no intrinsic size) and invalidates
  * every cached measurement. The callback returns 0 with a non-negative
  * size, max_w 0 meaning unconstrained and max_w > 0 the width to wrap at;
- * any other return fails the arrangement. `ud` is passed to every call and
- * borrowed until the callback is replaced: for the built-in font,
- * rmgui_font_measure_layout with the rmgui_font_t the host paints with.
+ * any other return fails the arrangement. `ud` is the default userdata for
+ * nodes whose text_measure_userdata is NULL, borrowed until the callback is
+ * replaced. For the built-in font, use rmgui_font_measure_layout with the
+ * rmgui_font_t the host paints with.
  * NULL `k` is ignored. */
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
                                    const void *ud);

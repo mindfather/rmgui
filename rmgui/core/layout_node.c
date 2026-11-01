@@ -150,6 +150,7 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
     memset(e, 0, sizeof *e);
     e->id = d->id;
     e->text = d->text;
+    e->text_measure_userdata = d->text_measure_userdata;
     e->shape = d->shape;
     e->preferred_w = d->preferred_w; e->preferred_h = d->preferred_h;
     e->min_w = d->min_w; e->min_h = d->min_h;
@@ -288,6 +289,7 @@ static int intrinsic_equal(const rmgui_layout_entry_t *a, const rmgui_layout_ent
            a->min_w == b->min_w && a->min_h == b->min_h &&
            a->max_w == b->max_w && a->max_h == b->max_h && a->max_bound == b->max_bound &&
            a->text == b->text && a->font_px == b->font_px &&
+           a->text_measure_userdata == b->text_measure_userdata &&
            a->pad_l == b->pad_l && a->pad_t == b->pad_t &&
            a->pad_r == b->pad_r && a->pad_b == b->pad_b && a->gap == b->gap &&
            a->mar_l == b->mar_l && a->mar_t == b->mar_t &&
@@ -347,6 +349,7 @@ int rmgui_layout_node_get(const rmgui_layout_t *k, size_t index, rmgui_layout_no
     out->preferred_w = e->preferred_w; out->preferred_h = e->preferred_h;
     out->min_w = e->min_w; out->min_h = e->min_h;
     out->text = e->text; out->font_px = e->font_px;
+    out->text_measure_userdata = e->text_measure_userdata;
     out->max_w = e->max_w; out->max_h = e->max_h; out->max_bound = e->max_bound;
     out->pad_l = e->pad_l; out->pad_t = e->pad_t; out->pad_r = e->pad_r;
     out->pad_b = e->pad_b; out->gap = e->gap;
