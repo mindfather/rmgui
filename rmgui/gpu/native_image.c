@@ -333,7 +333,7 @@ rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
     paint_program *b=g->family_state[1];
     size_t count=g->writer.parameter_count;
     if (count && (count!=b->parameter_count ||
-        memcmp(b->parameter_shadow,g->writer.parameters,count*16))) {
+        rmgui__gpu_compare(g->store,b->parameter_shadow,g->writer.parameters,count*16))) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.parameters,count*16},.dst.buffer=g->parameter_buffer});
         size_t width=(size_t)b->parameter_width,rows=count/width,rem=count%width;
         if (rows) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
@@ -393,7 +393,7 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
         sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
         ++g->pending_stats.pipeline_changes;
     }
-    if (changed || memcmp(state->fragment,fragment,sizeof fragment)) {
+    if (changed || rmgui__gpu_compare(g->store,state->fragment,fragment,sizeof fragment)) {
         sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
         memcpy(state->fragment,fragment,sizeof fragment);
     }

@@ -163,8 +163,6 @@ void rmgui__native_frame_offscreen(rmgui_native_t *g, sg_view attachment,
     ++g->pending_stats.scissor_changes;
 }
 
-uint64_t rmgui__target_content_hash(const void *, size_t);
-
 static int plan_key(rmgui_native_t *g, rmgui__native_plan_key_t *key)
 {
     if (g->stream_guard_count!=1 || g->frame.initial.id || g->frame.initial_view.id ||
@@ -196,7 +194,7 @@ static int plan_key(rmgui_native_t *g, rmgui__native_plan_key_t *key)
             words[6]=(unsigned)view.allocated_width; words[7]=(unsigned)view.allocated_height;
             words[8]=(unsigned)view.v_up; words[9]=(unsigned)view.representation;
         }
-        bindings=rmgui__target_content_hash(words,sizeof words);
+        bindings=rmgui__gpu_hash(g->store,words,sizeof words);
     }
     key->bindings=bindings;
     return 1;
@@ -222,7 +220,8 @@ rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
     if (result!=RMGUI_NATIVE_OK) return result;
     rmgui__native_plan_key_t key={0};
     int cacheable=plan_key(g,&key);
-    g->plan_reused=cacheable && g->plan_valid && !memcmp(&g->plan_key,&key,sizeof key);
+    g->plan_reused=cacheable && g->plan_valid &&
+        !rmgui__gpu_compare(g->store,&g->plan_key,&key,sizeof key);
     if (g->plan_reused) {
         g->writer=g->plan_writer;
         g->pending_stats=g->plan_stats;

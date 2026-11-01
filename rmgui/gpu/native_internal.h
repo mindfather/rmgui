@@ -210,5 +210,8 @@ struct rmgui_native {
 };
 /* Shared recorder validation: bounds/ownership then payload layouts. */
 rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *stream);
+/* As above, accumulating only debug pinned byte hashes actually requested. */
+rmgui_target_status_t rmgui__target_validate_stream_counted(
+    const rmgui_draw_stream_t *stream, size_t *hashed_bytes);
 int rmgui__target_replay_valid(const rmgui_draw_stream_t *stream);
 #endif

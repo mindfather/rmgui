@@ -397,6 +397,7 @@ static void plan_keys(rmgui_native_t *native)
 static void parameter_upload_keys(rmgui_native_t *native)
 {
     rmgui_native_cancel(native);
+    rmgui__gpu_store_begin(native->store);
     native->plan_valid=0;
     native->writer.run_count=1;
     native->writer.instance_count=0;
@@ -407,12 +408,244 @@ static void parameter_upload_keys(rmgui_native_t *native)
         native->writer.parameter_count=frame<3 || frame==5 ? 1 : 2;
         native->writer.parameters[0][0]=frame<2 ? 13.0f : 29.0f;
         memset(&native->pending_stats,0,sizeof native->pending_stats);
+        size_t compared=native->store->compared_bytes;
         CHECK((field ? rmgui__native_field_program_upload(native) :
             rmgui__native_paint_program_upload(native))==RMGUI_NATIVE_OK);
         CHECK((native->pending_stats.staging_upload_bytes!=0)==(frame!=1 && frame!=4));
+        CHECK(native->store->compared_bytes-compared==
+            (frame==1 || frame==2 ? 16u : frame==4 ? 32u : 0u));
         sg_commit();
     }
+    rmgui__gpu_store_cancel(native->store);
     result("native-paint-and-field-parameter-byte-and-length-keys",1);
+}
+
+static void byte_record(recording_t *record, unsigned commands, size_t payload)
+{
+    unsigned char bytes[37];
+    memset(bytes,0x6D,sizeof bytes);
+    rmgui_target_t target=reset(record,W,H);
+    for (unsigned i=0;i<commands;++i)
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){(int)i,3,9,7},color);
+    CHECK(payload<=sizeof bytes);
+    CHECK(rmgui_target_payload(&target,bytes,payload,1)!=SIZE_MAX);
+}
+
+static void byte_stats_transactions(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_t *a=NULL,*b=NULL;
+    CHECK(rmgui_native_create(&a,desc)==RMGUI_NATIVE_OK);
+    CHECK(rmgui_native_create(&b,desc)==RMGUI_NATIVE_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    for (unsigned iteration=0;iteration<4;++iteration) {
+        unsigned commands=iteration<2 ? 1 : 3;
+        size_t payload=iteration<2 ? 17 : 31;
+        byte_record(&native_record,commands,payload);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        guard(1);
+        CHECK(rmgui_native_prepare(a,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        CHECK(a->plan_reused==(iteration==1 || iteration==3));
+        guard(0);
+        /* Recorder work while A is pending belongs to neither renderer. */
+        byte_record(&native_child,2,37);
+        rmgui_target_t noise=rmgui_target_record(&native_child.stream,W,H);
+        CHECK(rmgui_target_source(&noise,&source,0)!=UINT32_MAX);
+        rmgui_target_discard(&native_child.stream);
+        byte_record(&native_child,2,7);
+        CHECK(rmgui_target_finish(&native_child.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_native_prepare(b,&native_child.stream,&frame)==RMGUI_NATIVE_OK);
+        rmgui_native_stats_t before=rmgui_native_stats(a);
+        begin_output();
+        guard(1);
+        if (iteration==2) {
+            ++native_record.stream.width;
+            CHECK(rmgui_native_consume(a)==RMGUI_NATIVE_CHANGED);
+            --native_record.stream.width;
+            rmgui_native_stats_t after=rmgui_native_stats(a);
+            CHECK(!memcmp(&before,&after,sizeof before));
+        }
+        CHECK(rmgui_native_consume(a)==RMGUI_NATIVE_OK);
+        CHECK(rmgui_native_consume(b)==RMGUI_NATIVE_OK);
+        guard(0);
+        sg_end_pass(); sg_commit();
+        rmgui_native_stats_t sa=rmgui_native_stats(a),sb=rmgui_native_stats(b);
+        CHECK(sa.hashed_bytes==2*(commands*sizeof(rmgui_draw_command_t)+payload));
+        CHECK(sb.hashed_bytes==2*(2*sizeof(rmgui_draw_command_t)+7));
+        CHECK(sa.compared_bytes==(iteration==2 ? 2u : 1u)*sizeof(rmgui_draw_stream_t)+
+            (iteration ? sizeof(rmgui__native_plan_key_t) : 0));
+        CHECK(sb.compared_bytes==sizeof(rmgui_draw_stream_t)+
+            (iteration ? sizeof(rmgui__native_plan_key_t) : 0));
+    }
+    rmgui_native_stats_t before=rmgui_native_stats(a);
+    byte_record(&native_record,1,23);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(a,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    rmgui_native_cancel(a);
+    rmgui_native_stats_t after=rmgui_native_stats(a);
+    CHECK(!memcmp(&before,&after,sizeof before));
+    sg_commit();
+    byte_record(&native_record,1,29);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    native_record.commands[0].rect.w=16777217;
+    CHECK(rmgui_native_prepare(a,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+    after=rmgui_native_stats(a);
+    CHECK(!memcmp(&before,&after,sizeof before));
+    byte_record(&native_record,1,19);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(a,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    a->store->hashed_bytes=a->store->compared_bytes=SIZE_MAX-1;
+    begin_output();
+    CHECK(rmgui_native_consume(a)==RMGUI_NATIVE_OK);
+    sg_end_pass(); sg_commit();
+    CHECK(rmgui_native_stats(a).hashed_bytes==SIZE_MAX);
+    CHECK(rmgui_native_stats(a).compared_bytes==SIZE_MAX);
+    byte_record(&native_record,1,19);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(a,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    begin_output();
+    CHECK(rmgui_native_consume(a)==RMGUI_NATIVE_OK);
+    sg_end_pass(); sg_commit();
+    CHECK(rmgui_native_stats(a).hashed_bytes==2*(sizeof(rmgui_draw_command_t)+19));
+    rmgui_native_release(a); rmgui_native_release(b);
+    result("native-byte-stats-source-sizes-warm-miss-isolation-failure-cancel-and-saturation",1);
+}
+
+static void byte_failed_consume(rmgui_native_t *native, void *byte)
+{
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    *(unsigned char *)byte^=1;
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_CHANGED);
+    *(unsigned char *)byte^=1;
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(!memcmp(&before,&after,sizeof before));
+}
+
+static void byte_stats_resources(const rmgui_native_desc_t *desc)
+{
+    unsigned char pixels[60],copy[60],other[56],coverage[21],glyph_coverage[15];
+    memset(pixels,53,sizeof pixels); memcpy(copy,pixels,sizeof copy);
+    memset(other,71,sizeof other); memset(coverage,83,sizeof coverage);
+    memset(glyph_coverage,97,sizeof glyph_coverage);
+    rmgui_fb_t images[]={{3,5,pixels},{3,5,copy},{3,5,pixels},{7,2,other}};
+    rmgui_mask_t shape={3,7,coverage};
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,desc)==RMGUI_NATIVE_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    for (unsigned iteration=0;iteration<2;++iteration) {
+        byte_record(&native_record,1,0);
+        rmgui_target_t target=rmgui_target_record(&native_record.stream,W,H);
+        for (unsigned i=0;i<4;++i)
+            CHECK(rmgui_target_source(&target,&images[i],0)==i);
+        CHECK(rmgui_target_mask(&target,&shape)==4);
+        CHECK(rmgui_target_glyph(&target,701,3,11,glyph_coverage,5,3,5,0,0)==5);
+        CHECK(native_record.stream.payload_bytes==15);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        guard(1);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        begin_output();
+        size_t failed_hashes=0,failed_headers=0;
+        if (iteration) {
+            byte_failed_consume(native,&native_record.stream.width);
+            byte_failed_consume(native,&native_record.resources[0].hash);
+            byte_failed_consume(native,native_record.commands[0].data);
+            byte_failed_consume(native,native_record.stream.payload);
+            failed_headers=4;
+            failed_hashes=3*6*sizeof(rmgui_draw_resource_t)+
+                2*sizeof(rmgui_draw_command_t)+15;
+#ifndef NDEBUG
+            byte_failed_consume(native,pixels);
+            ++failed_headers;
+            failed_hashes+=6*sizeof(rmgui_draw_resource_t)+
+                sizeof(rmgui_draw_command_t)+15+60;
+#endif
+        }
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+        guard(0);
+        sg_end_pass(); sg_commit();
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        size_t pinned=0;
+#ifndef NDEBUG
+        pinned=2*(3*60+56+21);
+#endif
+        CHECK(stats.hashed_bytes==2*(sizeof(rmgui_draw_command_t)+
+            6*sizeof(rmgui_draw_resource_t)+15)+2*15+6*12*sizeof(uint64_t)+pinned+failed_hashes);
+        /* Cold equal-address pending source skips memcmp; warm shadow does not. */
+        CHECK(stats.compared_bytes==(1+failed_headers)*sizeof(rmgui_draw_stream_t)+
+            (iteration ? 3*60+56+21+sizeof(rmgui__native_plan_key_t) : 60));
+        CHECK(stats.image_hits==(iteration ? 5u : 2u));
+        CHECK(stats.image_misses==(iteration ? 0u : 3u));
+        CHECK(stats.glyph_hits==(iteration ? 1u : 0u));
+        CHECK(stats.glyph_misses==(iteration ? 0u : 1u));
+        CHECK((stats.image_upload_bytes!=0)==!iteration);
+    }
+    rmgui_native_release(native);
+    CHECK(rmgui_native_create(&native,desc)==RMGUI_NATIVE_OK);
+    for (unsigned iteration=0;iteration<3;++iteration) {
+        memcpy(copy,pixels,sizeof copy);
+        copy[iteration==2 ? sizeof copy-1 : 0]^=1;
+        rmgui_fb_t snapshots[]={{3,5,pixels},{3,5,copy},{3,5,pixels}};
+        byte_record(&native_record,1,0);
+        rmgui_target_t target=rmgui_target_record(&native_record.stream,W,H);
+        for (unsigned i=0;i<3;++i)
+            CHECK(rmgui_target_source(&target,&snapshots[i],1)==i);
+        CHECK(native_record.resources[0].hash==native_record.resources[1].hash);
+        CHECK(native_record.stream.payload_bytes==180);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        begin_output();
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+        sg_end_pass(); sg_commit();
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        CHECK(stats.hashed_bytes==2*(sizeof(rmgui_draw_command_t)+
+            3*sizeof(rmgui_draw_resource_t)+180)+3*12*sizeof(uint64_t));
+        /* First-byte and last-byte inequality both request the complete 60 bytes. */
+        CHECK(stats.compared_bytes==sizeof(rmgui_draw_stream_t)+
+            (iteration ? 4*60+sizeof(rmgui__native_plan_key_t) : 2*60));
+        CHECK(stats.image_hits==(iteration==1 ? 3u : iteration==2 ? 2u : 1u));
+        CHECK(stats.image_misses==(iteration==1 ? 0u : iteration==2 ? 1u : 2u));
+    }
+    rmgui_native_release(native);
+    result("native-byte-stats-pinned-mask-glyph-residency-equal-address-and-requested-prefix",1);
+}
+
+static void byte_stats_external(const rmgui_native_desc_t *desc)
+{
+    unsigned char pixels[44];
+    memset(pixels,113,sizeof pixels);
+    rmgui_fb_t fb={11,1,pixels};
+    sg_image image=sg_make_image(&(sg_image_desc){.width=11,.height=1,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={pixels,sizeof pixels}});
+    sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
+    rmgui_native_external_t external={.binding={.source=&fb,.image=image,
+        .view=view,.width=11,.height=1},.representation=RMGUI_NATIVE_STRAIGHT_RGBA};
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H,
+        .external_resources=&external,.external_resource_count=1};
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,desc)==RMGUI_NATIVE_OK);
+    for (unsigned iteration=0;iteration<2;++iteration) {
+        byte_record(&native_record,1,0);
+        rmgui_target_t target=rmgui_target_record(&native_record.stream,W,H);
+        CHECK(rmgui_target_source(&target,&fb,0)==0);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        guard(1);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        begin_output();
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+        guard(0);
+        sg_end_pass(); sg_commit();
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        size_t pinned=0;
+#ifndef NDEBUG
+        pinned=2*sizeof pixels;
+#endif
+        CHECK(stats.hashed_bytes==2*(sizeof(rmgui_draw_command_t)+
+            sizeof(rmgui_draw_resource_t))+pinned);
+        CHECK(stats.compared_bytes==sizeof(rmgui_draw_stream_t));
+        CHECK(!stats.image_hits && !stats.image_misses && !stats.image_upload_bytes);
+    }
+    rmgui_native_release(native);
+    sg_destroy_view(view); sg_destroy_image(image);
+    result("native-byte-stats-external-validation-without-residency-or-plan-key-work",1);
 }
 
 static void resource_capacity_and_release(const rmgui_native_desc_t *desc)
@@ -480,6 +713,9 @@ int main(void)
     plan_keys(native);
     parameter_upload_keys(native);
     rmgui_native_release(native);
+    byte_stats_transactions(&desc);
+    byte_stats_resources(&desc);
+    byte_stats_external(&desc);
     rmgui_native_release(NULL);
     sg_destroy_view(output_attachment); sg_destroy_image(output_image);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);

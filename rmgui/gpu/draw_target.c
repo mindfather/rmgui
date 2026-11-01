@@ -522,8 +522,20 @@ rmgui_target_status_t rmgui_target_finish(rmgui_draw_stream_t *s)
     return status;
 }
 
+static uint64_t validate_pinned_hash(const void *bytes, size_t count,
+    size_t *hashed_bytes)
+{
+#ifndef NDEBUG
+    if (hashed_bytes)
+        *hashed_bytes=count>SIZE_MAX-*hashed_bytes ? SIZE_MAX : *hashed_bytes+count;
+#else
+    (void)hashed_bytes;
+#endif
+    return rmgui__target_pinned_hash(bytes,count);
+}
+
 static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
-    const rmgui_draw_stream_t **ancestors, unsigned depth)
+    const rmgui_draw_stream_t **ancestors, unsigned depth, size_t *hashed_bytes)
 {
     if (s == NULL || depth == RMGUI_TARGET_LAYER_DEPTH_MAX ||
         s->status != RMGUI_TARGET_OK || s->phase != 1)
@@ -558,14 +570,14 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
             if (fb == NULL || fb->width != r->width || fb->height != r->height ||
                 (r->bytes != 0 && fb->pixels == NULL) ||
                 (uint64_t)(uintptr_t)fb->pixels != r->identity ||
-                hash_bytes(fb->pixels, r->bytes) != r->hash)
+                validate_pinned_hash(fb->pixels, r->bytes, hashed_bytes) != r->hash)
                 return RMGUI_TARGET_RESOURCE_CHANGED;
         } else if (r->kind == RMGUI_RESOURCE_PINNED_MASK) {
             const rmgui_mask_t *m = r->borrowed;
             if (m == NULL || m->width != r->width || m->height != r->height ||
                 (r->bytes != 0 && m->coverage == NULL) ||
                 (uint64_t)(uintptr_t)m->coverage != r->identity ||
-                hash_bytes(m->coverage, r->bytes) != r->hash)
+                validate_pinned_hash(m->coverage, r->bytes, hashed_bytes) != r->hash)
                 return RMGUI_TARGET_RESOURCE_CHANGED;
         } else if (r->kind == RMGUI_RESOURCE_SUBSTREAM) {
             const rmgui_draw_stream_t *child = r->borrowed;
@@ -574,7 +586,7 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
                 r->height != child->height ||
                 !dimensions(r->width, r->height, 4, &bytes))
                 return RMGUI_TARGET_INVALID;
-            rmgui_target_status_t status = validate(r->borrowed, ancestors, depth + 1);
+            rmgui_target_status_t status = validate(r->borrowed, ancestors, depth + 1, hashed_bytes);
             if (status != RMGUI_TARGET_OK)
                 return status;
         } else if (r->kind == RMGUI_RESOURCE_CAPTURE_RGBA) {
@@ -599,11 +611,18 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
     return RMGUI_TARGET_OK;
 }
 
-/* Shared sealed-tree boundary; command payload validation remains separate. */
-rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *s)
+/* Shared sealed-tree boundary; command payload validation remains separate.
+ * Optional object-owned accumulator counts only hashes executed by this call. */
+rmgui_target_status_t rmgui__target_validate_stream_counted(
+    const rmgui_draw_stream_t *s, size_t *hashed_bytes)
 {
     const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
-    return validate(s, ancestors, 0);
+    return validate(s, ancestors, 0, hashed_bytes);
+}
+
+rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *s)
+{
+    return rmgui__target_validate_stream_counted(s, NULL);
 }
 
 /* The replay module validates command payloads and computes layer scratch. */

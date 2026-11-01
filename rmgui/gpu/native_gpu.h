@@ -142,9 +142,18 @@ typedef struct {
 enum { RMGUI_NATIVE_OPCODE_CAPACITY = 43, RMGUI_NATIVE_MEMORY_CLASSES = 8,
     RMGUI_NATIVE_FLUSH_REASONS = 5 };
 /* Last successfully consumed frame, except submissions/draws accumulate.
- * All fields are bounded counters, not runtime timers. Failed prepare/cancel
- * preserve this record. Memory classes: atlas,image,mask,root,blur,layer,mesh,
- * geometry; flush reasons: blend,texture,program,pass barrier,capacity. */
+ * All fields are bounded counters, not runtime timers. Failed prepare/consume
+ * and cancel preserve this record. hashed_bytes/compared_bytes saturate at
+ * SIZE_MAX and sum byte lengths requested by this renderer's prepare/consume
+ * transaction, including consume retries: stream guards, debug pinned
+ * validation, glyph coverage, exact residency, plan keys, native
+ * field/parameter/uniform caches and fusion tests. Comparisons count requested
+ * lengths, not the prefix memcmp actually reads. Pointer-equality shortcuts
+ * and scalar key arithmetic/tests count no bytes; release pinned checks hash
+ * no bytes. Recorder-owned work before prepare, other renderers,
+ * backend/driver internals and copies are excluded.
+ * Memory classes: atlas,image,mask,root,blur,layer,mesh,geometry;
+ * flush reasons: blend,texture,program,pass barrier,capacity. */
 typedef struct {
     size_t commands[RMGUI_NATIVE_OPCODE_CAPACITY], culled_commands;
     size_t instances, triangles, fringe_vertices, runs, draws, submissions;

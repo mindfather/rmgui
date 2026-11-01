@@ -395,9 +395,10 @@ static void evict(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t sl
     a->changed = 1;
 }
 
-static uint64_t coverage_hash(const rmgui_draw_stream_t *s, const rmgui_draw_resource_t *r)
+static uint64_t coverage_hash(rmgui__gpu_store_t *g,
+    const rmgui_draw_stream_t *s, const rmgui_draw_resource_t *r)
 {
-    return rmgui__target_content_hash(s->payload + r->offset, r->bytes);
+    return rmgui__gpu_hash(g,s->payload + r->offset,r->bytes);
 }
 
 static void pin_stream(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a,
@@ -409,7 +410,7 @@ static void pin_stream(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a,
         if (r->kind == RMGUI_RESOURCE_SUBSTREAM && r->borrowed)
             pin_stream(g, a, r->borrowed, depth + 1);
         if (r->kind != RMGUI_RESOURCE_GLYPH || !r->bytes) continue;
-        uint32_t slot = lookup(g, a, r, coverage_hash(s, r));
+        uint32_t slot = lookup(g, a, r, coverage_hash(g, s, r));
         if (slot != NONE) touch(g, a, slot);
     }
 }
@@ -435,7 +436,7 @@ rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
         (int64_t)r->height + 2 > g->desc.atlas_height)
         return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_ATLAS,RMGUI_NATIVE_GLYPH_TOO_LARGE);
     struct rmgui__gpu_atlas *a = index_of(g);
-    uint64_t hash = coverage_hash(s, r);
+    uint64_t hash = coverage_hash(g, s, r);
     uint32_t slot = lookup(g, a, r, hash);
     if (slot != NONE) {
         touch(g, a, slot);

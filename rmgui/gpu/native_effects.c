@@ -57,7 +57,7 @@ static int effects_fuse_tile(rmgui__native_context_t *c,
     rmgui__native_run_t *last=&w->runs[w->run_count-1];
     rmgui__native_instance_t *previous=&w->instances[w->instance_count-1];
     if (last->count!=1 || last->first+1!=w->instance_count || last->key.target!=c->target ||
-        memcmp(previous->rect,instance->rect,sizeof instance->rect)) return 0;
+        rmgui__gpu_compare(c->store,previous->rect,instance->rect,sizeof instance->rect)) return 0;
     unsigned kind=previous->flags%256;
     if (last->key.program==RMGUI_NATIVE_PROGRAM_FIELD && last->key.blend==RMGUI_NATIVE_BLEND_OVER &&
         blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED && previous->tint && (kind==5 || kind==6)) {
