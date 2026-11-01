@@ -35,9 +35,37 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
         if (box[i]<-16777216 || box[i]>16777216) return RMGUI_NATIVE_REFUSED;
     if (box[0]+box[2]>16777216 || box[1]+box[3]>16777216)
         return RMGUI_NATIVE_REFUSED;
+    int64_t pieces[4][4];
+    size_t count=1;
+    memcpy(pieces[0],box,sizeof box);
+    if (c->command->op==RMGUI_CMD_OUTLINE) {
+        if (box[2]>2 && box[3]>2) {
+            count=4;
+            pieces[0][3]=1;
+            memcpy(pieces[1],box,sizeof box);
+            pieces[1][1]+=box[3]-1; pieces[1][3]=1;
+            pieces[2][0]=box[0]; pieces[2][1]=box[1]+1;
+            pieces[2][2]=1; pieces[2][3]=box[3]-2;
+            memcpy(pieces[3],pieces[2],sizeof pieces[2]);
+            pieces[3][0]+=box[2]-1;
+        }
+        size_t visible=0;
+        for (size_t i=0;i<count;++i) {
+            if (minimum(pieces[i][0]+pieces[i][2],clip[2])<=maximum(pieces[i][0],clip[0]) ||
+                minimum(pieces[i][1]+pieces[i][3],clip[3])<=maximum(pieces[i][1],clip[1]))
+                continue;
+            if (visible!=i) memcpy(pieces[visible],pieces[i],sizeof pieces[i]);
+            ++visible;
+        }
+        count=visible;
+        if (!count) {
+            if (!c->writer->counting) ++c->native->pending_stats.culled_commands;
+            return RMGUI_NATIVE_OK;
+        }
+    }
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *v=NULL;
-    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&v);
+    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,count,&v);
     if (result!=RMGUI_NATIVE_OK) {
         c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
         return result;
@@ -45,26 +73,28 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
     if (!v) return RMGUI_NATIVE_OK;
     rmgui_target_basic_args_t args;
     memcpy(&args,c->command->data,sizeof args);
-    unsigned kind=c->command->op==RMGUI_CMD_OUTLINE ? RMGUI_NATIVE_QUAD_OUTLINE :
-        c->command->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
+    unsigned kind=c->command->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
     rmgui__native_blend_t blend=c->command->op==RMGUI_CMD_REPLACE ? RMGUI_NATIVE_BLEND_REPLACE :
         c->command->op==RMGUI_CMD_INVERT ? RMGUI_NATIVE_BLEND_INVERT : RMGUI_NATIVE_BLEND_OVER;
     if (blend==RMGUI_NATIVE_BLEND_REPLACE && args.color.a==255)
         blend=RMGUI_NATIVE_BLEND_OVER;
-    *v=(rmgui__native_instance_t){0};
-    for (unsigned i=0;i<4;++i) { v->rect[i]=(float)box[i]; v->clip[i]=(float)clip[i]; }
-    v->tint=c->command->op==RMGUI_CMD_INVERT ? UINT32_MAX :
+    uint32_t tint=c->command->op==RMGUI_CMD_INVERT ? UINT32_MAX :
         (uint32_t)args.color.r | (uint32_t)args.color.g<<8 |
         (uint32_t)args.color.b<<16 | (uint32_t)args.color.a<<24;
-    v->flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
-    v->p0[0]=(float)maximum(0,args.values[0]);
-    float radius_limit=(float)minimum(box[2],box[3])*0.5f;
-    if (v->p0[0]>radius_limit) v->p0[0]=radius_limit;
+    for (size_t j=0;j<count;++j) {
+        v[j]=(rmgui__native_instance_t){0};
+        for (unsigned i=0;i<4;++i) { v[j].rect[i]=(float)pieces[j][i]; v[j].clip[i]=(float)clip[i]; }
+        v[j].tint=tint;
+        v[j].flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
+        v[j].p0[0]=(float)maximum(0,args.values[0]);
+        float radius_limit=(float)minimum(box[2],box[3])*0.5f;
+        if (v[j].p0[0]>radius_limit) v[j].p0[0]=radius_limit;
+    }
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=blend,
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
         .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
         .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
-    return rmgui__native_batch_append(c,&key,first,1,1);
+    return rmgui__native_batch_append(c,&key,first,count,1);
 }
 
 rmgui_native_result_t rmgui__native_solid_preflight(rmgui__native_context_t *c)

@@ -213,6 +213,204 @@ static void writer_boundaries(rmgui_native_t *native)
     result("native-writer-exact-capacity-overflow-and-feedback",1);
 }
 
+static void outline_command(rmgui_target_t *target, rmgui_rect_t rect,
+    rmgui_rect_t clip, rmgui_color_t ink)
+{
+    rmgui_draw_command_t *command=rmgui_target_command(target,RMGUI_CMD_OUTLINE);
+    CHECK(command);
+    command->rect=rect; command->clip=clip;
+    rmgui_target_basic_args_t args={.color=ink};
+    memcpy(command->data,&args,sizeof args);
+}
+
+static void outline_pixel_case(rmgui_native_t *native, rmgui_rect_t rect,
+    rmgui_rect_t clip, unsigned alpha, int opaque)
+{
+    rmgui_color_t ink={255,0,255,(uint8_t)alpha};
+    rmgui_color_t base=opaque ? (rmgui_color_t){0,255,0,255} : (rmgui_color_t){0,0,0,0};
+    for (size_t i=0;i<sizeof expected;i+=4) {
+        expected[i]=base.r; expected[i+1]=base.g;
+        expected[i+2]=base.b; expected[i+3]=base.a;
+    }
+    rmgui_fb_t cpu={W,H,expected};
+    rmgui_draw_rect(&cpu,rect,ink);
+    int painted=0;
+    for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+        unsigned char *p=expected+((size_t)y*W+(size_t)x)*4;
+        if (x>=clip.x && x<(int64_t)clip.x+clip.w &&
+            y>=clip.y && y<(int64_t)clip.y+clip.h) {
+            if (p[0]!=base.r || p[1]!=base.g || p[2]!=base.b || p[3]!=base.a) painted=1;
+            continue;
+        }
+        p[0]=base.r; p[1]=base.g; p[2]=base.b; p[3]=base.a;
+    }
+    rmgui_target_t target=reset(&native_record,W,H);
+    outline_command(&target,rect,clip,ink);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H,.transparent_initial=!opaque};
+    guard(1);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=output_attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,
+            .clear_value={base.r/255.0f,base.g/255.0f,base.b/255.0f,base.a/255.0f}}});
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+    guard(0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,actual);
+    sg_end_pass(); sg_commit();
+    CHECK(measure().differing==0);
+    CHECK(native_record.stream.phase==2);
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(stats.commands[RMGUI_CMD_OUTLINE]==1);
+    if (alpha) CHECK(stats.culled_commands==(size_t)!painted);
+    CHECK(!stats.allocations && !stats.recreations && !stats.cpu_fallbacks && !stats.readback_bytes);
+}
+
+static void outline_pixels(rmgui_native_t *native)
+{
+    const unsigned alphas[]={0,127,255};
+    const rmgui_rect_t full={0,0,W,H};
+    const struct { rmgui_rect_t rect,clip; } cases[]={
+        {{-3,-2,11,9},{0,0,W,H}},
+        {{-3,5,11,9},{0,0,W,H}},
+        {{5,-2,11,9},{0,0,W,H}},
+        {{W-5,H-4,11,9},{0,0,W,H}},
+        {{5,6,11,9},{7,0,W-7,H}},
+        {{5,6,11,9},{0,8,W,H-8}},
+        {{5,6,11,9},{0,0,14,H}},
+        {{5,6,11,9},{0,0,W,13}},
+        {{5,6,11,9},{7,8,20,20}},
+        {{5,6,11,9},{0,8,14,20}},
+        {{5,6,11,9},{7,0,20,13}},
+        {{5,6,11,9},{0,0,14,13}},
+        {{5,6,11,9},{7,8,7,5}},
+        {{5,6,11,9},{30,30,5,5}},
+        {{5,6,11,9},{5,6,0,9}},
+        {{5,6,11,9},{5,6,11,0}}
+    };
+    for (int opaque=0;opaque<=1;++opaque)
+        for (size_t a=0;a<sizeof alphas/sizeof *alphas;++a) {
+            for (int w=0;w<=3;++w) for (int h=0;h<=3;++h)
+                outline_pixel_case(native,(rmgui_rect_t){5,6,w,h},full,alphas[a],opaque);
+            for (size_t i=0;i<sizeof cases/sizeof *cases;++i)
+                outline_pixel_case(native,cases[i].rect,cases[i].clip,alphas[a],opaque);
+        }
+    result("native-outline-exact-pixels-thin-empty-alpha-origins-edges-corners-and-hole-clip",1);
+}
+
+static void outline_capacity(const rmgui_native_desc_t *desc)
+{
+    const struct {
+        size_t capacity;
+        int prefix;
+        rmgui_rect_t rect,clip;
+        rmgui_native_result_t expected_result;
+    } cases[]={
+        {3,0,{4,5,11,9},{0,0,W,H},RMGUI_NATIVE_STORAGE_EXHAUSTED},
+        {4,0,{4,5,11,9},{0,0,W,H},RMGUI_NATIVE_OK},
+        {4,1,{4,5,11,9},{0,0,W,H},RMGUI_NATIVE_STORAGE_EXHAUSTED},
+        {5,1,{4,5,11,9},{0,0,W,H},RMGUI_NATIVE_OK},
+        {1,0,{4,5,1,9},{0,0,W,H},RMGUI_NATIVE_OK},
+        {1,0,{4,5,2,9},{0,0,W,H},RMGUI_NATIVE_OK},
+        {1,0,{4,5,11,1},{0,0,W,H},RMGUI_NATIVE_OK},
+        {1,0,{4,5,11,2},{0,0,W,H},RMGUI_NATIVE_OK},
+        {1,1,{4,5,11,9},{6,7,5,3},RMGUI_NATIVE_OK},
+        {1,0,{4,5,11,9},{4,5,11,1},RMGUI_NATIVE_OK},
+        {1,0,{4,5,11,9},{4,5,1,9},RMGUI_NATIVE_STORAGE_EXHAUSTED},
+        {3,0,{4,5,11,9},{4,5,1,9},RMGUI_NATIVE_OK}
+    };
+    for (size_t i=0;i<sizeof cases/sizeof *cases;++i) {
+        rmgui_native_desc_t small=*desc;
+        small.storage.instances=cases[i].capacity;
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,&small)==RMGUI_NATIVE_OK);
+        rmgui_native_prepare_desc_t frame={.width=W,.height=H,.transparent_initial=1};
+        rmgui_target_t target=reset(&native_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){30,30,1,1},color);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        CHECK(consume_output(native)==RMGUI_NATIVE_OK);
+        rmgui_native_stats_t before=rmgui_native_stats(native);
+        target=reset(&native_record,W,H);
+        if (cases[i].prefix)
+            rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){30,30,1,1},color);
+        outline_command(&target,cases[i].rect,cases[i].clip,color);
+        if (cases[i].expected_result==RMGUI_NATIVE_STORAGE_EXHAUSTED)
+            rmgui_capture_to(&target,(rmgui_rect_t){3,5,8,7},&capture_fb);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        const rmgui_fb_t *gpu_capture=&capture_fb;
+        if (cases[i].expected_result==RMGUI_NATIVE_STORAGE_EXHAUSTED) {
+            frame.gpu_only_captures=&gpu_capture; frame.gpu_only_capture_count=1;
+        }
+        memset(capture_pixels,0xA7,sizeof capture_pixels);
+        size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
+        guard(1);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==cases[i].expected_result);
+        guard(0);
+        if (cases[i].expected_result==RMGUI_NATIVE_STORAGE_EXHAUSTED) {
+            rmgui_native_status_t status=rmgui_native_status(native);
+            CHECK(status.capacity==RMGUI_NATIVE_CAPACITY_INSTANCES);
+            CHECK(status.opcode==RMGUI_CMD_OUTLINE && status.command_index==(size_t)cases[i].prefix);
+            CHECK(!native->ready && !native->stream && native_record.stream.phase==2);
+            CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
+        } else {
+            guard(1);
+            rmgui_native_cancel(native);
+            guard(0);
+            CHECK(native_record.stream.phase==2);
+        }
+        rmgui_native_stats_t after=rmgui_native_stats(native);
+        CHECK(!memcmp(&before,&after,sizeof before));
+        for (size_t p=0;p<sizeof capture_pixels;++p) CHECK(capture_pixels[p]==0xA7);
+        sg_commit();
+        rmgui_native_release(native);
+    }
+    result("native-outline-fixed-capacity-atomic-refusal-visible-edges-and-capture-stats-preservation",1);
+}
+
+static void outline_precision(rmgui_native_t *native)
+{
+    const struct { rmgui_rect_t rect; rmgui_native_result_t result; } cases[]={
+        {{0,2,16777216,3},RMGUI_NATIVE_OK},
+        {{2,0,3,16777216},RMGUI_NATIVE_OK},
+        {{16777215,2,1,3},RMGUI_NATIVE_OK},
+        {{2,16777215,3,1},RMGUI_NATIVE_OK},
+        {{-1,2,16777217,3},RMGUI_NATIVE_REFUSED},
+        {{2,-1,3,16777217},RMGUI_NATIVE_REFUSED},
+        {{-16777217,2,16777218,3},RMGUI_NATIVE_REFUSED},
+        {{2,-16777217,3,16777218},RMGUI_NATIVE_REFUSED},
+        {{16777216,2,1,3},RMGUI_NATIVE_REFUSED},
+        {{2,16777216,3,1},RMGUI_NATIVE_REFUSED},
+        {{16777217,2,1,3},RMGUI_NATIVE_REFUSED},
+        {{2,16777217,3,1},RMGUI_NATIVE_REFUSED}
+    };
+    for (size_t i=0;i<sizeof cases/sizeof *cases;++i) {
+        rmgui_draw_command_t command={.op=RMGUI_CMD_OUTLINE,.rect=cases[i].rect,
+            .clip={0,0,INT_MAX,INT_MAX}};
+        rmgui__native_writer_t writer={.counting=1,.instance_capacity=4};
+        rmgui__native_context_t context={.native=native,.writer=&writer,
+            .command=&command,.width=INT_MAX,.height=INT_MAX};
+        CHECK(rmgui__native_op_table[RMGUI_CMD_OUTLINE].preflight(&context)==cases[i].result);
+        if (cases[i].result!=RMGUI_NATIVE_OK) CHECK(!writer.instance_count);
+    }
+    rmgui_target_t target=reset(&native_record,W,H);
+    outline_command(&target,(rmgui_rect_t){-1,2,16777217,3},(rmgui_rect_t){0,0,1,H},color);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
+    guard(1);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+    guard(0);
+    CHECK(native_record.stream.phase==2 && !native->ready && !native->stream);
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_OUTLINE &&
+        rmgui_native_status(native).command_index==0);
+    CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(!memcmp(&before,&after,sizeof before));
+    result("native-outline-original-component-endpoint-precision-before-subdivision",1);
+}
+
 static void empty_lifecycle(rmgui_native_t *native)
 {
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
@@ -712,7 +910,10 @@ int main(void)
     sealed_guards(native);
     plan_keys(native);
     parameter_upload_keys(native);
+    outline_precision(native);
+    outline_pixels(native);
     rmgui_native_release(native);
+    outline_capacity(&desc);
     byte_stats_transactions(&desc);
     byte_stats_resources(&desc);
     byte_stats_external(&desc);
