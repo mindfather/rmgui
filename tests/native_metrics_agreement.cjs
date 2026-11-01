@@ -226,6 +226,14 @@ async function main() {
         assert.equal(entry.meta.regions[4], metrics.COVERAGE_EXACT | 4,
           `${label}: reference-authored exact provenance lost in metadata`);
       }
+      if (/^(?:(?:self|legal)-ROUNDED|control-no-aa-rounded)-/.test(entry.name)) {
+        assert.equal(entry.meta.reference_contract, 1,
+          `${label}: rounded fixture producer must author the independent AA contract`);
+      }
+      if (['rounded-filtered-roi-stays-three', 'rounded-cpu-filtered-roi-at-three'].includes(entry.name)) {
+        assert.equal(entry.meta.reference_contract, 0,
+          `${label}: explicit CPU reference producer must retain the CPU contract`);
+      }
       const report = metrics.compare(entry.class, entry.reference, entry.candidate, entry.meta);
       const expectedRoundedContract = entry.report.failed_metric === 'invalid_input' ||
         metrics.classes[entry.class]?.name !== 'ROUNDED' ? null :

@@ -564,6 +564,7 @@ static void fixtures(void)
     double max_edge[NATIVE_CLASS_COUNT]={0},max_edge_mae[NATIVE_CLASS_COUNT]={0};
     double max_local_filtered[NATIVE_CLASS_COUNT]={0};
     int hardware[NATIVE_CLASS_COUNT]={0};
+    native_reference_contract contracts[NATIVE_CLASS_COUNT]={0};
     memset(controls,0,sizeof controls);
     for (int c=0;c<NATIVE_CONTROL_COUNT;++c) control_margin[c]=1e300;
     for (int op=0;op<NATIVE_CLASS_COUNT;++op)
@@ -574,6 +575,7 @@ static void fixtures(void)
                         ++failures; fprintf(stderr,"FAIL fixture %s scale=%d opaque=%d variant=%d\n",native_tolerances[op].name,scale,opaque,variant); continue;
                     }
                     native_roi m=fixture.meta;
+                    contracts[op]=m.reference_contract;
                     hardware[op]=m.hardware_translucent && native_hardware_blend_class((native_class)op);
                     m.require_fractional=0;
                     m.candidate_coverage=fixture.coverage;
@@ -619,7 +621,9 @@ static void fixtures(void)
     }
     puts("legal class max_interior margin_interior max_interior_mae margin_interior_mae max_frame_mae margin_frame_mae max_filtered margin_filtered max_edge margin_edge max_edge_mae margin_edge_mae max_roi_filtered margin_roi_filtered (worst of 12 variants)");
     for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
-        const native_tolerance *t=&native_tolerances[op];
+        const native_tolerance *t=op==NATIVE_ROUNDED &&
+            contracts[op]==NATIVE_REFERENCE_ROUNDED_AA ?
+            &native_rounded_aa_tolerance : &native_tolerances[op];
         double interior=hardware[op] ? native_hardware_translucent.interior_max : t->interior_max;
         double local_mae=hardware[op] ? native_hardware_translucent.interior_mae : t->interior_mae;
         printf("legal %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",t->name,
