@@ -96,7 +96,7 @@ static int nf_compare(const uint8_t *pixels, const uint8_t *coverage, native_rep
     native_image candidate={pixels,nf.reference.width,nf.reference.height,nf.reference.stride};
     native_roi meta=nf.meta;
     meta.candidate_coverage=coverage;
-    meta.require_fractional=nf.op==NATIVE_ROUNDED;
+    meta.require_fractional=nf.meta.require_fractional;
     return native_compare(nf.op,nf.reference,candidate,&meta,report);
 }
 
@@ -132,6 +132,24 @@ static void nf_matrix(rmgui_native_t *native)
             }
 }
 
+
+static void nf_rounded_fault_record(int fault, int standalone)
+{
+    int s=nf.scale;
+    rmgui_target_t target=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+    rmgui_rect_t rect={22*s,18*s,19*s,17*s};
+    rmgui_color_t tint={239,61,173,(uint8_t)(standalone ? 255 : 181)};
+    int radius=7*s;
+    if (fault==0) radius=0;
+    if (fault==1) radius=3*s;
+    if (fault==2 && !standalone) tint.a=90;
+    if (fault==3 && !standalone) { tint.r=173; tint.b=239; }
+    if (fault==4) rect.x+=2*s;
+    rmgui_draw_fill_rounded_to(&target,rect,radius,tint);
+    for (size_t i=0;i<nf_record.stream.command_count;++i)
+        nf_record.commands[i].clip=fixture_clip(&nf,-1);
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+}
 static void nf_controls(rmgui_native_t *native)
 {
     for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
@@ -161,21 +179,37 @@ static void nf_controls(rmgui_native_t *native)
              * standalone coverage both originate at the renderer, not reports. */
             for (int i=0;i<nf.reference.width*nf.reference.height;++i)
                 nf_coverage[i]=nf_standalone[4*i+3]>=128 ? 255 : 0;
-            rmgui_target_t hard=record_begin(&nf_record,nf.reference.width,nf.reference.height);
-            for (int y=0;y<nf.reference.height;++y) {
-                for (int x=0;x<nf.reference.width;) {
-                    if (!nf_coverage[y*nf.reference.width+x]) { ++x; continue; }
-                    int first=x++;
-                    while (x<nf.reference.width && nf_coverage[y*nf.reference.width+x]) ++x;
-                    rmgui_draw_hline_to(&hard,first,y,x-first,(rmgui_color_t){239,61,173,181});
+            for (int standalone=0;standalone<=1;++standalone) {
+                rmgui_target_t hard=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+                for (int y=0;y<nf.reference.height;++y) {
+                    for (int x=0;x<nf.reference.width;) {
+                        if (!nf_coverage[y*nf.reference.width+x]) { ++x; continue; }
+                        int first=x++;
+                        while (x<nf.reference.width && nf_coverage[y*nf.reference.width+x]) ++x;
+                        rmgui_draw_hline_to(&hard,first,y,x-first,
+                            (rmgui_color_t){239,61,173,(uint8_t)(standalone ? 255 : 181)});
+                    }
                 }
+                CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+                nf_render(native,standalone ? nf_standalone : nf_pixels,standalone,0);
             }
-            CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
-            nf_render(native,nf_pixels,0,0);
+            for (int i=0;i<nf.reference.width*nf.reference.height;++i)
+                nf_coverage[i]=nf_standalone[4*i+3];
             CHECK(!nf_compare(nf_pixels,nf_coverage,&report));
-            CHECK(!strcmp(report.failed_metric,"fractional_pixels"));
+            CHECK(report.edge_pixels>0 && report.fractional_pixels==0);
             printf("PASS native control remove-aa rejected=%s value=%.9g limit=%.9g\n",
                 report.failed_metric,report.failed_value,report.failed_threshold);
+            static const char *names[]={"radius-zero","wrong-radius","wrong-alpha",
+                "wrong-colour","shift-rounded"};
+            for (int fault=0;fault<5;++fault) {
+                nf_rounded_fault_record(fault,0); nf_render(native,nf_pixels,0,0);
+                nf_rounded_fault_record(fault,1); nf_render(native,nf_standalone,1,0);
+                for (int i=0;i<nf.reference.width*nf.reference.height;++i)
+                    nf_coverage[i]=nf_standalone[4*i+3];
+                CHECK(!nf_compare(nf_pixels,nf_coverage,&report));
+                printf("PASS native control %s rejected=%s value=%.9g limit=%.9g\n",
+                    names[fault],report.failed_metric,report.failed_value,report.failed_threshold);
+            }
         }
 }
 

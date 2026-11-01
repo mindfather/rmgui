@@ -51,6 +51,92 @@ static int contains(rmgui_rect_t r, int x, int y)
     return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h;
 }
 
+static int rounded_contains(rmgui_rect_t rect, int64_t x, int64_t y)
+{
+    return rect.w>0 && rect.h>0 && x>=rect.x && y>=rect.y &&
+        x<(int64_t)rect.x+rect.w && y<(int64_t)rect.y+rect.h;
+}
+
+static double rounded_distance(rmgui_rect_t rect, double radius,
+    int64_t x, int64_t y, int *corner)
+{
+    double px=(double)x+.5,py=(double)y+.5;
+    double cx=rect.x+rect.w/2.0,cy=rect.y+rect.h/2.0;
+    double dx=px<cx ? rect.x+radius+.5-px :
+        px-((double)rect.x+rect.w-radius-.5);
+    double dy=py<cy ? rect.y+radius+.5-py :
+        py-((double)rect.y+rect.h-radius-.5);
+    if (corner) *corner=dx>0 && dy>0;
+    return hypot(fmax(dx,0),fmax(dy,0))-radius;
+}
+
+static double rounded_coverage(rmgui_rect_t rect, double radius,
+    int height, int64_t x, int64_t y)
+{
+    int corner;
+    if (!rounded_contains(rect,x,y)) return 0;
+    if (radius<=0) return 1;
+    double distance=rounded_distance(rect,radius,x,y,&corner);
+    if (!corner) return 1;
+    int64_t left=x-(x%2+2)%2;
+    int64_t gl_y=(int64_t)height-1-y;
+    int64_t lower=gl_y-(gl_y%2+2)%2;
+    int64_t top=(int64_t)height-2-lower;
+    double dx=rounded_distance(rect,radius,left+1,y,NULL)-
+        rounded_distance(rect,radius,left,y,NULL);
+    double dy=rounded_distance(rect,radius,x,top+1,NULL)-
+        rounded_distance(rect,radius,x,top,NULL);
+    return fmin(1,fmax(0,.5-distance/fmax(hypot(dx,dy),.0001)));
+}
+
+static int rounded_overlap(const void *a, size_t a_size,
+    const void *b, size_t b_size)
+{
+    uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    if (!a || !b) return 0;
+    return x<=y ? y-x<a_size : x-y<b_size;
+}
+
+int native_rounded_reference(rmgui_fb_t *destination, rmgui_rect_t rect,
+    int radius, rmgui_rect_t clip, rmgui_color_t tint, uint8_t *coverage,
+    uint8_t *regions)
+{
+    if (!destination || destination->width<0 || destination->height<0) return 0;
+    size_t width=(size_t)destination->width,height=(size_t)destination->height;
+    if (height && width>SIZE_MAX/height/4) return 0;
+    size_t pixels=width*height,bytes=pixels*4;
+    if (pixels && (!destination->pixels ||
+        rounded_overlap(destination->pixels,bytes,coverage,pixels) ||
+        rounded_overlap(destination->pixels,bytes,regions,pixels) ||
+        rounded_overlap(coverage,pixels,regions,pixels))) return 0;
+    double r=fmin(fmax(radius,0),fmin(rect.w,rect.h)/2.0);
+    for (int y=0;y<destination->height;++y) for (int x=0;x<destination->width;++x) {
+        size_t p=(size_t)y*width+(size_t)x;
+        if (coverage) coverage[p]=0;
+        if (!rounded_contains(clip,x,y)) {
+            if (regions) regions[p]=NATIVE_REGION_LOCK|NATIVE_REGION_UNTOUCHED;
+            continue;
+        }
+        double c=rounded_coverage(rect,r,destination->height,x,y);
+        if (regions) {
+            int edge=c>0 && c<1;
+            for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx)
+                if ((rounded_coverage(rect,r,destination->height,
+                    (int64_t)x+dx,(int64_t)y+dy)>0)!=(c>0)) edge=1;
+            regions[p]=(uint8_t)(edge ? NATIVE_REGION_EDGE : 0);
+        }
+        if (coverage) coverage[p]=(uint8_t)lround(255*c);
+        if (c<=0) continue;
+        double alpha=tint.a/255.0*c;
+        uint8_t *out=destination->pixels+4*p;
+        out[0]=(uint8_t)lround(tint.r*alpha+out[0]*(1-alpha));
+        out[1]=(uint8_t)lround(tint.g*alpha+out[1]*(1-alpha));
+        out[2]=(uint8_t)lround(tint.b*alpha+out[2]*(1-alpha));
+        out[3]=(uint8_t)lround(255*alpha+out[3]*(1-alpha));
+    }
+    return 1;
+}
+
 static int font_open(rmgui_font_t *font, unsigned char **bytes)
 {
     FILE *file = fopen("assets/fonts/NotoSans-Regular.ttf", "rb");
@@ -502,7 +588,8 @@ static void metadata(native_fixture *f)
         f->op==NATIVE_BLIT_MASKED || f->op==NATIVE_BLIT_SHAPED;
     for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
         int p=y*w+x;
-        unsigned flags=0;
+        unsigned flags=f->meta.reference_contract==NATIVE_REFERENCE_ROUNDED_AA ?
+            f->regions[p] : 0;
         int occupied=f->coverage[p]!=0;
         if (occupied) {
             if (x<minx) minx=x;
@@ -512,7 +599,7 @@ static void metadata(native_fixture *f)
             if (f->op==NATIVE_GLYPH) flags|=NATIVE_REGION_INK;
             if (effect) flags|=NATIVE_REGION_SUPPORT;
         }
-        if (smooth && contains(clip,x,y)) {
+        if (smooth && f->meta.reference_contract!=NATIVE_REFERENCE_ROUNDED_AA && contains(clip,x,y)) {
             int edge=f->coverage[p]>0 && f->coverage[p]<255;
             for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
                 int nx=x+dx,ny=y+dy;
@@ -566,6 +653,10 @@ static void metadata(native_fixture *f)
     f->meta.reference_coverage=f->coverage;
     f->meta.candidate_coverage=NULL;
     f->meta.require_fractional=0;
+    if (f->meta.reference_contract==NATIVE_REFERENCE_ROUNDED_AA)
+        for (int i=0;i<w*h;++i)
+            if ((f->regions[i]&NATIVE_REGION_EDGE) && f->coverage[i]>0 && f->coverage[i]<255)
+                f->meta.require_fractional=1;
     f->meta.grayscale=f->op==NATIVE_GLYPH;
     /* These fixtures declare uniform tint alpha 181, or RECT's 173/197. */
     f->meta.hardware_translucent=f->op==NATIVE_RECT || f->op==NATIVE_PIXEL ||
@@ -604,6 +695,14 @@ int native_fixture_build(native_fixture *f,native_class op,int scale,int opaque,
             !render_cpu(f,-1,1,1,standalone)) return 0;
         for (int i=0;i<f->reference.width*f->reference.height;++i)
             if (standalone[4*i+3]!=f->coverage[i]) return 0;
+    }
+    if (op==NATIVE_ROUNDED) {
+        rmgui_fb_t fb={f->reference.width,f->reference.height,f->rgba};
+        memcpy(f->rgba,f->initial,f->reference.stride*(size_t)f->reference.height);
+        if (!native_rounded_reference(&fb,(rmgui_rect_t){22*scale,18*scale,19*scale,17*scale},
+            7*scale,fixture_clip(f,-1),(rmgui_color_t){239,61,173,181},
+            f->coverage,f->regions)) return 0;
+        f->meta.reference_contract=NATIVE_REFERENCE_ROUNDED_AA;
     }
     metadata(f);
     return 1;
