@@ -1,10 +1,10 @@
-#include "rmgui_showcase_desktop_art.h"
+#include "skin_builtin_internal.h"
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 static void configure(rmgui_skin_t *entry, int *w, int *h, int *ix, int *iy);
 
-const sk_global_style_t sk_style_remix = {
-    24, 28, 4, 1, 14, 18, 8, paint, configure
+const rmgui__skin_style_t rmgui__skin_remix = {
+    {24, 28, 4, 1, 14, 18, 8, NULL, configure}, paint
 };
 
 static int content(const rmgui_skin_t *e)
@@ -65,20 +65,19 @@ static void paint_content(rmgui_fb_t *fb, const rmgui_skin_t *e)
         }
 }
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
-    const sk_art_context_t *context = sk_art_context_current();
     rmgui_rect_t r = e->source;
-    desktop_material_spec_t spec = {0};
+    sk_material_spec_t spec = {0};
     sk_material_palette_t palette;
     int x, y, result;
     int accented = e->part == RMGUI_SKIN_PART_FILL || e->part == RMGUI_SKIN_PART_THUMB ||
         (e->target == RMGUI_SKIN_TARGET_CHOICE && (e->states & GS)) ||
         (e->target == RMGUI_SKIN_TARGET_LIST_ROW) ||
         (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS));
-    if (sk_global_glyph(e->part)) { sk_global_draw_glyph(skin, fb, e); return; }
-    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_EXPERIENCE, fb, e); return; }
-    if (content(e)) { paint_content(fb, e); return; }
+    if (sk_global_glyph(e->part)) { sk_global_draw_glyph(skin, fb, e); return 0; }
+    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_EXPERIENCE, fb, e); return 0; }
+    if (content(e)) { paint_content(fb, e); return 0; }
     if (e->part == RMGUI_SKIN_PART_SHADOW) {
         for (y = 0; y < r.h; ++y)
             for (x = 0; x < r.w; ++x) {
@@ -87,20 +86,20 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                 if (ey < edge) edge = ey;
                 sk_put(fb, r.x + x, r.y + y, sk_grey(255, sk_clamp(edge * 5, 0, 60)));
             }
-        return;
+        return 0;
     }
-    if (!context) return;
+    
     palette = context->palette;
     spec.scale_percent = e->tier_percent;
     spec.radius_px = sk_px(sk_global_caption(e->part) ? 3 : 4, e->tier_percent);
     spec.border_px = sk_px(1, e->tier_percent);
     spec.pitch_px = sk_px(4, e->tier_percent);
     spec.states = (rmgui_style_states_t)e->states;
-    spec.rounded_corners = DESKTOP_MATERIAL_CORNERS_ALL;
+    spec.rounded_corners = SK_MATERIAL_CORNERS_ALL;
     if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR)
         spec.radius_px = (r.w < r.h ? r.w : r.h) / 2;
     if (e->target == RMGUI_SKIN_TARGET_WINDOW && e->part == RMGUI_SKIN_PART_TITLE)
-        spec.rounded_corners = DESKTOP_MATERIAL_CORNER_TL | DESKTOP_MATERIAL_CORNER_TR;
+        spec.rounded_corners = SK_MATERIAL_CORNER_TL | SK_MATERIAL_CORNER_TR;
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW || e->target == RMGUI_SKIN_TARGET_TAB ||
         e->target == RMGUI_SKIN_TARGET_BUTTON || e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
         spec.states = (rmgui_style_states_t)(e->states & ~(GS | GA));
@@ -118,14 +117,14 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     }
     if (accented && !(e->states & (GD | GI))) {
         palette.base = palette.surface = palette.accent;
-        result = desktop_material_gel(fb, r, &palette, &spec);
+        result = rmgui__skin_gel(fb, r, &palette, &spec);
     } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
         spec.radius_px = spec.border_px = 0;
-        result = desktop_material_pinstripe(fb, r, &palette, &spec);
+        result = rmgui__skin_pinstripe(fb, r, &palette, &spec);
     } else if (palette.panel.r > palette.panel.b) {
-        result = desktop_material_metal(fb, r, &palette, &spec);
+        result = rmgui__skin_metal(fb, r, &palette, &spec);
     } else {
-        result = desktop_material_glass(fb, r, &palette, &spec);
+        result = rmgui__skin_glass(fb, r, &palette, &spec);
     }
     if (result == 0 && e->part == RMGUI_SKIN_PART_STRIPES)
         for (y = 0; y < r.h; ++y)
@@ -134,5 +133,6 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                     (size_t)(r.x + x)) * 4u;
                 p[3] = (uint8_t)(((x + y) % r.w < r.w / 2) ? 72 : 0);
             }
-    if (result != 0) note_diagnostic("remix material geometry is invalid");
+    if (result != 0) return -1;
+    return 0;
 }

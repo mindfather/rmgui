@@ -1242,6 +1242,12 @@ static void damage_settle(const rmgui_layout_snapshot_t *s)
 
 static rmgui_draw_stream_t *presenter_stream;
 
+void showcase_retire_sources(void)
+{
+    if (presenter_stream) rmgui_target_discard(presenter_stream);
+    skins_cache_clear();
+}
+
 void rmgui_showcase_record_presenter(rmgui_draw_stream_t *stream)
 {
     if (presenter_stream != NULL)

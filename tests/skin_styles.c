@@ -2231,6 +2231,7 @@ static int taskbar_unplated(void)
     return errors != 0;
 }
 
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "discriminate") == 0) return discriminate();

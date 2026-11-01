@@ -81,28 +81,19 @@ void desktop_art_shutdown(void);
 
 /* Shared materials: any skin may select any generator. Period identity comes
  * from structure, never fixed RGB or a library per-skin exception. */
-typedef enum {
-    DESKTOP_MATERIAL_METAL, DESKTOP_MATERIAL_GLASS, DESKTOP_MATERIAL_GEL,
-    DESKTOP_MATERIAL_PINSTRIPE, DESKTOP_MATERIAL_AQUA_CAPSULE,
-    DESKTOP_MATERIAL_COUNT
-} desktop_material_id_t;
-
-#define DESKTOP_MATERIAL_CORNER_TL 0x01u
-#define DESKTOP_MATERIAL_CORNER_TR 0x02u
-#define DESKTOP_MATERIAL_CORNER_BL 0x04u
-#define DESKTOP_MATERIAL_CORNER_BR 0x08u
-#define DESKTOP_MATERIAL_CORNERS_ALL 0x0fu
-
-/* Device-pixel geometry; scale_percent > 0, radius/border >= 0, pitch > 0.
- * phase is a common frame-local texture origin, shared by title/toolbar/status.
- * vertical selects the long axis of capsule/gel art. State selection affects
- * structure and role blends, never introduces an independent colour palette. */
-typedef struct {
-    int scale_percent, phase_x, phase_y;
-    int radius_px, border_px, pitch_px;
-    rmgui_style_states_t states;
-    uint8_t rounded_corners, vertical;
-} desktop_material_spec_t;
+typedef sk_material_id_t desktop_material_id_t;
+#define DESKTOP_MATERIAL_METAL SK_MATERIAL_METAL
+#define DESKTOP_MATERIAL_GLASS SK_MATERIAL_GLASS
+#define DESKTOP_MATERIAL_GEL SK_MATERIAL_GEL
+#define DESKTOP_MATERIAL_PINSTRIPE SK_MATERIAL_PINSTRIPE
+#define DESKTOP_MATERIAL_AQUA_CAPSULE SK_MATERIAL_AQUA_CAPSULE
+#define DESKTOP_MATERIAL_COUNT SK_MATERIAL_COUNT
+#define DESKTOP_MATERIAL_CORNER_TL SK_MATERIAL_CORNER_TL
+#define DESKTOP_MATERIAL_CORNER_TR SK_MATERIAL_CORNER_TR
+#define DESKTOP_MATERIAL_CORNER_BL SK_MATERIAL_CORNER_BL
+#define DESKTOP_MATERIAL_CORNER_BR SK_MATERIAL_CORNER_BR
+#define DESKTOP_MATERIAL_CORNERS_ALL SK_MATERIAL_CORNERS_ALL
+typedef sk_material_spec_t desktop_material_spec_t;
 
 /* Bake into a contained, nonempty device-pixel dst of a mutable construction
  * surface. All arguments are required. Return 0, or -1 without modifying pixels
@@ -110,8 +101,8 @@ typedef struct {
  * from palette roles. Published atlases never call these during frame paint.
  * Use existing atlas/sprite cache only: key by material id, complete role tuple,
  * size, scale and structural parameters (including phase modulo pitch).
- * A changed scheme re-bakes once; steady frames only blit; first-switch native
- * budget <100 ms. These functions do not create a parallel cache. */
+ * A changed scheme re-bakes once; steady frames only blit. These functions
+ * do not create a parallel cache. */
 int desktop_material_metal(rmgui_fb_t *destination, rmgui_rect_t dst,
                             const sk_material_palette_t *palette,
                             const desktop_material_spec_t *spec);

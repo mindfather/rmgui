@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SK_TIERS 3
 #define SK_TITLE "Preview"
 #define SK_COLUMN_MAX_W 420
 #define SK_BOX_BASE 64u
@@ -40,6 +39,7 @@ static struct {
 } skins;
 
 static rmgui_style_snapshot_t sk_plain;
+static rmgui_style_snapshot_t sk_skinned;
 
 static void sk_release(void)
 {
@@ -80,15 +80,17 @@ static void sk_prepare(void)
 {
     sk_plain = g.style;
     sk_plain.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
+    sk_skinned = sk_plain;
+    if (skins_remix_preview_colors()) sk_skinned.colors = *skins_remix_preview_colors();
 }
 
-/* Resolve remix through the global registry; the plain column has no binding. */
+/* The skinned snapshot matches its explicitly prepared preview owner. */
 static int sk_resolve(int skinned, rmgui_style_class_t class_id, unsigned states,
                       int scale_percent, rmgui_style_resolved_t *out)
 {
     if (skinned)
         return SHOW(rmgui_style_resolve_with_skins)(
-            &sk_plain, skins_remix_preview_binding(), class_id,
+            &sk_skinned, skins_remix_preview_binding(), class_id,
             (rmgui_style_states_t)states, SHEET_FONT_PX, scale_percent, out);
     return SHOW(rmgui_style_resolve)(&sk_plain, class_id,
                                      (rmgui_style_states_t)states, SHEET_FONT_PX,

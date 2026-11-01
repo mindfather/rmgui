@@ -59,6 +59,7 @@
 #include "style_schema.h"
 #include "style_palette.h"
 #include "skin.h"
+#include "skin_builtin.h"
 #include "scroll.h"
 #include "layout.h"
 #include "focus.h"

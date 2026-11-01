@@ -1,11 +1,10 @@
-#include "rmgui_showcase_skin_internal.h"
-#include "rmgui_showcase_desktop_art.h"
+#include "skin_builtin_internal.h"
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
-const sk_global_style_t sk_style_lion = {
-    48, 22, 5, 1, 13, 14, 12, paint, configure
+const rmgui__skin_style_t rmgui__skin_lion = {
+    {48, 22, 5, 1, 13, 14, 12, NULL, configure}, paint
 };
 
 static rmgui_color_t blend(rmgui_color_t a, rmgui_color_t b, int weight)
@@ -173,22 +172,21 @@ static void focus(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palet
     }
 }
 
-static void content_paint(rmgui_fb_t *fb, const rmgui_skin_t *e)
+static int content_paint(const rmgui__skin_build_t *context, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
     int x, y, bw = sk_px(1, e->tier_percent), rad = radius(e);
     int plain = e->target == RMGUI_SKIN_TARGET_LIST_ROW || e->target == RMGUI_SKIN_TARGET_BACKDROP;
-    const sk_art_context_t *ctx = sk_art_context_current();
-    if (e->part == RMGUI_SKIN_PART_CARD && ctx) {
-        desktop_material_spec_t s = {e->tier_percent, 0, 0, rad, bw,
+    if (e->part == RMGUI_SKIN_PART_CARD) {
+        sk_material_spec_t s = {e->tier_percent, 0, 0, rad, bw,
             sk_px(4, e->tier_percent), e->states & (GD | GI),
-            DESKTOP_MATERIAL_CORNERS_ALL, 0};
-        if (desktop_material_pinstripe(fb, r, &ctx->palette, &s) != 0) return;
+            SK_MATERIAL_CORNERS_ALL, 0};
+        if (rmgui__skin_pinstripe(fb, r, &context->palette, &s) != 0) return -1;
         for (y = bw; y < r.h - bw; ++y) for (x = bw; x < r.w - bw; ++x)
             if (sk_global_cover(SK_LION, x - bw, y - bw, r.w - 2 * bw,
                 r.h - 2 * bw, rad - bw, 0) >= 128)
-                sk_put(fb, r.x + x, r.y + y, ctx->palette.background);
-        return;
+                sk_put(fb, r.x + x, r.y + y, context->palette.background);
+        return 0;
     }
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int a = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
@@ -200,6 +198,7 @@ static void content_paint(rmgui_fb_t *fb, const rmgui_skin_t *e)
             value = (y / sk_px(1, e->tier_percent)) % 4 == 0 ? 226 : 244;
         sk_put(fb, r.x + x, r.y + y, sk_grey(value, a));
     }
+    return 0;
 }
 
 static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e)
@@ -249,7 +248,7 @@ static void stripes(rmgui_fb_t *fb, const rmgui_skin_t *e,
 }
 
 static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
-                 const sk_material_palette_t *p, desktop_material_spec_t s)
+                 const sk_material_palette_t *p, sk_material_spec_t s)
 {
     rmgui_rect_t r = e->source;
     int y, x, bw = s.border_px;
@@ -258,7 +257,7 @@ static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
     s.states &= GI | GD;
     s.radius_px = s.border_px = 0;
     s.rounded_corners = 0;
-    if (desktop_material_metal(fb, r, &palette, &s) != 0) return -1;
+    if (rmgui__skin_metal(fb, r, &palette, &s) != 0) return -1;
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int title = e->part == RMGUI_SKIN_PART_TITLE;
         int band = e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS;
@@ -296,11 +295,10 @@ static void selection(rmgui_fb_t *fb, const rmgui_skin_t *e,
     }
 }
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
-    const sk_art_context_t *ctx = sk_art_context_current();
     sk_material_palette_t p;
-    desktop_material_spec_t s;
+    sk_material_spec_t s;
     rmgui_rect_t r = e->source;
     int result;
     int scrollbar_thumb = e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
@@ -309,12 +307,12 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL);
     (void)skin;
     if (content(e)) {
-        content_paint(fb, e);
-        if (ctx) focus(fb, e, &ctx->palette);
-        return;
+        if (content_paint(context, fb, e) != 0) return -1;
+        focus(fb, e, &context->palette);
+        return 0;
     }
-    if (sk_global_glyph(e->part)) { glyph(fb, e); return; }
-    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_LION, fb, e); return; }
+    if (sk_global_glyph(e->part)) { glyph(fb, e); return 0; }
+    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_LION, fb, e); return 0; }
     if (e->part == RMGUI_SKIN_PART_SHADOW) {
         int x, y;
         for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
@@ -322,14 +320,14 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             int dy = y < r.h - 1 - y ? y : r.h - 1 - y;
             sk_put(fb, r.x + x, r.y + y, sk_grey(0, sk_clamp((dx < dy ? dx : dy) * 6, 0, 64)));
         }
-        return;
+        return 0;
     }
-    if (!ctx) return;
-    p = ctx->palette;
-    s = (desktop_material_spec_t){e->tier_percent, 0, 0, radius(e),
+    
+    p = context->palette;
+    s = (sk_material_spec_t){e->tier_percent, 0, 0, radius(e),
         sk_px(1, e->tier_percent), sk_px(4, e->tier_percent), e->states,
-        DESKTOP_MATERIAL_CORNERS_ALL, 0};
-    if (e->part == RMGUI_SKIN_PART_STRIPES) { stripes(fb, e, &p); return; }
+        SK_MATERIAL_CORNERS_ALL, 0};
+    if (e->part == RMGUI_SKIN_PART_STRIPES) { stripes(fb, e, &p); return 0; }
     if (sk_global_caption(e->part)) {
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
             e->part == RMGUI_SKIN_PART_MINIMIZE ? 54 : 90);
@@ -339,13 +337,13 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         s.states &= ~(GI | GF | GA);
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         result = metal(fb, e, &p, s);
-        if (result != 0) return;
-        return;
+        if (result != 0) return -1;
+        return 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
         if (e->part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST)
-            s.rounded_corners = DESKTOP_MATERIAL_CORNER_TL | DESKTOP_MATERIAL_CORNER_BL;
+            s.rounded_corners = SK_MATERIAL_CORNER_TL | SK_MATERIAL_CORNER_BL;
         else if (e->part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST)
-            s.rounded_corners = DESKTOP_MATERIAL_CORNER_TR | DESKTOP_MATERIAL_CORNER_BR;
+            s.rounded_corners = SK_MATERIAL_CORNER_TR | SK_MATERIAL_CORNER_BR;
         else if (e->part == RMGUI_SKIN_PART_FILL) s.rounded_corners = 0;
         if (e->part == RMGUI_SKIN_PART_TRACK) s.states &= ~(GS | GA);
         if (s.states & (GS | GA)) {
@@ -372,23 +370,23 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         selection(fb, e, &p);
         focus(fb, e, &p);
-        return;
+        return 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
-        result = desktop_material_aqua_capsule(fb, r, &p, &s);
+        result = rmgui__skin_aqua_capsule(fb, r, &p, &s);
     } else if (scrollbar_track || e->part == RMGUI_SKIN_PART_TRACK ||
         (e->target == RMGUI_SKIN_TARGET_DROPDOWN && (e->states & (GS | GA)))) {
-        result = desktop_material_gel(fb, r, &p, &s);
+        result = rmgui__skin_gel(fb, r, &p, &s);
     } else {
         if (scrollbar_thumb && !(s.states & (GD | GI))) p.border = p.accent;
-        result = desktop_material_aqua_capsule(fb, r, &p, &s);
+        result = rmgui__skin_aqua_capsule(fb, r, &p, &s);
     }
-    if (result != 0) return;
+    if (result != 0) return -1;
     if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
         rmgui_rect_t well = {r.x + r.w - sk_px(18, e->tier_percent), r.y,
             sk_px(18, e->tier_percent), r.h};
         s.states |= GS;
-        s.rounded_corners = DESKTOP_MATERIAL_CORNER_TR | DESKTOP_MATERIAL_CORNER_BR;
-        if (desktop_material_aqua_capsule(fb, well, &p, &s) != 0) return;
+        s.rounded_corners = SK_MATERIAL_CORNER_TR | SK_MATERIAL_CORNER_BR;
+        if (rmgui__skin_aqua_capsule(fb, well, &p, &s) != 0) return -1;
         {
             int x, y, unit = sk_px(1, e->tier_percent);
             int cx = r.x + r.w - sk_px(9, e->tier_percent);
@@ -415,4 +413,5 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             }
     }
     focus(fb, e, &p);
+    return 0;
 }

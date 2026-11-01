@@ -1214,7 +1214,8 @@ extern const showcase_skin_descriptor_t SHOWCASE_SKINS[];
  * the prior skin/style/art and reports a diagnostic. No host OS effects. */
 int settings_select_skin(int skin);
 int install_skin(int skin);
-int skins_import_selection(void);
+int skins_import_candidate(const rmgui_style_snapshot_t *candidate,
+                           const rmgui_skin_set_t *declarations);
 void skins_shutdown(void);
 /* The frame's bounded skin cache scope; restore the returned scope afterward. */
 rmgui_skin_cache_t *skins_cache_begin(void);

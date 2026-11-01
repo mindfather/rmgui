@@ -1,10 +1,10 @@
-#include "rmgui_showcase_skin_internal.h"
+#include "skin_builtin_internal.h"
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
-const sk_global_style_t sk_style_flat_hairline = {
-    28, 28, 2, 1, 18, 24, 4, paint, configure
+const rmgui__skin_style_t rmgui__skin_flat_hairline = {
+    {28, 28, 2, 1, 18, 24, 4, NULL, configure}, paint
 };
 
 static int accented(const rmgui_skin_t *e)
@@ -174,9 +174,10 @@ static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e)
         }
 }
 
-static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
+    (void)context;
     int tier = e->tier_percent, x, y;
     int bw = sk_px(e->states & GF ? 2 : 1, tier);
     int radius = sk_px(2, tier);
@@ -195,11 +196,11 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         bw = sk_px(3, tier);
     if (sk_global_glyph(e->part)) {
         glyph(fb, e);
-        return;
+        return 0;
     }
     if (sk_global_arrow(e->part)) {
         sk_global_draw_arrow(skin, fb, e);
-        return;
+        return 0;
     }
     if (caption || tile || e->part == RMGUI_SKIN_PART_TITLE ||
         e->part == RMGUI_SKIN_PART_BODY)
@@ -267,4 +268,5 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                 alpha = alpha * cover / 255;
             sk_put(fb, r.x + x, r.y + y, sk_grey(value, alpha));
         }
+    return 0;
 }

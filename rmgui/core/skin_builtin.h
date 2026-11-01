@@ -1,0 +1,41 @@
+#ifndef RMGUI_SKIN_BUILTIN_H
+#define RMGUI_SKIN_BUILTIN_H
+
+#include "skin.h"
+
+/** Immutable owner of procedural widget/chrome declarations, binding, and RGBA
+ * sheets. Independent creation is reentrant; sharing read-only borrows requires
+ * externally synchronized destruction. No caller input is retained. */
+typedef struct rmgui_skin_builtin rmgui_skin_builtin_t;
+
+/** Number of stable built-in identifiers: experience, lion, flat-hairline,
+ * remix, in that order. Enumeration allocates nothing. */
+size_t rmgui_skin_builtin_count(void);
+/** Static identifier at index, or NULL when index is out of range. */
+const char *rmgui_skin_builtin_name(size_t index);
+/** Create all native 100/150/200 percent tiers for a known identifier and valid
+ * non-NULL snapshot. DPR2 uses native 200; scales above 200 reuse that tier.
+ * Returns NULL on invalid input or allocation/generation refusal, optionally
+ * writing a NUL-terminated diagnostic to error when error_cap is nonzero.
+ * Inputs are borrowed only during this call. No I/O or global style mutation.
+ * Resolve using matching snapshot role colours; metric-only edits may reuse
+ * artwork. Role edits require an explicitly created replacement owner. */
+rmgui_skin_builtin_t *rmgui_skin_builtin_create(
+    const char *name, const rmgui_style_snapshot_t *snapshot,
+    char *error, size_t error_cap);
+/** Borrow the immutable declarations until destruction; NULL owner gives NULL.
+ * This getter performs no generation, allocation, or copying. */
+const rmgui_skin_set_t *rmgui_skin_builtin_declarations(
+    const rmgui_skin_builtin_t *provider);
+/** Borrow the immutable bound table until destruction; NULL owner gives NULL.
+ * This getter performs no generation, allocation, or copying. */
+const rmgui_skin_binding_t *rmgui_skin_builtin_binding(
+    const rmgui_skin_builtin_t *provider);
+/** Release an owner; NULL is harmless. Before destruction retire all resolved
+ * styles, RECORD streams by submit/discard, and native source borrows by
+ * consume/cancel, then clear sprite caches borrowing its sheets. Replacement
+ * creation may fail without affecting the current owner; publish only after
+ * preparation succeeds and retire old borrows before freeing the old owner. */
+void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider);
+
+#endif
