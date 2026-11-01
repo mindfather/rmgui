@@ -4,6 +4,9 @@
 #ifndef SOKOL_GFX_INCLUDED
 #include <sokol_gfx.h>
 #endif
+/* Rounded native output uses fractional anti-aliasing, independently of the
+ * integer-coverage CPU renderer and exact command replay. Native rounded
+ * acceptance compares independent AA geometry while retaining exact clipping. */
 
 /* Failures submit no consuming draws; prepare validates the complete stream
  * before uploads or offscreen passes. REFUSED identifies an unsupported op. */

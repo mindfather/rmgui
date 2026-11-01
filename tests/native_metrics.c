@@ -58,7 +58,8 @@ static int failure(native_report *r, const char *name, double value, double limi
 static int gates(native_class op, const native_roi *m, native_report *r,
     int coverage_max, int exact_coverage_max)
 {
-    const native_tolerance *t=&native_tolerances[op];
+    const native_tolerance *t=m->reference_contract==NATIVE_REFERENCE_ROUNDED_AA ?
+        &native_rounded_aa_tolerance : &native_tolerances[op];
     int hardware=m->hardware_translucent && native_hardware_blend_class(op);
     r->pass=1; r->failed_metric="none";
     if (t->policy==NATIVE_EFFECT && failure(r,"exact_coverage_max",exact_coverage_max,0)) return 0;
@@ -112,7 +113,13 @@ int native_compare(native_class op, native_image a, native_image b,
     memset(r,0,sizeof *r);
     r->failed_metric="invalid_input";
     if (op<0 || op>=NATIVE_CLASS_COUNT || !valid(a) || !valid(b) ||
-        a.width!=b.width || a.height!=b.height || m->roi.w<0 || m->roi.h<0) return 0;
+        a.width!=b.width || a.height!=b.height || m->roi.w<0 || m->roi.h<0 ||
+        (m->reference_contract!=NATIVE_REFERENCE_CPU_PUBLIC &&
+         m->reference_contract!=NATIVE_REFERENCE_ROUNDED_AA) ||
+        (m->reference_contract==NATIVE_REFERENCE_ROUNDED_AA && op!=NATIVE_ROUNDED)) return 0;
+    if (op==NATIVE_ROUNDED)
+        r->rounded_contract=m->reference_contract==NATIVE_REFERENCE_ROUNDED_AA ?
+            "display-rounded-aa-v1" : "cpu-public-api";
     int selection=0;
     for (int y=0;y<a.height;++y) for (int x=0;x<a.width;++x) {
         if (!in_rect(m->roi,x,y)) continue;
@@ -218,6 +225,9 @@ void native_report_print(FILE *out, native_class op, const native_report *r)
 {
     fprintf(out,"{\"class\":\"%s\",\"pass\":%s,\"failed_metric\":\"%s\",\"failed_value\":%.17g,\"failed_threshold\":%.17g",
         op>=0 && op<NATIVE_CLASS_COUNT ? native_tolerances[op].name : "INVALID",r->pass ? "true" : "false",r->failed_metric,r->failed_value,r->failed_threshold);
+    fputs(",\"rounded_contract\":",out);
+    if (r->rounded_contract) fprintf(out,"\"%s\"",r->rounded_contract);
+    else fputs("null",out);
     fprintf(out,",\"max_channel\":[%.17g,%.17g,%.17g,%.17g],\"percent_gt\":[%.17g,%.17g,%.17g,%.17g]",
         r->max_channel[0],r->max_channel[1],r->max_channel[2],r->max_channel[3],
         r->percent_gt[0],r->percent_gt[1],r->percent_gt[2],r->percent_gt[3]);

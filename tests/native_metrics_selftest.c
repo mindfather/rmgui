@@ -34,8 +34,8 @@ static void emit(const char *name, native_class op, native_image a, native_image
         printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
         hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
         fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
-        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d}",
-            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d,\"reference_contract\":%d}",
+            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop,(int)m->reference_contract);
     }
     fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
 }
@@ -87,6 +87,129 @@ static void line_roi_limits(void)
     report=compare_case("line-no-aa-still-rejected",NATIVE_LINE,
         reference,candidate_image,&meta,0);
     assertion(strcmp(report.failed_metric,"fractional_pixels")==0,"LINE requires fractional coverage");
+}
+
+static native_report rounded_case(const char *name, native_image a, native_image b,
+    const native_roi *meta, const char *failure)
+{
+    native_report r=compare_case(name,NATIVE_ROUNDED,a,b,meta,failure==NULL);
+    assertion(strcmp(r.failed_metric,failure ? failure : "none")==0,name);
+    assertion(r.rounded_contract && strcmp(r.rounded_contract,"display-rounded-aa-v1")==0,
+        "rounded AA report identifies authored reference");
+    return r;
+}
+
+static void rounded_contract_limits(void)
+{
+    enum { W=100 };
+    uint8_t a[W*4],b[W*4],regions[W],ac[W],bc[W];
+    memset(a,100,sizeof a); memcpy(b,a,sizeof b);
+    memset(regions,0,sizeof regions); memset(ac,128,sizeof ac); memcpy(bc,ac,sizeof bc);
+    native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
+    native_roi m={.roi={0,0,W,1},.regions=regions,.reference_coverage=ac,
+        .candidate_coverage=bc,.crop=1,.reference_contract=NATIVE_REFERENCE_ROUNDED_AA};
+    b[4*50]=103;
+    native_report r=rounded_case("rounded-aa-interior-max-at",ia,ib,&m,NULL);
+    assertion(r.interior_max==3,"rounded AA interior max inclusive");
+    b[4*50]=104;
+    rounded_case("rounded-aa-interior-max-over",ia,ib,&m,"interior_max");
+    memcpy(b,a,sizeof b);
+    for (int x=0;x<80;++x) ++b[x*4];
+    r=rounded_case("rounded-aa-interior-mae-at",ia,ib,&m,NULL);
+    assertion(r.interior_mae==.20,"rounded AA interior MAE inclusive");
+    ++b[80*4];
+    rounded_case("rounded-aa-interior-mae-over",ia,ib,&m,"interior_mae");
+
+    memcpy(b,a,sizeof b); memset(regions,NATIVE_REGION_EDGE,sizeof regions);
+    b[4*50]=196;
+    r=rounded_case("rounded-aa-edge-max-at",ia,ib,&m,NULL);
+    assertion(r.edge_max==96,"rounded AA edge max inclusive");
+    ++b[4*50];
+    rounded_case("rounded-aa-edge-max-over",ia,ib,&m,"edge_max");
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 84 : 116,4);
+    r=rounded_case("rounded-aa-edge-mae-at",ia,ib,&m,NULL);
+    assertion(r.edge_mae==16,"rounded AA edge MAE inclusive");
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 83 : 117,4);
+    rounded_case("rounded-aa-edge-mae-over",ia,ib,&m,"edge_mae");
+    memcpy(b,a,sizeof b);
+    for (int x=10;x<15;++x) b[x*4]=165;
+    r=rounded_case("rounded-aa-edge-percent-at",ia,ib,&m,NULL);
+    assertion(r.edge_percent_gt64==5,"rounded AA edge percent inclusive");
+    b[15*4]=165;
+    rounded_case("rounded-aa-edge-percent-over",ia,ib,&m,"edge_percent_gt64");
+    memset(b,102,sizeof b);
+    r=rounded_case("rounded-aa-filtered-roi-at",ia,ib,&m,NULL);
+    assertion(r.roi_filtered_mae==2,"rounded AA filtered ROI inclusive");
+    ++b[50*4];
+    rounded_case("rounded-aa-filtered-roi-over",ia,ib,&m,"roi_filtered_mae");
+    memset(b,103,sizeof b); m.reference_contract=NATIVE_REFERENCE_CPU_PUBLIC;
+    r=compare_case("rounded-cpu-filtered-roi-at-three",NATIVE_ROUNDED,ia,ib,&m,1);
+    assertion(r.roi_filtered_mae==3 && r.rounded_contract &&
+        strcmp(r.rounded_contract,"cpu-public-api")==0,"CPU rounded retains legacy ROI and identity");
+    m.reference_contract=NATIVE_REFERENCE_ROUNDED_AA;
+    rounded_case("rounded-aa-rejects-legacy-roi-three",ia,ib,&m,"roi_filtered_mae");
+
+    memcpy(b,a,sizeof b); memset(ac,0,sizeof ac); memset(bc,0,sizeof bc);
+    ac[50]=128; bc[51]=128;
+    r=rounded_case("rounded-aa-boundary-at",ia,ib,&m,NULL);
+    assertion(r.boundary_displacement==1,"rounded AA boundary inclusive");
+    bc[51]=0; bc[52]=128;
+    rounded_case("rounded-aa-boundary-over",ia,ib,&m,"boundary_displacement");
+    memset(ac,255,sizeof ac); memset(bc,250,sizeof bc);
+    for (int x=0;x<10;++x) --bc[x];
+    r=rounded_case("rounded-aa-coverage-percent-at",ia,ib,&m,NULL);
+    assertion(r.coverage_error_percent==2 && r.coverage_error_pixels==2,
+        "rounded AA coverage percent alternative inclusive");
+    --bc[10];
+    rounded_case("rounded-aa-coverage-percent-over",ia,ib,&m,"coverage_error_percent");
+    memset(ac,127,sizeof ac); memcpy(bc,ac,sizeof bc);
+    memset(regions,0,sizeof regions); m.roi.w=4;
+    bc[0]=bc[1]=0; bc[2]=126;
+    r=rounded_case("rounded-aa-coverage-pixel-at",ia,ib,&m,NULL);
+    assertion(r.coverage_error_pixels==1 && r.coverage_error_percent>2,
+        "rounded AA one-pixel coverage alternative inclusive");
+    bc[2]=125;
+    rounded_case("rounded-aa-coverage-pixel-over",ia,ib,&m,"coverage_error_percent");
+
+    m.roi.w=W; memcpy(bc,ac,sizeof bc); m.require_fractional=1;
+    memset(regions,NATIVE_REGION_EDGE,sizeof regions); memset(bc,255,sizeof bc);
+    /* Keep equal integrated coverage so missing fractional support is isolated. */
+    memset(ac,255,sizeof ac);
+    rounded_case("rounded-aa-no-fractional",ia,ib,&m,"fractional_pixels");
+    m.require_fractional=0;
+    b[0]=101; regions[0]=NATIVE_REGION_LOCK|NATIVE_REGION_EDGE;
+    rounded_case("rounded-aa-lock-at",ia,ib,&m,NULL);
+    b[0]=102;
+    rounded_case("rounded-aa-lock-over",ia,ib,&m,"locked_max");
+    b[0]=101; regions[0]=NATIVE_REGION_UNTOUCHED;
+    rounded_case("rounded-aa-clip-leak",ia,ib,&m,"untouched_max");
+    memset(regions,NATIVE_REGION_EDGE,sizeof regions); memset(b,102,sizeof b);
+    m.crop=0;
+    rounded_case("rounded-aa-preserves-aggregate-filter",ia,ib,&m,"filtered_mae");
+    /* Alternating signed errors keep the local filtered gate below two. */
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 97 : 103,4);
+    rounded_case("rounded-aa-preserves-aggregate-mae",ia,ib,&m,"mae");
+    m.crop=1;
+    memcpy(b,a,sizeof b); memset(regions,0,sizeof regions);
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+        if (op==NATIVE_ROUNDED) continue;
+        char name[96];
+        snprintf(name,sizeof name,"rounded-aa-forbidden-%s",native_tolerances[op].name);
+        r=compare_case(name,(native_class)op,ia,ib,&m,0);
+        assertion(strcmp(r.failed_metric,"invalid_input")==0 && !r.rounded_contract,
+            "AA reference forbidden for other classes");
+    }
+    for (int invalid=-1;invalid<=2;invalid+=3) {
+        char name[64];
+        snprintf(name,sizeof name,"rounded-invalid-contract-%d",invalid);
+        m.reference_contract=(native_reference_contract)invalid;
+        r=compare_case(name,NATIVE_ROUNDED,ia,ib,&m,0);
+        assertion(strcmp(r.failed_metric,"invalid_input")==0 && !r.rounded_contract,
+            "unknown reference contract malformed");
+    }
+    r=compare_case("rounded-default-contract",NATIVE_ROUNDED,ia,ib,NULL,1);
+    assertion(r.rounded_contract && strcmp(r.rounded_contract,"cpu-public-api")==0,
+        "missing metadata defaults CPU reference");
 }
 
 static void crop_limits(void)
@@ -512,7 +635,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); line_roi_limits(); crop_limits();
+    synthetic(); line_roi_limits(); crop_limits(); rounded_contract_limits();
     support_quantization(); display_effect_coverage(); effect_large_differences();
     legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);

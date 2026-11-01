@@ -73,6 +73,9 @@ static const native_tolerance native_tolerances[NATIVE_CLASS_COUNT] = {
     NATIVE_ROW(TILE_SHADE,SAMPLED), NATIVE_ROW(AA_ELLIPSE,AA),
     NATIVE_ROW(IMAGE_BLUR,EFFECT), NATIVE_ROW(BACKDROP_BLUR,EFFECT)
 };
+/* Independent rounded AA references use the existing AA family unchanged;
+ * public CPU rounded references retain the indexed LEGACY row above. */
+static const native_tolerance native_rounded_aa_tolerance=NATIVE_ROW(ROUNDED,AA);
 /* Fixed-function RGBA8 translucent blending may round source/destination
  * products separately. A one-code-value disagreement on half the channels
  * has MAE .5. This opt-in interior row never changes edge/spatial policies,

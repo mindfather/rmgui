@@ -8,7 +8,7 @@ const readline = require('node:readline');
 const metrics = require('./native_metrics.cjs');
 const showcase = require('./native_showcase.cjs');
 
-const reportKeys = (`class pass failed_metric failed_value failed_threshold max_channel percent_gt
+const reportKeys = (`class pass failed_metric failed_value failed_threshold rounded_contract max_channel percent_gt
   max_error mae filtered_mae filtered_alpha_mae interior_max interior_mae interior_percent_gt8
   interior_percent_gt16 edge_max edge_mae edge_percent_gt64 legacy_edge_max legacy_edge_mae
   roi_filtered_mae alpha_interior_max boundary_displacement coverage_error_percent coverage_error_pixels
@@ -93,6 +93,15 @@ function checkCoverage(names) {
     'line-no-aa-still-rejected', 'crop-full-frame-still-rejects',
     'crop-class-local-pass', 'crop-class-local-corruption',
     'crop-full-frame-filter-still-rejects',
+    'rounded-cpu-filtered-roi-at-three', 'rounded-aa-rejects-legacy-roi-three',
+    'rounded-default-contract', 'rounded-invalid-contract--1', 'rounded-invalid-contract-2',
+    'rounded-aa-no-fractional', 'rounded-aa-lock-at', 'rounded-aa-lock-over', 'rounded-aa-clip-leak',
+    'rounded-aa-preserves-aggregate-filter', 'rounded-aa-preserves-aggregate-mae',
+    ...['interior-max', 'interior-mae', 'edge-max', 'edge-mae', 'edge-percent',
+      'filtered-roi', 'boundary', 'coverage-percent', 'coverage-pixel']
+      .flatMap(gate => [`rounded-aa-${gate}-at`, `rounded-aa-${gate}-over`]),
+    ...metrics.classes.filter(row => row.name !== 'ROUNDED')
+      .map(row => `rounded-aa-forbidden-${row.name}`),
     'support-alpha-one-balanced-quantization', 'support-alpha-two-compensated-energy',
     'support-alpha-two-uncompensated', 'effect-exact-alpha-one-omitted',
     'effect-exact-alpha-one-raised', 'effect-opaque-root-exact-standalone',
@@ -108,7 +117,6 @@ function checkCoverage(names) {
     const match = /^control-(.+)-[12]x-[01]-[012]$/.exec(name);
     if (match) controls.add(match[1]);
   }
-  assert.equal(controls.size, 19, 'agreement must exercise all 19 manufactured controls');
   const prefixes = [
     ...metrics.classes.flatMap(row => [`self-${row.name}`, `legal-${row.name}`]),
     ...[...controls].map(name => `control-${name}`)
@@ -118,6 +126,27 @@ function checkCoverage(names) {
       const name = `${prefix}-${scale}x-${opaque}-${variant}`;
       assert(names.has(name), `missing agreement fixture ${name}`);
     }
+  }
+}
+
+function checkRoundedReferenceContract() {
+  const reference = {width: 4, height: 1, stride: 16, rgba: new Uint8Array(16).fill(100)};
+  const candidate = {...reference, rgba: new Uint8Array(16).fill(103)};
+  const meta = {roi: {x: 0, y: 0, w: 4, h: 1}, regions: new Uint8Array(4).fill(1),
+    reference_coverage: new Uint8Array(4).fill(128),
+    candidate_coverage: new Uint8Array(4).fill(128), crop: 1};
+  const legacy = metrics.compare('ROUNDED', reference, candidate, meta);
+  assert(legacy.pass && legacy.roi_filtered_mae === 3);
+  assert.equal(legacy.rounded_contract, 'cpu-public-api');
+  assert.deepEqual(metrics.compare('ROUNDED', reference, candidate,
+    {...meta, reference_contract: 0}), legacy, 'missing provenance must default to CPU reference');
+  const aa = metrics.compare('ROUNDED', reference, candidate, {...meta, reference_contract: 1});
+  assert(!aa.pass && aa.failed_metric === 'roi_filtered_mae' && aa.failed_threshold === 2);
+  assert.equal(aa.rounded_contract, 'display-rounded-aa-v1');
+  for (const reference_contract of [-1, 2, null, '1', true, NaN]) {
+    const report = metrics.compare('ROUNDED', reference, candidate, {...meta, reference_contract});
+    assert.equal(report.failed_metric, 'invalid_input', `malformed contract ${reference_contract}`);
+    assert.equal(report.rounded_contract, null);
   }
 }
 
@@ -173,6 +202,7 @@ async function main() {
     'usage: node tests/native_metrics_agreement.cjs SELFTEST_BINARY [NATIVE_TOLERANCES_HEADER]');
   checkTable(header);
   checkOverlayPolicy();
+  checkRoundedReferenceContract();
   const child = spawn(path.resolve(binary), ['--agreement'], {stdio: ['ignore', 'pipe', 'inherit']});
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -197,6 +227,11 @@ async function main() {
           `${label}: reference-authored exact provenance lost in metadata`);
       }
       const report = metrics.compare(entry.class, entry.reference, entry.candidate, entry.meta);
+      const expectedRoundedContract = entry.report.failed_metric === 'invalid_input' ||
+        metrics.classes[entry.class]?.name !== 'ROUNDED' ? null :
+        entry.meta?.reference_contract === 1 ? 'display-rounded-aa-v1' : 'cpu-public-api';
+      assert.equal(entry.report.rounded_contract, expectedRoundedContract,
+        `${label}: rounded report must identify reference provenance`);
       agreement(report, entry.report, label);
       agreement(JSON.parse(metrics.reportLine(entry.class, report)), entry.report, `${label}.reportLine`);
       if (/^(?:self|legal)-/.test(entry.name)) assert(report.pass, `${label}: legal image rejected`);

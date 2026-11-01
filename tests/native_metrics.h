@@ -49,10 +49,17 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
 enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
        NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32,
        NATIVE_REGION_LEGACY_STREAK=64, NATIVE_REGION_COVERAGE_EXACT=128 };
+/* Test reference provenance; zero preserves the public CPU reference contract.
+ * ROUNDED_AA is valid only for NATIVE_ROUNDED and an independent AA reference. */
+typedef enum {
+    NATIVE_REFERENCE_CPU_PUBLIC=0,
+    NATIVE_REFERENCE_ROUNDED_AA=1
+} native_reference_contract;
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
     int require_fractional, grayscale, hardware_translucent, crop;
+    native_reference_contract reference_contract;
 } native_roi;
 /* All MAE/max values are RGBA8 code values; percentages are [0,100], centroid
  * and boundary distances device pixels, energy/coverage errors percentages.
@@ -83,6 +90,8 @@ typedef struct {
     int pass;
     const char *failed_metric;
     double failed_value, failed_threshold;
+    /* Reference identity for ROUNDED; NULL for other classes or invalid input. */
+    const char *rounded_contract;
 } native_report;
 /* Returns 1 on every applicable frozen class/local/aggregate gate passing, 0
  * on a metric failure or malformed input. No allocation; inputs unchanged.
@@ -91,8 +100,8 @@ typedef struct {
 int native_compare(native_class op, native_image reference, native_image candidate,
     const native_roi *roi_meta, native_report *report);
 /* One JSON object/line: {"class":"NAME","pass":bool,"failed_metric":"...",
- * "failed_value":number,"failed_threshold":number,...all numeric report
- * fields...}. Arrays max_channel/percent_gt retain channel/threshold order.
+ * "failed_value":number,"failed_threshold":number,"rounded_contract":string|null,
+ * ...all numeric report fields...}. Arrays retain channel/threshold order.
  * Doubles use %.17g; no NaN/Infinity. Caller supplies the line terminator.
  * JS exports compare and reportLine. */
 void native_report_print(FILE *out, native_class op, const native_report *report);
