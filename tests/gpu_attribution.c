@@ -592,7 +592,7 @@ static void attr_family_encoded(rmgui__native_context_t *c, const attr_encode_be
     }
     if (b->instances) {
         rmgui__native_instance_t expected = b->last;
-        int program = encoder == 0 ? RMGUI_NATIVE_PROGRAM_PAINT : RMGUI_NATIVE_PROGRAM_FIELD;
+        rmgui__native_program_t program = encoder == 0 ? RMGUI_NATIVE_PROGRAM_PAINT : RMGUI_NATIVE_PROGRAM_FIELD;
         int promoted = encoder < 2 && b->runs && b->runs > w->run_boundary &&
             b->run.key.program == RMGUI_NATIVE_PROGRAM_CHEAP &&
             w->runs[b->runs - 1].key.program == program;
