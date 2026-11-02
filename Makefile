@@ -1616,6 +1616,7 @@ $(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/targe
 	    $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) -Wl,--wrap=main \
 	    -Wl,--wrap=rmgui__native_field_program_draw \
 	    -Wl,--wrap=rmgui__native_text_encode,--wrap=rmgui__native_blur_encode \
+	    -Wl,--wrap=rmgui__native_image_encode,--wrap=rmgui__native_gradient_encode,--wrap=rmgui__native_effects_encode \
 	    -Wl,--wrap=glDrawArrays,--wrap=glDrawElements \
 	    -Wl,--wrap=glDrawArraysInstanced,--wrap=glDrawElementsInstanced \
 	    -Wl,--wrap=glDrawElementsBaseVertex,--wrap=glDrawElementsInstancedBaseVertex \
