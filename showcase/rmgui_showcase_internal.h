@@ -418,7 +418,7 @@ typedef enum {
 
 /* Images a document's skins can name: the sheets pages register with
  * assets_image_add while they hold them. */
-#define SHOWCASE_MAX_IMAGES 16
+#define SHOWCASE_MAX_IMAGES 24
 
 /*
  * The sidecar of the installed declaration: what a plain snapshot cannot

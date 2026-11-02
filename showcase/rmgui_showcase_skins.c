@@ -97,28 +97,6 @@ const char *rmgui_showcase_skin_name(int index)
     return index >= 0 && index < rmgui_showcase_skin_count() ? SHOWCASE_SKINS[index].name : NULL;
 }
 
-static int referenced(const rmgui_skin_set_t *set, int skin)
-{
-    size_t i;
-    for (i = 0; i < set->count; ++i)
-        if (!strcmp(set->entries[i].sheet, SHOWCASE_SKINS[skin].name)) return 1;
-    return 0;
-}
-
-static int skin_index(const char *name)
-{
-    int skin;
-    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
-        if (!strcmp(name, SHOWCASE_SKINS[skin].name)) return skin;
-    return 0;
-}
-
-static const rmgui_fb_t *provider_sheet(const rmgui_skin_builtin_t *owner)
-{
-    const rmgui_skin_binding_t *binding = SHOW(rmgui_skin_builtin_binding)(owner);
-    return binding ? binding->entries[0].sheet : NULL;
-}
-
 static const char *provider_name(int skin)
 {
     size_t i, count = SHOW(rmgui_skin_builtin_count)();
@@ -127,6 +105,49 @@ static const char *provider_name(int skin)
         if (!strcmp(name, SHOWCASE_SKINS[skin].name)) return name;
     }
     return NULL;
+}
+
+static int skin_index(const char *name)
+{
+    int skin;
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin) {
+        const char *base = SHOWCASE_SKINS[skin].name;
+        size_t length = strlen(base);
+        if (!strcmp(name, base)) return skin;
+        if (provider_name(skin) && !strncmp(name, base, length) &&
+            (!strcmp(name + length, "-150") || !strcmp(name + length, "-200")))
+            return skin;
+    }
+    return 0;
+}
+
+static int referenced(const rmgui_skin_set_t *set, int skin)
+{
+    size_t i;
+    for (i = 0; i < set->count; ++i)
+        if (skin_index(set->entries[i].sheet) == skin) return 1;
+    return 0;
+}
+
+static int provider_images(const rmgui_skin_builtin_t *owner,
+    rmgui_skin_image_t *images, size_t *count)
+{
+    const rmgui_skin_binding_t *binding = SHOW(rmgui_skin_builtin_binding)(owner);
+    size_t i;
+    for (i = 0; i < binding->count; ++i) {
+        const rmgui_skin_bound_t *entry = &binding->entries[i];
+        const char *name = entry->declaration->sheet;
+        size_t image;
+        for (image = 0; image < *count; ++image)
+            if (!strcmp(images[image].name, name)) break;
+        if (image != *count) {
+            if (images[image].sheet != entry->sheet) return -1;
+            continue;
+        }
+        if (*count == SHOWCASE_MAX_IMAGES) return -1;
+        images[(*count)++] = (rmgui_skin_image_t){name, entry->sheet};
+    }
+    return 0;
 }
 
 /* All fallible construction/binding precedes shell preparation; its successful
@@ -196,8 +217,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
                     built->count * sizeof built->entries[0]);
                 *set = (rmgui_skin_set_t){g.assets.declarations[stage], built->count};
             }
-            images[count++] = (rmgui_skin_image_t){SHOWCASE_SKINS[skin].name,
-                provider_sheet(chosen[index])};
+            if (provider_images(chosen[index], images, &count) != 0) goto fail;
         }
     }
     for (i = 0; i < set->count; ++i) {
