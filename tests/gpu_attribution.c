@@ -59,18 +59,203 @@ typedef void (*attr_query_available_fn)(GLuint, GLenum, GLuint *);
 static attr_query_available_fn attr_query_available;
 static size_t attr_draws, attr_draw_instances;
 
-static void attr_trace_draw(int base, int vertices, int instances, void *user)
+#if !defined(SOKOL_GLES3) || defined(SOKOL_GLCORE) || defined(_SOKOL_GL_HAS_BASEINSTANCE)
+#error "Attribution draw wrappers require GLES3 without base-instance entrypoints"
+#endif
+
+enum {
+    ATTR_ARRAYS, ATTR_ELEMENTS, ATTR_ARRAYS_INSTANCED, ATTR_ELEMENTS_INSTANCED,
+    ATTR_ELEMENTS_BASE_VERTEX, ATTR_ELEMENTS_INSTANCED_BASE_VERTEX, ATTR_GL_DRAWS
+};
+static const char *const attr_gl_draw_names[] = {
+    "glDrawArrays", "glDrawElements", "glDrawArraysInstanced", "glDrawElementsInstanced",
+    "glDrawElementsBaseVertex", "glDrawElementsInstancedBaseVertex"
+};
+static size_t attr_gl_calls[ATTR_GL_DRAWS];
+
+static void attr_issued(int boundary, GLsizei instances)
 {
-    trace_draw(base, vertices, instances, user);
+    ++attr_gl_calls[boundary];
     ++attr_draws;
     if (instances > 0) attr_draw_instances += (size_t)instances;
 }
 
-static void attr_trace_draw_ex(int base, int vertices, int instances, int vertex,
-    int instance, void *user)
+extern void __real_glDrawArrays(GLenum, GLint, GLsizei);
+extern void __real_glDrawElements(GLenum, GLsizei, GLenum, const void *);
+extern void __real_glDrawArraysInstanced(GLenum, GLint, GLsizei, GLsizei);
+extern void __real_glDrawElementsInstanced(GLenum, GLsizei, GLenum, const void *, GLsizei);
+void __wrap_glDrawArrays(GLenum mode, GLint first, GLsizei count);
+void __wrap_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices);
+void __wrap_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instances);
+void __wrap_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLsizei instances);
+
+/** Forward an issued non-indexed GL draw and record one instance. */
+void __wrap_glDrawArrays(GLenum mode, GLint first, GLsizei count)
 {
-    (void)vertex; (void)instance;
-    attr_trace_draw(base, vertices, instances, user);
+    __real_glDrawArrays(mode, first, count);
+    attr_issued(ATTR_ARRAYS, 1);
+}
+
+/** Forward an issued indexed GL draw and record one instance. */
+void __wrap_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices)
+{
+    __real_glDrawElements(mode, count, type, indices);
+    attr_issued(ATTR_ELEMENTS, 1);
+}
+
+/** Forward an issued non-indexed instanced GL draw and record its instance count. */
+void __wrap_glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instances)
+{
+    __real_glDrawArraysInstanced(mode, first, count, instances);
+    attr_issued(ATTR_ARRAYS_INSTANCED, instances);
+}
+
+/** Forward an issued indexed instanced GL draw and record its instance count. */
+void __wrap_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLsizei instances)
+{
+    __real_glDrawElementsInstanced(mode, count, type, indices, instances);
+    attr_issued(ATTR_ELEMENTS_INSTANCED, instances);
+}
+
+#if defined(_SOKOL_GL_HAS_BASEVERTEX)
+static const int attr_compiled_base_vertex = 1;
+extern void __real_glDrawElementsBaseVertex(GLenum, GLsizei, GLenum, const void *, GLint);
+extern void __real_glDrawElementsInstancedBaseVertex(GLenum, GLsizei, GLenum,
+    const void *, GLsizei, GLint);
+void __wrap_glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLint vertex);
+void __wrap_glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLsizei instances, GLint vertex);
+
+/** Forward an issued base-vertex indexed GL draw and record one instance. */
+void __wrap_glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLint vertex)
+{
+    __real_glDrawElementsBaseVertex(mode, count, type, indices, vertex);
+    attr_issued(ATTR_ELEMENTS_BASE_VERTEX, 1);
+}
+
+/** Forward an issued base-vertex indexed instanced GL draw and record its instances. */
+void __wrap_glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type,
+    const void *indices, GLsizei instances, GLint vertex)
+{
+    __real_glDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, vertex);
+    attr_issued(ATTR_ELEMENTS_INSTANCED_BASE_VERTEX, instances);
+}
+#else
+static const int attr_compiled_base_vertex = 0;
+#endif
+
+enum { ATTR_DRAW_CONTROLS = 8 };
+typedef struct {
+    size_t calls, instances, attempted, boundaries[ATTR_GL_DRAWS];
+    int executed, pass;
+} attr_draw_control_t;
+static attr_draw_control_t attr_draw_controls[ATTR_DRAW_CONTROLS];
+static const char *const attr_draw_control_names[] = {
+    "zero-elements", "zero-elements-ex", "arrays", "indexed", "arrays-instanced",
+    "indexed-instanced", "indexed-base-vertex", "indexed-instanced-base-vertex"
+};
+static const int attr_draw_control_boundaries[] = {
+    -1, -1, ATTR_ARRAYS, ATTR_ELEMENTS, ATTR_ARRAYS_INSTANCED, ATTR_ELEMENTS_INSTANCED,
+    ATTR_ELEMENTS_BASE_VERTEX, ATTR_ELEMENTS_INSTANCED_BASE_VERTEX
+};
+static int attr_draw_check_pass, attr_draw_check_resources;
+static sg_features attr_draw_features;
+static sg_backend attr_draw_backend;
+static GLenum attr_draw_check_gl_error;
+static size_t attr_draw_check_sokol_errors;
+
+static void attr_draw_control(int test)
+{
+    attr_draw_control_t *out = &attr_draw_controls[test];
+    size_t calls = attr_draws, instances = attr_draw_instances, attempted = traced_draws;
+    size_t boundaries[ATTR_GL_DRAWS];
+    memcpy(boundaries, attr_gl_calls, sizeof boundaries);
+    int instanced = test == 4 || test == 5 || test == 7;
+    int count = test < 2 ? 0 : 3;
+    int vertex = test >= 6 ? 1 : 0;
+    if (test == 1 || vertex) sg_draw_ex(0, count, instanced ? 3 : 1, vertex, 0);
+    else sg_draw(0, count, instanced ? 3 : 1);
+    out->executed = 1;
+    out->calls = attr_draws - calls;
+    out->instances = attr_draw_instances - instances;
+    out->attempted = traced_draws - attempted;
+    out->pass = out->attempted == 1 && out->calls == (test < 2 ? 0u : 1u) &&
+        out->instances == (test < 2 ? 0u : instanced ? 3u : 1u);
+    for (int i = 0; i < ATTR_GL_DRAWS; ++i) {
+        out->boundaries[i] = attr_gl_calls[i] - boundaries[i];
+        if (out->boundaries[i] != (i == attr_draw_control_boundaries[test] ? 1u : 0u))
+            out->pass = 0;
+    }
+}
+
+static int attr_draw_self_check(void)
+{
+    size_t errors = sokol_errors;
+    sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
+        .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger});
+    if (!sg_isvalid()) return 0;
+    attr_draw_features = sg_query_features();
+    attr_draw_backend = sg_query_backend();
+    sg_trace_hooks hooks = bench_trace_hooks(0);
+    (void)sg_install_trace_hooks(&hooks);
+    static const float positions[] = {-1, -1, 3, -1, -1, 3, 3, 3};
+    static const uint16_t indices[] = {0, 1, 2};
+    sg_shader shader = sg_make_shader(&(sg_shader_desc){
+        .vertex_func.source = "#version 300 es\nin vec2 position;"
+            "void main(){gl_Position=vec4(position,0,1);}",
+        .fragment_func.source = "#version 300 es\nprecision highp float;"
+            "out vec4 color;void main(){color=vec4(0,1,0,1);}",
+        .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position"}});
+    sg_buffer vertices = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(positions)});
+    sg_buffer index = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(indices),
+        .usage.index_buffer = true});
+    sg_image image = sg_make_image(&(sg_image_desc){.width = 8, .height = 8,
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .sample_count = 1, .usage.color_attachment = true});
+    sg_view attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = image});
+    sg_pipeline_desc desc = {.shader = shader, .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT2,
+        .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8,
+        .depth.pixel_format = SG_PIXELFORMAT_NONE, .sample_count = 1};
+    sg_pipeline arrays = sg_make_pipeline(&desc);
+    desc.index_type = SG_INDEXTYPE_UINT16;
+    sg_pipeline indexed = sg_make_pipeline(&desc);
+    attr_draw_check_resources = sg_query_shader_state(shader) == SG_RESOURCESTATE_VALID &&
+        sg_query_buffer_state(vertices) == SG_RESOURCESTATE_VALID &&
+        sg_query_buffer_state(index) == SG_RESOURCESTATE_VALID &&
+        sg_query_view_state(attachment) == SG_RESOURCESTATE_VALID &&
+        sg_query_pipeline_state(arrays) == SG_RESOURCESTATE_VALID &&
+        sg_query_pipeline_state(indexed) == SG_RESOURCESTATE_VALID;
+    int ok = attr_draw_check_resources && sg_query_backend() == SG_BACKEND_GLES3 &&
+        !attr_draw_features.draw_base_instance;
+    if (ok) {
+        sg_begin_pass(&(sg_pass){.attachments.colors[0] = attachment,
+            .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
+                .store_action = SG_STOREACTION_STORE, .clear_value = {0, 0, 0, 0}}});
+        for (int test = 0; test < ATTR_DRAW_CONTROLS; ++test) {
+            if (test >= 6 && !attr_draw_features.draw_base_vertex) continue;
+            int use_index = test == 3 || test == 5 || test >= 6;
+            sg_apply_pipeline(use_index ? indexed : arrays);
+            sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = vertices,
+                .index_buffer = use_index ? index : (sg_buffer){0}});
+            attr_draw_control(test);
+            if (!attr_draw_controls[test].pass) ok = 0;
+        }
+        sg_end_pass();
+        sg_commit();
+        glFinish();
+    }
+    sg_destroy_pipeline(indexed); sg_destroy_pipeline(arrays);
+    sg_destroy_view(attachment); sg_destroy_image(image);
+    sg_destroy_buffer(index); sg_destroy_buffer(vertices); sg_destroy_shader(shader);
+    sg_shutdown();
+    attr_draw_check_gl_error = glGetError();
+    attr_draw_check_sokol_errors = sokol_errors - errors;
+    attr_draw_check_pass = ok && !attr_draw_check_sokol_errors &&
+        attr_draw_check_gl_error == GL_NO_ERROR;
+    return attr_draw_check_pass;
 }
 
 static int attr_number(const char *text, int maximum, int minimum, int *out)
@@ -395,12 +580,6 @@ static void attr_measure(int scene, int variant, int frames, int warmup)
     if (ok) ok = native_pool_storage(&s, &storage, &result.native) == RMGUI_NATIVE_OK;
     out->stage = "create";
     if (ok) ok = gpu_open(&gpu, s.width, s.height, &storage) == RMGUI_NATIVE_OK;
-    if (ok) {
-        sg_trace_hooks hooks = bench_trace_hooks(0);
-        hooks.draw = attr_trace_draw;
-        hooks.draw_ex = attr_trace_draw_ex;
-        (void)sg_install_trace_hooks(&hooks);
-    }
     rmgui_native_desc_t desc = {.storage = storage,
         .vertices = INSTANCE_BUDGET, .indices = 3 * INSTANCE_BUDGET,
         .parameters = INSTANCE_BUDGET, .runs = INSTANCE_BUDGET,
@@ -512,16 +691,48 @@ static int attr_digest(const char *text)
     return 1;
 }
 
+static void attr_json_draw_check(void)
+{
+    fprintf(json, "\"issued_gl_self_check\":{\"status\":\"%s\",\"resources_valid\":%s,"
+        "\"backend_gles3\":%s,\"compiled_base_vertex\":%s,\"compiled_base_instance\":false,"
+        "\"draw_base_vertex\":%s,\"draw_base_instance\":%s,\"sokol_errors\":%zu,"
+        "\"gl_error\":%u,\"controls\":[",
+        attr_draw_check_pass ? "PASS" : "FAIL", attr_draw_check_resources ? "true" : "false",
+        attr_draw_backend == SG_BACKEND_GLES3 ? "true" : "false",
+        attr_compiled_base_vertex ? "true" : "false",
+        attr_draw_features.draw_base_vertex ? "true" : "false",
+        attr_draw_features.draw_base_instance ? "true" : "false",
+        attr_draw_check_sokol_errors, (unsigned)attr_draw_check_gl_error);
+    for (int test = 0; test < ATTR_DRAW_CONTROLS; ++test) {
+        const attr_draw_control_t *r = &attr_draw_controls[test];
+        if (test) fputc(',', json);
+        fputs("{\"name\":", json); json_string(attr_draw_control_names[test]);
+        fprintf(json, ",\"executed\":%s,\"status\":\"%s\",\"attempted_sokol_calls\":%zu,"
+            "\"issued_calls\":%zu,\"issued_instances\":%zu,\"boundary_calls\":{",
+            r->executed ? "true" : "false", r->executed ? r->pass ? "PASS" : "FAIL" :
+                test >= 6 && !attr_draw_features.draw_base_vertex ? "UNSUPPORTED" : "NOT_RUN",
+            r->attempted, r->calls, r->instances);
+        for (int i = 0; i < ATTR_GL_DRAWS; ++i) {
+            if (i) fputc(',', json);
+            json_string(attr_gl_draw_names[i]); fprintf(json, ":%zu", r->boundaries[i]);
+        }
+        fputs("}}", json);
+    }
+    fputs("]}", json);
+}
+
 static void attr_json(const char *dir, int frames, int warmup, const char *digest)
 {
     char path[4096];
     FATAL(snprintf(path, sizeof path, "%s/attribution.json", dir) < (int)sizeof path);
     json = fopen(path, "w");
     FATAL(json != NULL);
-    fprintf(json, "{\"schema\":1,\"diagnostic_only\":true,\"frames\":%d,\"warmup\":%d,"
+    fprintf(json, "{\"schema\":2,\"diagnostic_only\":true,\"frames\":%d,\"warmup\":%d,"
         "\"provenance\":\"host receipt binds revision/source/executable\",\"revision\":null,"
         "\"executable_sha256\":", frames, warmup);
     if (digest && attr_digest(digest)) json_string(digest); else fputs("null", json);
+    fputs(",\"submission_record_source\":\"GNU ld wrappers at issued glDraw entrypoints; non-instanced calls contribute one instance; GL errors fail the probe\",", json);
+    attr_json_draw_check();
     fputs(",\"interpretation\":\"controlled class-omission differences rank candidate work; not isolated shader/fragment instruction cost, a hardware floor, or an ordinary benchmark/E2E acceptance result\","
         "\"reset\":\"fresh showcase and native renderer per variant; ordinary unmodified native control; unchanged producer each frame; native plan cache invalidated; all replay targets cleared before first use; no predecessor output\","
         "\"membership\":\"opcode counts from unchanged recording; class counts from original prepared run/instance data; encoded program/kind counts include carried CHEAP kinds; other omits other instances, not dependency tasks or pass clears\","
@@ -576,6 +787,7 @@ int __wrap_main(int argc, char **argv)
     memcpy(lorem_twice, LOREM, sizeof LOREM - 1);
     memcpy(lorem_twice + sizeof LOREM - 1, LOREM, sizeof LOREM);
     context_open();
+    if (!attr_draw_self_check()) attr_failed = 1;
     attr_query_available = (attr_query_available_fn)eglGetProcAddress("glGetQueryObjectuivEXT");
     write_gpu_json(argv[1]);
     const char *digest = getenv("TESTLAB_EXECUTABLE_SHA256");
