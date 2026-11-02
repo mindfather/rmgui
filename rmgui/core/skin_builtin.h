@@ -28,6 +28,8 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create(
 const rmgui_skin_set_t *rmgui_skin_builtin_declarations(
     const rmgui_skin_builtin_t *provider);
 /** Borrow the immutable bound table until destruction; NULL owner gives NULL.
+ * Enumerate entries' declaration->sheet names and sheet framebuffer pointers
+ * to discover every sheet; entries need not share a framebuffer.
  * This getter performs no generation, allocation, or copying. */
 const rmgui_skin_binding_t *rmgui_skin_builtin_binding(
     const rmgui_skin_builtin_t *provider);

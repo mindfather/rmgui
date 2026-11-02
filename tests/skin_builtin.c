@@ -1,4 +1,5 @@
 #include <rmgui/rmgui.h>
+#include "../rmgui/core/skin_builtin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,10 +103,23 @@ static uint32_t hash_bytes(uint32_t hash, const void *bytes, size_t length)
     return hash;
 }
 
-static uint32_t sheet_hash(const rmgui_fb_t *sheet)
+static int first_sheet(const rmgui_skin_binding_t *binding, size_t index)
 {
-    CHECK(sheet != NULL && sheet->width > 0 && sheet->height > 0 && sheet->pixels != NULL);
-    return hash_bytes(2166136261u, sheet->pixels, (size_t)sheet->width * (size_t)sheet->height * 4);
+    for (size_t i = 0; i < index; ++i)
+        if (binding->entries[i].sheet == binding->entries[index].sheet) return 0;
+    return 1;
+}
+
+static uint32_t binding_hash(const rmgui_skin_binding_t *binding)
+{
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < binding->count; ++i) {
+        const rmgui_fb_t *sheet = binding->entries[i].sheet;
+        CHECK(sheet != NULL && sheet->width > 0 && sheet->height > 0 && sheet->pixels != NULL);
+        if (first_sheet(binding, i))
+            hash = hash_bytes(hash, sheet->pixels, (size_t)sheet->width * (size_t)sheet->height * 4);
+    }
+    return hash;
 }
 
 static void ground(rmgui_fb_t *fb)
@@ -212,7 +226,7 @@ static void equal_owners(const rmgui_skin_builtin_t *a, const rmgui_skin_builtin
         CHECK(same_declaration(&set->entries[i], x->declaration));
         CHECK(same_declaration(x->declaration, y->declaration));
         CHECK(x->sheet->width == y->sheet->width && x->sheet->height == y->sheet->height);
-        if (i == 0 || x->sheet != left->entries[i - 1].sheet) {
+        if (first_sheet(left, i)) {
             size_t bytes = (size_t)x->sheet->width * (size_t)x->sheet->height * 4;
             CHECK(memcmp(x->sheet->pixels, y->sheet->pixels, bytes) == 0);
             digest = hash_bytes(digest, x->sheet->pixels, bytes);
@@ -388,7 +402,7 @@ static void tiers_tints_and_record(void)
         }
         scratch.pixels = malloc(max_pixels * 4);
         CHECK(scratch.pixels != NULL);
-        immutable = sheet_hash(binding->entries[0].sheet);
+        immutable = binding_hash(binding);
         before = allocation_calls;
         for (size_t i = 0; i < binding->count; ++i) {
             const rmgui_skin_t *entry = binding->entries[i].declaration;
@@ -437,11 +451,10 @@ static void tiers_tints_and_record(void)
             }
         }
         CHECK(allocation_calls == before);
-        CHECK(sheet_hash(binding->entries[0].sheet) == immutable);
+        CHECK(binding_hash(binding) == immutable);
         CHECK(rmgui_skin_builtin_binding(owner) == binding);
         free(scratch.pixels);
-        printf("skin-builtin: inventory name=%s entries=%zu atlas=%dx%d\n", names[name], binding->count,
-            binding->entries[0].sheet->width, binding->entries[0].sheet->height);
+        printf("skin-builtin: inventory name=%s entries=%zu\n", names[name], binding->count);
         rmgui_skin_builtin_destroy(owner);
     }
     CHECK(seen_tiers == 7 && native_disagreements > 0);
@@ -533,6 +546,61 @@ static int source_equal(const rmgui_skin_bound_t *a, const rmgui_skin_bound_t *b
     return 1;
 }
 
+static void source_texel_parity(void)
+{
+    static const rmgui__skin_style_t *const styles[] = {
+        &rmgui__skin_experience, &rmgui__skin_lion,
+        &rmgui__skin_flat_hairline, &rmgui__skin_remix
+    };
+    static const int kinds[] = {SK_EXPERIENCE, SK_LION, SK_FLAT, SK_REMIX};
+    for (size_t name = 0; name < sizeof names / sizeof names[0]; ++name)
+        for (size_t scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            rmgui_skin_t *declarations = calloc(RMGUI_SKIN_MAX_ENTRIES, sizeof *declarations);
+            rmgui_skin_set_t set;
+            rmgui_fb_t atlas = {0};
+            rmgui__skin_build_t context = {0};
+            rmgui_skin_builtin_t *owner;
+            const rmgui_skin_binding_t *binding;
+            int height;
+            CHECK(declarations != NULL);
+            CHECK(rmgui_style_scheme_apply(&snapshot, schemes[scheme]) == 0);
+            context.palette = sk_palette_roles(&snapshot);
+            if (kinds[name] == SK_EXPERIENCE) {
+                context.scratch = malloc(192u * 144u * 4u);
+                CHECK(context.scratch != NULL);
+            }
+            CHECK(sk_global_set(&styles[name]->geometry, names[name], kinds[name],
+                declarations, &set, &height) == 0);
+            CHECK(rmgui_fb_alloc(&atlas, SK_GLOBAL_SHEET_W, height) == 0);
+            for (size_t i = 0; i < set.count; ++i)
+                CHECK(styles[name]->paint(&context, kinds[name], &atlas, &declarations[i]) == 0);
+            owner = rmgui_skin_builtin_create(names[name], &snapshot, NULL, 0);
+            CHECK(owner != NULL);
+            binding = rmgui_skin_builtin_binding(owner);
+            CHECK(binding->count == set.count);
+            for (size_t i = 0; i < set.count; ++i) {
+                const rmgui_skin_bound_t *bound = &binding->entries[i];
+                const rmgui_skin_t *entry = bound->declaration;
+                rmgui_skin_bound_t reference = {&declarations[i], &atlas};
+                rmgui_skin_t metadata = declarations[i];
+                CHECK(entry->source.x >= 0 && entry->source.y >= 0);
+                CHECK(entry->source.w > 0 && entry->source.h > 0);
+                CHECK(entry->source.x <= bound->sheet->width - entry->source.w);
+                CHECK(entry->source.y <= bound->sheet->height - entry->source.h);
+                CHECK(source_equal(&reference, bound));
+                memcpy(metadata.sheet, entry->sheet, sizeof metadata.sheet);
+                metadata.source.x = entry->source.x;
+                metadata.source.y = entry->source.y;
+                CHECK(same_declaration(&metadata, entry));
+            }
+            rmgui_skin_builtin_destroy(owner);
+            rmgui_fb_free(&atlas);
+            free(context.scratch);
+            free(declarations);
+        }
+}
+
 static void paint_dependency(rmgui_fb_t *fb, const rmgui_style_snapshot_t *snapshot,
     const rmgui_skin_bound_t *bound)
 {
@@ -621,7 +689,7 @@ static void independent_role_edits(void)
         CHECK(owner != NULL);
         binding = rmgui_skin_builtin_binding(owner);
         original_hash = painted_hash(&original, binding);
-        original_atlas = sheet_hash(binding->entries[0].sheet);
+        original_atlas = binding_hash(binding);
         for (unsigned role = 0; role < RMGUI_STYLE_ROLE_COUNT; ++role) {
             rmgui_style_snapshot_t edited = original;
             rmgui_color_t *color = role_color(&edited.colors, role);
@@ -640,7 +708,7 @@ static void independent_role_edits(void)
             else equal_owners(owner, replacement);
             if (runtime) check_runtime_dependency(runtime, &original, &edited, binding, updated);
             CHECK(painted_hash(&original, binding) == original_hash);
-            CHECK(sheet_hash(binding->entries[0].sheet) == original_atlas);
+            CHECK(binding_hash(binding) == original_atlas);
             rmgui_skin_builtin_destroy(replacement);
         }
         {
@@ -740,6 +808,7 @@ int main(void)
     invalid_inputs();
     caller_lifetime_and_determinism();
     tiers_tints_and_record();
+    source_texel_parity();
     independent_role_edits();
     allocation_failure_cleanup();
     steady_frames_and_retirement();

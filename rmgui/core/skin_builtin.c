@@ -1,5 +1,6 @@
 #include "skin_builtin_internal.h"
 
+#include <limits.h>
 #include <stdlib.h>
 
 struct rmgui_skin_builtin {
@@ -7,7 +8,8 @@ struct rmgui_skin_builtin {
     rmgui_skin_bound_t bound[RMGUI_SKIN_MAX_ENTRIES];
     rmgui_skin_set_t set;
     rmgui_skin_binding_t binding;
-    rmgui_fb_t sheet;
+    rmgui_fb_t storage;
+    rmgui_fb_t sheets[SK_TIERS];
 };
 
 static const struct {
@@ -38,12 +40,59 @@ int rmgui__skin_material(rmgui_fb_t *fb, rmgui_rect_t rect,
     return sk_art_material(fb, rect, palette, spec, id);
 }
 
+static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
+    rmgui_skin_image_t images[SK_TIERS])
+{
+    static const char *const suffixes[SK_TIERS] = {"", "-150", "-200"};
+    struct { int x, y, row; } cursors[SK_TIERS] = {{0}};
+    int heights[SK_TIERS], height = 0;
+    size_t i;
+    int t;
+    for (i = 0; i < owner->set.count; ++i) {
+        rmgui_skin_t *entry = &owner->declarations[i];
+        int w = entry->source.w, h = entry->source.h, length;
+        for (t = 0; t < SK_TIERS; ++t)
+            if (entry->tier_percent == SK_TIER_PERCENT[t]) break;
+        if (t == SK_TIERS || w <= 0 || w > SK_GLOBAL_SHEET_W || h <= 0)
+            return -1;
+        if (cursors[t].x > SK_GLOBAL_SHEET_W - w) {
+            if (cursors[t].y >= INT_MAX - cursors[t].row) return -1;
+            cursors[t].x = 0;
+            cursors[t].y += cursors[t].row + 1;
+            cursors[t].row = 0;
+        }
+        if (h > INT_MAX - cursors[t].y) return -1;
+        entry->source.x = cursors[t].x;
+        entry->source.y = cursors[t].y;
+        cursors[t].x += w + 1;
+        if (h > cursors[t].row) cursors[t].row = h;
+        length = snprintf(entry->sheet, sizeof entry->sheet, "%s%s", name, suffixes[t]);
+        if (length < 0 || (size_t)length >= sizeof entry->sheet) return -1;
+        if (!images[t].name) images[t].name = entry->sheet;
+    }
+    for (t = 0; t < SK_TIERS; ++t) {
+        heights[t] = cursors[t].y + cursors[t].row;
+        if (!images[t].name || heights[t] <= 0 || heights[t] > INT_MAX - height)
+            return -1;
+        height += heights[t];
+    }
+    if (rmgui_fb_alloc(&owner->storage, SK_GLOBAL_SHEET_W, height) != 0) return -1;
+    height = 0;
+    for (t = 0; t < SK_TIERS; ++t) {
+        owner->sheets[t] = (rmgui_fb_t){SK_GLOBAL_SHEET_W, heights[t],
+            owner->storage.pixels + (size_t)height * SK_GLOBAL_SHEET_W * 4u};
+        images[t].sheet = &owner->sheets[t];
+        height += heights[t];
+    }
+    return 0;
+}
+
 rmgui_skin_builtin_t *rmgui_skin_builtin_create(const char *name,
     const rmgui_style_snapshot_t *snapshot, char *error, size_t error_cap)
 {
     rmgui_skin_builtin_t *owner = NULL;
     rmgui__skin_build_t context = {0};
-    rmgui_skin_image_t image;
+    rmgui_skin_image_t images[SK_TIERS] = {{0}};
     size_t index, i;
     int height;
     if (error && error_cap) error[0] = '\0';
@@ -63,18 +112,17 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create(const char *name,
     if (!owner) goto fail;
     if (sk_global_set(&builtin[index].style->geometry, builtin[index].name,
         builtin[index].kind, owner->declarations, &owner->set, &height) != 0 ||
-        rmgui_fb_alloc(&owner->sheet, SK_GLOBAL_SHEET_W, height) != 0) goto fail;
-    memset(owner->sheet.pixels, 0,
-        (size_t)owner->sheet.width * (size_t)owner->sheet.height * 4u);
+        prepare_sheets(owner, builtin[index].name, images) != 0) goto fail;
     if (builtin[index].kind == SK_EXPERIENCE) {
         context.scratch = malloc(192u * 144u * 4u);
         if (!context.scratch) goto fail;
     }
-    for (i = 0; i < owner->set.count; ++i)
+    for (i = 0; i < owner->set.count; ++i) {
+        int t = (owner->declarations[i].tier_percent - 100) / 50;
         if (builtin[index].style->paint(&context, builtin[index].kind,
-            &owner->sheet, &owner->declarations[i]) != 0) goto fail;
-    image = (rmgui_skin_image_t){builtin[index].name, &owner->sheet};
-    if (rmgui_skin_bind(&owner->set, &image, 1, owner->bound,
+            &owner->sheets[t], &owner->declarations[i]) != 0) goto fail;
+    }
+    if (rmgui_skin_bind(&owner->set, images, SK_TIERS, owner->bound,
         RMGUI_SKIN_MAX_ENTRIES, &owner->binding, error, error_cap) != 0) goto fail;
     free(context.scratch);
     return owner;
@@ -99,6 +147,6 @@ const rmgui_skin_binding_t *rmgui_skin_builtin_binding(const rmgui_skin_builtin_
 void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider)
 {
     if (!provider) return;
-    rmgui_fb_free(&provider->sheet);
+    rmgui_fb_free(&provider->storage);
     free(provider);
 }
