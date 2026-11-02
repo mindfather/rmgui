@@ -1614,6 +1614,9 @@ $(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/targe
 	    tests/native_metrics.c tests/gpu_showcase_mesh.c \
 	    showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native.c \
 	    $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) -Wl,--wrap=main \
+	    -Wl,--wrap=glDrawArrays,--wrap=glDrawElements \
+	    -Wl,--wrap=glDrawArraysInstanced,--wrap=glDrawElementsInstanced \
+	    -Wl,--wrap=glDrawElementsBaseVertex,--wrap=glDrawElementsInstancedBaseVertex \
 	    $(N_LINK) -lEGL -lGLESv2 -o $@
 
 check-gpu-bench: $(RMGUI_TEST_FONT) $(SHOWCASE_GLBS) $(N)/test-gpu-bench
