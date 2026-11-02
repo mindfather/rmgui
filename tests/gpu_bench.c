@@ -97,6 +97,17 @@ static double now_ms(void)
     return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
 }
 
+typedef enum {
+    THREAD_PROBE_RECORD,
+    THREAD_PROBE_PREPARE,
+    THREAD_PROBE_CONSUME,
+    THREAD_PROBE_PHASE_COUNT
+} thread_probe_phase_t;
+
+static const char *const thread_probe_phase_names[THREAD_PROBE_PHASE_COUNT] = {
+    "record", "prepare", "consume"
+};
+
 typedef struct {
     struct timespec wall, cpu;
     struct rusage usage;
@@ -111,7 +122,7 @@ typedef struct {
 } thread_probe_sample_t;
 
 static struct {
-    int enabled, frames, count, sched_fd, perf_fd, instructions_fd;
+    int enabled, frames, count, active, sched_fd, perf_fd, instructions_fd;
     int sched_error, perf_error;
     size_t total;
     FILE *file;
@@ -147,7 +158,8 @@ static void thread_probe_open(const char *dir, int frames)
 {
     thread_probe.frames = frames;
     FATAL(atexit(thread_probe_at_exit) == 0);
-    thread_probe.samples = calloc((size_t)frames, sizeof *thread_probe.samples);
+    thread_probe.samples = calloc((size_t)frames * THREAD_PROBE_PHASE_COUNT,
+        sizeof *thread_probe.samples);
     FATAL(thread_probe.samples != NULL);
     char path[4096];
     int n = snprintf(path, sizeof path, "%s/probe.jsonl", dir);
@@ -210,24 +222,35 @@ static void thread_probe_clocks(thread_probe_edge_t *edge)
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &edge->cpu) != 0) edge->cpu_error = errno;
 }
 
-static void thread_probe_begin(int frame)
+static void thread_probe_begin(int frame, thread_probe_phase_t phase)
 {
-    FATAL(frame == thread_probe.count && frame < thread_probe.frames);
-    thread_probe_sample_t *sample = &thread_probe.samples[frame];
+    FATAL(frame >= 0 && frame < thread_probe.frames);
+    FATAL(phase >= THREAD_PROBE_RECORD && phase < THREAD_PROBE_PHASE_COUNT);
+    int index = frame * THREAD_PROBE_PHASE_COUNT + phase;
+    FATAL(!thread_probe.active && index == thread_probe.count &&
+        index < thread_probe.frames * THREAD_PROBE_PHASE_COUNT);
+    thread_probe.active = 1;
+    thread_probe_sample_t *sample = &thread_probe.samples[index];
     *sample = (thread_probe_sample_t){0};
     thread_probe_metadata(&sample->before);
     thread_probe_thread(&sample->before);
     thread_probe_clocks(&sample->before);
 }
 
-static void thread_probe_end(int frame, int complete)
+static void thread_probe_end(int frame, thread_probe_phase_t phase, int complete)
 {
-    thread_probe_sample_t *sample = &thread_probe.samples[frame];
+    FATAL(frame >= 0 && frame < thread_probe.frames);
+    FATAL(phase >= THREAD_PROBE_RECORD && phase < THREAD_PROBE_PHASE_COUNT);
+    int index = frame * THREAD_PROBE_PHASE_COUNT + phase;
+    FATAL(thread_probe.active && index == thread_probe.count &&
+        index < thread_probe.frames * THREAD_PROBE_PHASE_COUNT);
+    thread_probe_sample_t *sample = &thread_probe.samples[index];
     thread_probe_clocks(&sample->after);
     thread_probe_thread(&sample->after);
     thread_probe_metadata(&sample->after);
     sample->complete = complete;
     ++thread_probe.count;
+    thread_probe.active = 0;
 }
 
 static double thread_probe_elapsed_ms(struct timespec before, struct timespec after)
@@ -1464,7 +1487,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     native_run_t *run = batch_native || retained_measurement ? &evidence_run : &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
     int probe = thread_probe.enabled && probe_frame >= 0;
-    if (probe) thread_probe_begin(probe_frame);
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_RECORD);
     double t0 = now_ms();
     if (!verify && !retained_input) scene_step(s);
     const char *refused = NULL;
@@ -1472,7 +1495,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
     show_native_mode(0);
     if (!stream) {
-        if (probe) thread_probe_end(probe_frame, 0);
+        if (probe) thread_probe_end(probe_frame, THREAD_PROBE_RECORD, 0);
         if (!corrupted) run->stage = "record";
         return RMGUI_NATIVE_REFUSED;
     }
@@ -1483,7 +1506,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         FATAL(rmgui_target_finish(stream)==RMGUI_TARGET_OK);
     }
     double t1 = now_ms();
-    if (probe) thread_probe_end(probe_frame, 1);
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_RECORD, 1);
     if (corrupted) {
         if (!native_corrupt_rect_sources(stream, 0, corrupted) || !*corrupted) {
             rmgui_target_discard(stream);
@@ -1534,7 +1557,9 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         run->mesh_insertions = desc.external_resource_count;
         run->mesh_cpu_rasterizations += mesh_stats.cpu_rasterizations;
     }
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_PREPARE);
     rmgui_native_result_t r = rmgui_native_prepare(native, stream, &desc);
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_PREPARE, r == RMGUI_NATIVE_OK);
     if (!corrupted) {
         run->verdict = rmgui_native_status(native);
         run->verdict_valid = 1;
@@ -1551,7 +1576,9 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
             .store_action = SG_STOREACTION_STORE}});
     double t3 = now_ms();
     if (verify) allocation_guard = 1;
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_CONSUME);
     r = rmgui_native_consume(native);
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_CONSUME, r == RMGUI_NATIVE_OK);
     allocation_guard = 0;
     double t4 = now_ms();
     if (r == RMGUI_NATIVE_OK && verify) {
@@ -2459,9 +2486,9 @@ static void thread_probe_json_u64(const char *key, uint64_t before, uint64_t aft
     else fprintf(json, "%" PRIu64, after - before);
 }
 
-static void thread_probe_json_sample(const char *scene, int frame, int errors[7])
+static void thread_probe_json_sample(const char *scene, int index, int errors[7])
 {
-    const thread_probe_sample_t *sample = &thread_probe.samples[frame];
+    const thread_probe_sample_t *sample = &thread_probe.samples[index];
     const thread_probe_edge_t *a = &sample->before, *b = &sample->after;
     errors[0] = a->wall_error ? a->wall_error : b->wall_error;
     errors[1] = a->cpu_error ? a->cpu_error : b->cpu_error;
@@ -2485,8 +2512,9 @@ static void thread_probe_json_sample(const char *scene, int frame, int errors[7]
     uint64_t enabled = b->perf[1] - a->perf[1], running = b->perf[2] - a->perf[2];
     if (!errors[6] && running > enabled) errors[6] = ERANGE;
     fputs("{\"scene\":", json); json_string(scene);
-    fprintf(json, ",\"frame\":%d,\"phase\":\"record\",\"record_complete\":%s,\"wall_ms\":",
-        frame, sample->complete ? "true" : "false");
+    fprintf(json, ",\"schema\":2,\"frame\":%d,\"phase\":\"%s\",\"phase_complete\":%s,\"wall_ms\":",
+        index / THREAD_PROBE_PHASE_COUNT, thread_probe_phase_names[index % THREAD_PROBE_PHASE_COUNT],
+        sample->complete ? "true" : "false");
     if (errors[0]) fputs("null", json); else fprintf(json, "%.9f", wall_ms);
     fputs(",\"cpu_ms\":", json);
     if (errors[1]) fputs("null", json); else fprintf(json, "%.9f", cpu_ms);
@@ -2521,7 +2549,8 @@ static void thread_probe_scene_end(const char *scene)
 {
     FILE *saved = json;
     json = thread_probe.file;
-    int available[7] = {0}, first_error[7] = {0}, complete = 1;
+    int available[7] = {0}, first_error[7] = {0}, complete = !thread_probe.active;
+    int expected = thread_probe.frames * THREAD_PROBE_PHASE_COUNT;
     for (int i = 0; i < thread_probe.count; ++i) {
         int errors[7];
         thread_probe_json_sample(scene, i, errors);
@@ -2534,21 +2563,21 @@ static void thread_probe_scene_end(const char *scene)
     int write_error = ferror(json);
     if (fflush(json) != 0) write_error = 1;
     json = saved;
-    int summary = printf("PROBE_SUMMARY scene=%s records=%d expected=%d complete=%s "
+    int summary = printf("PROBE_SUMMARY scene=%s records=%d expected=%d phases=%d complete=%s "
         "wall_available=%d wall_error=%d cpu_available=%d cpu_error=%d "
         "rusage_available=%d rusage_error=%d cpu0_available=%d cpu0_error=%d "
         "cpu1_available=%d cpu1_error=%d schedstat_available=%d schedstat_error=%d "
         "perf_available=%d perf_error=%d write_error=%d\n",
-        scene, thread_probe.count, thread_probe.frames,
-        complete && thread_probe.count == thread_probe.frames ? "true" : "false",
+        scene, thread_probe.count, expected, THREAD_PROBE_PHASE_COUNT,
+        complete && thread_probe.count == expected ? "true" : "false",
         available[0], first_error[0], available[1], first_error[1],
         available[2], first_error[2], available[3], first_error[3],
         available[4], first_error[4], available[5],
         thread_probe.count ? first_error[5] : thread_probe.sched_error,
         available[6], thread_probe.count ? first_error[6] : thread_probe.perf_error, write_error);
     FATAL(summary >= 0 && fflush(stdout) == 0);
-    FATAL(!write_error && complete && thread_probe.count == thread_probe.frames);
     thread_probe.total += (size_t)thread_probe.count;
+    FATAL(!write_error && complete && thread_probe.count == expected);
     thread_probe.count = 0;
 }
 
