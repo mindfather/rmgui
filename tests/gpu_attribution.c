@@ -1100,7 +1100,7 @@ static void attr_json_variant(const attr_result_t *r, int variant)
     if (r->oracle_checked) fprintf(json, "%.9g", r->omitted_reference.filtered_mae);
     else fputs("null", json);
     fputs(",\"failed_metric\":", json);
-    json_maybe_string(r->oracle_checked ? r->omitted_reference.failed_metric : NULL);
+    json_maybe_string(r->oracle_checked && !r->omitted_reference.pass ? r->omitted_reference.failed_metric : NULL);
     fputc('}', json);
     fprintf(json, ",\"removed_instances\":%zu,\"removed_runs\":%zu,\"split_runs\":%zu,"
         "\"passes\":%zu,\"dependencies\":%zu,\"correctness\":{\"baseline_reference_pass\":%s,"
