@@ -64,6 +64,10 @@ static struct {
     rmgui_mesh_large_instance_t pose;
 } painted[ICONS];
 
+static struct {
+    int valid, width, height, count;
+} compatibility_painted[2];
+
 static int surface_current(int icon, const rmgui_fb_t *surface,
                            const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style)
 {
@@ -167,6 +171,7 @@ static void release_models(void)
     int i;
     for (i = 0; i < ICONS; ++i)
         SHOW(rmgui_mesh_large_release)(&tb.models[i]);
+    compatibility_painted[0].valid = compatibility_painted[1].valid = 0;
     if (tb.compatibility_model) {
         SHOW(rmgui_mesh_release)(tb.compatibility_model);
         free(tb.compatibility_model);
@@ -341,6 +346,7 @@ static int compatibility_prepare(void)
     size_t bytes = 0;
     if (tb.compatibility_model)
         return 0;
+    compatibility_painted[0].valid = compatibility_painted[1].valid = 0;
     if (SHOW(rmgui_mesh_measure)(asset.bytes, asset.length, &bytes) != RMGUI_MESH_OK)
         return -1;
     tb.compatibility_model = calloc(1, bytes);
@@ -659,15 +665,26 @@ static void compatibility_paint(rmgui_target_t *target, int prepare,
         rmgui_fb_t *surface = &surfaces[i];
         if (prepare || target->kind == RMGUI_TARGET_CPU) {
             *surface = (rmgui_fb_t){rect.w, rect.h, pixels[i]};
-            memset(surface->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
-            rmgui_mesh_result_t result = i == 0
-                ? SHOW(rmgui_mesh_paint_surface)(surface, local, local, &tb.compatibility_pose,
-                    &camera, &styles[i], tb.scratch, tb.scratch_bytes)
-                : SHOW(rmgui_mesh_paint)(surface, local, local, &tb.compatibility_pose,
-                    &camera, &styles[i], tb.scratch, tb.scratch_bytes);
-            if (result != RMGUI_MESH_OK) {
-                note_diagnostic("ABI5 compatibility specimen paint refused");
-                return;
+            if (compatibility_painted[i].valid &&
+                compatibility_painted[i].width == surface->width &&
+                compatibility_painted[i].height == surface->height &&
+                compatibility_painted[i].count == tb.count) {
+                exhibit(i == 0 ? "rmgui_mesh_paint_surface" : "rmgui_mesh_paint");
+            } else {
+                memset(surface->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+                rmgui_mesh_result_t result = i == 0
+                    ? SHOW(rmgui_mesh_paint_surface)(surface, local, local, &tb.compatibility_pose,
+                        &camera, &styles[i], tb.scratch, tb.scratch_bytes)
+                    : SHOW(rmgui_mesh_paint)(surface, local, local, &tb.compatibility_pose,
+                        &camera, &styles[i], tb.scratch, tb.scratch_bytes);
+                compatibility_painted[i].valid = result == RMGUI_MESH_OK;
+                compatibility_painted[i].width = surface->width;
+                compatibility_painted[i].height = surface->height;
+                compatibility_painted[i].count = tb.count;
+                if (result != RMGUI_MESH_OK) {
+                    note_diagnostic("ABI5 compatibility specimen paint refused");
+                    return;
+                }
             }
         }
         if (!prepare) {
