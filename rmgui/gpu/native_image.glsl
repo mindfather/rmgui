@@ -44,6 +44,7 @@ void main() {
         if (control.x>=3.0) options=parameter(6.0);
         if (control.x==3.0) {
             borders=parameter(3.0); destination_borders=parameter(4.0);
+            tile.zw=max(vec2(1.0),floor(((source_rect.zw-borders.xy)-borders.zw)*options.x/100.0+vec2(0.5)));
         } else if (control.x==4.0) tile=parameter(5.0);
         if (options.w>0.0) {
             shade_low=parameter(7.0); shade_middle=parameter(8.0); shade_high=parameter(9.0);
@@ -130,7 +131,7 @@ void main() {
         bool center_y=local.y>=destination_borders.y && local.y<shape.w-destination_borders.w;
         if (x.y<=0.0 || y.y<=0.0 || (center_x && center_y && options.z>0.0)) discard;
         bool tiled=center_x && center_y ? options.y>=2.0 : mod(options.y,2.0)>0.0;
-        vec2 period=max(vec2(1.0),floor(vec2(x.y,y.y)*options.x/100.0+vec2(0.5)));
+        vec2 period=tile.zw;
         float sx=center_x && tiled ? floor(mod(x.x,period.x)*x.y/period.x) : stretch(x.x,x.y,x.z);
         float sy=center_y && tiled ? floor(mod(y.x,period.y)*y.y/period.y) : stretch(y.x,y.y,y.z);
         if (local.x>=destination_borders.x) sx+=center_x ? borders.x : source_rect.z-borders.z;
