@@ -1,6 +1,7 @@
 #include "gpu_bench.c"
 #include "native_blur.h"
 #include "native_effects.h"
+#include "native_image.h"
 #include <errno.h>
 #include <inttypes.h>
 
@@ -24,10 +25,26 @@ static const char *const attr_names[] = {
 static const char *const attr_programs[] = {
     "CHEAP", "PAINT", "POLYGON", "BLUR", "COPY", "FIELD", "GEOMETRY", "EFFECTS"
 };
+enum { ATTR_KEEP, ATTR_IMAGE, ATTR_FIELD_EFFECTS, ATTR_FAMILIES };
+static const char *const attr_family_names[] = {"unselected", "native-image", "field-effects"};
+static const char *const attr_family_variants[] = {
+    "baseline", "omit-native-image", "omit-field-effects"
+};
+static int attr_families;
+typedef struct {
+    size_t instances[ATTR_FAMILIES], carriers[3];
+    uint64_t identities[ATTR_FAMILIES], glyph_identity, structural_identity, carrier_identity[3];
+} attr_family_census_t;
+typedef struct {
+    size_t calls[RMGUI_CMD_COUNT], emitted[RMGUI_CMD_COUNT], culled[RMGUI_CMD_COUNT];
+    size_t producing[RMGUI_CMD_COUNT];
+    size_t fused[4], native_images, field_effects, vgrad;
+} attr_family_proof_t;
 typedef struct {
     size_t instances, runs, classes[ATTR_CLASSES];
     size_t members[RMGUI_NATIVE_PROGRAM_COUNT][256];
     size_t program_classes[RMGUI_NATIVE_PROGRAM_COUNT][ATTR_CLASSES];
+    attr_family_census_t families;
 } attr_census_t;
 typedef struct {
     attr_census_t pre, post;
@@ -63,6 +80,9 @@ typedef struct {
     int class_map_checked, oracle_checked, oracle_validation_attempted;
     int oracle_replay_attempted, oracle_replay_code;
     rmgui_target_status_t oracle_validation_code;
+    attr_family_proof_t family_proof;
+    size_t omitted_ops[RMGUI_CMD_COUNT];
+    int family_checked;
 } attr_result_t;
 static rmgui__native_run_t *attr_runs;
 static size_t *attr_map;
@@ -73,6 +93,8 @@ static rmgui_draw_command_t *attr_oracle_commands;
 static rmgui_native_t *attr_encoding;
 static size_t attr_encode_calls[2];
 static int attr_encode_error;
+static unsigned char *attr_instance_families;
+static attr_family_proof_t attr_family_proof;
 static sg_trace_hooks attr_previous_hooks;
 static sg_pipeline attr_retained_pipeline;
 typedef struct {
@@ -406,6 +428,252 @@ rmgui_native_result_t __wrap_rmgui__native_blur_encode(rmgui__native_context_t *
     return code;
 }
 
+static int attr_opcode_family(unsigned op)
+{
+    switch (op) {
+    case RMGUI_CMD_BLIT: case RMGUI_CMD_BLIT_SCALED: case RMGUI_CMD_BLIT_STRETCH:
+    case RMGUI_CMD_BLIT_FILTERED: case RMGUI_CMD_BLIT_MASKED: case RMGUI_CMD_BLIT_SHAPED:
+    case RMGUI_CMD_NINE: case RMGUI_CMD_TILE: case RMGUI_CMD_COMPOSITE:
+    case RMGUI_CMD_NINE_SHADE: case RMGUI_CMD_TILE_SHADE:
+        return ATTR_IMAGE;
+    case RMGUI_CMD_VGRAD: case RMGUI_CMD_GRADIENT_LINEAR: case RMGUI_CMD_GRADIENT_RADIAL:
+    case RMGUI_CMD_BACKDROP_RADIAL: case RMGUI_CMD_BACKDROP_NOISE:
+    case RMGUI_CMD_BACKDROP_TILE: case RMGUI_CMD_EMBOSS: case RMGUI_CMD_PARTICLES:
+    case RMGUI_CMD_MASK_FILL:
+        return ATTR_FIELD_EFFECTS;
+    default: return ATTR_KEEP;
+    }
+}
+
+typedef struct {
+    size_t instances, runs, parameters;
+    uint64_t prefix, promoted_prefix;
+    rmgui__native_instance_t last;
+    rmgui__native_run_t run;
+} attr_encode_before_t;
+
+static void attr_promote(rmgui__native_instance_t *v, int program)
+{
+    if (program == RMGUI_NATIVE_PROGRAM_PAINT) {
+        v->p0[1] = v->p0[0];
+        v->p0[0] = -(float)((v->flags & RMGUI_NATIVE_KIND_MASK) + 1u);
+    } else {
+        v->flags = (v->flags & ~255u) | ((v->flags & 255u) + 8u);
+        v->p1[2] = v->rect[2]; v->p1[3] = v->rect[3];
+    }
+}
+
+static uint64_t attr_prefix(const rmgui__native_writer_t *w, size_t count,
+    size_t promote_first, int program)
+{
+    uint64_t hash = 0;
+    for (size_t i = 0; i < count; ++i) {
+        rmgui__native_instance_t v = w->instances[i];
+        if (i >= promote_first) attr_promote(&v, program);
+        hash = (hash ^ output_hash((const unsigned char *)&v, sizeof v)) * UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+static attr_encode_before_t attr_encode_before(const rmgui__native_context_t *c, int encoder)
+{
+    const rmgui__native_writer_t *w = c->writer;
+    attr_encode_before_t before = {.instances = w->instance_count, .runs = w->run_count,
+        .parameters = w->parameter_count};
+    if (before.instances) before.last = w->instances[before.instances - 1];
+    if (before.runs) before.run = w->runs[before.runs - 1];
+    size_t count = before.instances ? before.instances - 1 : 0;
+    before.prefix = attr_prefix(w, count, SIZE_MAX, 0);
+    before.promoted_prefix = before.prefix;
+    if (encoder < 2 && before.runs && before.run.key.program == RMGUI_NATIVE_PROGRAM_CHEAP)
+        before.promoted_prefix = attr_prefix(w, count, before.run.first,
+            encoder == 0 ? RMGUI_NATIVE_PROGRAM_PAINT : RMGUI_NATIVE_PROGRAM_FIELD);
+    return before;
+}
+
+static int attr_fused(rmgui__native_context_t *c, const attr_encode_before_t *b, int encoder)
+{
+    rmgui__native_writer_t *w = c->writer;
+    if (!b->instances || !b->runs || b->runs <= w->run_boundary ||
+        attr_instance_families[b->instances - 1] != ATTR_FIELD_EFFECTS ||
+        w->run_count != b->runs || b->run.first + b->run.count != b->instances ||
+        b->run.key.target != c->target) return 0;
+    rmgui__native_instance_t expected = b->last;
+    rmgui__native_run_t run = b->run;
+    unsigned kind = b->last.flags & RMGUI_NATIVE_KIND_MASK;
+    int transition = -1;
+    if (encoder == 1 && c->command->op == RMGUI_CMD_BACKDROP_RADIAL &&
+        b->run.key.program == RMGUI_NATIVE_PROGRAM_FIELD &&
+        b->run.key.blend == RMGUI_NATIVE_BLEND_OVER && !c->command->flags &&
+        kind == 3 && b->last.tint && w->parameter_count == b->parameters + 2) {
+        const rmgui__native_instance_t *added = &w->instances[b->instances];
+        if ((added->flags & RMGUI_NATIVE_KIND_MASK) != 3 ||
+            memcmp(added->rect, b->last.rect, sizeof added->rect)) return 0;
+        expected.flags = (expected.flags & ~255u) | 5u;
+        memcpy(expected.clip, added->p0, sizeof expected.clip);
+        expected.uv[0] = added->p1[3];
+        transition = 0;
+    } else if (encoder == 2 && c->command->op == RMGUI_CMD_BACKDROP_TILE &&
+        w->parameter_count == b->parameters && b->run.count == 1 &&
+        !b->last.p1[0] && (c->command->flags == 0 || c->command->flags == 1)) {
+        rmgui_target_array_args_t array;
+        rmgui_target_backdrop_tile_args_t args;
+        memcpy(&array, c->command->data, sizeof array);
+        if (array.offset > c->stream->payload_bytes ||
+            sizeof args > c->stream->payload_bytes - array.offset ||
+            c->command->resource >= c->stream->resource_count) return 0;
+        memcpy(&args, c->stream->payload + array.offset, sizeof args);
+        rmgui__gpu_store_view_t image;
+        rmgui__gpu_slot_id source = c->resource_map[c->command->resource];
+        if (args.shape_resource != UINT32_MAX ||
+            !rmgui__gpu_store_view(c->store, source, &image) ||
+            image.width <= 0 || image.height <= 0) return 0;
+        rmgui_rect_t box = rmgui_rect_intersect(c->command->rect, c->command->clip);
+        box = rmgui_rect_intersect(box, (rmgui_rect_t){0, 0, c->width, c->height});
+        float rect[4] = {(float)box.x, (float)box.y, (float)box.w, (float)box.h};
+        if (box.w <= 0 || box.h <= 0 || memcmp(rect, b->last.rect, sizeof rect)) return 0;
+        int64_t x = (int64_t)box.x - c->command->rect.x + args.offset_x;
+        int64_t y = (int64_t)box.y - c->command->rect.y + args.offset_y;
+        float u = (float)((x % image.width + image.width) % image.width);
+        float v = (float)((y % image.height + image.height) % image.height);
+        if (run.key.program == RMGUI_NATIVE_PROGRAM_FIELD &&
+            run.key.blend == RMGUI_NATIVE_BLEND_OVER && !c->command->flags &&
+            b->last.tint && (kind == 5 || kind == 6)) {
+            expected.flags = (expected.flags & ~255u) | (kind + 1);
+            if (kind == 5) {
+                run.key.source = source; expected.uv[1] = u; expected.uv[2] = v;
+            } else {
+                run.key.mask = source; expected.p1[0] = u; expected.p1[1] = v;
+            }
+            run.class_mask |= 1u << 5;
+            transition = kind == 5 ? 1 : 2;
+        } else if (run.key.program == RMGUI_NATIVE_PROGRAM_EFFECTS &&
+            run.key.blend == RMGUI_NATIVE_BLEND_ADD && c->command->flags == 1 &&
+            run.key.mask == RMGUI_GPU_SLOT_WHITE && kind == 0) {
+            expected.flags = (expected.flags & ~255u) | 5u;
+            expected.p1[0] = u; expected.p1[1] = v; run.key.mask = source;
+            transition = 3;
+        }
+    }
+    if (transition < 0 || memcmp(&expected, &w->instances[b->instances - 1], sizeof expected) ||
+        memcmp(&run, &w->runs[b->runs - 1], sizeof run)) return 0;
+    ++attr_family_proof.fused[transition];
+    return 1;
+}
+
+static void attr_family_encoded(rmgui__native_context_t *c, const attr_encode_before_t *b,
+    int encoder)
+{
+    rmgui__native_writer_t *w = c->writer;
+    unsigned op = c->command->op;
+    int family = encoder == 0 ? ATTR_IMAGE : ATTR_FIELD_EFFECTS;
+    int gradient = op == RMGUI_CMD_VGRAD || op == RMGUI_CMD_GRADIENT_LINEAR ||
+        op == RMGUI_CMD_GRADIENT_RADIAL || op == RMGUI_CMD_BACKDROP_RADIAL ||
+        op == RMGUI_CMD_BACKDROP_NOISE;
+    if (op >= RMGUI_CMD_COUNT || attr_opcode_family(op) != family ||
+        (encoder && (encoder == 1) != gradient) ||
+        b->instances > w->instance_count || w->instance_count > INSTANCE_BUDGET) {
+        attr_encode_error = 1; return;
+    }
+    ++attr_family_proof.calls[op];
+    size_t added = w->instance_count - b->instances;
+    if ((encoder < 2 && added > 1) || w->parameter_count < b->parameters) {
+        attr_encode_error = 1; return;
+    }
+    uint64_t prefix = attr_prefix(w, b->instances ? b->instances - 1 : 0, SIZE_MAX, 0);
+    if (!added && prefix != b->prefix) { attr_encode_error = 1; return; }
+    if (!added) {
+        int unchanged = w->run_count == b->runs && w->parameter_count == b->parameters &&
+            (!b->instances || !memcmp(&b->last, &w->instances[b->instances - 1], sizeof b->last)) &&
+            (!b->runs || !memcmp(&b->run, &w->runs[b->runs - 1], sizeof b->run));
+        if (unchanged) ++attr_family_proof.culled[op];
+        else if (!attr_fused(c, b, encoder)) attr_encode_error = 1;
+        return;
+    }
+    if (b->instances) {
+        rmgui__native_instance_t expected = b->last;
+        int program = encoder == 0 ? RMGUI_NATIVE_PROGRAM_PAINT : RMGUI_NATIVE_PROGRAM_FIELD;
+        int promoted = encoder < 2 && b->runs && b->runs > w->run_boundary &&
+            b->run.key.program == RMGUI_NATIVE_PROGRAM_CHEAP &&
+            w->runs[b->runs - 1].key.program == program;
+        if (promoted) {
+            if ((expected.flags & RMGUI_NATIVE_KIND_MASK) > RMGUI_NATIVE_QUAD_GLYPH) {
+                attr_encode_error = 1; return;
+            }
+            attr_promote(&expected, program);
+        }
+        if (prefix != (promoted ? b->promoted_prefix : b->prefix) ||
+            memcmp(&expected, &w->instances[b->instances - 1], sizeof expected)) {
+            attr_encode_error = 1; return;
+        }
+    }
+    if (encoder == 0) {
+        const rmgui__native_instance_t *v = &w->instances[b->instances];
+        int tiled = op == RMGUI_CMD_TILE || op == RMGUI_CMD_TILE_SHADE;
+        int shaded = op == RMGUI_CMD_NINE_SHADE || op == RMGUI_CMD_TILE_SHADE;
+        size_t rows = shaded ? RMGUI_NATIVE_IMAGE_ROWS : RMGUI_NATIVE_SPRITE_ROWS;
+        if (v->flags || v->p0[0] != (float)b->parameters ||
+            w->parameter_count != b->parameters + rows ||
+            w->parameters[b->parameters][0] != (tiled ? 4.0f : 3.0f) ||
+            w->parameters[b->parameters][1] || w->parameters[b->parameters][2]) {
+            attr_encode_error = 1; return;
+        }
+    }
+    attr_family_proof.emitted[op] += added;
+    ++attr_family_proof.producing[op];
+    memset(attr_instance_families + b->instances, family, added);
+}
+
+extern rmgui_native_result_t __real_rmgui__native_image_encode(rmgui__native_context_t *);
+extern rmgui_native_result_t __real_rmgui__native_gradient_encode(rmgui__native_context_t *);
+extern rmgui_native_result_t __real_rmgui__native_effects_encode(rmgui__native_context_t *);
+rmgui_native_result_t __wrap_rmgui__native_image_encode(rmgui__native_context_t *);
+rmgui_native_result_t __wrap_rmgui__native_gradient_encode(rmgui__native_context_t *);
+rmgui_native_result_t __wrap_rmgui__native_effects_encode(rmgui__native_context_t *);
+
+/** Observe nearest sprite IMAGE production; unsupported detail inputs fail closed. */
+rmgui_native_result_t __wrap_rmgui__native_image_encode(rmgui__native_context_t *c)
+{
+    if (!attr_families || c->native != attr_encoding || c->writer->counting)
+        return __real_rmgui__native_image_encode(c);
+    unsigned op = c->command->op;
+    if ((op != RMGUI_CMD_NINE && op != RMGUI_CMD_TILE &&
+         op != RMGUI_CMD_NINE_SHADE && op != RMGUI_CMD_TILE_SHADE) ||
+        c->command->resource >= c->stream->resource_count ||
+        c->stream->resources[c->command->resource].kind == RMGUI_RESOURCE_SUBSTREAM ||
+        c->stream->resources[c->command->resource].kind == RMGUI_RESOURCE_CAPTURE_RGBA ||
+        c->native->frame.external_resource_count) {
+        attr_encode_error = 1;
+        return RMGUI_NATIVE_REFUSED;
+    }
+    attr_encode_before_t b = attr_encode_before(c, 0);
+    rmgui_native_result_t code = __real_rmgui__native_image_encode(c);
+    if (code == RMGUI_NATIVE_OK) attr_family_encoded(c, &b, 0);
+    return code;
+}
+
+/** Observe all FIELD descendants, including CHEAP VGRAD and radial fusion. */
+rmgui_native_result_t __wrap_rmgui__native_gradient_encode(rmgui__native_context_t *c)
+{
+    if (!attr_families || c->native != attr_encoding || c->writer->counting)
+        return __real_rmgui__native_gradient_encode(c);
+    attr_encode_before_t b = attr_encode_before(c, 1);
+    rmgui_native_result_t code = __real_rmgui__native_gradient_encode(c);
+    if (code == RMGUI_NATIVE_OK) attr_family_encoded(c, &b, 1);
+    return code;
+}
+
+/** Observe complete EFFECTS production and only the source-defined fusion transitions. */
+rmgui_native_result_t __wrap_rmgui__native_effects_encode(rmgui__native_context_t *c)
+{
+    if (!attr_families || c->native != attr_encoding || c->writer->counting)
+        return __real_rmgui__native_effects_encode(c);
+    attr_encode_before_t b = attr_encode_before(c, 2);
+    rmgui_native_result_t code = __real_rmgui__native_effects_encode(c);
+    if (code == RMGUI_NATIVE_OK) attr_family_encoded(c, &b, 2);
+    return code;
+}
+
 static int attr_protect_structural(rmgui_native_t *native)
 {
     const rmgui__native_writer_t *w = &native->writer;
@@ -453,6 +721,55 @@ static int attr_class(const rmgui__native_run_t *run, const rmgui__native_instan
     return ATTR_OTHER;
 }
 
+static int attr_family(const rmgui__native_run_t *run, const rmgui__native_instance_t *v)
+{
+    unsigned kind = v->flags & RMGUI_NATIVE_KIND_MASK;
+    if (run->key.program == RMGUI_NATIVE_PROGRAM_PAINT) {
+        if (v->p0[0] >= 0) {
+            if (!isfinite(v->p0[0]) || v->p0[0] != floorf(v->p0[0]) || kind ||
+                run->key.sampler != RMGUI_NATIVE_NEAREST) return -1;
+            return ATTR_IMAGE;
+        }
+        float decoded = -v->p0[0] - 1.0f;
+        if (!isfinite(decoded) || decoded < 0 || decoded > RMGUI_NATIVE_QUAD_GLYPH ||
+            decoded != floorf(decoded) || (unsigned)decoded != kind) return -1;
+    }
+    if (run->key.program == RMGUI_NATIVE_PROGRAM_FIELD) {
+        if (kind < 8) return ATTR_FIELD_EFFECTS;
+        if (kind > 8 + RMGUI_NATIVE_QUAD_GLYPH) return -1;
+    }
+    if (run->key.program == RMGUI_NATIVE_PROGRAM_GEOMETRY) return -1;
+    if (run->key.program == RMGUI_NATIVE_PROGRAM_EFFECTS) {
+        if (kind > 5) return -1;
+        return ATTR_FIELD_EFFECTS;
+    }
+    if (run->key.program == RMGUI_NATIVE_PROGRAM_CHEAP && kind == RMGUI_NATIVE_QUAD_VGRAD)
+        return ATTR_FIELD_EFFECTS;
+    return ATTR_KEEP;
+}
+
+static void attr_family_count(attr_family_census_t *c, const rmgui__native_run_t *run,
+    const rmgui__native_instance_t *v, size_t index, int family)
+{
+    uint64_t identity = output_hash((const unsigned char *)v, sizeof *v) ^ (uint64_t)index;
+    ++c->instances[family];
+    c->identities[family] = (c->identities[family] ^ identity) * UINT64_C(1099511628211);
+    int class_id = attr_class(run, v);
+    if (class_id == ATTR_GLYPH)
+        c->glyph_identity = (c->glyph_identity ^ identity) * UINT64_C(1099511628211);
+    if (class_id == ATTR_STRUCTURAL)
+        c->structural_identity = (c->structural_identity ^ identity) * UINT64_C(1099511628211);
+    unsigned kind = v->flags & RMGUI_NATIVE_KIND_MASK;
+    int carrier = run->key.program == RMGUI_NATIVE_PROGRAM_PAINT && v->p0[0] < 0 ? 0 :
+        run->key.program == RMGUI_NATIVE_PROGRAM_FIELD && kind >= 8 ? 1 :
+        run->key.program == RMGUI_NATIVE_PROGRAM_GEOMETRY && kind >= 8 ? 2 : -1;
+    if (carrier >= 0) {
+        ++c->carriers[carrier];
+        c->carrier_identity[carrier] =
+            (c->carrier_identity[carrier] ^ identity) * UINT64_C(1099511628211);
+    }
+}
+
 static void attr_count(attr_census_t *c, const rmgui__native_run_t *run,
     const rmgui__native_instance_t *v)
 {
@@ -486,9 +803,18 @@ static int attr_filter(rmgui_native_t *native, int variant, attr_facts_t *facts)
             const rmgui__native_instance_t *v = &w->instances[j];
             attr_count(&facts->pre, run, v);
             if (attr_class(run, v) != attr_instance_classes[j]) return 0;
-            int omit = variant && attr_class(run, v) == variant - 1;
+            int family = ATTR_KEEP;
+            if (attr_families) {
+                family = attr_family(run, v);
+                if (family < 0 || family != attr_instance_families[j] ||
+                    (family && attr_class(run, v) != ATTR_OTHER)) return 0;
+                attr_family_count(&facts->pre.families, run, v, j, family);
+            }
+            int omit = variant && (attr_families ? family == variant :
+                attr_class(run, v) == variant - 1);
             if (!omit) {
                 attr_count(&facts->post, run, v);
+                if (attr_families) attr_family_count(&facts->post.families, run, v, j, family);
                 if (start == SIZE_MAX) start = j;
             }
             if (start != SIZE_MAX && (omit || j + 1 == run->first + run->count)) {
@@ -510,10 +836,28 @@ static int attr_filter(rmgui_native_t *native, int variant, attr_facts_t *facts)
     if (facts->pre.instances != w->instance_count) return 0;
     facts->post.runs = count;
     facts->removed = facts->pre.instances - facts->post.instances;
-    if (facts->removed != (variant ? facts->pre.classes[variant - 1] : 0)) return 0;
-    for (int c = 0; c < ATTR_CLASSES; ++c)
-        if (facts->post.classes[c] != (variant && c == variant - 1 ? 0 : facts->pre.classes[c]))
-            return 0;
+    if (attr_families) {
+        if (facts->removed != (variant ? facts->pre.families.instances[variant] : 0)) return 0;
+        for (int f = 0; f < ATTR_FAMILIES; ++f)
+            if (facts->post.families.instances[f] !=
+                    (variant && f == variant ? 0 : facts->pre.families.instances[f]) ||
+                facts->post.families.identities[f] !=
+                    (variant && f == variant ? 0 : facts->pre.families.identities[f])) return 0;
+        for (int c = 0; c < ATTR_CLASSES; ++c)
+            if (facts->post.classes[c] != facts->pre.classes[c] -
+                (c == ATTR_OTHER ? facts->removed : 0)) return 0;
+        if (facts->pre.families.glyph_identity != facts->post.families.glyph_identity ||
+            facts->pre.families.structural_identity != facts->post.families.structural_identity ||
+            memcmp(facts->pre.families.carriers, facts->post.families.carriers,
+                sizeof facts->pre.families.carriers) ||
+            memcmp(facts->pre.families.carrier_identity, facts->post.families.carrier_identity,
+                sizeof facts->pre.families.carrier_identity)) return 0;
+    } else {
+        if (facts->removed != (variant ? facts->pre.classes[variant - 1] : 0)) return 0;
+        for (int c = 0; c < ATTR_CLASSES; ++c)
+            if (facts->post.classes[c] !=
+                (variant && c == variant - 1 ? 0 : facts->pre.classes[c])) return 0;
+    }
     for (size_t i = 0; i < w->pass_count; ++i) {
         rmgui__native_pass_t *p = &w->passes[i];
         if (p->first_run > w->run_count || p->run_count > w->run_count - p->first_run)
@@ -637,10 +981,13 @@ static int attr_oracle(const bench_scene_t *s, const rmgui_draw_stream_t *stream
         }
         int class_id = command->op == RMGUI_CMD_GLYPH ? ATTR_GLYPH :
             command->op == RMGUI_CMD_FRAME_SHADOW ? ATTR_FRAME_SHADOW : ATTR_OTHER;
-        if (class_id == variant - 1)
+        int omit = attr_families ? variant && attr_opcode_family(command->op) == variant :
+            class_id == variant - 1;
+        if (omit) {
+            ++out->omitted_ops[command->op];
             *command = (rmgui_draw_command_t){.op = RMGUI_CMD_RECT, .resource = UINT32_MAX,
                 .clip = {0, 0, s->width, s->height}};
-        else ++out->filtered_ops[command->op];
+        } else ++out->filtered_ops[command->op];
     }
     out->stage = "omitted-record-validate";
     out->oracle_validation_attempted = 1;
@@ -700,7 +1047,21 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
     uint64_t stream_hash = attr_stream_hash(st);
     if (!iteration) out->stream_hash = stream_hash;
     else if (out->stream_hash != stream_hash) { rmgui_target_discard(st); return 0; }
-    if (variant && !iteration && !attr_oracle(s, st, variant, out)) {
+    if (attr_families) {
+        size_t original_ops[RMGUI_CMD_COUNT] = {0};
+        for (size_t i = 0; i < st->command_count; ++i) {
+            if (st->commands[i].op >= RMGUI_CMD_COUNT) {
+                rmgui_target_discard(st);
+                return 0;
+            }
+            ++original_ops[st->commands[i].op];
+        }
+        if (memcmp(original_ops, result.info.ops, sizeof original_ops)) {
+            rmgui_target_discard(st);
+            return 0;
+        }
+    }
+    if ((variant || attr_families) && !iteration && !attr_oracle(s, st, variant, out)) {
         rmgui_target_discard(st);
         return 0;
     }
@@ -711,6 +1072,10 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
     size_t reads = readback_calls;
     memset(attr_instance_classes, ATTR_OTHER, INSTANCE_BUDGET);
     memset(attr_encode_calls, 0, sizeof attr_encode_calls);
+    if (attr_families) {
+        memset(attr_instance_families, ATTR_KEEP, INSTANCE_BUDGET);
+        memset(&attr_family_proof, 0, sizeof attr_family_proof);
+    }
     attr_encode_error = 0;
     attr_encoding = native;
     rmgui_native_result_t prepared = rmgui_native_prepare(native, st, &desc);
@@ -734,6 +1099,33 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
     attr_facts_t facts;
     out->stage = "filter";
     int ok = attr_filter(native, variant, &facts);
+    if (ok && attr_families) {
+        out->stage = "opcode-family-proof";
+        size_t images = 0, field_effects = 0;
+        for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+            int family = attr_opcode_family(op);
+            if (attr_family_proof.calls[op] != (family ? result.info.ops[op] : 0)) ok = 0;
+            size_t fused = op == RMGUI_CMD_BACKDROP_RADIAL ? attr_family_proof.fused[0] :
+                op == RMGUI_CMD_BACKDROP_TILE ?
+                    attr_family_proof.fused[1] + attr_family_proof.fused[2] +
+                    attr_family_proof.fused[3] : 0;
+            if (attr_family_proof.calls[op] != attr_family_proof.producing[op] +
+                attr_family_proof.culled[op] + fused) ok = 0;
+            if (family == ATTR_IMAGE) images += attr_family_proof.emitted[op];
+            if (family == ATTR_FIELD_EFFECTS) field_effects += attr_family_proof.emitted[op];
+        }
+        attr_family_proof.native_images = images;
+        attr_family_proof.field_effects = field_effects;
+        attr_family_proof.vgrad = facts.pre.members[RMGUI_NATIVE_PROGRAM_CHEAP][RMGUI_NATIVE_QUAD_VGRAD];
+        if (images != facts.pre.families.instances[ATTR_IMAGE] ||
+            field_effects != facts.pre.families.instances[ATTR_FIELD_EFFECTS]) ok = 0;
+        if (ok && iteration &&
+            memcmp(&attr_family_proof, &out->family_proof, sizeof attr_family_proof)) ok = 0;
+        if (ok && !iteration) {
+            out->family_proof = attr_family_proof;
+            out->family_checked = 1;
+        }
+    }
     if (ok && iteration) out->stage = "census-consistency";
     if (ok && iteration && memcmp(&facts, &out->facts, sizeof facts)) ok = 0;
     if (ok && !iteration) out->facts = facts;
@@ -789,7 +1181,7 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
         out->removed = facts.removed;
         out->checked = 1;
         if ((!variant || !facts.removed) && out->different) ok = 0;
-        if (ok && variant) {
+        if (ok && (variant || attr_families)) {
             out->stage = "omitted-record-compare";
             size_t stride = (size_t)s->width * 4;
             for (int y = 0; y < s->height; ++y)
@@ -939,6 +1331,9 @@ static void attr_measure(int scene, int variant, int frames, int warmup)
         ok = baseline->pass && !memcmp(&out->facts.pre, &baseline->facts.pre,
             sizeof out->facts.pre) && out->facts.passes == baseline->facts.passes &&
             out->facts.dependencies == baseline->facts.dependencies;
+        if (attr_families && (out->stream_hash != baseline->stream_hash ||
+            memcmp(&out->family_proof, &baseline->family_proof, sizeof out->family_proof)))
+            ok = 0;
     }
     if (ok) {
         out->stage = "completion-check";
@@ -947,6 +1342,8 @@ static void attr_measure(int scene, int variant, int frames, int warmup)
             out->reference.pass && out->class_map_checked &&
             (!variant || (out->control_hash == attr_results[scene][0].control_hash &&
                 out->oracle_checked && out->omitted_reference.pass));
+        if (attr_families && (!out->family_checked || !out->oracle_checked ||
+            !out->omitted_reference.pass)) ok = 0;
     }
     out->pass = ok;
     out->error = !ok;
@@ -956,13 +1353,77 @@ static void attr_measure(int scene, int variant, int frames, int warmup)
     gpu_close(&gpu);
     if (s.kind == KIND_SHOWCASE && g.ready) rmgui_showcase_shutdown();
     printf("ATTRIBUTION scene=%s variant=%s status=%s samples=%d removed=%zu stage=%s\n",
-        s.name, attr_variants[variant], ok ? "PASS" : "FAIL", out->count, out->removed, out->stage);
+        s.name, (attr_families ? attr_family_variants : attr_variants)[variant],
+        ok ? "PASS" : "FAIL", out->count, out->removed, out->stage);
 }
 
 static int attr_u64_order(const void *a, const void *b)
 {
     uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
     return x < y ? -1 : x > y;
+}
+
+static void attr_json_counts(const size_t *counts)
+{
+    fputc('[', json);
+    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op)
+        fprintf(json, "%s%zu", op ? "," : "", counts[op]);
+    fputc(']', json);
+}
+
+static void attr_json_mask(int family)
+{
+    fputc('[', json);
+    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op)
+        fprintf(json, "%s%d", op ? "," : "", family && attr_opcode_family(op) == family ? 1 : 0);
+    fputc(']', json);
+}
+
+static void attr_json_families(const attr_family_census_t *c)
+{
+    fputs("{\"instances\":{", json);
+    for (int f = 0; f < ATTR_FAMILIES; ++f) {
+        if (f) fputc(',', json);
+        json_string(attr_family_names[f]); fprintf(json, ":%zu", c->instances[f]);
+    }
+    fputs("},\"identity_fnv1a64\":{", json);
+    for (int f = 0; f < ATTR_FAMILIES; ++f) {
+        if (f) fputc(',', json);
+        json_string(attr_family_names[f]); fprintf(json, ":\"%016" PRIx64 "\"", c->identities[f]);
+    }
+    fputs("},\"carriers\":{", json);
+    for (int p = 0; p < 3; ++p) {
+        if (p) fputc(',', json);
+        json_string(p == 0 ? "PAINT" : p == 1 ? "FIELD" : "GEOMETRY");
+        fprintf(json, ":%zu", c->carriers[p]);
+    }
+    fputs("},\"carrier_identity_fnv1a64\":{", json);
+    for (int p = 0; p < 3; ++p) {
+        if (p) fputc(',', json);
+        json_string(p == 0 ? "PAINT" : p == 1 ? "FIELD" : "GEOMETRY");
+        fprintf(json, ":\"%016" PRIx64 "\"", c->carrier_identity[p]);
+    }
+    fprintf(json, "},\"glyph_identity_fnv1a64\":\"%016" PRIx64 "\","
+        "\"structural_identity_fnv1a64\":\"%016" PRIx64 "\"}",
+        c->glyph_identity, c->structural_identity);
+}
+
+static void attr_json_family_proof(const attr_result_t *r, int variant)
+{
+    const attr_family_proof_t *p = &r->family_proof;
+    fprintf(json, ",\"family_proof\":{\"checked\":%s,\"native_image_instances\":%zu,"
+        "\"field_effects_instances\":%zu,\"cheap_vgrad_instances\":%zu,\"encoder_calls\":",
+        r->family_checked ? "true" : "false", p->native_images, p->field_effects, p->vgrad);
+    attr_json_counts(p->calls);
+    fputs(",\"emitted_instances\":", json); attr_json_counts(p->emitted);
+    fputs(",\"producing_commands\":", json); attr_json_counts(p->producing);
+    fputs(",\"culled_commands\":", json); attr_json_counts(p->culled);
+    fprintf(json, ",\"fusion_counts\":{\"field_3_to_5\":%zu,\"field_5_to_6\":%zu,"
+        "\"field_6_to_7\":%zu,\"effects_0_to_5\":%zu},\"omitted_opcode_mask\":",
+        p->fused[0], p->fused[1], p->fused[2], p->fused[3]);
+    attr_json_mask(variant);
+    fputs(",\"omitted_opcode_counts\":", json); attr_json_counts(r->omitted_ops);
+    fputc('}', json);
 }
 
 static void attr_json_census(const attr_census_t *c)
@@ -991,12 +1452,19 @@ static void attr_json_census(const attr_census_t *c)
             fputs(",\"class\":", json); json_string(attr_classes[k]);
             fprintf(json, ",\"instances\":%zu}", c->program_classes[p][k]);
         }
-    fputs("]}", json);
+    fputc(']', json);
+    if (attr_families) {
+        fputs(",\"families\":", json);
+        attr_json_families(&c->families);
+    }
+    fputc('}', json);
 }
 
 static void attr_json_variant(const attr_result_t *r, int variant)
 {
-    fputs("{\"name\":", json); json_string(attr_variants[variant]);
+    fputs("{\"name\":", json);
+    json_string((attr_families ? attr_family_variants : attr_variants)[variant]);
+    if (attr_families) attr_json_family_proof(r, variant);
     fprintf(json, ",\"status\":\"%s\",\"stage\":",
         !r->attempted ? "NOT_RUN" : r->pass ? "PASS" : "FAIL");
     json_string(r->stage ? r->stage : "unavailable");
@@ -1077,7 +1545,7 @@ static void attr_json_variant(const attr_result_t *r, int variant)
     if (r->field_retained_draws) fprintf(json, "%zu", r->retained_filtered_run);
     else fputs("null", json);
     fprintf(json, "},\"omitted_record_oracle\":{\"required\":%s,\"checked\":%s,\"pass\":",
-        variant ? "true" : "false", r->oracle_checked ? "true" : "false");
+        variant || attr_families ? "true" : "false", r->oracle_checked ? "true" : "false");
     if (r->oracle_checked) fputs(r->omitted_reference.pass ? "true" : "false", json);
     else fputs("null", json);
     fputs(",\"validation_result_code\":", json);
@@ -1106,11 +1574,12 @@ static void attr_json_variant(const attr_result_t *r, int variant)
         "\"passes\":%zu,\"dependencies\":%zu,\"correctness\":{\"baseline_reference_pass\":%s,"
         "\"checked\":%s,\"native_only\":%s,\"ordinary_native_fnv1a64\":\"%016" PRIx64 "\","
         "\"record_commands_payload_fnv1a64_xor\":\"%016" PRIx64 "\","
-        "\"omitted_class_image\":{\"fnv1a64\":\"%016" PRIx64 "\",\"different_pixels\":%zu,"
+        "\"%s\":{\"fnv1a64\":\"%016" PRIx64 "\",\"different_pixels\":%zu,"
         "\"max_channel_difference\":%u},\"reference_mae\":%.9g,\"reference_filtered_mae\":%.9g}}",
         r->facts.removed, r->facts.removed_runs, r->facts.split_runs, r->facts.passes,
         r->facts.dependencies, r->reference.pass ? "true" : "false", r->checked ? "true" : "false",
         r->pass && attr_hardware() ? "true" : "false", r->control_hash, r->stream_hash,
+        attr_families ? "omitted_family_image" : "omitted_class_image",
         r->hash, r->different, r->max_difference, r->reference.mae, r->reference.filtered_mae);
 }
 
@@ -1158,28 +1627,45 @@ static void attr_json(const char *dir, int frames, int warmup, const char *diges
     FATAL(snprintf(path, sizeof path, "%s/attribution.json", dir) < (int)sizeof path);
     json = fopen(path, "w");
     FATAL(json != NULL);
-    fprintf(json, "{\"schema\":3,\"diagnostic_only\":true,\"frames\":%d,\"warmup\":%d,"
+    fprintf(json, "{\"schema\":%d,\"diagnostic_only\":true,\"frames\":%d,\"warmup\":%d,"
         "\"provenance\":\"host receipt binds revision/source/executable\",\"revision\":null,"
-        "\"executable_sha256\":", frames, warmup);
+        "\"executable_sha256\":", attr_families ? 4 : 3, frames, warmup);
     if (digest && attr_digest(digest)) json_string(digest); else fputs("null", json);
     fputs(",\"submission_record_source\":\"GNU ld wrappers at issued glDraw entrypoints; non-instanced calls contribute one instance; GL errors fail the probe\",", json);
     attr_json_draw_check();
-    fputs(",\"interpretation\":\"controlled class-omission differences rank candidate work; not isolated shader/fragment instruction cost, a hardware floor, or an ordinary benchmark/E2E acceptance result\","
-        "\"reset\":\"fresh showcase and native renderer per variant; ordinary unmodified native control; unchanged producer each frame; native plan cache invalidated; all replay targets cleared before first use; no predecessor output\","
-        "\"membership\":\"opcode counts from unchanged recording; glyph/frame-shadow instance provenance observed at their actual encoders and verified after carrier promotion; structural is the prepared graph's synthesized final-root compositor and is protected in every variant; other omits other content instances, not structural presentation, dependency tasks or pass clears\","
-        "\"omission_oracle\":\"nonconsuming CPU replay of original sealed flat RECORD view; omitted commands are empty RECT slots, preserving indices and borrowed payload/pins; nested layer/substream/capture inputs refuse explicitly; synthesized presentation stays implicit and unchanged\","
-        "\"other_content_compatibility\":\"schema 3 protects synthesized structural presentation; ablate-other is not comparable to schema 2\","
-        "\"bounds\":{\"max_frames\":120,\"max_warmup\":30,\"scenes\":5,\"variants\":4,"
-        "\"replay_intervals_max\":3020,\"ordinary_controls\":20,\"wall_alarm_seconds\":2300,"
-        "\"host_timeout_seconds\":2400,\"output_bytes_max\":8388608},\"scenes\":[", json);
-    for (int s = 0; s < ATTR_SCENES; ++s) {
-        if (s) fputc(',', json);
+    if (attr_families) {
+        fputs(",\"matrix\":\"families\",\"opcode_names\":[", json);
+        for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+            if (op) fputc(',', json);
+            json_string(rmgui__native_op_table[op].name);
+        }
+        fputs("],\"interpretation\":\"controlled whole-family omission differences rank candidate work; not isolated shader/fragment instruction cost, a hardware floor, a product speedup, or an ordinary benchmark/E2E acceptance result\","
+            "\"reset\":\"fresh showcase and native renderer per variant; ordinary unmodified native control; unchanged producer each frame; native plan cache invalidated; all replay targets cleared before first use; no predecessor output\","
+            "\"membership\":\"one KEEP/IMAGE/FE byte per prepared instance; actual image/gradient/effects encoder calls reconciled against original opcode counts including culled commands; source-defined within-FE radial and tile fusions checked against predecessor bytes/tag; independently decoded PAINT nonnegative, FIELD0..7, EFFECTS and CHEAP VGRAD4 membership; all other carriers, glyphs and structural presentation preserved; no class_mask provenance\","
+            "\"omission_oracle\":\"nonconsuming CPU replay masks exact whole original opcode families before native prepare; omitted commands are empty RECT slots preserving indices, payload and borrowed resources; flat capture-free inputs only\","
+            "\"retained_precompute\":\"retention selection and retained FIELD precompute occur before filtering and outside the timer, even for subsequently omitted FE work; filtered FIELD submission uses original run indices without reencoding or rerunning retention selection\","
+            "\"image_input_scope\":\"fixed-scene nearest NINE/TILE/NINE_SHADE/TILE_SHADE only; other IMAGE inputs, substreams, captures, external resources and unexpected GEOMETRY refuse\","
+            "\"bounds\":{\"max_frames\":120,\"max_warmup\":30,\"scenes\":3,\"variants\":3,"
+            "\"replay_intervals_max\":1359,\"ordinary_controls\":9,\"wall_alarm_seconds\":2300,"
+            "\"host_timeout_seconds\":2400,\"output_bytes_max\":8388608},\"scenes\":[", json);
+    } else {
+        fputs(",\"interpretation\":\"controlled class-omission differences rank candidate work; not isolated shader/fragment instruction cost, a hardware floor, or an ordinary benchmark/E2E acceptance result\","
+            "\"reset\":\"fresh showcase and native renderer per variant; ordinary unmodified native control; unchanged producer each frame; native plan cache invalidated; all replay targets cleared before first use; no predecessor output\","
+            "\"membership\":\"opcode counts from unchanged recording; glyph/frame-shadow instance provenance observed at their actual encoders and verified after carrier promotion; structural is the prepared graph's synthesized final-root compositor and is protected in every variant; other omits other content instances, not structural presentation, dependency tasks or pass clears\","
+            "\"omission_oracle\":\"nonconsuming CPU replay of original sealed flat RECORD view; omitted commands are empty RECT slots, preserving indices and borrowed payload/pins; nested layer/substream/capture inputs refuse explicitly; synthesized presentation stays implicit and unchanged\","
+            "\"other_content_compatibility\":\"schema 3 protects synthesized structural presentation; ablate-other is not comparable to schema 2\","
+            "\"bounds\":{\"max_frames\":120,\"max_warmup\":30,\"scenes\":5,\"variants\":4,"
+            "\"replay_intervals_max\":3020,\"ordinary_controls\":20,\"wall_alarm_seconds\":2300,"
+            "\"host_timeout_seconds\":2400,\"output_bytes_max\":8388608},\"scenes\":[", json);
+    }
+    for (int s = attr_families ? 2 : 0; s < ATTR_SCENES; ++s) {
+        if (s != (attr_families ? 2 : 0)) fputc(',', json);
         fputs("{\"name\":", json); json_string(attr_names[s]);
         fputs(",\"opcode_counts\":[", json);
         for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op)
             fprintf(json, "%s%zu", op ? "," : "", attr_opcodes[s][op]);
         fputs("],\"variants\":[", json);
-        for (int v = 0; v < ATTR_VARIANTS; ++v) {
+        for (int v = 0; v < (attr_families ? 3 : ATTR_VARIANTS); ++v) {
             if (v) fputc(',', json);
             attr_json_variant(&attr_results[s][v], v);
         }
@@ -1194,16 +1680,18 @@ static void attr_json(const char *dir, int frames, int warmup, const char *diges
     json = NULL;
 }
 
-/** Diagnostic entrypoint: OUTDIR FRAMES WARMUP, 1..120 frames and 0..30 warmup.
+/** Diagnostic entrypoint: OUTDIR FRAMES WARMUP [--families]; bounded fixed matrices.
  * Returns nonzero for incomplete, non-native, incorrect or unavailable timing. */
 int __wrap_main(int argc, char **argv)
 {
     int frames = 0, warmup = 0;
-    if (argc != 4 || !attr_number(argv[2], ATTR_FRAMES, 1, &frames) ||
+    if ((argc != 4 && argc != 5) || (argc == 5 && strcmp(argv[4], "--families")) ||
+        !attr_number(argv[2], ATTR_FRAMES, 1, &frames) ||
         !attr_number(argv[3], ATTR_WARMUP, 0, &warmup)) {
-        fputs("usage: test-gpu-attribution OUTDIR FRAMES[1..120] WARMUP[0..30]\n", stderr);
+        fputs("usage: test-gpu-attribution OUTDIR FRAMES[1..120] WARMUP[0..30] [--families]\n", stderr);
         return 2;
     }
+    attr_families = argc == 5;
     (void)alarm(2300);
     FATAL(native_bench_self_check());
     big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
@@ -1217,10 +1705,12 @@ int __wrap_main(int argc, char **argv)
     attr_seen = malloc(INSTANCE_BUDGET);
     attr_origins = malloc(ATTR_RUNS * sizeof *attr_origins);
     attr_instance_classes = malloc(INSTANCE_BUDGET);
+    if (attr_families) attr_instance_families = malloc(INSTANCE_BUDGET);
     attr_oracle_commands = malloc(BIG_COMMANDS * sizeof *attr_oracle_commands);
     FATAL(big.commands && big.payload && big.resources && frame_pixels && reference_pixels &&
         readback_pixels && readback_scratch && attr_baseline && attr_runs && attr_map && attr_seen &&
-        attr_origins && attr_instance_classes && attr_oracle_commands);
+        attr_origins && attr_instance_classes && attr_oracle_commands &&
+        (!attr_families || attr_instance_families));
     memcpy(lorem_twice, LOREM, sizeof LOREM - 1);
     memcpy(lorem_twice + sizeof LOREM - 1, LOREM, sizeof LOREM);
     context_open();
@@ -1235,14 +1725,16 @@ int __wrap_main(int argc, char **argv)
     FATAL(rmgui_font_init(&font, font_data, font_bytes) == 0);
     fixtures();
     if (!attr_failed)
-        for (int s = 0; s < ATTR_SCENES; ++s)
-            for (int v = 0; v < ATTR_VARIANTS; ++v) attr_measure(s, v, frames, warmup);
+        for (int s = attr_families ? 2 : 0; s < ATTR_SCENES; ++s)
+            for (int v = 0; v < (attr_families ? 3 : ATTR_VARIANTS); ++v)
+                attr_measure(s, v, frames, warmup);
     if (sokol_errors || timer_disjoint || glGetError() != GL_NO_ERROR) attr_failed = 1;
     attr_json(argv[1], frames, warmup, digest);
     rmgui_font_fini(&font);
     free(font_data);
     context_close();
     free(attr_oracle_commands);
+    free(attr_instance_families);
     free(attr_instance_classes); free(attr_origins);
     free(attr_seen); free(attr_map); free(attr_runs); free(attr_baseline);
     free(readback_scratch); free(readback_pixels); free(reference_pixels); free(frame_pixels);
