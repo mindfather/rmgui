@@ -529,7 +529,7 @@ static int attr_control(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *nati
     frame_times_t times = {0};
     rmgui_native_stats_t counters = {0};
     size_t draws_before = attr_draws, instances_before = attr_draw_instances;
-    if (native_frame(s, gpu, native, 1, NULL, &times, &counters) != RMGUI_NATIVE_OK ||
+    if (native_frame(s, gpu, native, 1, NULL, &times, &counters, -1) != RMGUI_NATIVE_OK ||
         counters.cpu_fallbacks || !attr_hardware()) return 0;
     out->control_draws = attr_draws - draws_before;
     out->control_draw_instances = attr_draw_instances - instances_before;
