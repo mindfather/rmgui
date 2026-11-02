@@ -1602,6 +1602,20 @@ $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
 	    $(N_RECORD_SHOWCASE_OBJS) \
 	    $(RECORD_WRAP) $(N_LINK) -lEGL -lGLESv2 -o $@
 
+$(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/target_record_painters.c \
+        $(N_RECORD_SHOWCASE_OBJS) tests/native_bench_trace.c tests/native_bench_trace.h \
+        tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
+        tests/gpu_showcase_mesh.c rmgui/mesh/mesh_paint.c \
+        showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native_mesh.h \
+        showcase/gpu/rmgui_showcase_native.c showcase/gpu/rmgui_showcase_native.h \
+        $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
+	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< tests/native_bench_trace.c \
+	    tests/native_metrics.c tests/gpu_showcase_mesh.c \
+	    showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native.c \
+	    $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) -Wl,--wrap=main \
+	    $(N_LINK) -lEGL -lGLESv2 -o $@
+
 check-gpu-bench: $(RMGUI_TEST_FONT) $(SHOWCASE_GLBS) $(N)/test-gpu-bench
 	sh tests/gpu_bench.sh '$(N)/test-gpu-bench'
 
