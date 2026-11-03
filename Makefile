@@ -1672,6 +1672,16 @@ check-gui-compare-lifecycle: $(N)/test-gui-compare-lifecycle
 
 .PHONY: check-gui-compare-lifecycle
 
+$(N)/test-gui-compare-accounting: tests/gui_compare_accounting_test.c \
+        tests/gui_compare_accounting.c tests/gui_compare_accounting.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes -pthread $< -o $@
+
+check-gui-compare-accounting: $(N)/test-gui-compare-accounting
+	$(N)/test-gui-compare-accounting
+
+.PHONY: check-gui-compare-accounting
+
 
 # -------------------------------------------------------- Volumetric orb
 
