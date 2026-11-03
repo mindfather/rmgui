@@ -1649,6 +1649,16 @@ check-gui-compare-fixture: $(N)/test-gui-compare-fixture
 
 .PHONY: check-gui-compare-fixture
 
+$(N)/test-gui-compare-fence: tests/gui_compare_fence_test.c \
+        tests/gui_compare_fence.c tests/gui_compare_fence.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -pthread $< -lEGL -lGLESv2 -o $@
+
+check-gui-compare-fence: $(N)/test-gui-compare-fence
+	$(N)/test-gui-compare-fence
+
+.PHONY: check-gui-compare-fence
+
 
 # -------------------------------------------------------- Volumetric orb
 
