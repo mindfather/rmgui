@@ -1706,6 +1706,23 @@ check-gui-compare-record: $(N)/test-gui-compare-record
 
 .PHONY: check-gui-compare-record
 
+$(N)/test-gui-compare-reconcile: tests/gui_compare_reconcile_test.c \
+        tests/gui_compare_reconcile.c tests/gui_compare_reconcile.h \
+        tests/gui_compare_record.c tests/gui_compare_record.h \
+        tests/gui_compare_lifecycle.c tests/gui_compare_lifecycle.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes \
+	    tests/gui_compare_reconcile_test.c tests/gui_compare_reconcile.c \
+	    tests/gui_compare_record.c tests/gui_compare_lifecycle.c \
+	    tests/gui_compare_fixture.c -lm -o $@
+
+check-gui-compare-reconcile: $(N)/test-gui-compare-reconcile
+	timeout 90s $(N)/test-gui-compare-reconcile
+
+.PHONY: check-gui-compare-reconcile
+
 
 # -------------------------------------------------------- Volumetric orb
 
