@@ -114,7 +114,9 @@ gui_fixture_status gui_fixture_document_row_at(size_t row, char *buffer,
     size_t capacity, gui_fixture_slice *out);
 
 /* Dense background row 0..42 or body row 0..11 of pane 0..23, exact frozen
- * LOREM-backed slices (no wrapping/fitting). Return logical origin and bytes. */
+ * LOREM-backed slices (no wrapping/fitting). Origins are initial client-global
+ * logical coordinates. Live painters translate body origins by the actual
+ * pane frame minus its initial frame; these queries do not track movement. */
 gui_fixture_status gui_fixture_background_row_at(size_t row,
     gui_fixture_point *origin, gui_fixture_slice *out);
 gui_fixture_status gui_fixture_body_row_at(size_t window, size_t row,

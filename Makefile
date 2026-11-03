@@ -1637,6 +1637,18 @@ check-gui-compare-stats: $(N)/test-gui-compare-stats
 
 .PHONY: check-gui-compare-stats
 
+$(N)/test-gui-compare-fixture: tests/gui_compare_fixture.c \
+        tests/gui_compare_fixture_test.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) tests/gui_compare_fixture.c \
+	    tests/gui_compare_fixture_test.c -lm -o $@
+
+check-gui-compare-fixture: $(N)/test-gui-compare-fixture
+	$(N)/test-gui-compare-fixture
+
+.PHONY: check-gui-compare-fixture
+
 
 # -------------------------------------------------------- Volumetric orb
 
