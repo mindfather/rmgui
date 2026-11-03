@@ -14,6 +14,18 @@ enum {
     GUI_COMPARE_STATS_UCB_RANK=95000 /* One-based nearest-rank upper bound. */
 };
 
+/* Frozen primary observations per ACTIVE epoch/block, shared with the input
+ * compiler. These do not count mandatory routing-only transactions. */
+enum {
+    GUI_COMPARE_PRIMARY_CONTROLS_HOVER=110,
+    GUI_COMPARE_PRIMARY_CONTROLS_EDIT=200,
+    GUI_COMPARE_PRIMARY_DOCUMENT_SCROLL=100,
+    GUI_COMPARE_PRIMARY_DENSE_HOVER=20,
+    GUI_COMPARE_PRIMARY_DENSE_DRAG=200,
+    GUI_COMPARE_PRIMARY_DENSE_RESIZE=200,
+    GUI_COMPARE_PRIMARY_DENSE_ANIMATION=600
+};
+
 /* Maximum admitted latency in nanoseconds, inclusive; zero samples are legal. */
 #define GUI_COMPARE_STATS_DEADLINE_NS UINT64_C(2000000000)
 
