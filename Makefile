@@ -1659,6 +1659,19 @@ check-gui-compare-fence: $(N)/test-gui-compare-fence
 
 .PHONY: check-gui-compare-fence
 
+$(N)/test-gui-compare-lifecycle: tests/gui_compare_lifecycle_test.c \
+        tests/gui_compare_lifecycle.c tests/gui_compare_lifecycle.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) tests/gui_compare_fixture.c \
+	    tests/gui_compare_lifecycle.c $< -lm -o $@
+
+check-gui-compare-lifecycle: $(N)/test-gui-compare-lifecycle
+	$(N)/test-gui-compare-lifecycle
+
+.PHONY: check-gui-compare-lifecycle
+
 
 # -------------------------------------------------------- Volumetric orb
 
