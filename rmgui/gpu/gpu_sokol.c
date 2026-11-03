@@ -21,6 +21,7 @@ struct rmgui_gpu {
     rmgui_gpu_frame_t frame;
     int active;
     int align_rows;
+    int origin_top_left;
 };
 
 struct rmgui_gpu_surface {
@@ -86,6 +87,7 @@ rmgui_gpu_result_t rmgui_gpu_create(rmgui_gpu_t **out, const rmgui_gpu_desc_t *d
     if (!g) return RMGUI_GPU_E_BACKEND;
     sg_features features = sg_query_features();
     g->align_rows = !features.copy_buffer_to_image_relaxed_bytes_per_row;
+    g->origin_top_left = features.origin_top_left;
     g->shader = sg_make_shader(shader);
     if (sg_query_shader_state(g->shader) != SG_RESOURCESTATE_VALID) goto fail;
     g->vertices = sg_make_buffer(&(sg_buffer_desc){
@@ -265,6 +267,19 @@ static rmgui_gpu_result_t texture_valid(const rmgui_gpu_texture_t *t)
     return RMGUI_GPU_OK;
 }
 
+static int exact_whole_texels(const rmgui_gpu_t *g,
+                              const rmgui_gpu_texture_t *t, rmgui_rect_t dst)
+{
+    if (t->linear || g->frame.pass_w > (1 << 23) || g->frame.pass_h > (1 << 23) ||
+        dst.w > (1 << 23) || dst.h > (1 << 23) ||
+        t->width > (1 << 24) || t->height > (1 << 24) ||
+        floorf(t->src.x) != t->src.x || floorf(t->src.y) != t->src.y ||
+        floorf(t->src.w) != t->src.w || floorf(t->src.h) != t->src.h)
+        return 0;
+    return (2 * (uint64_t)dst.w - 1) * (uint64_t)t->src.w <= UINT32_MAX &&
+           (2 * (uint64_t)dst.h - 1) * (uint64_t)t->src.h <= UINT32_MAX;
+}
+
 rmgui_gpu_result_t rmgui_gpu_draw_texture(rmgui_gpu_t *g,
                                           const rmgui_gpu_texture_t *t,
                                           rmgui_rect_t dst, rmgui_rect_t clip,
@@ -289,6 +304,7 @@ rmgui_gpu_result_t rmgui_gpu_draw_texture(rmgui_gpu_t *g,
         return RMGUI_GPU_E_ARGS;
     rmgui_gpu_result_t result = texture_valid(t);
     if (result != RMGUI_GPU_OK) return result;
+    int exact = exact_whole_texels(g, t, dst);
     struct {
         float dst[4], uv_rect[4], target[4], tint[4];
     } params = {
@@ -297,6 +313,14 @@ rmgui_gpu_result_t rmgui_gpu_draw_texture(rmgui_gpu_t *g,
                     t->src.w / t->width, t->src.h / t->height},
         .target = {(float)g->frame.pass_w, (float)g->frame.pass_h, 1.0f, 0},
         .tint = {tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f}
+    };
+    struct {
+        float sample_dst[4], sample_src[4], sample_image[4], sample_pass[4];
+    } sample_params = {
+        .sample_dst = {(float)dst.x, (float)dst.y, (float)dst.w, (float)dst.h},
+        .sample_src = {t->src.x, t->src.y, t->src.w, t->src.h},
+        .sample_image = {(float)t->width, (float)t->height, (float)t->linear, (float)t->v_up},
+        .sample_pass = {(float)g->frame.pass_h, (float)g->origin_top_left, (float)exact, 0}
     };
     if (t->v_up) {
         params.uv_rect[1] = 1.0f - params.uv_rect[1];
@@ -309,6 +333,8 @@ rmgui_gpu_result_t rmgui_gpu_draw_texture(rmgui_gpu_t *g,
         .samplers[0] = g->samplers[t->linear]
     });
     sg_apply_uniforms(0, &(sg_range){ &params, sizeof(params) });
+    sg_apply_uniforms(1, &(sg_range){ &sample_params, sizeof(sample_params) });
+    if (exact) clip = visible;
     sg_apply_scissor_rect(clip.x, clip.y, clip.w, clip.h, true);
     sg_draw(0, 6, 1);
     return RMGUI_GPU_OK;

@@ -558,18 +558,30 @@ static void nearest_boundary_cases(void)
     if (sg_query_view_state(view) != SG_RESOURCESTATE_VALID) {
         result("exact-nearest-boundary-view", 0); goto cleanup;
     }
-    const char *names[] = {"exact-nearest-fractional-origin-and-span",
-                           "exact-nearest-offset-clipped-v-up-zero-integral-boundary"};
-    for (int i = 0; i < 2; ++i) {
+    const struct {
+        const char *name;
+        rmgui_gpu_src_t src;
+        rmgui_rect_t dst, clip;
+        int v_up;
+    } cases[] = {
+        {"exact-nearest-fractional-origin-and-span",
+         {0.5f, 0.5f, 3.5f, 3.5f}, bounds(&t), bounds(&t), 1},
+        {"exact-nearest-offset-clipped-v-up-zero-integral-boundary",
+         {0.5f, 0.5f, 3, 3}, {1, 1, 5, 5}, {2, 2, 3, 3}, 0},
+        {"exact-nearest-whole-source-v-up-integral-boundary",
+         {1, 1, 4, 4}, {1, 1, 2, 2}, bounds(&t), 1},
+        {"exact-nearest-whole-source-v-up-nonzero-remainder",
+         {1, 1, 3, 3}, {1, 1, 2, 2}, bounds(&t), 1}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
         const rmgui_gpu_texture_t tex = {.view = view, .width = 8, .height = 8,
-            .src = {0.5f, 0.5f, i ? 3 : 3.5f, i ? 3 : 3.5f},
-            .alpha = RMGUI_GPU_ALPHA_STRAIGHT, .linear = 0, .v_up = !i};
-        const rmgui_rect_t dst = i ? (rmgui_rect_t){1, 1, 5, 5} : bounds(&t);
-        const rmgui_rect_t clip = i ? (rmgui_rect_t){2, 2, 3, 3} : bounds(&t);
+            .src = cases[i].src, .alpha = RMGUI_GPU_ALPHA_STRAIGHT,
+            .linear = 0, .v_up = cases[i].v_up};
+        const rmgui_rect_t dst = cases[i].dst, clip = cases[i].clip;
         target_begin(&t, clear_pixel); region_begin(&t);
         const rmgui_gpu_result_t status = rmgui_gpu_draw_texture(gpu, &tex, dst, clip, white_tint);
         if (status != RMGUI_GPU_OK) {
-            code(names[i], status, RMGUI_GPU_OK);
+            code(cases[i].name, status, RMGUI_GPU_OK);
             rmgui_gpu_end(gpu); sg_end_pass(); sg_commit();
             goto cleanup;
         }
@@ -588,8 +600,58 @@ static void nearest_boundary_cases(void)
                 }
             }
         if (bad) printf("  mismatching_pixels=%u\n", bad);
-        result(names[i], bad == 0);
+        result(cases[i].name, bad == 0);
     }
+cleanup:
+    if (view.id) sg_destroy_view(view);
+    if (image.id) sg_destroy_image(image);
+    target_destroy(&t);
+}
+
+static void nearest_product_guard_case(void)
+{
+    target_t t = {0};
+    unsigned char storage[257 * 4];
+    sg_image image = {0}; sg_view view = {0};
+    const char *name = "exact-nearest-product-overflow-guard-original-destination";
+    for (int x = 0; x < 257; ++x) {
+        const pixel_t p = {(unsigned char)x, (unsigned char)(x >> 8), 91, 255};
+        memcpy(storage + (size_t)x * 4, &p, 4);
+    }
+    if (!target_create(&t, 7, 7)) { result(name, 0); goto cleanup; }
+    image = sg_make_image(&(sg_image_desc){.width = 257, .height = 1,
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .data.mip_levels[0] = {storage, sizeof storage}});
+    if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID) {
+        result(name, 0); goto cleanup;
+    }
+    view = sg_make_view(&(sg_view_desc){.texture.image = image});
+    if (sg_query_view_state(view) != SG_RESOURCESTATE_VALID) {
+        result(name, 0); goto cleanup;
+    }
+    const rmgui_gpu_texture_t tex = {.view = view, .width = 257, .height = 1,
+        .src = {0, 0, 257, 1}, .alpha = RMGUI_GPU_ALPHA_STRAIGHT, .linear = 0, .v_up = 0};
+    const rmgui_rect_t dst = {-(8388608 - 7), 0, 8388608, 7};
+    target_begin(&t, clear_pixel); region_begin(&t);
+    const rmgui_gpu_result_t status = rmgui_gpu_draw_texture(gpu, &tex, dst, bounds(&t), white_tint);
+    if (status != RMGUI_GPU_OK) {
+        code(name, status, RMGUI_GPU_OK);
+        rmgui_gpu_end(gpu); sg_end_pass(); sg_commit();
+        goto cleanup;
+    }
+    reference(&t, storage, 257, 1, tex.src, dst, bounds(&t), white_tint, 0, 0, 0);
+    rmgui_gpu_end(gpu); target_read(&t); sg_end_pass(); sg_commit();
+    unsigned bad = 0;
+    for (int y = 0; y < t.h; ++y) {
+        const unsigned char *a = t.actual + (size_t)(t.h - 1 - y) * (size_t)t.w * 4;
+        const unsigned char *e = t.expected + (size_t)y * (size_t)t.w * 4;
+        if (memcmp(a, e, (size_t)t.w * 4) != 0) {
+            if (!bad) printf("  row=%d first_actual=(%u,%u) first_expected=(%u,%u)\n",
+                             y, a[0], a[1], e[0], e[1]);
+            ++bad;
+        }
+    }
+    if (bad) printf("  mismatching_rows=%u\n", bad);
+    result(name, bad == 0);
 cleanup:
     if (view.id) sg_destroy_view(view);
     if (image.id) sg_destroy_image(image);
@@ -896,8 +958,10 @@ int main(int argc, char **argv)
         if (nearest_only) {
             printf("gpu-sokol: selection=nearest-only (showcase and other cases not run)\n");
             nearest_cases(); nearest_boundary_cases();
+            nearest_product_guard_case();
         } else {
             surface_cases(); external_cases(); nearest_cases(); nearest_boundary_cases();
+            nearest_product_guard_case();
             host_state_case(); invalid_cases(); large_case();
             if (showcase_dir) showcase_cases(showcase_dir);
             else result("retained-ui-fixtures-required", 0);
