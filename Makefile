@@ -1627,6 +1627,16 @@ check-gpu-bench: $(RMGUI_TEST_FONT) $(SHOWCASE_GLBS) $(N)/test-gpu-bench
 
 .PHONY: check-gpu-bench
 
+$(N)/test-gui-compare-stats: tests/gui_compare_stats_test.c \
+        tests/gui_compare_stats.c tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $< -o $@
+
+check-gui-compare-stats: $(N)/test-gui-compare-stats
+	$(N)/test-gui-compare-stats
+
+.PHONY: check-gui-compare-stats
+
 
 # -------------------------------------------------------- Volumetric orb
 
