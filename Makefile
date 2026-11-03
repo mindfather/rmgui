@@ -1682,6 +1682,19 @@ check-gui-compare-accounting: $(N)/test-gui-compare-accounting
 
 .PHONY: check-gui-compare-accounting
 
+$(N)/test-gui-compare-tick: tests/gui_compare_tick_test.c \
+        tests/gui_compare_tick.c tests/gui_compare_tick.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes -pthread \
+	    tests/gui_compare_tick_test.c tests/gui_compare_fixture.c -lm -o $@
+
+check-gui-compare-tick: $(N)/test-gui-compare-tick
+	timeout 100s $(N)/test-gui-compare-tick
+
+.PHONY: check-gui-compare-tick
+
 
 # -------------------------------------------------------- Volumetric orb
 
