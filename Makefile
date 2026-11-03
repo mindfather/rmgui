@@ -208,11 +208,9 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
     showcase/rmgui_showcase_skins.c showcase/rmgui_showcase_desktop_art.c \
     showcase/rmgui_showcase_chrome.c showcase/rmgui_showcase_desktop_tiger.c \
-    showcase/rmgui_showcase_desktop_vista.c showcase/rmgui_showcase_skin_remix.c \
+    showcase/rmgui_showcase_desktop_vista.c \
     showcase/rmgui_showcase_skin_bevel_classic.c \
-    showcase/rmgui_showcase_skin_flat_hairline.c \
     showcase/rmgui_showcase_skin_pixel_retro.c \
-    showcase/rmgui_showcase_skin_experience.c showcase/rmgui_showcase_skin_lion.c \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
     showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
@@ -225,6 +223,7 @@ SHOWCASE_SRCS = \
 # stack, which is what keeps the wasm host inside SHOWCASE_WEB_LDFLAGS's
 # STACK_SIZE.
 SHOWCASE_CFLAGS = -Wframe-larger-than=4096
+SHOWCASE_CPPFLAGS = -Irmgui/core
 SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
 GEN = build/gen
 SHOWCASE_FACES_SRC = $(GEN)/showcase_faces.c
@@ -638,6 +637,10 @@ FX_TESTS += emboss
 FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
 FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin
+FX_TESTS += skin_builtin
+$(N)/test-skin_builtin $(W)/test-skin_builtin.js \
+$(E)/test-skin_builtin.js $(S)/test-skin_builtin: private FX_LDFLAGS = \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
 FX_TESTS += mesh
 $(N)/tests/mesh.o $(W)/tests/mesh.o $(E)/tests/mesh.o $(S)/tests/mesh.o: tests/mesh_large_cases.h
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
@@ -651,8 +654,8 @@ $(N)/tests/font_emoji.o $(W)/tests/font_emoji.o \
 $(E)/tests/font_emoji.o $(S)/tests/font_emoji.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
-                                        $(N)/libckdl.a
-	$(NATIVE_CC) -o $@ $< $(N_LINK)
+                                        $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(FX_LDFLAGS) -o $@ $< $(N_LINK)
 
 $(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o $(W_LINK)
@@ -668,7 +671,7 @@ $(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a M
 
 $(FX_TESTS:%=$(W)/test-%.js): $(W)/test-%.js: $(W)/tests/%.o $(W)/librmgui.a \
                                               $(W)/libckdl.a Makefile
-	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $< $(W_LINK)
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) $(FX_LDFLAGS) -o $@ $< $(W_LINK)
 
 $(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
@@ -688,15 +691,15 @@ $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a M
 
 $(FX_TESTS:%=$(E)/test-%.js): $(E)/test-%.js: $(E)/tests/%.o $(E)/librmgui.a \
                                               $(E)/libckdl.a Makefile
-	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
-	    $< $(E_LINK)
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) \
+	    $(FX_LDFLAGS) -o $@ $< $(E_LINK)
 
 $(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/consumer.o $(S_LINK)
 
 $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
                                         $(S)/libckdl.a Makefile
-	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $< $(S_LINK)
+	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) $(FX_LDFLAGS) -o $@ $< $(S_LINK)
 
 RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 RECORD_DRIVERS = core painters
@@ -839,15 +842,20 @@ check-native-san: native-san $(RMGUI_TEST_FONT) $(S)/test-consumer \
 
 # ------------------------------------------------------------ showcase
 
-$(N)/showcase/%.o: showcase/%.c $(N_HEADERS)
-	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include -MMD -MP \
-	    -c $< -o $@
+$(N)/tests/skin_styles.o $(N)/tests/skin_chrome.o \
+$(N)/tests/skin_arrange.o $(N)/tests/skin_perf.o $(N)/tests/tray_icons.o: \
+    private RMGUI_CFLAGS += $(SHOWCASE_CPPFLAGS)
 
-$(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
+$(N)/showcase/%.o: showcase/%.c $(N_HEADERS) rmgui/core/skin_art_internal.h
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include \
+	    -I$(N)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
+
+$(E)/showcase/%.o: showcase/%.c $(E_HEADERS) rmgui/core/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
-	    -I$(E)/include -MMD -MP -c $< -o $@
+	    -I$(E)/include -I$(E)/include/rmgui $(SHOWCASE_CPPFLAGS) \
+	    -MMD -MP -c $< -o $@
 
 # tools/bin2c.c runs on the build machine, so NATIVE_CC builds it whatever
 # the target. Every target compiles the one generated source.
@@ -875,7 +883,7 @@ S_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(S)/%.o) $(S)/showcase/faces.o
 $(N)/test-target_record_showcase: tests/target_record_showcase.c \
         $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
-	    $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
+	    $(SHOWCASE_CPPFLAGS) $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
 
 $(N)/test-showcase_report: tests/showcase_report.c \
         $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
@@ -883,18 +891,19 @@ $(N)/test-showcase_report: tests/showcase_report.c \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(N_LINK) -o $@
 
 # Keep ASan-expanded helper lifetimes in separate frames under the stack bound.
-$(S)/showcase/%.o: showcase/%.c $(S_HEADERS)
+$(S)/showcase/%.o: showcase/%.c $(S_HEADERS) rmgui/core/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) -fno-inline \
-	    -I$(S)/include -MMD -MP -c $< -o $@
+	    -I$(S)/include -I$(S)/include/rmgui $(SHOWCASE_CPPFLAGS) \
+	    -MMD -MP -c $< -o $@
 $(S)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) -c $< -o $@
 $(S)/test-target_record_showcase: tests/target_record_showcase.c \
         $(S_RECORD_SHOWCASE_OBJS) $(S)/librmgui.a $(S)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
-	    -Ishowcase -I$(S)/include -I$(S)/include/rmgui $< $(S_RECORD_SHOWCASE_OBJS) \
-	    $(RECORD_WRAP) $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
+	    -Ishowcase -I$(S)/include -I$(S)/include/rmgui $(SHOWCASE_CPPFLAGS) \
+	    $< $(S_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
 # The showcase's CLI host on windows-x86_64: the same driver sources, faces
 # and archives, statically linked (no MinGW runtime DLL beside the exe).
@@ -905,10 +914,11 @@ X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
 # these paths, and GNU make would take it on a tree whose headers are not
 # staged yet.
 X_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
-$(X_SHOWCASE_SRC_OBJS): $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS)
+$(X_SHOWCASE_SRC_OBJS): $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS) \
+                                           rmgui/core/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
-	    -MMD -MP -c $< -o $@
+	    -I$(X)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(X)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
@@ -924,10 +934,11 @@ $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
 MS_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o) \
                    $(M)/obj/showcase/faces.o
 MS_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o)
-$(MS_SHOWCASE_SRC_OBJS): $(M)/obj/showcase/%.o: showcase/%.c $(M_HEADERS)
+$(MS_SHOWCASE_SRC_OBJS): $(M)/obj/showcase/%.o: showcase/%.c $(M_HEADERS) \
+                                           rmgui/core/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
-	    -MMD -MP -c $< -o $@
+	    -I$(M)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(M)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
@@ -959,19 +970,19 @@ M_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(M)/obj/%.o) \
 $(N)/showcase/window/rmgui_host_x11.o: showcase/window/rmgui_host_x11.c $(N_HEADERS)
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) $(X11_CFLAGS) -I$(N)/include \
-	    -MMD -MP -c $< -o $@
+	    $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(X)/obj/showcase/window/rmgui_host_win32.o: showcase/window/rmgui_host_win32.c \
                                               $(X_HEADERS)
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
-	    -MMD -MP -c $< -o $@
+	    $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(M)/obj/showcase/window/rmgui_host_cocoa.o: showcase/window/rmgui_host_cocoa.m \
                                              $(M_HEADERS)
 	@mkdir -p $(@D)
 	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
-	    -MMD -MP -c $< -o $@
+	    $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(N)/rmgui-showcase-window: $(N_WINDOW_OBJS) $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) -s -o $@ $(N_WINDOW_OBJS) $(N_LINK) $(X11_LIBS)
@@ -1591,10 +1602,126 @@ $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
 	    $(N_RECORD_SHOWCASE_OBJS) \
 	    $(RECORD_WRAP) $(N_LINK) -lEGL -lGLESv2 -o $@
 
+$(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/target_record_painters.c \
+        $(N_RECORD_SHOWCASE_OBJS) tests/native_bench_trace.c tests/native_bench_trace.h \
+        tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
+        tests/gpu_showcase_mesh.c rmgui/mesh/mesh_paint.c \
+        showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native_mesh.h \
+        showcase/gpu/rmgui_showcase_native.c showcase/gpu/rmgui_showcase_native.h \
+        $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
+	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< tests/native_bench_trace.c \
+	    tests/native_metrics.c tests/gpu_showcase_mesh.c \
+	    showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native.c \
+	    $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) -Wl,--wrap=main \
+	    -Wl,--wrap=rmgui__native_field_program_draw \
+	    -Wl,--wrap=rmgui__native_text_encode,--wrap=rmgui__native_blur_encode \
+	    -Wl,--wrap=rmgui__native_image_encode,--wrap=rmgui__native_gradient_encode,--wrap=rmgui__native_effects_encode \
+	    -Wl,--wrap=glDrawArrays,--wrap=glDrawElements \
+	    -Wl,--wrap=glDrawArraysInstanced,--wrap=glDrawElementsInstanced \
+	    -Wl,--wrap=glDrawElementsBaseVertex,--wrap=glDrawElementsInstancedBaseVertex \
+	    $(N_LINK) -lEGL -lGLESv2 -o $@
+
 check-gpu-bench: $(RMGUI_TEST_FONT) $(SHOWCASE_GLBS) $(N)/test-gpu-bench
 	sh tests/gpu_bench.sh '$(N)/test-gpu-bench'
 
 .PHONY: check-gpu-bench
+
+$(N)/test-gui-compare-stats: tests/gui_compare_stats_test.c \
+        tests/gui_compare_stats.c tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $< -o $@
+
+check-gui-compare-stats: $(N)/test-gui-compare-stats
+	$(N)/test-gui-compare-stats
+
+.PHONY: check-gui-compare-stats
+
+$(N)/test-gui-compare-fixture: tests/gui_compare_fixture.c \
+        tests/gui_compare_fixture_test.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) tests/gui_compare_fixture.c \
+	    tests/gui_compare_fixture_test.c -lm -o $@
+
+check-gui-compare-fixture: $(N)/test-gui-compare-fixture
+	$(N)/test-gui-compare-fixture
+
+.PHONY: check-gui-compare-fixture
+
+$(N)/test-gui-compare-fence: tests/gui_compare_fence_test.c \
+        tests/gui_compare_fence.c tests/gui_compare_fence.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -pthread $< -lEGL -lGLESv2 -o $@
+
+check-gui-compare-fence: $(N)/test-gui-compare-fence
+	$(N)/test-gui-compare-fence
+
+.PHONY: check-gui-compare-fence
+
+$(N)/test-gui-compare-lifecycle: tests/gui_compare_lifecycle_test.c \
+        tests/gui_compare_lifecycle.c tests/gui_compare_lifecycle.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) tests/gui_compare_fixture.c \
+	    tests/gui_compare_lifecycle.c $< -lm -o $@
+
+check-gui-compare-lifecycle: $(N)/test-gui-compare-lifecycle
+	$(N)/test-gui-compare-lifecycle
+
+.PHONY: check-gui-compare-lifecycle
+
+$(N)/test-gui-compare-accounting: tests/gui_compare_accounting_test.c \
+        tests/gui_compare_accounting.c tests/gui_compare_accounting.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes -pthread $< -o $@
+
+check-gui-compare-accounting: $(N)/test-gui-compare-accounting
+	$(N)/test-gui-compare-accounting
+
+.PHONY: check-gui-compare-accounting
+
+$(N)/test-gui-compare-tick: tests/gui_compare_tick_test.c \
+        tests/gui_compare_tick.c tests/gui_compare_tick.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes -pthread \
+	    tests/gui_compare_tick_test.c tests/gui_compare_fixture.c -lm -o $@
+
+check-gui-compare-tick: $(N)/test-gui-compare-tick
+	timeout 100s $(N)/test-gui-compare-tick
+
+.PHONY: check-gui-compare-tick
+
+$(N)/test-gui-compare-record: tests/gui_compare_record_test.c \
+        tests/gui_compare_record.c tests/gui_compare_record.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes \
+	    tests/gui_compare_record.c tests/gui_compare_record_test.c -o $@
+
+check-gui-compare-record: $(N)/test-gui-compare-record
+	timeout 30s $(N)/test-gui-compare-record
+
+.PHONY: check-gui-compare-record
+
+$(N)/test-gui-compare-reconcile: tests/gui_compare_reconcile_test.c \
+        tests/gui_compare_reconcile.c tests/gui_compare_reconcile.h \
+        tests/gui_compare_record.c tests/gui_compare_record.h \
+        tests/gui_compare_lifecycle.c tests/gui_compare_lifecycle.h \
+        tests/gui_compare_fixture.c tests/gui_compare_fixture.h \
+        tests/gui_compare_stats.h Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Wconversion -Wstrict-prototypes \
+	    tests/gui_compare_reconcile_test.c tests/gui_compare_reconcile.c \
+	    tests/gui_compare_record.c tests/gui_compare_lifecycle.c \
+	    tests/gui_compare_fixture.c -lm -o $@
+
+check-gui-compare-reconcile: $(N)/test-gui-compare-reconcile
+	timeout 90s $(N)/test-gui-compare-reconcile
+
+.PHONY: check-gui-compare-reconcile
 
 
 # -------------------------------------------------------- Volumetric orb

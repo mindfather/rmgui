@@ -40,6 +40,9 @@ RMGUI_SRCS = \
     rmgui/core/style_schema.c rmgui/core/style_decode.c \
     rmgui/core/style_kdl.c rmgui/core/style_encode.c rmgui/core/style_scheme.c \
     rmgui/core/style_palette.c rmgui/core/skin.c \
+    rmgui/core/skin_builtin.c rmgui/core/skin_builtin_experience.c \
+    rmgui/core/skin_builtin_lion.c rmgui/core/skin_builtin_flat_hairline.c \
+    rmgui/core/skin_builtin_remix.c \
     rmgui/core/paint.c \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \
@@ -104,7 +107,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/core/gradient.h rmgui/core/rounded.h rmgui/core/image_fill.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
-    rmgui/core/style_palette.h rmgui/core/skin.h \
+    rmgui/core/style_palette.h rmgui/core/skin.h rmgui/core/skin_builtin.h \
     rmgui/core/scroll.h rmgui/core/layout.h \
     rmgui/core/focus.h rmgui/core/paint.h \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
@@ -144,6 +147,8 @@ RMGUI_PRIVATE_HEADERS = \
     rmgui/core/font_internal.h rmgui/core/draw_math.h \
     rmgui/core/paint_internal.h rmgui/core/fb_internal.h
 RMGUI_PRIVATE_HEADERS += rmgui/core/image_fill_internal.h
+RMGUI_PRIVATE_HEADERS += rmgui/core/skin_builtin_internal.h \
+                         rmgui/core/skin_art_internal.h
 RMGUI_PRIVATE_HEADERS += rmgui/core/draw_internal.h \
                          rmgui/effects/backdrop_internal.h rmgui/gpu/target_clip.h \
                          rmgui/gpu/target_shade.h rmgui/gpu/target_substream_internal.h

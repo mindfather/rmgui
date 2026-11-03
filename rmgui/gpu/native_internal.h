@@ -34,8 +34,7 @@ typedef enum {
     RMGUI_NATIVE_BLEND_ADD, RMGUI_NATIVE_BLEND_PREMULTIPLIED,
     RMGUI_NATIVE_BLEND_INVERT
 } rmgui__native_blend_t;
-typedef enum { RMGUI_NATIVE_NEAREST, RMGUI_NATIVE_LINEAR,
-    RMGUI_NATIVE_LINEAR_MIPMAP } rmgui__native_sampler_t;
+typedef enum { RMGUI_NATIVE_NEAREST, RMGUI_NATIVE_LINEAR } rmgui__native_sampler_t;
 /* flags low byte is family kind, next byte blend, next byte sampler;
  * high byte is family-specific. Color packs R in bits 0..7 through A 24..31.
  * p0/p1 and parameter rows are family-tagged, never interpreted by the store. */
@@ -211,5 +210,8 @@ struct rmgui_native {
 };
 /* Shared recorder validation: bounds/ownership then payload layouts. */
 rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *stream);
+/* As above, accumulating only debug pinned byte hashes actually requested. */
+rmgui_target_status_t rmgui__target_validate_stream_counted(
+    const rmgui_draw_stream_t *stream, size_t *hashed_bytes);
 int rmgui__target_replay_valid(const rmgui_draw_stream_t *stream);
 #endif

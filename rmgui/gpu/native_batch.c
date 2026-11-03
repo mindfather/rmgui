@@ -18,6 +18,7 @@ static int cheap_bridge(const rmgui__native_writer_t *w,size_t first,size_t coun
     float area=0;
     for (size_t i=first;i<first+count;++i) {
         const rmgui__native_instance_t *v=&w->instances[i];
+        if ((v->flags&RMGUI_NATIVE_KIND_MASK)>RMGUI_NATIVE_QUAD_GLYPH) return 0;
         float left=v->rect[0]>v->clip[0] ? v->rect[0] : v->clip[0];
         float top=v->rect[1]>v->clip[1] ? v->rect[1] : v->clip[1];
         float right=v->rect[0]+v->rect[2],bottom=v->rect[1]+v->rect[3];

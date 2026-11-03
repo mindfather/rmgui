@@ -1,6 +1,7 @@
 #ifndef RMGUI_NATIVE_RESOURCES_H
 #define RMGUI_NATIVE_RESOURCES_H
 #include "native_gpu.h"
+#include <string.h>
 
 /* Renderer-neutral, object-owned residency. No global mutable state, renderer
  * callbacks or ownership of source bytes. One instance per renderer object.
@@ -61,6 +62,7 @@ rmgui_native_result_t rmgui__gpu_store_upload(rmgui__gpu_store_t *store);
 typedef struct {
     size_t bindings, upload_bytes, glyph_upload_bytes, image_upload_bytes;
     size_t resident_hits, resident_misses, glyph_hits, glyph_misses;
+    size_t hashed_bytes, compared_bytes;
     size_t image_slots, mask_slots, surface_slots, used_slots, gpu_bytes;
     size_t atlas_bytes, image_bytes, mask_bytes, surface_bytes, staging_bytes;
     rmgui_native_capacity_t capacity;
@@ -117,6 +119,7 @@ struct rmgui__gpu_store {
     size_t mask_first, surface_first, slot_count;
     size_t image_upload_bytes, resident_hits, resident_misses;
     size_t glyph_hits, glyph_misses;
+    size_t hashed_bytes, compared_bytes;
     uint64_t serial, atlas_age;
     int atlas_written, begun;
     rmgui_native_capacity_t capacity;
@@ -139,4 +142,22 @@ void rmgui__gpu_atlas_restore(rmgui__gpu_store_t *);
 void rmgui__gpu_atlas_commit(rmgui__gpu_store_t *);
 /* Recorder's process-local content identity. */
 uint64_t rmgui__target_content_hash(const void *, size_t);
+/* Saturating requested byte lengths, owned by this store's transaction.
+ * Scalar key tests and copies are not byte hash/comparison operations. */
+static inline void rmgui__gpu_count_bytes(size_t *counter, size_t bytes)
+{
+    *counter=bytes>SIZE_MAX-*counter ? SIZE_MAX : *counter+bytes;
+}
+static inline uint64_t rmgui__gpu_hash(rmgui__gpu_store_t *g,
+    const void *bytes, size_t count)
+{
+    rmgui__gpu_count_bytes(&g->hashed_bytes,count);
+    return rmgui__target_content_hash(bytes,count);
+}
+static inline int rmgui__gpu_compare(rmgui__gpu_store_t *g,
+    const void *a, const void *b, size_t count)
+{
+    rmgui__gpu_count_bytes(&g->compared_bytes,count);
+    return memcmp(a,b,count);
+}
 #endif

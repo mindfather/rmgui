@@ -12,6 +12,9 @@ static rmgui_font_t text_font;
 static unsigned char *text_font_bytes;
 static const char text_line[]="Native GPU 0123";
 static int text_width=TW,text_height=TH,text_translucent;
+static int text_sampling_active,text_sampling_reused;
+static rmgui__native_program_t text_sampling_program;
+static rmgui__native_sampler_t text_sampling_sampler;
 
 static void text_guard(int on)
 {
@@ -38,11 +41,33 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
     text_guard(1);
     CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
         .width=text_width,.height=text_height,.transparent_initial=1})==RMGUI_NATIVE_OK);
+    if (text_sampling_active) {
+        CHECK(native->writer.run_count==1 &&
+            native->writer.runs[0].key.program==text_sampling_program);
+        CHECK(native->plan_reused==text_sampling_reused);
+        if (text_sampling_program==RMGUI_NATIVE_PROGRAM_PAINT)
+            CHECK(native->writer.runs[0].key.sampler==text_sampling_sampler);
+        size_t glyphs=0;
+        for (size_t i=0;i<native->writer.instance_count;++i) {
+            const rmgui__native_instance_t *v=&native->writer.instances[i];
+            unsigned kind=v->flags&RMGUI_NATIVE_KIND_MASK;
+            if (text_sampling_program==RMGUI_NATIVE_PROGRAM_FIELD ||
+                text_sampling_program==RMGUI_NATIVE_PROGRAM_GEOMETRY)
+                glyphs+=kind==RMGUI_NATIVE_QUAD_GLYPH+8;
+            else if (kind==RMGUI_NATIVE_QUAD_GLYPH) {
+                if (text_sampling_program==RMGUI_NATIVE_PROGRAM_PAINT) CHECK(v->p0[0]==-4);
+                ++glyphs;
+            }
+        }
+        CHECK(glyphs==2);
+    }
     if (fault || dx || dy) {
         rmgui__native_instance_t *first=NULL,*second=NULL;
         for (size_t i=0;i<native->writer.instance_count;++i) {
             rmgui__native_instance_t *v=&native->writer.instances[i];
-            if ((v->flags&RMGUI_NATIVE_KIND_MASK)!=RMGUI_NATIVE_QUAD_GLYPH) continue;
+            unsigned kind=v->flags&RMGUI_NATIVE_KIND_MASK;
+            if (kind!=RMGUI_NATIVE_QUAD_GLYPH &&
+                !(text_sampling_active && kind==RMGUI_NATIVE_QUAD_GLYPH+8)) continue;
             v->rect[0]+=dx; v->rect[1]+=dy;
             if (!first) first=v; else if (!second) second=v;
         }
@@ -251,24 +276,179 @@ static void text_transactions(const rmgui_native_desc_t *large)
     rmgui_native_release(native);
 }
 
+static void text_filter_half(const uint8_t *integer)
+{
+    for (int y=0;y<text_height;++y) for (int x=0;x<text_width;++x) for (int c=0;c<4;++c) {
+        unsigned sum=integer[4*(y*text_width+x)+c];
+        if (x) sum+=integer[4*(y*text_width+x-1)+c];
+        if (y) sum+=integer[4*((y-1)*text_width+x)+c];
+        if (x && y) sum+=integer[4*((y-1)*text_width+x-1)+c];
+        text_cpu[4*(y*text_width+x)+c]=(uint8_t)((sum+2)/4);
+    }
+}
+
 static void text_fractional(rmgui_native_t *native)
 {
     /* The recorder is integer-positioned and LAYER remains a declared refusal.
      * Exercise the float placement/sampling kernel before the bounded upload. */
     text_pair(0,101,0,0);
     uint8_t integer[W*H*4]; memcpy(integer,text_cpu,sizeof integer);
-    for (int y=0;y<H;++y) for (int x=0;x<W;++x) for (int c=0;c<4;++c) {
-        unsigned sum=integer[4*(y*W+x)+c];
-        if (x) sum+=integer[4*(y*W+x-1)+c];
-        if (y) sum+=integer[4*((y-1)*W+x)+c];
-        if (x && y) sum+=integer[4*((y-1)*W+x-1)+c];
-        text_cpu[4*(y*W+x)+c]=(uint8_t)((sum+2)/4);
-    }
+    text_filter_half(integer);
     text_render(native,0,.5f,.5f);
     native_report report;
     CHECK(text_compare(1,&report));
     printf("PASS native-text subpixel-kernel offset=.5,.5 ink-mae=%.9g ink-max=%.9g\n",
         report.ink_mae,report.ink_max);
+}
+
+static void text_sampling_carriers(const rmgui_native_desc_t *large)
+{
+    static const uint8_t coverage[2][5*3]={
+        {255,0,192,0,64, 32,0,0,160,255, 128,0,240,48,192},
+        {0,255,0,192,32, 224,0,160,16,255, 32,192,64,240,0}};
+    static const int origins[2][2]={{-2,2},{10,6}};
+    static const rmgui_rect_t clips[2]={{0,3,6,3},{11,7,5,3}};
+    static const rmgui__native_program_t programs[]={RMGUI_NATIVE_PROGRAM_CHEAP,
+        RMGUI_NATIVE_PROGRAM_FIELD,RMGUI_NATIVE_PROGRAM_GEOMETRY,
+        RMGUI_NATIVE_PROGRAM_PAINT,RMGUI_NATIVE_PROGRAM_PAINT};
+    uint8_t integer[32*24*4],regions[20*12];
+    uint8_t source_pixels[2*2*4]={255,31,17,255, 11,255,37,255,
+        53,19,255,255, 211,173,7,255};
+    rmgui_fb_t source={2,2,source_pixels};
+    rmgui_native_desc_t desc=*large;
+    desc.storage.atlas_width=250; desc.storage.atlas_height=190;
+    text_width=32; text_height=24; text_translucent=0;
+    for (size_t carrier=0;carrier<sizeof programs/sizeof programs[0];++carrier) {
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+        rmgui__gpu_store_view_t atlas;
+        CHECK(rmgui__gpu_store_view(native->store,RMGUI_GPU_SLOT_GLYPH,&atlas));
+        CHECK(atlas.width==250 && atlas.height==190 &&
+            atlas.allocated_width==250 && atlas.allocated_height==190);
+        sg_image_desc atlas_image=sg_query_image_desc(atlas.image);
+        CHECK(atlas_image.width==250 && atlas_image.height==190 &&
+            atlas_image.pixel_format==SG_PIXELFORMAT_R8);
+        memset(integer,0,sizeof integer);
+        for (int glyph=0;glyph<2;++glyph) for (int y=0;y<3;++y) for (int x=0;x<5;++x) {
+            int column=origins[glyph][0]+x,row=origins[glyph][1]+y;
+            if (column<0 || column>=text_width) continue;
+            memset(integer+4*(row*text_width+column),coverage[glyph][y*5+x],4);
+        }
+        text_sampling_active=1; text_sampling_program=programs[carrier];
+        text_sampling_sampler=carrier==4 ? RMGUI_NATIVE_LINEAR : RMGUI_NATIVE_NEAREST;
+        for (int frame=0;frame<3;++frame) {
+            int fractional=frame==2;
+            rmgui_target_t gpu=reset(&text_record,text_width,text_height);
+            for (int glyph=0;glyph<2;++glyph) {
+                if (glyph) {
+                    rmgui_rect_t rect={24,16,4,4},all={0,0,text_width,text_height};
+                    if (carrier==1) {
+                        rmgui_gradient_stop_t stops[2]={{0,{255,31,17,255}},{65535,{11,53,255,255}}};
+                        CHECK(rmgui_gradient_linear_to(&gpu,all,rect,
+                            (rmgui_draw_point_t){24*Q,16*Q},(rmgui_draw_point_t){28*Q,16*Q},
+                            stops,2,RMGUI_DRAW_MODE_OVER)==0);
+                    } else if (carrier==2) {
+                        rmgui_draw_point_t points[3]={{24*Q,16*Q},{28*Q,16*Q},{24*Q,20*Q}};
+                        rmgui_draw_aa_polygon_to(&gpu,all,points,3,
+                            (rmgui_color_t){255,31,17,255},RMGUI_DRAW_MODE_OVER);
+                    } else if (carrier>=3)
+                        rmgui_fb_composite_to(&gpu,&source,(rmgui_rect_t){0,0,2,2},
+                            rect,all,rect,0,NULL,rect,carrier==3,
+                            (rmgui_color_t){255,255,255,255});
+                }
+                uint32_t id=rmgui_target_glyph(&gpu,UINT64_C(1130),51+glyph,3,
+                    coverage[glyph],5,3,5,0,0);
+                CHECK(id!=UINT32_MAX);
+                rmgui_draw_command_t *command=rmgui_target_command(&gpu,RMGUI_CMD_GLYPH);
+                CHECK(command!=NULL);
+                command->resource=id;
+                command->rect=(rmgui_rect_t){origins[glyph][0],origins[glyph][1],19,11};
+                command->clip=clips[glyph];
+                rmgui_target_basic_args_t args={.color={255,255,255,255}};
+                memcpy(command->data,&args,sizeof args);
+                ++text_record.stream.glyph_placements;
+            }
+            CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
+            memcpy(text_cpu,integer,sizeof integer);
+            if (fractional) text_filter_half(integer);
+            for (int y=0;y<text_height;++y) for (int x=0;x<text_width;++x)
+                if (!contains(clips[0],x,y) && !contains(clips[1],x,y))
+                    memset(text_cpu+4*(y*text_width+x),0,4);
+            text_sampling_reused=frame!=0;
+            text_render(native,0,fractional ? .5f : 0,fractional ? .5f : 0);
+            for (int y=0;y<12;++y) for (int x=0;x<20;++x)
+                regions[y*20+x]=text_cpu[4*(y*text_width+x)+3] ?
+                    NATIVE_REGION_INK | (fractional ? NATIVE_REGION_EDGE : 0) : 0;
+            native_image expected={text_cpu,20,12,32*4},actual={text_gpu,20,12,32*4};
+            native_roi meta={.roi={0,0,20,12},.regions=regions,.grayscale=1};
+            native_report report;
+            int good=native_compare(NATIVE_GLYPH,expected,actual,&meta,&report);
+            if (!good) { native_report_print(stderr,NATIVE_GLYPH,&report); fputc('\n',stderr); }
+            CHECK(good);
+            CHECK(rmgui_native_stats(native).glyph_upload_bytes==(frame ? 0 : 2u*5u*3u));
+            printf("PASS native-text sampling carrier=%zu phase=%s offset=%s atlas=250x190 ink-mae=%.9g ink-max=%.9g\n",
+                carrier,frame==0 ? "cold" : frame==1 ? "retained-plan" : "fractional-atlas-warm",
+                fractional ? ".5,.5" : "0,0",report.ink_mae,report.ink_max);
+        }
+        text_sampling_active=0;
+        rmgui_native_release(native);
+    }
+}
+
+static void text_zero_coverage(const rmgui_native_desc_t *desc)
+{
+    static const uint8_t levels[]={0,1,128,255};
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque) {
+        uint8_t coverage[8*4];
+        int width=4*scale,height=2*scale;
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+            coverage[y*width+x]=levels[x/scale];
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,desc)==RMGUI_NATIVE_OK);
+        text_width=32*scale; text_height=24*scale; text_translucent=!opaque;
+        uint8_t alpha=opaque ? 255 : 0;
+        for (int frame=0;frame<3;++frame) {
+            int x=(5+(frame==2 ? 3 : 0))*scale,y=(6+(frame==2 ? 2 : 0))*scale;
+            rmgui_rect_t clip=frame==2 ? (rmgui_rect_t){x,y+scale,width,scale} :
+                (rmgui_rect_t){0,0,text_width,text_height};
+            rmgui_target_t gpu=reset(&text_record,text_width,text_height);
+            uint32_t id=rmgui_target_glyph(&gpu,UINT64_C(1080)+(uint64_t)scale,42,height,
+                coverage,width,height,width,0,0);
+            CHECK(id!=UINT32_MAX);
+            rmgui_fb_clear_to(&gpu,(rmgui_color_t){0,0,0,alpha});
+            rmgui_fb_fill_rect_to(&gpu,(rmgui_rect_t){x,y,scale,height},
+                (rmgui_color_t){17,31,53,alpha});
+            rmgui_draw_command_t *c=rmgui_target_command(&gpu,RMGUI_CMD_GLYPH);
+            CHECK(c!=NULL);
+            c->resource=id;
+            c->rect=(rmgui_rect_t){x,y,width,height};
+            c->clip=clip;
+            rmgui_target_basic_args_t args={.color={255,255,255,255}};
+            memcpy(c->data,&args,sizeof args);
+            ++text_record.stream.glyph_placements;
+            CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
+            memset(text_cpu,0,sizeof text_cpu);
+            for (int row=0;row<text_height;++row) for (int column=0;column<text_width;++column) {
+                uint8_t *pixel=text_cpu+4*(row*text_width+column);
+                pixel[3]=alpha;
+                if (column>=x && column<x+scale && row>=y && row<y+height) {
+                    pixel[0]=17; pixel[1]=31; pixel[2]=53;
+                }
+                if (column>=x+scale && column<x+width && row>=y && row<y+height &&
+                    contains(clip,column,row)) {
+                    uint8_t value=levels[(column-x)/scale];
+                    pixel[0]=pixel[1]=pixel[2]=value;
+                    pixel[3]=opaque ? 255 : value;
+                }
+            }
+            text_render(native,0,0,0);
+            CHECK(!memcmp(text_cpu,text_gpu,(size_t)text_width*(size_t)text_height*4));
+            printf("PASS native-text exact-zero coverage=0,1,128,255 background=%s dpr=%d frame=%s hidden-rgb/gutter/clip exact\n",
+                opaque ? "opaque" : "transparent",scale,
+                frame==0 ? "cold" : frame==1 ? "warm" : "changed-position-clip");
+        }
+        rmgui_native_release(native);
+    }
 }
 
 int main(void)
@@ -287,6 +467,8 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     text_dense_matrix(native); text_transactions(&desc); text_fractional(native);
+    text_zero_coverage(&desc);
+    text_sampling_carriers(&desc);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     rmgui_font_fini(&text_font); free(text_font_bytes);

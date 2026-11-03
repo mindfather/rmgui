@@ -48,6 +48,7 @@ void rmgui__gpu_store_cancel(rmgui__gpu_store_t *g)
     g->upload_used=g->upload_count=g->glyph_upload_bytes=0;
     g->image_upload_bytes=g->resident_hits=g->resident_misses=0;
     g->glyph_hits=g->glyph_misses=0;
+    g->hashed_bytes=g->compared_bytes=0;
     g->capacity=RMGUI_NATIVE_CAPACITY_NONE;
     for (size_t i=0;i<g->slot_count;++i) {
         g->slots[i].claim=0;
@@ -318,9 +319,10 @@ static int same_content(const rmgui__gpu_content_t *a, const rmgui__gpu_content_
         a->height==b->height && a->hash==b->hash;
 }
 
-static int same_bytes(const unsigned char *a, const unsigned char *b, size_t n)
+static int same_bytes(rmgui__gpu_store_t *g,
+    const unsigned char *a, const unsigned char *b, size_t n)
 {
-    return a==b || memcmp(a,b,n)==0;
+    return a==b || rmgui__gpu_compare(g,a,b,n)==0;
 }
 
 static const unsigned char *source_bytes(const rmgui_draw_stream_t *s,
@@ -346,8 +348,8 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
     for (size_t i=first;i<end;++i) {
         const rmgui__gpu_pool_slot_t *v=&g->slots[i];
         if (!v->claim) continue;
-        if (v->pending ? same_content(&v->pending_content,&key) && same_bytes(v->pending,bytes,r->bytes) :
-            same_content(&v->content,&key) && same_bytes(v->shadow,bytes,r->bytes)) {
+        if (v->pending ? same_content(&v->pending_content,&key) && same_bytes(g,v->pending,bytes,r->bytes) :
+            same_content(&v->content,&key) && same_bytes(g,v->shadow,bytes,r->bytes)) {
             *out=v->claim;
             ++g->resident_hits;
             return RMGUI_NATIVE_OK;
@@ -359,7 +361,7 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
     for (size_t i=first;i<end && !resident;++i) {
         rmgui__gpu_pool_slot_t *v=&g->slots[i];
         if (!slot_free_fit(v,key.width,key.height) || slot_area(v)!=least) continue;
-        resident=same_content(&v->content,&key) && same_bytes(v->shadow,bytes,r->bytes);
+        resident=same_content(&v->content,&key) && same_bytes(g,v->shadow,bytes,r->bytes);
         if (resident || !slot ||
             (slot->content.channels && (!v->content.channels || v->used<slot->used))) slot=v;
     }
@@ -536,6 +538,7 @@ rmgui__gpu_store_stats_t rmgui__gpu_store_stats(const rmgui__gpu_store_t *g)
         .upload_bytes=g->upload_used,.glyph_upload_bytes=g->glyph_upload_bytes,
         .image_upload_bytes=g->image_upload_bytes,.resident_hits=g->resident_hits,
         .resident_misses=g->resident_misses,.glyph_hits=g->glyph_hits,.glyph_misses=g->glyph_misses,
+        .hashed_bytes=g->hashed_bytes,.compared_bytes=g->compared_bytes,
         .image_slots=g->mask_first,.mask_slots=g->surface_first-g->mask_first,
         .surface_slots=g->slot_count-g->surface_first,.capacity=g->capacity,
         .atlas_bytes=(size_t)g->desc.atlas_width*(size_t)g->desc.atlas_height,

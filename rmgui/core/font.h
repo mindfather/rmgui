@@ -5,15 +5,21 @@
  * rmgui_font_t with rmgui_font_init before any measuring or painting.
  *
  * Ownership. A font is plain caller storage of RMGUI_FONT_BYTES: the face
- * table and the glyph-cache index live inside it. rmgui_font_draw allocates
- * on glyph-cache misses only: up to 1536 glyph records, atlas pages (128 KiB
- * each, at most 4) and bitmaps of glyphs too large for an atlas cell (at most
- * 16 MiB together) stay until rmgui_font_fini, the
- * one release site; the rasterizer's scratch is freed before the call
- * returns. Measuring never allocates, and drawing already-cached glyphs never
- * allocates. A zero-filled rmgui_font_t (static storage, or one released by
- * rmgui_font_fini) holds no face: measures answer 0 (-1 where they return a
- * status) and draws paint nothing.
+ * table and the glyph-cache index live inside it. The cache holds at most
+ * 1536 resident (glyph, pixel size) pairs across all sizes, not 1536 glyphs
+ * over the font's lifetime. Atlas space can force earlier eviction, depending
+ * on glyph and cell dimensions. Recency-based eviction reuses glyph records
+ * and atlas cells, frees empty bands for reuse and frees evicted standalone
+ * bitmaps. The lazily allocated glyph-record array and atlas pages (128 KiB
+ * each, at most 4) remain allocated until rmgui_font_fini; standalone bitmaps
+ * for glyphs too large for an atlas cell share a 16 MiB resident budget.
+ * rmgui_font_fini releases all remaining cache allocations. CPU drawing
+ * allocates only on cache misses; rasterizer scratch is freed before return.
+ * Measuring never allocates, and CPU drawing already-cached glyphs never
+ * allocates. Explicit RECORD targets have separate preparation and storage
+ * contracts (target_font.h). A zero-filled rmgui_font_t (static storage, or
+ * one released by rmgui_font_fini) holds no face: measures answer 0 (-1 where
+ * they return a status) and draws paint nothing.
  *
  * Threads. A `const rmgui_font_t *` parameter only reads the font; any number
  * of threads may measure one font at once while no thread draws with it,
@@ -25,9 +31,10 @@
  * font explicitly: painters take `rmgui_font_t *` as the parameter after the
  * framebuffer, measure functions take `const rmgui_font_t *` first. State
  * that measures between calls borrows a pointer that must outlive it: the
- * layout kernel through its text-measure userdata
- * (rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) and
- * the field through rmgui_field_metrics_t.font.
+ * layout kernel through its default text-measure userdata
+ * (rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) or a
+ * node's text_measure_userdata override, and the field through
+ * rmgui_field_metrics_t.font.
  *
  * Sizes (`font_px`) are integer pixel heights; coordinates and widths are
  * framebuffer pixels. A size below 1 measures 0 and draws nothing. Sizes
@@ -87,10 +94,14 @@ int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
  * holds no face and may be initialized again. Cannot fail; NULL is
  * ignored. */
 void rmgui_font_fini(rmgui_font_t *font);
-/* Monotonic count of glyphs rmgui_font_draw skipped since initialization
- * because the glyph cache could not store them (heap exhaustion, or a glyph
- * bitmap beyond the 16 MiB oversize budget). A draw that left the count
- * unchanged painted every glyph. 0 for NULL. */
+/* Monotonic count of failed glyph-cache requests since initialization,
+ * during CPU drawing or explicit-target preparation. Counts cache storage
+ * allocation failures, unrepresentable raster bounds, oversize bitmaps
+ * beyond the 16 MiB budget and reported raster preparation failures. Each
+ * counted failure occurs before that glyph is blended. An unchanged count
+ * means no such failure was reported, not that every glyph was visible.
+ * This is not a complete rasterizer or explicit-target error status. 0 for
+ * NULL. */
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font);
 
 /* Width in pixels of `text[0, length)` at `font_px`, saturating at INT_MAX;
@@ -110,7 +121,8 @@ size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
                       size_t length, int font_px, int max_w);
 
 /* rmgui_text_measure_fn over the rmgui_font_t `font` points to (the
- * layout kernel's userdata). With `max_w` <= 0 it measures the
+ * node's text_measure_userdata, or the kernel's userdata when NULL).
+ * With `max_w` <= 0 it measures the
  * NUL-terminated `text` as one line: *out_w = width, *out_h = line height.
  * With `max_w` > 0 it wraps `text` exactly as the painters do, with
  * rmgui_text_flow_line_prefix over rmgui_font_measure_prefix: *out_w is the
@@ -137,8 +149,10 @@ int rmgui_font_measure_prefix(const void *font, const char *text,
 /* Paints `text[0, length)` at `font_px` with its line box's top-left at
  * (x, y) in `color`, coverage scaling `color.a`, blended over the
  * framebuffer. Writes only pixels inside `clip` and the framebuffer. A glyph
- * the cache cannot store is skipped and counted by
- * rmgui_font_dropped_glyphs. Nothing is drawn for a NULL font, framebuffer
+ * whose cache storage or raster preparation reports failure is skipped as
+ * a whole before blending and counted by rmgui_font_dropped_glyphs; its
+ * normal pen advance remains and later glyphs are still attempted. This is
+ * not whole-text atomicity. Nothing is drawn for a NULL font, framebuffer
  * or text, `color.a` == 0, an empty `clip`, `font_px` < 1 or a font holding
  * no face. */
 void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,

@@ -711,6 +711,171 @@ static void test_measure_cache(void)
     assert(g_measures == 2 && rect_of(leaf).w == 300);
 }
 
+typedef struct { int advance, line_h, ellipsis_w; } test_face_t;
+static const test_face_t g_face_narrow = {4, 10, 4};
+static const test_face_t g_face_wide = {8, 14, 10};
+static const test_face_t g_face_default = {6, 12, 6};
+
+/* Independent fixed-pitch faces; U+2026 is one glyph, not three bytes. */
+static int face_measure(const void *ud, const char *text, int px, int max_w, int *w, int *h)
+{
+    const test_face_t *face = ud ? ud : &g_face_default;
+    int width = strcmp(text, "\xe2\x80\xa6") == 0
+        ? face->ellipsis_w : (int)strlen(text) * face->advance;
+    int lines = 1;
+    assert(px == 12);
+    ++g_measures;
+    if (max_w > 0 && width > max_w) {
+        lines = (width + max_w - 1) / max_w;
+        width = max_w;
+    }
+    *w = width;
+    *h = lines * face->line_h;
+    return 0;
+}
+
+static void test_node_text_faces_natural(void)
+{
+    static const rmgui_layout_node_kind_t kinds[] = {
+        RMGUI_LAYOUT_NODE_KIND_TEXT, RMGUI_LAYOUT_NODE_KIND_BUTTON,
+        RMGUI_LAYOUT_NODE_KIND_SELECTABLE
+    };
+    rmgui_layout_node_t n, got;
+    size_t root, branch, narrow, wide, fallback;
+    size_t i;
+    for (i = 0; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        fresh();
+        rmgui_layout_set_text_measure(&g_k, face_measure, &g_face_default);
+        n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX); root = add(-1, &n);
+        n = decl(2, RMGUI_LAYOUT_NODE_KIND_VBOX); branch = add((int)root, &n);
+        n = decl(3, kinds[i]); n.text = "abcdef"; n.font_px = 12;
+        n.text_measure_userdata = &g_face_narrow; narrow = add((int)branch, &n);
+        n.id = 4; n.text_measure_userdata = &g_face_wide; wide = add((int)root, &n);
+        n.id = 5; n.text_measure_userdata = NULL; fallback = add((int)root, &n);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(rect_is(rect_of(narrow), 0, 0, 24, 10));
+        assert(rect_is(rect_of(branch), 0, 0, 24, 10));
+        assert(rect_is(rect_of(wide), 24, 0, 48, 14));
+        assert(rect_is(rect_of(fallback), 72, 0, 36, 12));
+        assert(g_measures == 3);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(g_measures == 3);
+        assert(rmgui_layout_node_get(&g_k, narrow, &got) == 0);
+        assert(got.text_measure_userdata == &g_face_narrow && got.text == n.text);
+        got.text_measure_userdata = &g_face_wide;
+        assert(rmgui_layout_update(&g_k, narrow, &got) == 0);
+        assert(rmgui_layout_node_get(&g_k, narrow, &n) == 0);
+        assert(n.text_measure_userdata == &g_face_wide);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(g_measures == 4);
+        assert(rect_is(rect_of(branch), 0, 0, 48, 14));
+        assert(rect_is(rect_of(narrow), 0, 0, 48, 14));
+        assert(rect_of(wide).x == 48 && rect_of(fallback).x == 96);
+        n.text_measure_userdata = NULL;
+        assert(rmgui_layout_update(&g_k, narrow, &n) == 0);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(rect_is(rect_of(branch), 0, 0, 36, 12));
+        assert(rect_of(wide).x == 36 && rect_of(fallback).x == 84);
+        assert(rmgui_layout_node_get(&g_k, narrow, &got) == 0);
+        assert(got.text_measure_userdata == NULL);
+        rmgui_layout_set_text_measure(&g_k, face_measure, &g_face_narrow);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(rect_of(narrow).w == 24 && rect_of(wide).w == 48);
+        assert(rect_of(fallback).w == 24);
+    }
+}
+
+/* NULL text still has the callback's line height; this also exercises updates
+ * without the unconditional non-NULL-text invalidation path. */
+static void test_node_text_face_empty_update(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, branch, leaf, sibling;
+    fresh();
+    rmgui_layout_set_text_measure(&g_k, face_measure, NULL);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX); root = add(-1, &n);
+    n.id = 2; branch = add((int)root, &n);
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_TEXT); n.font_px = 12;
+    leaf = add((int)branch, &n);
+    n = fixed(4, 10, 5); sibling = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 100, 100}) == 0);
+    assert(rect_of(branch).h == 12 && rect_of(sibling).y == 12);
+    assert(g_measures == 1);
+    assert(rmgui_layout_node_get(&g_k, leaf, &n) == 0);
+    assert(n.text == NULL && n.text_measure_userdata == NULL);
+    n.text_measure_userdata = &g_face_wide;
+    assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 100, 100}) == 0);
+    assert(g_measures == 2);
+    assert(rect_of(leaf).h == 14 && rect_of(branch).h == 14);
+    assert(rect_of(sibling).y == 14);
+    n.text_measure_userdata = NULL;
+    assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 100, 100}) == 0);
+    assert(rect_of(branch).h == 12 && rect_of(sibling).y == 12);
+}
+
+static void test_node_text_faces_wrap(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, branch, narrow, wide, fallback;
+    fresh();
+    rmgui_layout_set_text_measure(&g_k, face_measure, &g_face_default);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX); root = add(-1, &n);
+    n.id = 2; branch = add((int)root, &n);
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_TEXT); n.text = "abcdef"; n.font_px = 12;
+    n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP; n.text_align = RMGUI_LAYOUT_ALIGN_END;
+    n.text_measure_userdata = &g_face_narrow; narrow = add((int)branch, &n);
+    n.id = 4; n.text_measure_userdata = &g_face_wide; wide = add((int)root, &n);
+    n.id = 5; n.text_measure_userdata = NULL; fallback = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 24, 100}) == 0);
+    assert(rect_is(rect_of(narrow), 0, 0, 24, 10));
+    assert(rect_is(rect_of(wide), 0, 10, 24, 28));
+    assert(rect_is(rect_of(fallback), 0, 38, 24, 24));
+    assert(rmgui_layout_snapshot_node(&g_k, narrow)->flow_w == 24);
+    assert(rmgui_layout_snapshot_node(&g_k, wide)->flow_w == 24);
+    assert(rmgui_layout_node_get(&g_k, narrow, &n) == 0);
+    n.text_measure_userdata = &g_face_wide;
+    assert(rmgui_layout_update(&g_k, narrow, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 24, 100}) == 0);
+    assert(rect_of(branch).h == 28 && rect_of(narrow).h == 28);
+    assert(rect_of(wide).y == 28 && rect_of(fallback).y == 56);
+}
+
+static void test_node_text_faces_ellipsis(void)
+{
+    rmgui_layout_node_t n;
+    const rmgui_layout_snapshot_node_t *s;
+    size_t root, narrow, wide, fallback;
+    fresh();
+    rmgui_layout_set_text_measure(&g_k, face_measure, &g_face_default);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX); root = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_TEXT); n.text = "abcdefghij"; n.font_px = 12;
+    n.preferred_w = 30; n.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    n.text_align = RMGUI_LAYOUT_ALIGN_END;
+    n.text_measure_userdata = &g_face_narrow; narrow = add((int)root, &n);
+    n.id = 3; n.text_measure_userdata = &g_face_wide; wide = add((int)root, &n);
+    n.id = 4; n.text_measure_userdata = NULL; fallback = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 30, 100}) == 0);
+    s = rmgui_layout_snapshot_node(&g_k, narrow);
+    assert(s->rect.h == 10 && s->text_bytes == 6 && s->text_x == 2);
+    assert(s->text_ellipsis && s->text_truncated);
+    s = rmgui_layout_snapshot_node(&g_k, wide);
+    assert(s->rect.h == 14 && s->text_bytes == 2 && s->text_x == 4);
+    assert(s->text_ellipsis && s->text_truncated);
+    s = rmgui_layout_snapshot_node(&g_k, fallback);
+    assert(s->rect.h == 12 && s->text_bytes == 4 && s->text_x == 0);
+    assert(s->text_ellipsis && s->text_truncated);
+    assert(rmgui_layout_node_get(&g_k, narrow, &n) == 0);
+    n.text_measure_userdata = &g_face_wide;
+    assert(rmgui_layout_update(&g_k, narrow, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 30, 100}) == 0);
+    s = rmgui_layout_snapshot_node(&g_k, narrow);
+    assert(s->rect.h == 14 && s->text_bytes == 2 && s->text_x == 4);
+    assert(s->text_ellipsis && s->text_truncated);
+    assert(rect_of(wide).y == 14 && rect_of(fallback).y == 28);
+}
+
 /* Arranges with the stack origin in this frame; called through a volatile
  * pointer so no compiler folds it into a caller with large locals. */
 static int arrange_from_here(size_t root, int w, int h)
@@ -1507,6 +1672,10 @@ int main(void)
     test_resize_and_hide_reflow();
     test_flex_extremes();
     test_measure_cache();
+    test_node_text_faces_natural();
+    test_node_text_face_empty_update();
+    test_node_text_faces_wrap();
+    test_node_text_faces_ellipsis();
     test_stack_depth();
     test_focus_traversal();
     test_overlay_popup();

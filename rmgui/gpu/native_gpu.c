@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-uint64_t rmgui__target_content_hash(const void *, size_t);
 uint64_t rmgui__target_pinned_hash(const void *, size_t);
 
 static int outside(void)
@@ -233,9 +232,10 @@ void rmgui_native_release(rmgui_native_t *g)
     free(g->writer.dependencies); free(g->resource_map); free(g->stream_guards); free(g);
 }
 
-static rmgui_native_result_t validate_stream(const rmgui_draw_stream_t *s)
+static rmgui_native_result_t validate_stream(rmgui_native_t *g,
+    const rmgui_draw_stream_t *s)
 {
-    rmgui_target_status_t status=rmgui__target_validate_stream(s);
+    rmgui_target_status_t status=rmgui__target_validate_stream_counted(s,&g->store->hashed_bytes);
     if (status==RMGUI_TARGET_RESOURCE_CHANGED) return RMGUI_NATIVE_CHANGED;
     if (status==RMGUI_TARGET_STATE) return RMGUI_NATIVE_STATE;
     if (status!=RMGUI_TARGET_OK || !rmgui__target_replay_valid(s)) return RMGUI_NATIVE_INVALID;
@@ -247,12 +247,12 @@ static void guard_stream(rmgui_native_t *g, const rmgui_draw_stream_t *s)
     rmgui__native_stream_guard_t *guard=&g->stream_guards[g->stream_guard_count++];
     guard->source=s;
     memcpy(&guard->header,s,sizeof *s);
-    guard->commands=rmgui__target_content_hash(s->commands,s->command_count*sizeof *s->commands);
-    guard->payload=rmgui__target_content_hash(s->payload,s->payload_bytes);
-    guard->resources=rmgui__target_content_hash(s->resources,s->resource_count*sizeof *s->resources);
+    guard->commands=rmgui__gpu_hash(g->store,s->commands,s->command_count*sizeof *s->commands);
+    guard->payload=rmgui__gpu_hash(g->store,s->payload,s->payload_bytes);
+    guard->resources=rmgui__gpu_hash(g->store,s->resources,s->resource_count*sizeof *s->resources);
 }
 
-static int resource_unchanged(const rmgui_draw_resource_t *r)
+static int resource_unchanged(rmgui_native_t *g, const rmgui_draw_resource_t *r)
 {
     const void *bytes=NULL;
     if (r->kind==RMGUI_RESOURCE_PINNED_RGBA || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
@@ -266,21 +266,26 @@ static int resource_unchanged(const rmgui_draw_resource_t *r)
             (uint64_t)(uintptr_t)mask->coverage!=r->identity) return 0;
         bytes=mask->coverage;
     }
+#ifndef NDEBUG
+    if (bytes) rmgui__gpu_count_bytes(&g->store->hashed_bytes,r->bytes);
+#else
+    (void)g;
+#endif
     return !bytes || rmgui__target_pinned_hash(bytes,r->bytes)==r->hash;
 }
 
-static int streams_unchanged(const rmgui_native_t *g)
+static int streams_unchanged(rmgui_native_t *g)
 {
     for (size_t i=0;i<g->stream_guard_count;++i) {
         const rmgui__native_stream_guard_t *guard=&g->stream_guards[i];
         const rmgui_draw_stream_t *s=guard->source;
-        if (memcmp(s,&guard->header,sizeof *s) ||
-            rmgui__target_content_hash(s->resources,s->resource_count*sizeof *s->resources)!=guard->resources)
+        if (rmgui__gpu_compare(g->store,s,&guard->header,sizeof *s) ||
+            rmgui__gpu_hash(g->store,s->resources,s->resource_count*sizeof *s->resources)!=guard->resources)
             return 0;
-        if (rmgui__target_content_hash(s->commands,s->command_count*sizeof *s->commands)!=guard->commands ||
-            rmgui__target_content_hash(s->payload,s->payload_bytes)!=guard->payload) return 0;
+        if (rmgui__gpu_hash(g->store,s->commands,s->command_count*sizeof *s->commands)!=guard->commands ||
+            rmgui__gpu_hash(g->store,s->payload,s->payload_bytes)!=guard->payload) return 0;
         for (size_t j=0;j<s->resource_count;++j)
-            if (!resource_unchanged(&s->resources[j])) return 0;
+            if (!resource_unchanged(g,&s->resources[j])) return 0;
     }
     return 1;
 }
@@ -418,7 +423,7 @@ rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *g,
     rmgui__gpu_store_begin(g->store);
     rmgui__native_effects_frame_begin(g);
     rmgui__native_field_frame_begin(g);
-    rmgui_native_result_t result=validate_stream(stream);
+    rmgui_native_result_t result=validate_stream(g,stream);
     if (result==RMGUI_NATIVE_OK && (stream->width!=frame->width || stream->height!=frame->height))
         result=RMGUI_NATIVE_INVALID;
     if (result==RMGUI_NATIVE_OK) result=validate_bindings(g);
@@ -453,6 +458,7 @@ static void resource_stats(rmgui_native_t *g)
 {
     rmgui__gpu_store_stats_t store=rmgui__gpu_store_stats(g->store);
     rmgui_native_stats_t *s=&g->pending_stats;
+    s->hashed_bytes=store.hashed_bytes; s->compared_bytes=store.compared_bytes;
     s->glyph_hits=store.glyph_hits; s->glyph_misses=store.glyph_misses;
     s->image_hits=store.resident_hits; s->image_misses=store.resident_misses;
     s->glyph_upload_bytes=store.glyph_upload_bytes;

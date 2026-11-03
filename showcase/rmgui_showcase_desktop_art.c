@@ -5,164 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
-static rmgui_color_t blend(rmgui_color_t a, rmgui_color_t b, int t)
-{
-    rmgui_color_t c;
-    t = t < 0 ? 0 : t > 256 ? 256 : t;
-    c.r = (uint8_t)((a.r * (256 - t) + b.r * t + 128) / 256);
-    c.g = (uint8_t)((a.g * (256 - t) + b.g * t + 128) / 256);
-    c.b = (uint8_t)((a.b * (256 - t) + b.b * t + 128) / 256);
-    c.a = (uint8_t)((a.a * (256 - t) + b.a * t + 128) / 256);
-    return c;
-}
-
-static int luminance(rmgui_color_t c)
-{
-    return (c.r * 54 + c.g * 183 + c.b * 19) / 256;
-}
-
-static rmgui_color_t light(const sk_material_palette_t *p)
-{
-    return luminance(p->background) > luminance(p->foreground) ? p->background : p->foreground;
-}
-
-static rmgui_color_t grain_shift(rmgui_color_t c, rmgui_color_t endpoint, int amplitude)
-{
-    int dr = (int)c.r - endpoint.r, dg = (int)c.g - endpoint.g, db = (int)c.b - endpoint.b;
-    int distance = dr < 0 ? -dr : dr;
-    if (dg < 0) dg = -dg;
-    if (db < 0) db = -db;
-    if (dg > distance) distance = dg;
-    if (db > distance) distance = db;
-    return distance ? blend(c, endpoint, amplitude * 256 / distance) : c;
-}
-
-static void pixel(rmgui_fb_t *fb, int x, int y, rmgui_color_t c)
-{
-    uint8_t *out = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
-    out[0] = c.r; out[1] = c.g; out[2] = c.b; out[3] = c.a;
-}
-
-static int rounded(int x, int y, int w, int h, int radius, unsigned corners)
-{
-    int right = x >= w / 2, bottom = y >= h / 2;
-    int bit = bottom ? (right ? 8 : 4) : (right ? 2 : 1);
-    int dx = right ? w - 1 - x : x, dy = bottom ? h - 1 - y : y;
-    int hit = 0, sx, sy;
-    if (!(corners & (unsigned)bit) || dx >= radius || dy >= radius) return 255;
-    {
-        int64_t a = radius - dx, b = radius - dy, rr = (int64_t)radius * radius;
-        if (a * a + b * b <= rr) return 255;
-        if ((a - 1) * (a - 1) + (b - 1) * (b - 1) >= rr) return 0;
-    }
-    for (sy = 0; sy < 8; ++sy)
-        for (sx = 0; sx < 8; ++sx) {
-            int64_t a = 16 * (int64_t)(radius - dx) - 1 - 2 * sx;
-            int64_t b = 16 * (int64_t)(radius - dy) - 1 - 2 * sy;
-            hit += a * a + b * b <= 256 * (int64_t)radius * radius;
-        }
-    return (hit * 255 + 32) / 64;
-}
-
-static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t *p,
-                    const desktop_material_spec_t *s, desktop_material_id_t id)
-{
-    int x, y, radius, gloss_scale;
-    rmgui_color_t hi, base;
-    if (!fb || !fb->pixels || !p || !s || r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0 ||
-        r.x > fb->width - r.w || r.y > fb->height - r.h || s->scale_percent <= 0 ||
-        s->scale_percent > 400 || s->radius_px < 0 || s->border_px < 0 || s->pitch_px <= 0)
-        return -1;
-    radius = s->radius_px;
-    if (radius > r.w / 2) radius = r.w / 2;
-    if (radius > r.h / 2) radius = r.h / 2;
-    hi = light(p);
-    gloss_scale = id == DESKTOP_MATERIAL_AQUA_CAPSULE &&
-        luminance(p->background) < luminance(p->foreground) ? 192 : 256;
-    base = p->base;
-    if ((s->states & (GS | GA)) && !(s->states & (GD | GI))) base = p->accent;
-    if (s->states & GD) base = blend(p->panel, p->surface, 128);
-    if (s->states & GI) base = blend(base, p->panel, 205);
-    if (!(s->states & GD)) {
-        if (s->states & GP) base = blend(base, p->shadow, 31);
-        else if (s->states & GH) base = blend(base, hi, 20);
-    }
-    for (y = 0; y < r.h; ++y) {
-        for (x = 0; x < r.w; ++x) {
-            int alpha = rounded(x, y, r.w, r.h, radius, s->rounded_corners);
-            int axis = s->vertical ? x : y, span = s->vertical ? r.w : r.h;
-            int t = span > 1 ? axis * 256 / (span - 1) : 128;
-            int joined_left = id == DESKTOP_MATERIAL_AQUA_CAPSULE &&
-                !(s->rounded_corners & (DESKTOP_MATERIAL_CORNER_TL | DESKTOP_MATERIAL_CORNER_BL));
-            int inset = s->border_px, inner = 0;
-            if (inset <= r.w / 2 && inset <= r.h / 2 &&
-                (joined_left || x >= inset) && y >= inset && x < r.w - inset && y < r.h - inset)
-                inner = joined_left && x < inset ? 255 :
-                    rounded(x-inset, y-inset, r.w-2*inset, r.h-2*inset,
-                        radius > inset ? radius-inset : 0, s->rounded_corners);
-            rmgui_color_t c = base;
-            if (id == DESKTOP_MATERIAL_METAL) {
-                uint32_t row = (uint32_t)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
-                uint32_t col = (uint32_t)(((int64_t)x + s->phase_x) * 100 / s->scale_percent / 24);
-                uint32_t hash = (row * 747796405u + col * 2891336453u + 277803737u);
-                int grain = (int)((hash ^ (hash >> 16)) % 7u) - 3;
-                c = blend(base, hi, 28 - t / 16);
-                c = grain < 0 ? grain_shift(c, p->shadow, -grain) : grain_shift(c, hi, grain);
-            } else if (id == DESKTOP_MATERIAL_PINSTRIPE) {
-                int phase = (int)(((int64_t)y + s->phase_y) % s->pitch_px);
-                c = blend(base, phase < s->pitch_px / 2 ? hi : p->shadow, 12);
-            } else if (id == DESKTOP_MATERIAL_GLASS) {
-                int streak = (x * 256 / r.w + y * 128 / r.h) % 384;
-                c = blend(blend(base, p->accent, s->states & (GD | GI) ? 0 : 40), p->shadow, t / 5);
-                if (t < 112) c = blend(c, hi, (65 - t / 3) / (s->states & GI ? 2 : 1));
-                if (streak > 104 && streak < 151) c = blend(c, hi, s->states & GI ? 17 : 35);
-            } else {
-                c = blend(base, p->shadow, t / 6);
-                if (id == DESKTOP_MATERIAL_AQUA_CAPSULE) {
-                    int selected = (s->states & (GS | GA)) != 0;
-                    int sphere = r.w == r.h && radius == r.h / 2;
-                    int segmented = s->rounded_corners != DESKTOP_MATERIAL_CORNERS_ALL;
-                    int band = t < 112 ? 190 - t * 3 / 4 :
-                        t > 176 ? (t - 176) * 3 / 2 : 0;
-                    c = blend(base, p->shadow, t / (selected ? 8 : 3));
-                    if (segmented) {
-                        band = selected ? (t < 112 ? 100 - t / 3 : 0) :
-                            (t < 112 ? 60 - t / 2 : 0);
-                        c = selected ? blend(base, p->focus, t / 3) :
-                            blend(blend(hi, base, 16 + t / 2), p->shadow, t / 4);
-                    }
-                    if (sphere) {
-                        int u = (2 * x + 1 - r.w) * 256 / r.w;
-                        int v = (2 * y + 1 - r.h) * 256 / r.h;
-                        int glow = 256 - (u * u + (v - 128) * (v - 128) * 4) / 256;
-                        band = 256 - (u * u * 3 + (v + 128) * (v + 128) * 12) / 256;
-                        band = band > 0 ? band * 7 / 8 : 0;
-                        c = blend(base, hi, 32);
-                        if (glow > 0) c = blend(c, hi, glow / 2);
-                    }
-                    if (s->states & GD) band /= 4;
-                    c = blend(c, hi, band * gloss_scale / 256);
-                    if (s->vertical) {
-                        int row = (int)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
-                        if (row % 4 == 0) c = blend(c, hi, 32);
-                    }
-                } else if (t < 120) {
-                    c = blend(c, hi, 110 - t / 2);
-                } else if (t > 208) c = blend(c, hi, (t - 208) / 2);
-            }
-            if (y == inset || (x == inset && !joined_left)) c = blend(c, hi, 100);
-            if (alpha && inner < alpha) c = blend(p->border, c, inner * 256 / alpha);
-            c.a = (uint8_t)(c.a * alpha / 255);
-            pixel(fb, r.x + x, r.y + y, c);
-        }
-    }
-    return 0;
-}
 
 #define MATERIAL(name, id) \
 int desktop_material_##name(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t *p, \
                             const desktop_material_spec_t *s) \
-{ return material(fb, r, p, s, id); }
+{ return sk_art_material(fb, r, p, s, id); }
 MATERIAL(metal, DESKTOP_MATERIAL_METAL)
 MATERIAL(glass, DESKTOP_MATERIAL_GLASS)
 MATERIAL(gel, DESKTOP_MATERIAL_GEL)
@@ -221,9 +68,9 @@ static int stroke(float x, float y, int ax, int ay, int bx, int by, int width)
 /* Independent source rasterization retains fine silhouettes at tray sizes. */
 static rmgui_color_t icon_sample(float u, float v, int id, const sk_material_palette_t *p)
 {
-        rmgui_color_t hi = light(p);
+        rmgui_color_t hi = sk_art_light(p);
         int face = 0, mark = 0, rim = 0;
-        rmgui_color_t c = blend(p->accent, p->surface, id * 11 % 97);
+        rmgui_color_t c = sk_art_blend(p->accent, p->surface, id * 11 % 97);
         switch (id) {
         case DESKTOP_ICON_FINDER:
             face = box(u,v,6,8,41,39); mark = box(u,v,8,15,18,37) || box(u,v,8,10,39,12);
@@ -277,11 +124,11 @@ static rmgui_color_t icon_sample(float u, float v, int id, const sk_material_pal
         }
         if (!face && !rim) return (rmgui_color_t){0};
         if (face) {
-            c = blend(c, p->shadow, (int)(v * 0.9f));
-            if (v < 24) c = blend(c, hi, (int)((24 - v) * 5));
-            if (v > 35) c = blend(c, hi, (int)((v - 35) * 3));
+            c = sk_art_blend(c, p->shadow, (int)(v * 0.9f));
+            if (v < 24) c = sk_art_blend(c, hi, (int)((24 - v) * 5));
+            if (v > 35) c = sk_art_blend(c, hi, (int)((v - 35) * 3));
         }
-        if (mark) c = blend(hi, p->accent, 48);
+        if (mark) c = sk_art_blend(hi, p->accent, 48);
         if (rim) c = p->foreground;
         c.a = 255;
         return c;
@@ -298,16 +145,16 @@ static void icon_paint(rmgui_fb_t *fb, rmgui_rect_t r, int id, const sk_material
             rmgui_color_t c = icon_sample(u, v, id, p);
             if (c.a) {
                 if (!icon_sample(u - 0.8f, v - 0.8f, id, p).a)
-                    c = blend(c, light(p), 110);
+                    c = sk_art_blend(c, sk_art_light(p), 110);
                 else if (!icon_sample(u + 0.8f, v + 0.8f, id, p).a)
-                    c = blend(c, p->shadow, 110);
+                    c = sk_art_blend(c, p->shadow, 110);
             } else if (icon_sample(u - 1, v - 2, id, p).a) {
                 c = p->shadow;
                 c.a = 65;
             }
             red += c.r * c.a; green += c.g * c.a; blue += c.b * c.a; alpha += c.a;
         }
-        if (alpha) pixel(fb, r.x + x, r.y + y, (rmgui_color_t){
+        if (alpha) sk_art_pixel(fb, r.x + x, r.y + y, (rmgui_color_t){
             (uint8_t)(red / alpha), (uint8_t)(green / alpha), (uint8_t)(blue / alpha),
             (uint8_t)((alpha + 2) / 4)});
     }
@@ -336,55 +183,55 @@ static void mask_paint(rmgui_fb_t *fb, rmgui_rect_t r, int id, rmgui_color_t ink
             coverage += hit;
         }
         c.a = (uint8_t)(ink.a * coverage / 4);
-        pixel(fb, r.x+x, r.y+y, c);
+        sk_art_pixel(fb, r.x+x, r.y+y, c);
     }
 }
 
 static void wallpaper_paint(rmgui_fb_t *fb, int vista, const sk_material_palette_t *p)
 {
     int x,y;
-    int light_scheme = luminance(p->background) > luminance(p->foreground);
+    int light_scheme = sk_art_luminance(p->background) > sk_art_luminance(p->foreground);
     rmgui_color_t shade = light_scheme ? p->foreground : p->background;
-    rmgui_color_t tint = blend(p->accent, p->focus, 64);
-    rmgui_color_t field = blend(tint, p->background, light_scheme ? 32 : 160);
-    rmgui_color_t tiger_top = blend(field, p->surface, 96);
-    rmgui_color_t tiger_mid = blend(field, shade, 64);
-    rmgui_color_t tiger_bottom = blend(field, shade, 112);
-    rmgui_color_t tiger_sweep = blend(tiger_top, light_scheme ? p->background : p->accent, 128);
-    rmgui_color_t vista_top = blend(tint, p->background, light_scheme ? 8 : 160);
-    rmgui_color_t vista_green = blend(p->decorative_string, p->background, light_scheme ? 8 : 160);
-    rmgui_color_t vista_flare = blend(p->decorative_number, p->background, light_scheme ? 8 : 192);
+    rmgui_color_t tint = sk_art_blend(p->accent, p->focus, 64);
+    rmgui_color_t field = sk_art_blend(tint, p->background, light_scheme ? 32 : 160);
+    rmgui_color_t tiger_top = sk_art_blend(field, p->surface, 96);
+    rmgui_color_t tiger_mid = sk_art_blend(field, shade, 64);
+    rmgui_color_t tiger_bottom = sk_art_blend(field, shade, 112);
+    rmgui_color_t tiger_sweep = sk_art_blend(tiger_top, light_scheme ? p->background : p->accent, 128);
+    rmgui_color_t vista_top = sk_art_blend(tint, p->background, light_scheme ? 8 : 160);
+    rmgui_color_t vista_green = sk_art_blend(p->decorative_string, p->background, light_scheme ? 8 : 160);
+    rmgui_color_t vista_flare = sk_art_blend(p->decorative_number, p->background, light_scheme ? 8 : 192);
     for(y=0;y<fb->height;++y) {
         float v=(float)y/(float)fb->height;
         for(x=0;x<fb->width;++x) {
             float u=(float)x/(float)fb->width, d, strength;
             rmgui_color_t c;
             if(!vista) {
-                c=v<0.5f?blend(tiger_top,tiger_mid,(int)(v*512)):blend(tiger_mid,tiger_bottom,(int)((v-0.5f)*512));
+                c=v<0.5f?sk_art_blend(tiger_top,tiger_mid,(int)(v*512)):sk_art_blend(tiger_mid,tiger_bottom,(int)((v-0.5f)*512));
                 d=v-(0.78f-0.47f*u-0.22f*u*u);
-                if(d>0 && d<0.24f) c=blend(c,tiger_sweep,(int)((0.24f-d)*190));
+                if(d>0 && d<0.24f) c=sk_art_blend(c,tiger_sweep,(int)((0.24f-d)*190));
                 d=v-(0.34f-0.26f*u+0.08f*u*u);
-                if(d>0 && d<0.19f) c=blend(c,tiger_sweep,(int)((0.19f-d)*245));
+                if(d>0 && d<0.19f) c=sk_art_blend(c,tiger_sweep,(int)((0.19f-d)*245));
             } else {
                 int brightness = (int)(155 + 65*v + 35*(1-u));
                 int ribbon;
-                c = blend(vista_top, vista_green, (int)((1-u)*v*200));
-                c = blend(c, shade, 256-brightness);
+                c = sk_art_blend(vista_top, vista_green, (int)((1-u)*v*200));
+                c = sk_art_blend(c, shade, 256-brightness);
                 d = v-(0.20f+2.20f*u-1.90f*u*u);
                 strength = 1.0f-fabsf(d)/0.22f;
-                if (strength>0) c = blend(c, blend(vista_green, vista_flare, 72), (int)(strength*195));
+                if (strength>0) c = sk_art_blend(c, sk_art_blend(vista_green, vista_flare, 72), (int)(strength*195));
                 d = (v-0.86f)*(v-0.86f)*8+(u-0.46f)*(u-0.46f)*2;
                 strength = 1-d/0.28f;
-                if (strength>0) c = blend(c, vista_flare, (int)(strength*230));
+                if (strength>0) c = sk_art_blend(c, vista_flare, (int)(strength*230));
                 for (ribbon = 0; ribbon < 3; ++ribbon) {
                     d = v-(0.72f+0.35f*u-0.80f*u*u + ribbon*0.027f);
                     strength = 1-fabsf(d)/0.013f;
-                    if (strength>0) c = blend(c, vista_flare, (int)(strength*(0.25f+u*0.75f)*110));
+                    if (strength>0) c = sk_art_blend(c, vista_flare, (int)(strength*(0.25f+u*0.75f)*110));
                 }
                 d = u-(0.32f+0.12f*v*v);
-                if (fabsf(d)<0.025f) c = blend(c, vista_top, (int)((0.025f-fabsf(d))*2600*(1-v)));
+                if (fabsf(d)<0.025f) c = sk_art_blend(c, vista_top, (int)((0.025f-fabsf(d))*2600*(1-v)));
             }
-            pixel(fb,x,y,c);
+            sk_art_pixel(fb,x,y,c);
         }
     }
 }
@@ -433,27 +280,27 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
                   taskbar_globe_bake(&atlas,next.globe_orb)!=0) goto fail;
         next.chrome[DESKTOP_CHROME_INK]=p->foreground;
         next.chrome[DESKTOP_CHROME_INACTIVE_INK]=p->muted;
-        next.chrome[DESKTOP_CHROME_LIGHT_INK]=light(p);
+        next.chrome[DESKTOP_CHROME_LIGHT_INK]=sk_art_light(p);
         next.chrome[DESKTOP_CHROME_SHADOW]=p->shadow;
-        next.chrome[DESKTOP_CHROME_TOP]=blend(p->base,light(p),40);
+        next.chrome[DESKTOP_CHROME_TOP]=sk_art_blend(p->base,sk_art_light(p),40);
         next.chrome[DESKTOP_CHROME_MIDDLE]=p->base;
-        next.chrome[DESKTOP_CHROME_BOTTOM]=blend(p->base,p->shadow,24);
+        next.chrome[DESKTOP_CHROME_BOTTOM]=sk_art_blend(p->base,p->shadow,24);
         next.chrome[DESKTOP_CHROME_EDGE]=p->border;
-        next.chrome[DESKTOP_CHROME_HIGHLIGHT]=light(p);
+        next.chrome[DESKTOP_CHROME_HIGHLIGHT]=sk_art_light(p);
         if (skin == SK_LION) {
-            next.chrome[DESKTOP_CHROME_TOP]=blend(p->panel,light(p),192);
-            next.chrome[DESKTOP_CHROME_MIDDLE]=blend(p->panel,p->border,32);
+            next.chrome[DESKTOP_CHROME_TOP]=sk_art_blend(p->panel,sk_art_light(p),192);
+            next.chrome[DESKTOP_CHROME_MIDDLE]=sk_art_blend(p->panel,p->border,32);
             next.chrome[DESKTOP_CHROME_BOTTOM]=p->panel;
         }
-        next.chrome[DESKTOP_CHROME_NAV_TOP]=blend(p->surface,p->accent,32);
-        next.chrome[DESKTOP_CHROME_NAV_MIDDLE]=blend(p->surface,p->shadow,80);
-        next.chrome[DESKTOP_CHROME_NAV_BOTTOM]=blend(p->surface,p->shadow,144);
+        next.chrome[DESKTOP_CHROME_NAV_TOP]=sk_art_blend(p->surface,p->accent,32);
+        next.chrome[DESKTOP_CHROME_NAV_MIDDLE]=sk_art_blend(p->surface,p->shadow,80);
+        next.chrome[DESKTOP_CHROME_NAV_BOTTOM]=sk_art_blend(p->surface,p->shadow,144);
     }
     if(wallpaper_changed) {
         if(rmgui_fb_alloc(&wallpaper,2048,1024)!=0) goto fail;
         wallpaper_paint(&wallpaper,skin==SK_EXPERIENCE,p);
     }
-    skins_cache_clear();
+    showcase_retire_sources();
     if(atlas_changed) { rmgui_fb_free(&cache.atlas); cache.atlas=atlas; cache.palette=*p; }
     if(wallpaper_changed) { rmgui_fb_free(&cache.wallpaper); cache.wallpaper=wallpaper; }
     next.generation=cache.art.generation+1;
@@ -472,6 +319,7 @@ const desktop_art_t *desktop_art_current(void)
 
 void desktop_art_shutdown(void)
 {
+    showcase_retire_sources();
     rmgui_fb_free(&cache.atlas); rmgui_fb_free(&cache.wallpaper);
     memset(&cache,0,sizeof cache);
 }

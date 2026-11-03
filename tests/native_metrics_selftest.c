@@ -34,8 +34,8 @@ static void emit(const char *name, native_class op, native_image a, native_image
         printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
         hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
         fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
-        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d}",
-            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d,\"reference_contract\":%d}",
+            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop,(int)m->reference_contract);
     }
     fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
 }
@@ -87,6 +87,129 @@ static void line_roi_limits(void)
     report=compare_case("line-no-aa-still-rejected",NATIVE_LINE,
         reference,candidate_image,&meta,0);
     assertion(strcmp(report.failed_metric,"fractional_pixels")==0,"LINE requires fractional coverage");
+}
+
+static native_report rounded_case(const char *name, native_image a, native_image b,
+    const native_roi *meta, const char *failure)
+{
+    native_report r=compare_case(name,NATIVE_ROUNDED,a,b,meta,failure==NULL);
+    assertion(strcmp(r.failed_metric,failure ? failure : "none")==0,name);
+    assertion(r.rounded_contract && strcmp(r.rounded_contract,"display-rounded-aa-v1")==0,
+        "rounded AA report identifies authored reference");
+    return r;
+}
+
+static void rounded_contract_limits(void)
+{
+    enum { W=100 };
+    uint8_t a[W*4],b[W*4],regions[W],ac[W],bc[W];
+    memset(a,100,sizeof a); memcpy(b,a,sizeof b);
+    memset(regions,0,sizeof regions); memset(ac,128,sizeof ac); memcpy(bc,ac,sizeof bc);
+    native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
+    native_roi m={.roi={0,0,W,1},.regions=regions,.reference_coverage=ac,
+        .candidate_coverage=bc,.crop=1,.reference_contract=NATIVE_REFERENCE_ROUNDED_AA};
+    b[4*50]=103;
+    native_report r=rounded_case("rounded-aa-interior-max-at",ia,ib,&m,NULL);
+    assertion(r.interior_max==3,"rounded AA interior max inclusive");
+    b[4*50]=104;
+    rounded_case("rounded-aa-interior-max-over",ia,ib,&m,"interior_max");
+    memcpy(b,a,sizeof b);
+    for (int x=0;x<80;++x) ++b[x*4];
+    r=rounded_case("rounded-aa-interior-mae-at",ia,ib,&m,NULL);
+    assertion(r.interior_mae==.20,"rounded AA interior MAE inclusive");
+    ++b[80*4];
+    rounded_case("rounded-aa-interior-mae-over",ia,ib,&m,"interior_mae");
+
+    memcpy(b,a,sizeof b); memset(regions,NATIVE_REGION_EDGE,sizeof regions);
+    b[4*50]=196;
+    r=rounded_case("rounded-aa-edge-max-at",ia,ib,&m,NULL);
+    assertion(r.edge_max==96,"rounded AA edge max inclusive");
+    ++b[4*50];
+    rounded_case("rounded-aa-edge-max-over",ia,ib,&m,"edge_max");
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 84 : 116,4);
+    r=rounded_case("rounded-aa-edge-mae-at",ia,ib,&m,NULL);
+    assertion(r.edge_mae==16,"rounded AA edge MAE inclusive");
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 83 : 117,4);
+    rounded_case("rounded-aa-edge-mae-over",ia,ib,&m,"edge_mae");
+    memcpy(b,a,sizeof b);
+    for (int x=10;x<15;++x) b[x*4]=165;
+    r=rounded_case("rounded-aa-edge-percent-at",ia,ib,&m,NULL);
+    assertion(r.edge_percent_gt64==5,"rounded AA edge percent inclusive");
+    b[15*4]=165;
+    rounded_case("rounded-aa-edge-percent-over",ia,ib,&m,"edge_percent_gt64");
+    memset(b,102,sizeof b);
+    r=rounded_case("rounded-aa-filtered-roi-at",ia,ib,&m,NULL);
+    assertion(r.roi_filtered_mae==2,"rounded AA filtered ROI inclusive");
+    ++b[50*4];
+    rounded_case("rounded-aa-filtered-roi-over",ia,ib,&m,"roi_filtered_mae");
+    memset(b,103,sizeof b); m.reference_contract=NATIVE_REFERENCE_CPU_PUBLIC;
+    r=compare_case("rounded-cpu-filtered-roi-at-three",NATIVE_ROUNDED,ia,ib,&m,1);
+    assertion(r.roi_filtered_mae==3 && r.rounded_contract &&
+        strcmp(r.rounded_contract,"cpu-public-api")==0,"CPU rounded retains legacy ROI and identity");
+    m.reference_contract=NATIVE_REFERENCE_ROUNDED_AA;
+    rounded_case("rounded-aa-rejects-legacy-roi-three",ia,ib,&m,"roi_filtered_mae");
+
+    memcpy(b,a,sizeof b); memset(ac,0,sizeof ac); memset(bc,0,sizeof bc);
+    ac[50]=128; bc[51]=128;
+    r=rounded_case("rounded-aa-boundary-at",ia,ib,&m,NULL);
+    assertion(r.boundary_displacement==1,"rounded AA boundary inclusive");
+    bc[51]=0; bc[52]=128;
+    rounded_case("rounded-aa-boundary-over",ia,ib,&m,"boundary_displacement");
+    memset(ac,255,sizeof ac); memset(bc,250,sizeof bc);
+    for (int x=0;x<10;++x) --bc[x];
+    r=rounded_case("rounded-aa-coverage-percent-at",ia,ib,&m,NULL);
+    assertion(r.coverage_error_percent==2 && r.coverage_error_pixels==2,
+        "rounded AA coverage percent alternative inclusive");
+    --bc[10];
+    rounded_case("rounded-aa-coverage-percent-over",ia,ib,&m,"coverage_error_percent");
+    memset(ac,127,sizeof ac); memcpy(bc,ac,sizeof bc);
+    memset(regions,0,sizeof regions); m.roi.w=4;
+    bc[0]=bc[1]=0; bc[2]=126;
+    r=rounded_case("rounded-aa-coverage-pixel-at",ia,ib,&m,NULL);
+    assertion(r.coverage_error_pixels==1 && r.coverage_error_percent>2,
+        "rounded AA one-pixel coverage alternative inclusive");
+    bc[2]=125;
+    rounded_case("rounded-aa-coverage-pixel-over",ia,ib,&m,"coverage_error_percent");
+
+    m.roi.w=W; memcpy(bc,ac,sizeof bc); m.require_fractional=1;
+    memset(regions,NATIVE_REGION_EDGE,sizeof regions); memset(bc,255,sizeof bc);
+    /* Keep equal integrated coverage so missing fractional support is isolated. */
+    memset(ac,255,sizeof ac);
+    rounded_case("rounded-aa-no-fractional",ia,ib,&m,"fractional_pixels");
+    m.require_fractional=0;
+    b[0]=101; regions[0]=NATIVE_REGION_LOCK|NATIVE_REGION_EDGE;
+    rounded_case("rounded-aa-lock-at",ia,ib,&m,NULL);
+    b[0]=102;
+    rounded_case("rounded-aa-lock-over",ia,ib,&m,"locked_max");
+    b[0]=101; regions[0]=NATIVE_REGION_UNTOUCHED;
+    rounded_case("rounded-aa-clip-leak",ia,ib,&m,"untouched_max");
+    memset(regions,NATIVE_REGION_EDGE,sizeof regions); memset(b,102,sizeof b);
+    m.crop=0;
+    rounded_case("rounded-aa-preserves-aggregate-filter",ia,ib,&m,"filtered_mae");
+    /* Alternating signed errors keep the local filtered gate below two. */
+    for (int x=0;x<W;++x) memset(b+x*4,x%2 ? 97 : 103,4);
+    rounded_case("rounded-aa-preserves-aggregate-mae",ia,ib,&m,"mae");
+    m.crop=1;
+    memcpy(b,a,sizeof b); memset(regions,0,sizeof regions);
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+        if (op==NATIVE_ROUNDED) continue;
+        char name[96];
+        snprintf(name,sizeof name,"rounded-aa-forbidden-%s",native_tolerances[op].name);
+        r=compare_case(name,(native_class)op,ia,ib,&m,0);
+        assertion(strcmp(r.failed_metric,"invalid_input")==0 && !r.rounded_contract,
+            "AA reference forbidden for other classes");
+    }
+    for (int invalid=-1;invalid<=2;invalid+=3) {
+        char name[64];
+        snprintf(name,sizeof name,"rounded-invalid-contract-%d",invalid);
+        m.reference_contract=(native_reference_contract)invalid;
+        r=compare_case(name,NATIVE_ROUNDED,ia,ib,&m,0);
+        assertion(strcmp(r.failed_metric,"invalid_input")==0 && !r.rounded_contract,
+            "unknown reference contract malformed");
+    }
+    r=compare_case("rounded-default-contract",NATIVE_ROUNDED,ia,ib,NULL,1);
+    assertion(r.rounded_contract && strcmp(r.rounded_contract,"cpu-public-api")==0,
+        "missing metadata defaults CPU reference");
 }
 
 static void crop_limits(void)
@@ -237,132 +360,105 @@ static void support_quantization(void)
         r.centroid_shift==0 && strcmp(r.failed_metric,"omitted_support")==0,
         "alpha two omission rejects below energy threshold");
 }
-static void low_energy_effects(void)
+static void display_effect_coverage(void)
 {
-    enum { W=260 };
+    enum { W=128 };
     uint8_t a[W*4]={0},b[W*4]={0},regions[W]={0};
     native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
     native_roi m={.roi={0,0,W,1},.regions=regions};
     for (int x=0;x<W;++x) regions[x]=NATIVE_REGION_EFFECT|NATIVE_REGION_SUPPORT;
-    a[10*4+3]=a[11*4+3]=a[13*4+3]=a[14*4+3]=1;
-    b[11*4+3]=b[13*4+3]=2;
-    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
-        if (native_tolerances[op].policy!=NATIVE_EFFECT) continue;
-        char name[96];
-        snprintf(name,sizeof name,"subvisible-balanced-quantization-%s",native_tolerances[op].name);
-        native_report r=compare_case(name,(native_class)op,ia,ib,&m,1);
-        assertion(r.reference_alpha_energy==4 && r.candidate_alpha_energy==4 &&
-            r.candidate_alpha_max==2 && r.centroid_shift==0 &&
-            r.alpha_energy_error_percent==0,"subvisible balanced quantization reports standalone energy");
+    for (int area=4;area<=32;area*=8) {
+        memset(a,0,sizeof a); memset(b,0,sizeof b);
+        for (int x=1;x<=3*area;++x) a[x*4+3]=1;
+        for (int x=area+1;x<=2*area;++x) { a[x*4+3]=2; b[x*4+3]=1; }
+        for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+            if (native_tolerances[op].policy!=NATIVE_EFFECT) continue;
+            char name[96];
+            snprintf(name,sizeof name,"effect-one-code-falloff-%d-%s",area,native_tolerances[op].name);
+            native_report r=compare_case(name,(native_class)op,ia,ib,&m,1);
+            assertion(r.reference_alpha_energy==4*area && r.candidate_alpha_energy==area &&
+                r.alpha_energy_error_percent==75 && r.coverage_error_percent==75 &&
+                r.coverage_disagreement_percent==75 && r.centroid_shift==0 &&
+                r.max_error==1 && r.omitted_support==0,
+                "one-code falloff preserves raw energy and spatial diagnostics across footprint areas");
+        }
     }
+    uint8_t ac[9],bc[9];
+    uint8_t exact_regions[9];
+    memset(ac,1,sizeof ac); memset(bc,1,sizeof bc);
+    memset(exact_regions,NATIVE_REGION_EFFECT|NATIVE_REGION_EDGE,sizeof exact_regions);
+    exact_regions[4]=NATIVE_REGION_EFFECT|NATIVE_REGION_COVERAGE_EXACT;
+    ia=(native_image){a,3,3,12}; ib=(native_image){b,3,3,12};
+    m=(native_roi){.roi={0,0,3,3},.regions=exact_regions};
     memset(a,0,sizeof a); memset(b,0,sizeof b);
-    a[4+3]=1; b[(W-2)*4+3]=2;
-    native_report r=compare_case("subvisible-extreme-centroid-bounded",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.centroid_shift==W-3 && r.alpha_energy_error_percent==100 &&
-        r.reference_alpha_energy==1 && r.candidate_alpha_energy==2 &&
-        r.candidate_alpha_max==2,"subvisible centroid and energy still reported");
-    b[(W-2)*4+3]=3;
-    r=compare_case("subvisible-alpha-three",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(strcmp(r.failed_metric,"candidate_alpha_max")==0 &&
-        r.failed_value==3 && r.failed_threshold==2,"subvisible alpha maximum is absolute");
-    memset(b,0,sizeof b);
-    for (int x=100;x<132;++x) b[x*4+3]=2;
-    r=compare_case("subvisible-spread-64-codevalues",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.candidate_alpha_energy==64 && r.centroid_shift>100,
-        "subvisible spread retains energy and centroid evidence");
-    b[132*4+3]=2;
-    r=compare_case("subvisible-widened-spread",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.candidate_alpha_energy==66 && r.reference_alpha_max==1 &&
-        r.candidate_alpha_max==2,"subvisible spread has no total-energy bound");
-    memset(a,0,sizeof a); memset(b,0,sizeof b);
-    for (int x=1;x<=40;++x) { a[x*4+3]=1; b[x*4+3]=2; }
-    r=compare_case("subvisible-twofold-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.reference_alpha_energy==40 && r.candidate_alpha_energy==80 &&
-        r.alpha_energy_error_percent==100,"subvisible energy ratio remains reported");
-    b[41*4+3]=2;
-    r=compare_case("subvisible-more-than-twofold-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.candidate_alpha_energy==82 && r.candidate_alpha_max==2,
-        "subvisible twofold energy is not a visibility classifier");
-    memset(a,0,sizeof a); memset(b,0,sizeof b);
-    b[(W-2)*4+3]=1;
-    r=compare_case("subvisible-zero-reference",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.reference_alpha_energy==0 && r.candidate_alpha_energy==1 &&
-        r.centroid_shift==hypot(W,1) && r.alpha_energy_error_percent==100,
-        "zero-reference tiny result retains missing-centroid report");
-    a[4+3]=2; b[(W-2)*4+3]=2;
-    r=compare_case("subvisible-undersupport",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.omitted_support==1 && strcmp(r.failed_metric,"omitted_support")==0,
-        "subvisible classification never exempts support alpha two");
-    uint8_t ac[W]={0},bc[W]={0};
-    ac[1]=1; bc[W-2]=2;
+    for (int p=0;p<9;++p) a[p*4+3]=b[p*4+3]=1;
+    b[4*4+3]=0;
+    native_report r=compare_case("effect-exact-alpha-one-omitted",NATIVE_FRAME_SHADOW,ia,ib,&m,0);
+    assertion(r.fractional_pixels==8 && r.reference_alpha_energy==9 &&
+        r.candidate_alpha_energy==8 && r.failed_value==1 && r.failed_threshold==0,
+        "authored alpha one interior omission rejects with fractional perimeter retained");
+    b[4*4+3]=2;
+    r=compare_case("effect-exact-alpha-one-raised",NATIVE_FRAME_SHADOW,ia,ib,&m,0);
+    assertion(r.fractional_pixels==8 && r.candidate_alpha_energy==10 &&
+        r.alpha_energy_error_percent==100.0/9,
+        "authored alpha one interior increase rejects and reports raw energy");
     memset(a,255,sizeof a); memcpy(b,a,sizeof b);
+    bc[4]=0;
     m.reference_coverage=ac; m.candidate_coverage=bc;
-    r=compare_case("subvisible-opaque-root-standalone-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.reference_alpha_energy==1 && r.candidate_alpha_energy==2 &&
-        r.candidate_alpha_max==2 && r.max_error==0,
-        "energy and maximum come from standalone coverage, not framebuffer alpha");
-    bc[W-2]=3;
-    r=compare_case("subvisible-opaque-root-standalone-alpha-three",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(strcmp(r.failed_metric,"candidate_alpha_max")==0,
-        "opaque framebuffer cannot hide standalone alpha three");
+    r=compare_case("effect-opaque-root-exact-standalone",NATIVE_FRAME_SHADOW,ia,ib,&m,0);
+    assertion(r.max_error==0 && r.mae==0 && r.reference_alpha_energy==9 &&
+        r.candidate_alpha_energy==8 && r.fractional_pixels==8,
+        "opaque identical framebuffer cannot hide wrong exact standalone opacity");
 }
-static void visible_energy_effects(void)
+static void effect_large_differences(void)
 {
-    enum { W=260 };
+    enum { W=32 };
     uint8_t a[W*4]={0},b[W*4]={0},regions[W]={0};
     native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
     native_roi m={.roi={0,0,W,1},.regions=regions};
     for (int x=0;x<W;++x) regions[x]=NATIVE_REGION_EFFECT;
-    for (int x=1;x<=127;++x) { a[x*4+3]=2; b[(x+1)*4+3]=2; }
-    native_report r=compare_case("subvisible-boundary-254-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.reference_alpha_energy==254 && r.candidate_alpha_energy==254 &&
-        r.centroid_shift==1,"254 code values remain subvisible");
-    a[128*4+3]=1; b[129*4+3]=1;
-    r=compare_case("visible-boundary-255-self",NATIVE_IMAGE_BLUR,ia,ia,&m,1);
-    assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==255,
-        "255 code values are visible inclusively");
-    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
-        if (native_tolerances[op].policy!=NATIVE_EFFECT) continue;
-        char name[96];
-        snprintf(name,sizeof name,"visible-boundary-255-shift-%s",native_tolerances[op].name);
-        r=compare_case(name,(native_class)op,ia,ib,&m,0);
-        assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==255 &&
-            r.candidate_alpha_max==2 && r.centroid_shift==1 && r.max_error==2 &&
-            strcmp(r.failed_metric,"centroid_shift")==0,
-            "genuine shifted visible image rejects despite subvisible per-pixel alpha");
-    }
-    for (int x=1;x<=128;++x) b[x*4+3]=1;
-    b[129*4+3]=0;
-    r=compare_case("visible-boundary-255-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==128 &&
-        r.centroid_shift<.5 && strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
-        "visible wrong energy rejects independently of centroid");
-    a[128*4+3]=2; memset(b,0,sizeof b);
-    for (int x=2;x<=129;++x) b[x*4+3]=2;
-    r=compare_case("visible-above-boundary-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.reference_alpha_energy==256 && r.candidate_alpha_energy==256 &&
-        r.centroid_shift==1 && strcmp(r.failed_metric,"centroid_shift")==0,
-        "above-boundary translation keeps frozen centroid bound");
+    for (int x=5;x<=12;++x) { a[x*4+3]=1; b[(x+10)*4+3]=1; }
+    native_report r=compare_case("effect-one-code-bar-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==10 &&
+        r.reference_alpha_energy==8 && r.candidate_alpha_energy==8 &&
+        r.alpha_energy_error_percent==0 && r.max_error==1,
+        "one-code translation with two nonzero masses rejects centroid");
     memset(b,0,sizeof b);
-    for (int x=1;x<=128;++x) b[x*4+3]=1;
-    r=compare_case("visible-above-boundary-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.reference_alpha_energy==256 && r.candidate_alpha_energy==128 &&
-        r.centroid_shift==0 && r.alpha_energy_error_percent==50 &&
-        strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
-        "above-boundary wrong energy keeps frozen five-percent bound");
+    r=compare_case("effect-one-code-disappearance",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==8 && r.candidate_alpha_energy==0 &&
+        r.alpha_energy_error_percent==100 && r.centroid_shift==hypot(W,1) &&
+        r.max_error==1,"one-code disappearance retains raw energy and undefined centroid");
+    r=compare_case("effect-one-code-appearance",NATIVE_IMAGE_BLUR,ib,ia,&m,1);
+    assertion(r.reference_alpha_energy==0 && r.candidate_alpha_energy==8 &&
+        r.alpha_energy_error_percent==100 && r.centroid_shift==hypot(W,1) &&
+        r.max_error==1,"one-code appearance retains raw energy and undefined centroid");
+    for (int x=5;x<=12;++x) a[x*4+3]=2;
+    r=compare_case("effect-two-code-disappearance",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==hypot(W,1) &&
+        r.reference_alpha_energy==16 && r.candidate_alpha_energy==0 &&
+        r.alpha_energy_error_percent==100 && r.max_error==2,
+        "two-code disappearance cannot bypass undefined centroid");
+    r=compare_case("effect-two-code-appearance",NATIVE_IMAGE_BLUR,ib,ia,&m,0);
+    assertion(strcmp(r.failed_metric,"centroid_shift")==0 && r.centroid_shift==hypot(W,1) &&
+        r.reference_alpha_energy==0 && r.candidate_alpha_energy==16 &&
+        r.alpha_energy_error_percent==100 && r.max_error==2,
+        "two-code appearance cannot bypass undefined centroid");
+    memset(a,0,sizeof a);
+    for (int x=1;x<=8;++x) { a[x*4+3]=2; b[(x+1)*4+3]=2; }
+    r=compare_case("effect-two-code-bar-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.reference_alpha_energy==16 && r.candidate_alpha_energy==16 &&
+        r.centroid_shift==1 && r.alpha_energy_error_percent==0,
+        "two-code bar translation retains centroid rejection");
     memset(a,0,sizeof a); memset(b,0,sizeof b);
-    a[10*4+3]=3; b[10*4+3]=3;
-    r=compare_case("low-energy-bright-peak-self",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
-    assertion(r.reference_alpha_energy==3 && r.reference_alpha_max==3 &&
-        r.candidate_alpha_max==3,"peak above two retains normal gates even below energy255");
-    b[10*4+3]=0; b[11*4+3]=3;
-    r=compare_case("low-energy-bright-peak-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.centroid_shift==1 && strcmp(r.failed_metric,"centroid_shift")==0,
-        "bright small effect shift still rejects");
+    a[10*4+3]=3; b[11*4+3]=3;
+    r=compare_case("effect-peak-three-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.centroid_shift==1 && r.reference_alpha_energy==3 &&
+        r.candidate_alpha_energy==3,"peak three translation still rejects");
     b[11*4+3]=0; b[10*4+3]=6;
-    r=compare_case("low-energy-bright-peak-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(r.alpha_energy_error_percent==100 && strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
-        "bright small effect relative energy still rejects");
+    r=compare_case("effect-peak-three-doubling",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.centroid_shift==0 && r.alpha_energy_error_percent==100 &&
+        r.reference_alpha_energy==3 && r.candidate_alpha_energy==6,
+        "peak three opacity doubling retains relative-energy rejection");
 }
 static void legacy_particle_streak(void)
 {
@@ -468,6 +564,7 @@ static void fixtures(void)
     double max_edge[NATIVE_CLASS_COUNT]={0},max_edge_mae[NATIVE_CLASS_COUNT]={0};
     double max_local_filtered[NATIVE_CLASS_COUNT]={0};
     int hardware[NATIVE_CLASS_COUNT]={0};
+    native_reference_contract contracts[NATIVE_CLASS_COUNT]={0};
     memset(controls,0,sizeof controls);
     for (int c=0;c<NATIVE_CONTROL_COUNT;++c) control_margin[c]=1e300;
     for (int op=0;op<NATIVE_CLASS_COUNT;++op)
@@ -478,6 +575,7 @@ static void fixtures(void)
                         ++failures; fprintf(stderr,"FAIL fixture %s scale=%d opaque=%d variant=%d\n",native_tolerances[op].name,scale,opaque,variant); continue;
                     }
                     native_roi m=fixture.meta;
+                    contracts[op]=m.reference_contract;
                     hardware[op]=m.hardware_translucent && native_hardware_blend_class((native_class)op);
                     m.require_fractional=0;
                     m.candidate_coverage=fixture.coverage;
@@ -523,7 +621,9 @@ static void fixtures(void)
     }
     puts("legal class max_interior margin_interior max_interior_mae margin_interior_mae max_frame_mae margin_frame_mae max_filtered margin_filtered max_edge margin_edge max_edge_mae margin_edge_mae max_roi_filtered margin_roi_filtered (worst of 12 variants)");
     for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
-        const native_tolerance *t=&native_tolerances[op];
+        const native_tolerance *t=op==NATIVE_ROUNDED &&
+            contracts[op]==NATIVE_REFERENCE_ROUNDED_AA ?
+            &native_rounded_aa_tolerance : &native_tolerances[op];
         double interior=hardware[op] ? native_hardware_translucent.interior_max : t->interior_max;
         double local_mae=hardware[op] ? native_hardware_translucent.interior_mae : t->interior_mae;
         printf("legal %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",t->name,
@@ -539,8 +639,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); line_roi_limits(); crop_limits();
-    support_quantization(); low_energy_effects(); visible_energy_effects();
+    synthetic(); line_roi_limits(); crop_limits(); rounded_contract_limits();
+    support_quantization(); display_effect_coverage(); effect_large_differences();
     legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
     return failures ? 1 : 0;

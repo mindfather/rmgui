@@ -2,6 +2,7 @@
 #include "native_frame.h"
 #include "target_native_geometry.h"
 #include "native_fixtures.c"
+#include <limits.h>
 
 static native_fixture ng;
 static recording ng_record, ng_child;
@@ -156,17 +157,22 @@ static void ng_binary_control(rmgui_native_t *native, rmgui_color_t ink)
 {
     size_t count=(size_t)ng.reference.width*(size_t)ng.reference.height;
     for (size_t i=0;i<count;++i) ng_coverage[i]=ng_standalone[4*i+3]>=128 ? 255 : 0;
-    rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
-    for (int y=0;y<ng.reference.height;++y) {
-        for (int x=0;x<ng.reference.width;) {
-            if (!ng_coverage[y*ng.reference.width+x]) { ++x; continue; }
-            int first=x++;
-            while (x<ng.reference.width && ng_coverage[y*ng.reference.width+x]) ++x;
-            rmgui_draw_hline_to(&target,first,y,x-first,ink);
+    for (int standalone=0;standalone<=1;++standalone) {
+        rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+        for (int y=0;y<ng.reference.height;++y) {
+            for (int x=0;x<ng.reference.width;) {
+                if (!ng_coverage[y*ng.reference.width+x]) { ++x; continue; }
+                int first=x++;
+                while (x<ng.reference.width && ng_coverage[y*ng.reference.width+x]) ++x;
+                rmgui_color_t tint=ink;
+                if (standalone) tint.a=255;
+                rmgui_draw_hline_to(&target,first,y,x-first,tint);
+            }
         }
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        ng_render(native,standalone ? ng_standalone : ng_pixels,standalone);
     }
-    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
-    ng_render(native,ng_pixels,0);
+    for (size_t i=0;i<count;++i) ng_coverage[i]=ng_standalone[4*i+3];
     native_report report;
     CHECK(!ng_compare(ng_pixels,ng_coverage,1,&report));
     CHECK(report.edge_pixels>0 && report.fractional_pixels==0);
@@ -190,6 +196,206 @@ static void ng_matrix(rmgui_native_t *native)
                 ng_result("fixture",fractional);
                 if (fractional && scale==1) ng_binary_control(native,(rmgui_color_t){239,61,173,181});
             }
+}
+
+static void ng_quad_draw(rmgui_target_t *target, native_class op,
+    rmgui_rect_t rect, int radius, int standalone)
+{
+    rmgui_color_t ink={239,61,173,(uint8_t)(standalone ? 255 : 181)};
+    if (op==NATIVE_RECT) rmgui_draw_fill_rect_to(target,rect,ink);
+    else if (op==NATIVE_OUTLINE) rmgui_draw_rect_to(target,rect,ink);
+    else rmgui_draw_fill_rounded_to(target,rect,radius,ink);
+}
+
+static void ng_quad_case(rmgui_native_t *native, native_class op,
+    rmgui_rect_t rect, int radius, rmgui_rect_t clip, int width, int height,
+    int opaque, const char *name)
+{
+    CHECK(native_fixture_build(&ng,op,1,opaque,0));
+    ng.reference=(native_image){ng.rgba,width,height,(size_t)width*4};
+    ng.meta.reference_contract=NATIVE_REFERENCE_CPU_PUBLIC;
+    size_t bytes=ng.reference.stride*(size_t)height;
+    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+        uint8_t *p=ng.initial+4*(y*width+x);
+        p[0]=(uint8_t)(opaque ? 21+x%7 : 0);
+        p[1]=(uint8_t)(opaque ? 31+y%11 : 0);
+        p[2]=(uint8_t)(opaque ? 53+(x+y)%13 : 0);
+        p[3]=(uint8_t)(opaque ? 255 : 0);
+    }
+    memcpy(ng.rgba,ng.initial,bytes);
+    memset(ng_cpu_standalone,0,bytes);
+    for (int standalone=0;standalone<=1;++standalone) {
+        uint8_t *direct=standalone ? ng_cpu_standalone : ng.rgba;
+        rmgui_fb_t fb={width,height,direct};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t gpu=record_begin(&ng_record,width,height);
+        ng_quad_draw(&cpu,op,rect,radius,standalone);
+        ng_quad_draw(&gpu,op,rect,radius,standalone);
+        for (size_t i=0;i<ng_record.stream.command_count;++i)
+            ng_record.commands[i].clip=clip;
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+            if (!rounded_contains(clip,x,y)) {
+                size_t p=4*((size_t)y*(size_t)width+(size_t)x);
+                if (standalone) memset(direct+p,0,4);
+                else memcpy(direct+p,ng.initial+p,4);
+            }
+        if (standalone) memset(ng_readback,0,bytes);
+        else memcpy(ng_readback,ng.initial,bytes);
+        rmgui_fb_t replay={width,height,ng_readback};
+        CHECK(rmgui_target_submit(&ng_record.stream,&replay,NULL,0)==RMGUI_TARGET_OK);
+        CHECK(!memcmp(direct,ng_readback,bytes));
+    }
+    /* Both binary CPU replay comparisons precede the separate AA reference. */
+    if (op==NATIVE_ROUNDED) {
+        rmgui_fb_t fb={width,height,ng.rgba};
+        memcpy(ng.rgba,ng.initial,bytes);
+        CHECK(native_rounded_reference(&fb,rect,radius,clip,
+            (rmgui_color_t){239,61,173,181},ng.coverage,ng.regions));
+        ng.meta.reference_contract=NATIVE_REFERENCE_ROUNDED_AA;
+    } else {
+        for (int i=0;i<width*height;++i) ng.coverage[i]=ng_cpu_standalone[4*i+3];
+    }
+    metadata(&ng);
+    int fractional=0;
+    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+        size_t p=(size_t)y*(size_t)width+(size_t)x;
+        if (!rounded_contains(clip,x,y))
+            ng.regions[p]|=NATIVE_REGION_LOCK|NATIVE_REGION_UNTOUCHED;
+        fractional|=ng.coverage[p]>0 && ng.coverage[p]<255 &&
+            (ng.regions[p]&NATIVE_REGION_EDGE)!=0;
+    }
+    for (int standalone=0;standalone<=1;++standalone) {
+        rmgui_target_t target=record_begin(&ng_record,width,height);
+        ng_quad_draw(&target,op,rect,radius,standalone);
+        for (size_t i=0;i<ng_record.stream.command_count;++i) ng_record.commands[i].clip=clip;
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        ng_render(native,standalone ? ng_standalone : ng_pixels,standalone);
+    }
+    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+        size_t p=(size_t)y*(size_t)width+(size_t)x;
+        ng_coverage[p]=ng_standalone[4*p+3];
+        if (!rounded_contains(clip,x,y)) {
+            CHECK(!memcmp(ng_pixels+4*p,ng.initial+4*p,4));
+            CHECK(!memcmp(ng_standalone+4*p,(uint8_t[4]){0,0,0,0},4));
+        }
+    }
+    ng_result(name,op==NATIVE_ROUNDED && fractional);
+    if (op==NATIVE_ROUNDED && clip.x==15 && clip.y==6 && clip.w==1 && clip.h==2) {
+        for (int standalone=0;standalone<=1;++standalone) {
+            rmgui_target_t target=record_begin(&ng_record,width,height);
+            ng_quad_draw(&target,op,rect,radius,standalone);
+            CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+            ng_render(native,standalone ? ng_standalone : ng_pixels,standalone);
+        }
+        for (int i=0;i<width*height;++i) ng_coverage[i]=ng_standalone[4*i+3];
+        native_report report;
+        CHECK(!ng_compare(ng_pixels,ng_coverage,fractional,&report));
+        CHECK(report.locked_max>0 && report.untouched_max>0);
+        printf("PASS native-geometry rounded-clip-leak opaque=%d rejected=%s value=%.9g limit=%.9g\n",
+            opaque,report.failed_metric,report.failed_value,report.failed_threshold);
+    }
+}
+
+static void ng_quad_clip_edges(rmgui_native_t *native)
+{
+    static const native_class ops[]={NATIVE_RECT,NATIVE_OUTLINE,NATIVE_ROUNDED};
+    static const rmgui_rect_t clips[]={
+        {1,1,15,13},{15,6,1,2},{4,13,5,1},{16,1,1,11},
+        {1,14,13,1},{1,1,0,11},{15,6,1,1},{15,7,1,1}};
+    for (size_t op=0;op<sizeof ops/sizeof ops[0];++op)
+        for (size_t edge=0;edge<sizeof clips/sizeof clips[0];++edge)
+            for (int opaque=0;opaque<=1;++opaque) {
+                char name[64];
+                snprintf(name,sizeof name,"quad-clip-edge-%zu",edge);
+                ng_quad_case(native,ops[op],(rmgui_rect_t){-3,-1,19,15},7,
+                    clips[edge],64,56,opaque,name);
+            }
+}
+
+static void ng_rounded_boundaries(rmgui_native_t *native)
+{
+    static const rmgui_rect_t boxes[]={{10,8,1,1},{10,8,1,7},{10,8,2,2},
+        {10,8,3,3},{10,8,19,15},{10,8,0,7},{10,8,7,0},{10,8,-1,7}};
+    static const int radii[]={-1,0,1,7,INT_MAX};
+    for (int opaque=0;opaque<=1;++opaque) {
+        for (int odd=0;odd<=1;++odd) for (int dy=0;dy<=1;++dy)
+            for (int dx=0;dx<=1;++dx)
+                ng_quad_case(native,NATIVE_ROUNDED,(rmgui_rect_t){10+dx,8+dy,19,15},7,
+                    (rmgui_rect_t){0,0,65,57},64+odd,56+odd,opaque,"rounded-phase");
+        for (size_t b=0;b<sizeof boxes/sizeof boxes[0];++b)
+            for (size_t r=0;r<sizeof radii/sizeof radii[0];++r)
+                ng_quad_case(native,NATIVE_ROUNDED,boxes[b],radii[r],
+                    (rmgui_rect_t){0,0,64,56},64,56,opaque,"rounded-tiny-clamp-empty");
+        static const rmgui_rect_t clips[]={{0,0,64,56},{15,6,1,1},{15,7,1,1}};
+        for (size_t c=0;c<sizeof clips/sizeof clips[0];++c)
+            ng_quad_case(native,NATIVE_ROUNDED,
+                (rmgui_rect_t){-2456964,-2456964,16777200,16777200},8388600,
+                clips[c],64,56,opaque,"rounded-large-negative");
+    }
+}
+
+static void ng_rounded_reference_edges(void)
+{
+    uint8_t pixels[4*4*4],before[sizeof pixels],coverage[4*4],regions[4*4];
+    rmgui_fb_t fb={4,4,pixels};
+    for (int i=0;i<16;++i) memcpy(pixels+4*i,(uint8_t[4]){10,20,30,40},4);
+    memcpy(before,pixels,sizeof pixels);
+    CHECK(native_rounded_reference(&fb,(rmgui_rect_t){-1,-1,3,3},0,
+        (rmgui_rect_t){1,1,2,2},(rmgui_color_t){200,100,50,128},coverage,regions));
+    for (int y=0;y<4;++y) for (int x=0;x<4;++x) {
+        int p=y*4+x;
+        CHECK(coverage[p]==(x==1 && y==1 ? 255 : 0));
+        if (x==1 && y==1) CHECK(!memcmp(pixels+4*p,(uint8_t[4]){105,60,40,148},4));
+        else CHECK(!memcmp(pixels+4*p,before+4*p,4));
+        if (x<1 || y<1 || x>=3 || y>=3)
+            CHECK(regions[p]==(NATIVE_REGION_LOCK|NATIVE_REGION_UNTOUCHED));
+    }
+    memcpy(before,pixels,sizeof pixels);
+    CHECK(!native_rounded_reference(NULL,(rmgui_rect_t){0},0,
+        (rmgui_rect_t){0},(rmgui_color_t){0},NULL,NULL));
+    CHECK(!native_rounded_reference(&fb,(rmgui_rect_t){0,0,4,4},1,
+        (rmgui_rect_t){0,0,4,4},(rmgui_color_t){255,255,255,255},pixels,NULL));
+    CHECK(!native_rounded_reference(&fb,(rmgui_rect_t){0,0,4,4},1,
+        (rmgui_rect_t){0,0,4,4},(rmgui_color_t){255,255,255,255},coverage,coverage+1));
+    CHECK(!memcmp(pixels,before,sizeof pixels));
+    rmgui_fb_t invalid={-1,4,pixels},missing={4,4,NULL},empty={0,4,NULL};
+    CHECK(!native_rounded_reference(&invalid,(rmgui_rect_t){0},0,
+        (rmgui_rect_t){0},(rmgui_color_t){0},NULL,NULL));
+    CHECK(!native_rounded_reference(&missing,(rmgui_rect_t){0},0,
+        (rmgui_rect_t){0},(rmgui_color_t){0},NULL,NULL));
+    CHECK(native_rounded_reference(&empty,(rmgui_rect_t){0},0,
+        (rmgui_rect_t){0},(rmgui_color_t){0},NULL,NULL));
+    CHECK(native_rounded_reference(&fb,(rmgui_rect_t){INT_MAX,INT_MAX,INT_MAX,INT_MAX},
+        INT_MAX,(rmgui_rect_t){0,0,4,4},(rmgui_color_t){255,255,255,255},coverage,regions));
+    CHECK(!memcmp(pixels,before,sizeof pixels));
+    for (int i=0;i<16;++i) CHECK(coverage[i]==0);
+    uint8_t aa[16*11*4],a8[16*11],edges[16*11];
+    for (int odd=0;odd<=1;++odd) for (int isolated=0;isolated<=1;++isolated) {
+        memset(aa,0,sizeof aa);
+        rmgui_fb_t target={16,10+odd,aa};
+        rmgui_rect_t clip=isolated ? (rmgui_rect_t){15,7,1,1} : (rmgui_rect_t){0,0,16,11};
+        CHECK(native_rounded_reference(&target,(rmgui_rect_t){-3,-1,19,15},7,clip,
+            (rmgui_color_t){239,61,173,181},a8,edges));
+        double distance=sqrt(50.0)-7;
+        double vertical=odd ? sqrt(53.0)-sqrt(50.0) : distance;
+        double c=.5-distance/hypot(sqrt(50.0)-sqrt(37.0),vertical);
+        size_t p=7*16+15;
+        CHECK(a8[p]==(uint8_t)lround(255*c));
+        CHECK(aa[4*p]==(uint8_t)lround(239*181/255.0*c));
+        CHECK(aa[4*p+1]==(uint8_t)lround(61*181/255.0*c));
+        CHECK(aa[4*p+2]==(uint8_t)lround(173*181/255.0*c));
+        CHECK(aa[4*p+3]==(uint8_t)lround(181*c));
+        CHECK(edges[p]==NATIVE_REGION_EDGE);
+        p=6*16+15;
+        if (isolated) {
+            CHECK(a8[p]==0 && edges[p]==(NATIVE_REGION_LOCK|NATIVE_REGION_UNTOUCHED));
+            CHECK(!memcmp(aa+4*p,(uint8_t[4]){0,0,0,0},4));
+        } else {
+            CHECK(a8[p]==255 && aa[4*p+3]==181 && edges[p]==NATIVE_REGION_EDGE);
+        }
+    }
+    puts("PASS native-geometry rounded-reference-storage-clipping-over");
 }
 
 typedef enum {
@@ -642,7 +848,9 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
-    ng_matrix(native); ng_boundaries(native); ng_invalid_strokes();
+    ng_matrix(native); ng_quad_clip_edges(native); ng_boundaries(native); ng_invalid_strokes();
+    ng_rounded_reference_edges();
+    ng_rounded_boundaries(native);
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);
     ng_draw_fan(native); ng_doubled_endpoints(native);

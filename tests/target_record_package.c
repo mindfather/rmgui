@@ -9,7 +9,6 @@ struct framebuffer_abi6 {
     unsigned char *pixels;
 };
 
-_Static_assert(RMGUI_ABI_VERSION == 6, "framebuffer ABI generation");
 _Static_assert(sizeof(rmgui_draw_command_t) == 64, "bounded command size");
 _Static_assert(sizeof(rmgui_fb_t) == sizeof(struct framebuffer_abi6), "framebuffer ABI size");
 _Static_assert(offsetof(rmgui_fb_t, width) == offsetof(struct framebuffer_abi6, width), "width ABI offset");

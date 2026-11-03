@@ -9,9 +9,11 @@
  * is explicitly requested through native_roi.require_fractional.
  * PARTICLES retains RELIEF except reference LEGACY_STREAK|EDGE pixels, whose
  * max/MAE use LINE's existing LEGACY edge limits independently.
- * EFFECT centroid/energy row limits waive only when reference standalone ROI
- * alpha energy <255 code values AND peak alpha <=2. Then require candidate
- * standalone peak alpha <=2 without a spread/energy bound; other gates remain.
+ * EFFECT requires exact coverage at reference-authored COVERAGE_EXACT sites.
+ * EFFECT relative-energy limits apply when selected standalone coverage differs
+ * by more than one code value at any pixel. Centroid limits also apply whenever
+ * both selected alpha masses are nonzero; an undefined centroid may be bypassed
+ * only for one-code EFFECT coverage. All other gates remain active.
  * NINE/TILE are nearest authored skins; shade variants use sampled policy. */
 typedef enum {
     NATIVE_REPLACE, NATIVE_RECT, NATIVE_PIXEL, NATIVE_HLINE, NATIVE_VLINE,
@@ -71,6 +73,9 @@ static const native_tolerance native_tolerances[NATIVE_CLASS_COUNT] = {
     NATIVE_ROW(TILE_SHADE,SAMPLED), NATIVE_ROW(AA_ELLIPSE,AA),
     NATIVE_ROW(IMAGE_BLUR,EFFECT), NATIVE_ROW(BACKDROP_BLUR,EFFECT)
 };
+/* Independent rounded AA references use the existing AA family unchanged;
+ * public CPU rounded references retain the indexed LEGACY row above. */
+static const native_tolerance native_rounded_aa_tolerance=NATIVE_ROW(ROUNDED,AA);
 /* Fixed-function RGBA8 translucent blending may round source/destination
  * products separately. A one-code-value disagreement on half the channels
  * has MAE .5. This opt-in interior row never changes edge/spatial policies,

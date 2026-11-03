@@ -53,7 +53,7 @@ void main() {
 }
 @end
 
-@fs native_image_fs
+@block native_image_fragment
 layout(binding=1) uniform native_image_fragment_params {
     vec4 image_extent;
     vec4 mask_extent;
@@ -64,10 +64,8 @@ layout(binding=0) uniform texture2D glyph_atlas;
 layout(binding=0) uniform sampler glyph_sampler;
 layout(binding=1) uniform texture2D source_image;
 layout(binding=2) uniform texture2D shape_image;
-layout(binding=4) uniform texture2D straight_image;
 layout(binding=1) uniform sampler source_sampler;
 layout(binding=2) uniform sampler shape_sampler;
-layout(binding=4) uniform sampler straight_sampler;
 in vec2 device_position;
 flat in vec4 shape;
 flat in vec4 source_rect;
@@ -84,6 +82,34 @@ flat in vec4 shade_middle;
 flat in vec4 shade_high;
 out vec4 frag_color;
 @include_block native_cheap_coverage
+@end
+
+@block native_image_cheap
+    if (control.x<0.0) {
+        float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
+            -control.x-1.0,control.y);
+        frag_color=vec4(tint.rgb,tint.a*coverage);
+        return;
+    }
+@end
+
+@block native_image_coverage
+    float coverage=1.0;
+    if (control.y>0.0) {
+        vec2 q=abs(device_position-rounded.xy-rounded.zw*0.5)-(rounded.zw*0.5-vec2(control.y));
+        float distance=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-control.y;
+        coverage=clamp(0.5-distance,0.0,1.0);
+    }
+    if (control.z>0.0) {
+        vec2 uv=(floor((floor(device_position)-mask_rect.xy)/mask_rect.zw*mask_extent.zw)+vec2(0.5))/mask_extent.xy;
+        if (settings.w>0.0) uv.y=1.0-uv.y;
+        coverage*=texture(sampler2D(shape_image,shape_sampler),uv).r;
+    }
+    frag_color=vec4(color.rgb,color.a*coverage);
+@end
+
+@fs native_image_nearest_fs
+@include_block native_image_fragment
 float stretch(float i,float source_count,float destination_count) {
     if (destination_count<=1.0) return 0.0;
     return floor(i*(source_count-1.0)/(destination_count-1.0)+0.5);
@@ -93,66 +119,8 @@ vec3 sprite_cell(float i,float destination_count,float source_count,float near_s
     if (i>=destination_count-far_dest) return vec3(i-destination_count+far_dest,far_source,far_dest);
     return vec3(i-near_dest,source_count-near_source-far_source,destination_count-near_dest-far_dest);
 }
-vec4 fetch_source(vec2 pixel) {
-    vec2 uv=pixel/image_extent.xy;
-    if (settings.z>0.0) uv.y=1.0-uv.y;
-    return textureLod(sampler2D(source_image,source_sampler),uv,0.0);
-}
-vec4 straight_bilinear(vec2 pixel) {
-    vec2 base=floor(pixel-vec2(0.5));
-    vec2 weight=fract(pixel-vec2(0.5));
-    vec2 lo=source_rect.xy+vec2(0.5),hi=source_rect.xy+source_rect.zw-vec2(0.5);
-    vec4 a=fetch_source(clamp(base+vec2(0.5,0.5),lo,hi)); a.rgb*=a.a;
-    vec4 b=fetch_source(clamp(base+vec2(1.5,0.5),lo,hi)); b.rgb*=b.a;
-    vec4 c=fetch_source(clamp(base+vec2(0.5,1.5),lo,hi)); c.rgb*=c.a;
-    vec4 d=fetch_source(clamp(base+vec2(1.5,1.5),lo,hi)); d.rgb*=d.a;
-    return mix(mix(a,b,weight.x),mix(c,d,weight.x),weight.y);
-}
-vec2 filter_pair(float center,float extent,float pair_index) {
-    if (extent<=2.0) return vec2(center,pair_index==0.0 ? 1.0 : 0.0);
-    if (extent>4.0) return vec2(center+extent*((pair_index+0.5)/3.0-0.5),1.0/3.0);
-    float lo=center-extent*0.5,hi=center+extent*0.5;
-    float first=floor(lo)+pair_index*2.0;
-    float a=max(0.0,min(hi,first+1.0)-max(lo,first));
-    float b=max(0.0,min(hi,first+2.0)-max(lo,first+1.0));
-    float sum=a+b;
-    return vec2(first+0.5+(sum>0.0 ? b/sum : 0.0),sum/extent);
-}
-vec4 filtered_source(vec2 pixel) {
-    vec2 ratio=source_rect.zw/shape.zw;
-    float lod=max(0.0,floor(log2(max(ratio.x,ratio.y)/2.0)));
-    if (source_rect.xy!=vec2(0.0) || source_rect.zw!=image_extent.zw) {
-        for (int level=0;level<16;++level) {
-            vec4 edges=vec4(source_rect.xy,source_rect.xy+source_rect.zw)/exp2(lod);
-            if (lod<=0.0 || all(lessThan(abs(edges-floor(edges+vec4(0.5))),vec4(0.00001)))) break;
-            lod=max(0.0,lod-1.0);
-        }
-    }
-    float scale=exp2(lod);
-    vec2 center=pixel/scale,extent=ratio/scale;
-    vec4 result=vec4(0.0);
-    for (int y=0;y<3;++y) {
-        vec2 py=filter_pair(center.y,extent.y,float(y));
-        for (int x=0;x<3;++x) {
-            vec2 px=filter_pair(center.x,extent.x,float(x));
-            if (px.y*py.y>0.0) {
-                vec2 p=clamp(vec2(px.x,py.x),source_rect.xy/scale+vec2(0.5),
-                    (source_rect.xy+source_rect.zw)/scale-vec2(0.5))*scale;
-                vec2 uv=p/image_extent.xy;
-                if (settings.z>0.0) uv.y=1.0-uv.y;
-                result+=textureLod(sampler2D(source_image,source_sampler),uv,lod)*(px.y*py.y);
-            }
-        }
-    }
-    return result;
-}
 void main() {
-    if (control.x<0.0) {
-        float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
-            -control.x-1.0,control.y);
-        frag_color=vec4(tint.rgb,tint.a*coverage);
-        return;
-    }
+@include_block native_image_cheap
     vec2 local=floor(device_position-shape.xy);
     vec2 pixel=source_rect.xy;
     if (control.x==3.0) {
@@ -172,28 +140,12 @@ void main() {
         pixel+=floor(mod(floor(device_position)-tile.xy,tile.zw)*source_rect.zw/tile.zw)+vec2(0.5);
     } else if (control.x==1.0) {
         pixel+=vec2(stretch(local.x,source_rect.z,shape.z),stretch(local.y,source_rect.w,shape.w))+vec2(0.5);
-    } else if (control.x==2.0) {
-        pixel+=(device_position-shape.xy)*source_rect.zw/shape.zw;
     } else pixel+=floor(local*source_rect.zw/shape.zw)+vec2(0.5);
     vec4 color;
-    if (control.x==2.0 && settings.y==0.0) color=straight_bilinear(pixel);
-    else if (control.x==2.0) color=filtered_source(pixel);
-    else {
-        vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
-        if (settings.z>0.0) uv.y=1.0-uv.y;
-        color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
-    }
-    if (settings.y>0.0 || control.x==2.0) color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
-    if (control.x==2.0) {
-        vec2 point=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5));
-        if (color.a==0.0 && all(lessThanEqual(source_rect.zw/shape.zw,vec2(2.0))) &&
-            all(lessThan(abs(fract(point-vec2(0.5))),vec2(0.00001)))) {
-            vec2 uv=point/image_extent.xy;
-            if (settings.z>0.0) uv.y=1.0-uv.y;
-            color.rgb=textureLod(sampler2D(straight_image,straight_sampler),uv,0.0).rgb;
-        }
-        color.a=floor(color.a*255.0+0.5001)/255.0;
-    }
+    vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
+    if (settings.z>0.0) uv.y=1.0-uv.y;
+    color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+    if (settings.y>0.0) color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
     float stops=options.w;
     if (stops>0.0) {
         float luminance=dot(color.rgb,vec3(54.0,183.0,19.0))/256.0;
@@ -203,17 +155,82 @@ void main() {
         else ramp=mix(shade_middle,shade_high,(luminance*255.0-128.0)/127.0);
         color=vec4(ramp.rgb,color.a*ramp.a);
     } else color*=tint;
-    float coverage=1.0;
-    if (control.y>0.0) {
-        vec2 q=abs(device_position-rounded.xy-rounded.zw*0.5)-(rounded.zw*0.5-vec2(control.y));
-        float distance=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-control.y;
-        coverage=clamp(0.5-distance,0.0,1.0);
+@include_block native_image_coverage
+}
+@end
+
+@fs native_image_filtered_fs
+@include_block native_image_fragment
+layout(binding=4) uniform texture2D straight_image;
+layout(binding=4) uniform sampler straight_sampler;
+vec4 fetch_source(vec2 pixel) {
+    vec2 uv=pixel/image_extent.xy;
+    if (settings.z>0.0) uv.y=1.0-uv.y;
+    return textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+}
+vec4 straight_bilinear(vec2 pixel) {
+    vec2 base=floor(pixel-vec2(0.5));
+    vec2 weight=fract(pixel-vec2(0.5));
+    vec2 lo=source_rect.xy+vec2(0.5),hi=source_rect.xy+source_rect.zw-vec2(0.5);
+    vec4 a=fetch_source(clamp(base+vec2(0.5,0.5),lo,hi)); a.rgb*=a.a;
+    vec4 b=fetch_source(clamp(base+vec2(1.5,0.5),lo,hi)); b.rgb*=b.a;
+    vec4 c=fetch_source(clamp(base+vec2(0.5,1.5),lo,hi)); c.rgb*=c.a;
+    vec4 d=fetch_source(clamp(base+vec2(1.5,1.5),lo,hi)); d.rgb*=d.a;
+    return mix(mix(a,b,weight.x),mix(c,d,weight.x),weight.y);
+}
+vec4 filter_axis(float center,float extent,out int pairs) {
+    if (extent<=2.0) {
+        pairs=1;
+        return vec4(center,0.0,0.0,extent);
     }
-    if (control.z>0.0) {
-        vec2 uv=(floor((floor(device_position)-mask_rect.xy)/mask_rect.zw*mask_extent.zw)+vec2(0.5))/mask_extent.xy;
-        if (settings.w>0.0) uv.y=1.0-uv.y;
-        coverage*=texture(sampler2D(shape_image,shape_sampler),uv).r;
+    float lo=center-extent*0.5,hi=center+extent*0.5;
+    float first=floor(lo);
+    pairs=(int(ceil(hi)-first)+1)/2;
+    return vec4(lo,hi,first,extent);
+}
+vec2 filter_pair(vec4 axis,int pair_index) {
+    if (axis.w<=2.0) return vec2(axis.x,1.0);
+    float first=axis.z+float(pair_index)*2.0;
+    float a=max(0.0,min(axis.y,first+1.0)-max(axis.x,first));
+    float b=max(0.0,min(axis.y,first+2.0)-max(axis.x,first+1.0));
+    float sum=a+b;
+    return vec2(first+0.5+(sum>0.0 ? b/sum : 0.0),sum/axis.w);
+}
+vec4 filtered_source(vec2 pixel) {
+    vec2 ratio=source_rect.zw/shape.zw;
+    vec2 lo=source_rect.xy+vec2(0.5),hi=source_rect.xy+source_rect.zw-vec2(0.5);
+    if (all(lessThanEqual(ratio,vec2(2.0)))) return fetch_source(clamp(pixel,lo,hi));
+    int columns,rows;
+    vec4 horizontal=filter_axis(pixel.x,ratio.x,columns);
+    vec4 vertical=filter_axis(pixel.y,ratio.y,rows);
+    vec4 result=vec4(0.0);
+    for (int y=0;y<rows;++y) {
+        vec2 py=filter_pair(vertical,y);
+        for (int x=0;x<columns;++x) {
+            vec2 px=filter_pair(horizontal,x);
+            if (px.y*py.y>0.0)
+                result+=fetch_source(clamp(vec2(px.x,py.x),lo,hi))*(px.y*py.y);
+        }
     }
-    frag_color=vec4(color.rgb,color.a*coverage);
+    return result;
+}
+void main() {
+@include_block native_image_cheap
+    vec2 pixel=source_rect.xy;
+    pixel+=(device_position-shape.xy)*source_rect.zw/shape.zw;
+    vec4 color;
+    if (settings.y==0.0) color=straight_bilinear(pixel);
+    else color=filtered_source(pixel);
+    color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
+    vec2 point=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5));
+    if (color.a==0.0 && all(lessThanEqual(source_rect.zw/shape.zw,vec2(2.0))) &&
+        all(lessThan(abs(fract(point-vec2(0.5))),vec2(0.00001)))) {
+        vec2 uv=point/image_extent.xy;
+        if (settings.z>0.0) uv.y=1.0-uv.y;
+        color.rgb=textureLod(sampler2D(straight_image,straight_sampler),uv,0.0).rgb;
+    }
+    color.a=floor(color.a*255.0+0.5001)/255.0;
+    color*=tint;
+@include_block native_image_coverage
 }
 @end

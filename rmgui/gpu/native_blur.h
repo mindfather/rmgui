@@ -7,13 +7,15 @@
  * use logical top-left texels. EXACT copies transparent RGB and writes zero
  * outside the source. Other modes clamp to the declared ROI before sampling.
  * CONVERT axisX=0 uses the view alpha tag, 1 forces straight, 2 premultiplied.
- * REDUCE axisX=1 preserves the exact 2x source lattice and linear moments;
- * axisX=0 rescales the entire source ROI for image minification.
+ * REDUCE preserves the exact 2x source lattice and linear moments.
+ * AREA axisX=0 integrates X, 1 integrates Y; axisY=1 converts each straight
+ * sample to premultiplied, 2 keeps premultiplied samples. Integer source
+ * texels are integrated directly over each destination footprint.
  * LAYER_SHADOW axisX=blur px, axisY=integer hollow flag.
  * Every dependency has one distinct sampled source and destination target. */
 enum { RMGUI_NATIVE_BLUR_ROWS=9 };
 enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_REDUCE,
-    RMGUI_NATIVE_BLUR_LAYER_SHADOW, RMGUI_NATIVE_BLUR_GAUSSIAN };
+    RMGUI_NATIVE_BLUR_LAYER_SHADOW, RMGUI_NATIVE_BLUR_GAUSSIAN, RMGUI_NATIVE_BLUR_AREA };
 /* Common instance kinds. Affine maps integer device-pixel offsets from the
  * instance-rect origin: p0=(m00,m01,first_u,opacity), p1=(m10,m11,first_v,0).
  * Derivatives and first-pixel origins use the recorded Q16 ownership grid.
@@ -38,6 +40,9 @@ rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
  * all source bytes; conversion produces encoded premultiplied RGBA. */
 rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int);
+/* Only the draw scissor changes; source mapping, target extent and clear stay intact. */
+rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int,rmgui_rect_t);
 /* Count variance-composing true-paired stages at working sigma in [0,4].
  * Zero returns zero; positive sigma returns ceil((sigma/(8/3))^2), increased
  * only if float-rounded stage support would exceed eight texels per side. */
@@ -54,8 +59,12 @@ rmgui_native_result_t rmgui__native_blur_source(rmgui__native_context_t *,
  * on the source grid before affine filtering. No convolution is scheduled. */
 rmgui_native_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *,
     rmgui_rect_t,int,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
-/* Convert and reduce a GPU source until both shrink ratios are at most two.
- * Returns a premultiplied surface and its logical dimensions. */
+/* Directly area-reduce each source axis whose shrink ratio exceeds two to
+ * its final destination extent; leave other axes at source resolution.
+ * Returns a zero-origin premultiplied surface and its logical dimensions.
+ * At most two axis passes; no reduced axes means one conversion pass.
+ * Invalid extents, imprecise/out-of-view ROI and R8 sources are refused.
+ * Scheduling uses existing bounded target reservations; no GPU work occurs here. */
 rmgui_native_result_t rmgui__native_blur_minify(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
 /* As minify, with an explicit straight/premultiplied source interpretation.

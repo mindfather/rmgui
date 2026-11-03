@@ -290,14 +290,15 @@ void note_diagnostic(const char *message)
  * place and lands as a diagnostic beside the control instead of as a broken
  * sheet.
  */
-int install_candidate(const rmgui_style_snapshot_t *candidate)
+static int install_palette_candidate(const rmgui_style_snapshot_t *candidate,
+    const rmgui_style_palette_t *palette)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
     if (SHOW(rmgui_style_validate)(candidate, error, sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style was rejected");
         return -1;
     }
-    if (skins_prepare_candidate(candidate, error, sizeof error) != 0) {
+    if (skins_prepare_palette_candidate(candidate, palette, error, sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "skin art preparation failed");
         return -1;
     }
@@ -307,6 +308,12 @@ int install_candidate(const rmgui_style_snapshot_t *candidate)
     g.structure_dirty = 1;
     note_diagnostic("");
     return 0;
+}
+
+int install_candidate(const rmgui_style_snapshot_t *candidate)
+{
+    return install_palette_candidate(candidate,
+        g.assets.palette_installed ? &g.assets.palette : NULL);
 }
 
 static void edit_landed(void)
@@ -908,18 +915,11 @@ int rmgui_showcase_install_text(const char *text, size_t length)
         note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
         return -1;
     }
-    if (install_candidate(&decoded) != 0)
+    if (skins_import_candidate(&decoded, &set) != 0)
         return -1;
     g.assets.refs = refs;
     g.assets.baseline_refs = refs;
-    g.assets.set = set;
     g.assets.declaration_half = stage;
-    g.assets.bound = 0;
-    g.skin = skins_import_selection();
-    /* Sheets a page holds are bound to the new declarations at once; with
-     * none registered the skins stay declared and unbound. */
-    if (g.assets.image_count != 0)
-        (void)assets_bind();
     /* A loaded declaration is what RESET now restores: the page is playing
      * with this style, not with the one it happened to boot with. */
     g.baseline = g.style;
@@ -984,7 +984,7 @@ int rmgui_showcase_install_palette_text(const char *text, size_t length)
     staged_baseline = g.baseline;
     if (apply_palette(&staged_style, &palette, &g.assets.refs) != 0 ||
         apply_palette(&staged_baseline, &palette, &g.assets.baseline_refs) != 0 ||
-        install_candidate(&staged_style) != 0)
+        install_palette_candidate(&staged_style, &palette) != 0)
         return -1;
     g.baseline = staged_baseline;
     g.assets.palette = palette;
@@ -1096,7 +1096,7 @@ int assets_bind(void)
 
 void assets_unbind(void)
 {
-    skins_cache_clear();
+    showcase_retire_sources();
     g.assets.bound = 0;
     g.assets.image_count = 0;
     memset(g.assets.images, 0, sizeof g.assets.images);

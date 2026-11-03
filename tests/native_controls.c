@@ -87,7 +87,9 @@ static void composite_coverage(const native_fixture *f,uint8_t *rgba,size_t p,ui
 void native_legal_standin(const native_fixture *f,uint8_t *rgba,uint8_t *coverage)
 {
     size_t pixels=(size_t)f->reference.width*(size_t)f->reference.height;
-    native_policy policy=native_tolerances[f->op].policy;
+    native_policy policy=f->op==NATIVE_ROUNDED &&
+        f->meta.reference_contract==NATIVE_REFERENCE_ROUNDED_AA ?
+        NATIVE_AA : native_tolerances[f->op].policy;
     size_t interior_count=0,edge_count=0;
     size_t pending=SIZE_MAX;
     int made_fractional=0;

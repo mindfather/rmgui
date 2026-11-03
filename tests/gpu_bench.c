@@ -5,6 +5,9 @@
  * diagnostic frames. Ordinary timing series exclude diagnostics.
  * Prints GL_RENDERER and a human table. Exit 0 iff
  * no scene or diagnostic errored or failed; REFUSED/CAPACITY scenes are nonfatal. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #ifndef SOKOL_GLES3
 #define SOKOL_GLES3
@@ -12,6 +15,7 @@
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
 #include "native_internal.h"
+#include "native_frame.h"
 #include "gpu_sokol.h"
 #include "rmgui_showcase_internal.h"
 #include "target_effects.h"
@@ -26,6 +30,10 @@
 #include "gpu/rmgui_showcase_native_mesh.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <linux/perf_event.h>
 #include <limits.h>
 #include <math.h>
 #include <stddef.h>
@@ -33,6 +41,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
+#include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -83,6 +95,168 @@ static double now_ms(void)
     struct timespec ts;
     FATAL(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
     return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+typedef enum {
+    THREAD_PROBE_RECORD,
+    THREAD_PROBE_PREPARE,
+    THREAD_PROBE_CONSUME,
+    THREAD_PROBE_PHASE_COUNT
+} thread_probe_phase_t;
+
+static const char *const thread_probe_phase_names[THREAD_PROBE_PHASE_COUNT] = {
+    "record", "prepare", "consume"
+};
+
+typedef struct {
+    struct timespec wall, cpu;
+    struct rusage usage;
+    uint64_t perf[5];
+    unsigned long long oncpu_ns, run_delay_ns, slices;
+    int cpu_id, wall_error, cpu_error, usage_error, cpu_id_error, sched_error, perf_error;
+} thread_probe_edge_t;
+
+typedef struct {
+    thread_probe_edge_t before, after;
+    int complete;
+} thread_probe_sample_t;
+
+static struct {
+    int enabled, frames, count, active, sched_fd, perf_fd, instructions_fd;
+    int sched_error, perf_error;
+    size_t total;
+    FILE *file;
+    thread_probe_sample_t *samples;
+} thread_probe = {.sched_fd = -1, .perf_fd = -1, .instructions_fd = -1};
+
+static void thread_probe_scene_end(const char *scene);
+
+static int thread_probe_cleanup(void)
+{
+    int error = 0;
+    if (thread_probe.file && fclose(thread_probe.file) != 0) error = errno ? errno : EIO;
+    thread_probe.file = NULL;
+    int *fds[] = {&thread_probe.instructions_fd, &thread_probe.perf_fd, &thread_probe.sched_fd};
+    for (size_t i = 0; i < sizeof fds / sizeof *fds; ++i) {
+        if (*fds[i] >= 0 && close(*fds[i]) != 0) error = errno;
+        *fds[i] = -1;
+    }
+    free(thread_probe.samples);
+    thread_probe.samples = NULL;
+    return error;
+}
+
+static void thread_probe_at_exit(void)
+{
+    if (thread_probe_cleanup()) {
+        fputs("THREAD_PROBE cleanup failed\n", stderr);
+        _Exit(2);
+    }
+}
+
+static void thread_probe_open(const char *dir, int frames)
+{
+    thread_probe.frames = frames;
+    FATAL(atexit(thread_probe_at_exit) == 0);
+    thread_probe.samples = calloc((size_t)frames * THREAD_PROBE_PHASE_COUNT,
+        sizeof *thread_probe.samples);
+    FATAL(thread_probe.samples != NULL);
+    char path[4096];
+    int n = snprintf(path, sizeof path, "%s/probe.jsonl", dir);
+    FATAL(n >= 0 && (size_t)n < sizeof path);
+    thread_probe.file = fopen(path, "w");
+    FATAL(thread_probe.file != NULL);
+    thread_probe.sched_fd = open("/proc/thread-self/schedstat", O_RDONLY | O_CLOEXEC);
+    if (thread_probe.sched_fd < 0) thread_probe.sched_error = errno;
+    struct perf_event_attr attr = {
+        .type = PERF_TYPE_HARDWARE, .size = sizeof attr,
+        .config = PERF_COUNT_HW_CPU_CYCLES, .disabled = 1, .exclude_hv = 1,
+        .read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED |
+            PERF_FORMAT_TOTAL_TIME_RUNNING
+    };
+    thread_probe.perf_fd = (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, PERF_FLAG_FD_CLOEXEC);
+    if (thread_probe.perf_fd < 0) thread_probe.perf_error = errno;
+    else {
+        attr.config = PERF_COUNT_HW_INSTRUCTIONS;
+        thread_probe.instructions_fd = (int)syscall(SYS_perf_event_open, &attr,
+            0, -1, thread_probe.perf_fd, PERF_FLAG_FD_CLOEXEC);
+        if (thread_probe.instructions_fd < 0) thread_probe.perf_error = errno;
+        else if (ioctl(thread_probe.perf_fd, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP) != 0)
+            thread_probe.perf_error = errno;
+    }
+}
+
+static void thread_probe_metadata(thread_probe_edge_t *edge)
+{
+    edge->sched_error = thread_probe.sched_error;
+    if (!edge->sched_error) {
+        char text[256], extra;
+        ssize_t n = pread(thread_probe.sched_fd, text, sizeof text - 1, 0);
+        if (n < 0) edge->sched_error = errno;
+        else if (n == 0 || n == (ssize_t)sizeof text - 1) edge->sched_error = EIO;
+        else {
+            text[n] = '\0';
+            if (sscanf(text, "%llu %llu %llu %c", &edge->oncpu_ns,
+                &edge->run_delay_ns, &edge->slices, &extra) != 3) edge->sched_error = EPROTO;
+        }
+    }
+    edge->perf_error = thread_probe.perf_error;
+    if (!edge->perf_error) {
+        ssize_t n = read(thread_probe.perf_fd, edge->perf, sizeof edge->perf);
+        if (n < 0) edge->perf_error = errno;
+        else if (n != (ssize_t)sizeof edge->perf) edge->perf_error = EIO;
+        else if (edge->perf[0] != 2) edge->perf_error = EPROTO;
+    }
+}
+
+static void thread_probe_thread(thread_probe_edge_t *edge)
+{
+    if (getrusage(RUSAGE_THREAD, &edge->usage) != 0) edge->usage_error = errno;
+    edge->cpu_id = sched_getcpu();
+    if (edge->cpu_id < 0) edge->cpu_id_error = errno;
+}
+
+static void thread_probe_clocks(thread_probe_edge_t *edge)
+{
+    if (clock_gettime(CLOCK_MONOTONIC, &edge->wall) != 0) edge->wall_error = errno;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &edge->cpu) != 0) edge->cpu_error = errno;
+}
+
+static void thread_probe_begin(int frame, thread_probe_phase_t phase)
+{
+    FATAL(frame >= 0 && frame < thread_probe.frames);
+    FATAL(phase >= THREAD_PROBE_RECORD && phase < THREAD_PROBE_PHASE_COUNT);
+    int index = frame * THREAD_PROBE_PHASE_COUNT + phase;
+    FATAL(!thread_probe.active && index == thread_probe.count &&
+        index < thread_probe.frames * THREAD_PROBE_PHASE_COUNT);
+    thread_probe.active = 1;
+    thread_probe_sample_t *sample = &thread_probe.samples[index];
+    *sample = (thread_probe_sample_t){0};
+    thread_probe_metadata(&sample->before);
+    thread_probe_thread(&sample->before);
+    thread_probe_clocks(&sample->before);
+}
+
+static void thread_probe_end(int frame, thread_probe_phase_t phase, int complete)
+{
+    FATAL(frame >= 0 && frame < thread_probe.frames);
+    FATAL(phase >= THREAD_PROBE_RECORD && phase < THREAD_PROBE_PHASE_COUNT);
+    int index = frame * THREAD_PROBE_PHASE_COUNT + phase;
+    FATAL(thread_probe.active && index == thread_probe.count &&
+        index < thread_probe.frames * THREAD_PROBE_PHASE_COUNT);
+    thread_probe_sample_t *sample = &thread_probe.samples[index];
+    thread_probe_clocks(&sample->after);
+    thread_probe_thread(&sample->after);
+    thread_probe_metadata(&sample->after);
+    sample->complete = complete;
+    ++thread_probe.count;
+    thread_probe.active = 0;
+}
+
+static double thread_probe_elapsed_ms(struct timespec before, struct timespec after)
+{
+    return (double)(after.tv_sec - before.tv_sec) * 1e3 +
+        (double)(after.tv_nsec - before.tv_nsec) / 1e6;
 }
 
 static void add(series_t *s, double x)
@@ -280,7 +454,7 @@ static size_t batch_first;
 static sg_pipeline batch_pipeline;
 static GLuint batch_attachment;
 static rmgui_native_t *batch_native;
-static int native_profile_only;
+static int native_profile_only, retained_profile_only, retained_capture_only;
 static FILE *batch_json;
 static size_t batch_diagnostic_failures;
 static int batch_json_full;
@@ -730,6 +904,42 @@ static void synthetic_paint(rmgui_target_t *t, int s)
     }
 }
 
+static const char *const FILL_NAMES[] = {"solid", "blit", "stretch", "filtered-up",
+    "filtered-down", "nine-stretch", "nine-tile", "nine-shade", "masked-rounded"};
+static unsigned char fill_source_bytes[2240 * 1400 * 4];
+static rmgui_fb_t fill_source = {2240, 1400, fill_source_bytes};
+static rmgui_fb_t fill_nearest = {640, 400, fill_source_bytes};
+static rmgui_fb_t fill_sprite = {8, 10, fill_source_bytes};
+static unsigned char fill_mask_bytes[8 * 10];
+static rmgui_mask_t fill_mask = {8, 10, fill_mask_bytes};
+
+static void fill_paint(rmgui_target_t *t, int index)
+{
+    rmgui_rect_t dst = {0, 0, t->width, t->height}, src = {0, 0, 8, 10};
+    rmgui_color_t white = {255, 255, 255, 255};
+    rmgui_nine_patch_t patch = {.insets = {1, 1, 1, 1}};
+    switch (index) {
+    case 1: rmgui_draw_fill_rect_to(t, dst, (rmgui_color_t){37, 113, 197, 255}); break;
+    case 2: rmgui_fb_blit_to(t, &fill_nearest, 0, 0); break;
+    case 3: rmgui_fb_blit_stretch_to(t, &fill_sprite, dst); break;
+    case 4: rmgui_fb_blit_filtered_to(t, &fill_sprite, src, dst, dst); break;
+    case 5: rmgui_fb_blit_filtered_to(t, &fill_source,
+        (rmgui_rect_t){0, 0, 2240, 1400}, dst, dst); break;
+    case 6: case 7:
+        patch.tile_center = index == 7;
+        FATAL(rmgui_draw_nine_patch_to(t, dst, dst, &fill_sprite, src, &patch, 100, white) == 0);
+        break;
+    case 8:
+        FATAL(rmgui__draw_nine_patch_bevel_to(t, dst, dst, &fill_sprite, src, &patch, 100,
+            white, (rmgui_color_t){239, 211, 173, 255}, (rmgui_color_t){41, 67, 97, 255}) == 0);
+        break;
+    case 9:
+        rmgui_fb_composite_to(t, &fill_sprite, src, dst, dst, dst, 24, &fill_mask, dst, 1, white);
+        break;
+    default: FATAL(0);
+    }
+}
+
 /* Painter oracle: prepare glyphs as the oracle does, then clear + paint. */
 static unsigned char painter_pixels[256 * 192 * 4];
 
@@ -760,7 +970,10 @@ static const rmgui_fb_t *cpu_paint(const bench_scene_t *s)
         fb = (rmgui_fb_t){s->width, s->height, frame_pixels};
         rmgui_target_t t = rmgui_target_cpu(&fb);
         if (s->kind == KIND_MIXED) mx_paint(&t, &mx_captures[0]);
-        else synthetic_paint(&t, s->scale);
+        else if (s->index) {
+            memset(frame_pixels, 0, (size_t)s->width * s->height * 4);
+            fill_paint(&t, s->index);
+        } else synthetic_paint(&t, s->scale);
         return &fb;
     }
     default:
@@ -792,7 +1005,8 @@ static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **re
     }
     case KIND_SYNTHETIC: {
         rmgui_target_t t = big_target(s->width, s->height);
-        synthetic_paint(&t, s->scale);
+        if (s->index) fill_paint(&t, s->index);
+        else synthetic_paint(&t, s->scale);
         break;
     }
     default: {
@@ -1052,6 +1266,26 @@ typedef struct {
 } native_overdraw_control_t;
 
 typedef struct {
+    const char *name, *reason;
+    int attempted, applicable, pass, negative_detected, cpu_checked, api_only, mesh_damage_excluded;
+    rmgui_rect_t damage, production_damage;
+    int production_native, transition_count;
+    struct {
+        int entering, retained;
+        rmgui_rect_t production, mesh, damage;
+        rmgui_rect_t differing_bounds, outside_bounds;
+        uint64_t partial_hash, full_hash, previous_hash;
+        size_t differing, outside_differing, outside_changed, changed;
+    } transitions[3];
+    size_t differing, outside_differing, outside_changed, changed_pixels, negative_differing;
+    size_t root_pixels, snapshot_pixels, verification_readbacks;
+    uint64_t partial_hash, full_hash, previous_hash;
+    native_report cpu_check;
+    series_t total, prepare, consume, gpu, snapshot, area;
+    rmgui_native_stats_t counters;
+} retained_run_t;
+
+typedef struct {
     const char *status, *stage;
     rmgui_native_status_t verdict;
     int verdict_valid, checked;
@@ -1061,6 +1295,7 @@ typedef struct {
     native_report check;
     native_bench_aggregate aggregate;
     native_overdraw_control_t overdraw_control;
+    uint64_t output_hash;
     series_t record, prepare, consume, total, gpu, wait_sync, cold;
     rmgui_native_stats_t first, steady;
     rmgui_showcase_native_mesh_stats_t mesh_first, mesh_steady;
@@ -1087,6 +1322,8 @@ typedef struct {
     series_t a_total, a_raster, a_upload, a_draw, a_gpu;
     check_t a_check;
     native_run_t native;
+    retained_run_t retained[4];
+    int retained_count;
     damage_run_t damage[3];
 } result_t;
 static result_t result;
@@ -1222,20 +1459,43 @@ static size_t native_capture_inventory(const rmgui_draw_stream_t *stream,
     return count;
 }
 
+static uint64_t output_hash(const unsigned char *pixels, size_t bytes)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < bytes; ++i) {
+        hash ^= pixels[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+typedef struct {
+    rmgui_rect_t damage;
+    sg_image initial;
+    sg_view initial_view;
+    int mesh_union, production_native;
+    rmgui_rect_t mesh_damage;
+} retained_input_t;
+static retained_input_t *retained_input;
+static int retained_measurement;
+static native_run_t evidence_run;
+
 static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_t *native, int verify, size_t *corrupted,
-    frame_times_t *t, rmgui_native_stats_t *c)
+    frame_times_t *t, rmgui_native_stats_t *c, int probe_frame)
 {
-    static native_run_t diagnostic;
-    native_run_t *run = batch_native ? &diagnostic : &result.native;
+    native_run_t *run = batch_native || retained_measurement ? &evidence_run : &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
+    int probe = thread_probe.enabled && probe_frame >= 0;
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_RECORD);
     double t0 = now_ms();
-    if (!verify) scene_step(s);
+    if (!verify && !retained_input) scene_step(s);
     const char *refused = NULL;
     show_native_mode(1);
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
     show_native_mode(0);
     if (!stream) {
+        if (probe) thread_probe_end(probe_frame, THREAD_PROBE_RECORD, 0);
         if (!corrupted) run->stage = "record";
         return RMGUI_NATIVE_REFUSED;
     }
@@ -1246,6 +1506,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         FATAL(rmgui_target_finish(stream)==RMGUI_TARGET_OK);
     }
     double t1 = now_ms();
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_RECORD, 1);
     if (corrupted) {
         if (!native_corrupt_rect_sources(stream, 0, corrupted) || !*corrupted) {
             rmgui_target_discard(stream);
@@ -1263,14 +1524,42 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         .transparent_initial = 1,
         .gpu_only_captures = capture_count ? gpu_only : NULL,
         .gpu_only_capture_count = capture_count};
+    if (retained_input) {
+        desc.damage = &retained_input->damage;
+        desc.initial = retained_input->initial;
+        desc.initial_view = retained_input->initial_view;
+        desc.initial_v_up = 1;
+    }
     timer_begin();
     desc.external_resources = mesh_prepare(gpu, s, &desc.external_resource_count);
     rmgui_showcase_native_mesh_stats_t mesh_stats = rmgui_showcase_native_mesh_stats(gpu->mesh);
+    if (retained_input && retained_input->mesh_union) {
+        retained_input->mesh_damage = mesh_stats.damage;
+        rmgui_rect_t a = retained_input->damage, b = mesh_stats.damage;
+        if (a.w <= 0 || a.h <= 0) a = b;
+        else if (b.w > 0 && b.h > 0) {
+            int right = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+            int bottom = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+            a.x = a.x < b.x ? a.x : b.x; a.y = a.y < b.y ? a.y : b.y;
+            a.w = right - a.x; a.h = bottom - a.y;
+        }
+        retained_input->damage = rmgui_rect_intersect(a,
+            (rmgui_rect_t){0, 0, s->width, s->height});
+    }
+    int retained = retained_input && (!retained_input->production_native ||
+        (size_t)retained_input->damage.w * retained_input->damage.h < (size_t)s->width * s->height);
+    if (!retained) {
+        desc.initial = (sg_image){0};
+        desc.initial_view = (sg_view){0};
+        desc.initial_v_up = 0;
+    }
     if (!corrupted) {
         run->mesh_insertions = desc.external_resource_count;
         run->mesh_cpu_rasterizations += mesh_stats.cpu_rasterizations;
     }
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_PREPARE);
     rmgui_native_result_t r = rmgui_native_prepare(native, stream, &desc);
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_PREPARE, r == RMGUI_NATIVE_OK);
     if (!corrupted) {
         run->verdict = rmgui_native_status(native);
         run->verdict_valid = 1;
@@ -1283,16 +1572,19 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         return r;
     }
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = gpu->att_r,
-        .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
+        .action.colors[0] = {.load_action = retained ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE}});
     double t3 = now_ms();
     if (verify) allocation_guard = 1;
+    if (probe) thread_probe_begin(probe_frame, THREAD_PROBE_CONSUME);
     r = rmgui_native_consume(native);
+    if (probe) thread_probe_end(probe_frame, THREAD_PROBE_CONSUME, r == RMGUI_NATIVE_OK);
     allocation_guard = 0;
     double t4 = now_ms();
     if (r == RMGUI_NATIVE_OK && verify) {
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, s->width, s->height, GL_RGBA, GL_UNSIGNED_BYTE, readback_pixels);
+        FATAL(glGetError() == GL_NO_ERROR);
     }
     sg_end_pass();
     finish_gpu(&t->gpu);
@@ -1313,7 +1605,7 @@ static void native_check_overdraw_control(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_stats_t ignored_counters = {0};
     control->attempted = 1;
     control->render_result = native_frame(s, gpu, native, 1, &control->changed_commands,
-        &ignored_times, &ignored_counters);
+        &ignored_times, &ignored_counters, -1);
     if (control->render_result == RMGUI_NATIVE_OK) {
         size_t stride = (size_t)s->width * 4;
         for (int y = 0; y < s->height; ++y)
@@ -1585,14 +1877,20 @@ static rmgui_native_result_t native_pool_storage(const bench_scene_t *scene,
 }
 
 static void native_batch_profile(const bench_scene_t *, gpu_t *, rmgui_native_t *);
+static void measure_retained(const bench_scene_t *, gpu_t *, rmgui_native_t *, int, int);
+static void bench_hotspot(const char *, int *, int *);
 
 static void measure_native(const bench_scene_t *s, int frames, int warmup)
 {
     gpu_t gpu = {0};
     rmgui_native_t *native = NULL;
-    native_run_t *run = &result.native;
+    native_run_t *run = retained_profile_only ? &evidence_run : &result.native;
     rmgui_native_storage_desc_t storage = {0};
     rmgui_native_result_t r = native_pool_storage(s, &storage, run);
+    if (retained_profile_only) {
+        storage.resources += 128;
+        storage.glyphs += 128;
+    }
     if (r == RMGUI_NATIVE_OK) r = gpu_open(&gpu, s->width, s->height, &storage);
     rmgui_native_desc_t desc = {.storage = storage,
         .vertices = INSTANCE_BUDGET, .indices = 3 * INSTANCE_BUDGET,
@@ -1600,12 +1898,19 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         .passes = 1024, .dependencies = 1024};
     desc.storage.readback = bench_readback;
     if (r == RMGUI_NATIVE_OK) r = rmgui_native_create(&native, &desc);
+    if (retained_profile_only) {
+        FATAL(r == RMGUI_NATIVE_OK);
+        measure_retained(s, &gpu, native, frames, warmup);
+        rmgui_native_release(native); gpu_close(&gpu);
+        if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
+        return;
+    }
     if (native_profile_only) {
         batch_native = native;
         for (int i = 0; r == RMGUI_NATIVE_OK && i < warmup + 1; ++i) {
             frame_times_t times = {0};
             rmgui_native_stats_t counters = {0};
-            r = native_frame(s, &gpu, native, 0, NULL, &times, &counters);
+            r = native_frame(s, &gpu, native, 0, NULL, &times, &counters, -1);
         }
         if (r == RMGUI_NATIVE_OK) native_batch_profile(s, &gpu, native);
         else ++batch_diagnostic_failures;
@@ -1630,7 +1935,8 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         }
         frame_times_t t = {0};
         rmgui_native_stats_t c = {0};
-        r = native_frame(s, &gpu, native, verify, NULL, &t, &c);
+        int probe_frame = !verify && i > warmup ? i - warmup - 1 : -1;
+        r = native_frame(s, &gpu, native, verify, NULL, &t, &c, probe_frame);
         if (r != RMGUI_NATIVE_OK) break;
         run->cpu_fallbacks_observed += c.cpu_fallbacks;
         if (i == 0) {
@@ -1652,6 +1958,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
                 (native_image){reference_pixels, s->width, s->height, stride},
                 (native_image){readback_scratch, s->width, s->height, stride}, &run->check);
             run->checked = 1;
+            run->output_hash = output_hash(readback_pixels, (size_t)s->width * s->height * 4);
             if (changed_frames && !run->check.pass) break;
             continue;
         }
@@ -1792,6 +2099,338 @@ static int find_scroll(void)
     return 0;
 }
 
+static double snapshot_output(gpu_t *gpu, GLuint fbo, sg_image source, sg_image destination)
+{
+    double start = now_ms();
+    sg_gl_image_info src = sg_gl_query_image_info(source), dst = sg_gl_query_image_info(destination);
+    FATAL(source.id != destination.id);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, gpu->fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+        src.tex[src.active_slot], 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+        dst.tex[dst.active_slot], 0);
+    FATAL(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    FATAL(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, gpu->width, gpu->height, 0, 0, gpu->width, gpu->height,
+        GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glFinish();
+    FATAL(glGetError() == GL_NO_ERROR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    sg_reset_state_cache();
+    return now_ms() - start;
+}
+
+static size_t different_pixels(const unsigned char *a, const unsigned char *b, size_t pixels)
+{
+    size_t different = 0;
+    for (size_t i = 0; i < pixels; ++i) different += memcmp(a + 4 * i, b + 4 * i, 4) != 0;
+    return different;
+}
+
+static void read_output(gpu_t *gpu)
+{
+    sg_gl_image_info image = sg_gl_query_image_info(gpu->out_r);
+    glBindFramebuffer(GL_FRAMEBUFFER, gpu->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+        image.tex[image.active_slot], 0);
+    FATAL(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, gpu->width, gpu->height, GL_RGBA, GL_UNSIGNED_BYTE, readback_pixels);
+    FATAL(glGetError() == GL_NO_ERROR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    sg_reset_state_cache();
+}
+
+static rmgui_rect_t retained_step(const bench_scene_t *s, int which, int live, int isolate)
+{
+    if (mesh_scene(s)) rmgui_showcase_mesh_presenter(!isolate);
+    show_native_mode(1);
+    rmgui_showcase_record_presenter(&big.stream);
+    FATAL(rmgui_showcase_frame() == 0);
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    if (live) scene_step(s);
+    else damage_action(which == 0 ? DAMAGE_CARET : DAMAGE_SCROLL);
+    FATAL(rmgui_showcase_frame() == 0);
+    int x = 0, y = 0, w = 0, h = 0;
+    (void)rmgui_showcase_damage(&x, &y, &w, &h);
+    rmgui_showcase_record_presenter(NULL);
+    show_native_mode(0);
+    return (rmgui_rect_t){x, y, w, h};
+}
+
+static void pixel_bounds_add(rmgui_rect_t *bounds, int x, int y)
+{
+    if (bounds->w <= 0) { *bounds = (rmgui_rect_t){x, y, 1, 1}; return; }
+    int right = bounds->x + bounds->w, bottom = bounds->y + bounds->h;
+    if (x >= right) right = x + 1;
+    if (y >= bottom) bottom = y + 1;
+    if (x < bounds->x) bounds->x = x;
+    if (y < bounds->y) bounds->y = y;
+    bounds->w = right - bounds->x; bounds->h = bottom - bounds->y;
+}
+
+static const char *const PRIMARY_DAMAGE_NAMES[] = {
+    "tray-hover", "start-hover", "bell-badge-corner", "window-exposure", "animated-hover"
+};
+
+static int primary_damage_case(const bench_scene_t *s)
+{
+    for (int i = 0; i < 5; ++i) {
+        char suffix[64];
+        snprintf(suffix, sizeof suffix, "-damage-%s@", PRIMARY_DAMAGE_NAMES[i]);
+        if (strstr(s->name, suffix)) return i;
+    }
+    return -1;
+}
+
+static void primary_damage_action(const bench_scene_t *s, int which, int phase, int x, int y)
+{
+    if (which == 3)
+        rmgui_showcase_pointer_move(x + phase * 4 * s->scale, y + phase * 2 * s->scale);
+    else if (phase) rmgui_showcase_pointer_move(x, y);
+    else rmgui_showcase_pointer_leave();
+    /* Only the legacy globe uses taskbar elapsed time; period-shell mesh poses
+     * are intentionally static. Leave samples pose zero; windows never step. */
+    if (phase && which == 4)
+        (void)rmgui_showcase_advance(100);
+}
+
+/* Real record-presenter damage from actual input, without excluding mesh
+ * items, replaying events or changing full-damage policy. native_frame unions
+ * the native mesh host's old/new tile bounds before preparing the same frame.
+ * Full damage is a legitimate pre-cutover baseline, not an oracle exemption. */
+static rmgui_rect_t primary_damage_step(const bench_scene_t *s, int which, int phase,
+    int x, int y)
+{
+    show_native_mode(1);
+    rmgui_showcase_mesh_presenter(1);
+    rmgui_showcase_record_presenter(&big.stream);
+    FATAL(rmgui_showcase_frame() == 0);
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    primary_damage_action(s, which, phase, x, y);
+    FATAL(rmgui_showcase_frame() == 0);
+    rmgui_rect_t damage = {0};
+    (void)rmgui_showcase_damage(&damage.x, &damage.y, &damage.w, &damage.h);
+    rmgui_showcase_record_presenter(NULL);
+    show_native_mode(0);
+    return damage;
+}
+
+static void measure_retained(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native,
+    int frames, int warmup)
+{
+    int live = strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@");
+    int selected = primary_damage_case(s);
+    int legacy = selected == 4 || strstr(s->name, "Desktop-Environment@");
+    int primary = selected >= 0 || legacy || strstr(s->name, "Desktop-Environment-experience-rest@");
+    if (strstr(s->name, "Desktop-Environment") && !live && !primary) return;
+    const char *page = rmgui_showcase_page_label(s->index);
+    if (!live && !primary && strcmp(page, "TEXT_FIELD") && strcmp(page, "SCROLL") && strcmp(page, "LAYOUT")) return;
+    size_t pixels = (size_t)s->width * s->height, bytes = pixels * 4;
+    unsigned char *previous = malloc(bytes), *partial = malloc(bytes), *full = malloc(bytes);
+    FATAL(previous && partial && full);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    sg_view initial = sg_make_view(&(sg_view_desc){.texture.image = gpu->out_a});
+    FATAL(fbo && sg_query_view_state(initial) == SG_RESOURCESTATE_VALID);
+    retained_measurement = 1;
+    int first = primary ? selected >= 0 ? selected : legacy ? 4 : 0 : live ? 2 : 0;
+    int end = primary ? selected >= 0 ? selected + 1 : legacy ? 5 : 4 : live ? 3 : 2;
+    for (int which = first; which < end; ++which) {
+        retained_run_t *d = &result.retained[result.retained_count++];
+        d->attempted = 1;
+        d->name = primary ? PRIMARY_DAMAGE_NAMES[which] :
+            live ? strstr(s->name, "-drag-live@") ? "live_drag" : "live_resize" :
+            which == 0 ? "caret_blink" : "scroll";
+        d->pass = 1;
+        d->api_only = live;
+        d->production_native = primary;
+        d->mesh_damage_excluded = live && mesh_scene(s);
+        int x = 0, y = 0;
+        if (primary) {
+            rmgui_showcase_pointer_leave();
+            rmgui_showcase_mesh_presenter(1);
+            FATAL(rmgui_showcase_frame() == 0);
+            if (which == 3) {
+                bench_hotspot("desk-title-volume", &x, &y);
+                rmgui_showcase_pointer_move(x, y);
+                rmgui_showcase_pointer_button(x, y, 1);
+            } else {
+                int icon = which == 0 ? 1 : which == 2 ? 2 : 0, found = 0;
+                for (int j = 0; j < rmgui_showcase_mesh_item_count(); ++j) {
+                    rmgui_showcase_mesh_item_t item;
+                    FATAL(rmgui_showcase_mesh_item(j, &item) == 0);
+                    if (item.icon != icon) continue;
+                    x = item.rect.x + (which == 2 ? item.rect.w - 2 * s->scale : item.rect.w / 2);
+                    y = item.rect.y + (which == 2 ? 2 * s->scale : item.rect.h / 2);
+                    FATAL(which != 2 || item.notification_count > 0);
+                    found = 1; break;
+                }
+                FATAL(found);
+            }
+        }
+        if (!live && !primary && which == 0 && (strcmp(page, "TEXT_FIELD") || focused_node() < 0)) {
+            d->reason = "no focused entry"; continue;
+        }
+        if (!live && !primary && which == 1 && !find_scroll()) { d->reason = "no scroll hotspot"; continue; }
+        FATAL(rmgui_showcase_frame() == 0);
+        (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+        frame_times_t t = {0};
+        rmgui_native_stats_t c = {0};
+        if (live) d->production_damage = retained_step(s, which, live, 0);
+        if (primary)
+            printf("NATIVE_RETAINED_BASELINE scene=%s case=%s input_kind=%d input_trail_count=%d\n",
+                s->name, d->name, (int)g.input.kind, g.input.trail_count);
+        FATAL(native_frame(s, gpu, native, 1, NULL, &t, &c, -1) == RMGUI_NATIVE_OK);
+        d->verification_readbacks = 1;
+        int samples = primary ? 2 : frames < 3 ? frames : 3, skipped = primary ? 1 : warmup ? 1 : 0;
+        for (int i = 0; i < samples + skipped; ++i) {
+            memcpy(previous, readback_pixels, bytes);
+            double copy_ms = snapshot_output(gpu, fbo, gpu->out_r, gpu->out_a);
+            rmgui_rect_t damage = primary ?
+                primary_damage_step(s, which, !(i & 1), x, y) :
+                retained_step(s, which, live, live);
+            if (!live) d->production_damage = damage;
+            if (!primary && (damage.w <= 0 || damage.h <= 0)) {
+                d->reason = "action produced no damage"; break;
+            }
+            if (!primary && (size_t)damage.w * damage.h >= pixels) {
+                d->reason = "showcase repaints the whole sheet"; break;
+            }
+            d->applicable = 1;
+            d->damage = damage;
+            const rmgui_fb_t *cpu = cpu_paint(s);
+            memcpy(reference_pixels, cpu->pixels, bytes);
+            if (mesh_scene(s)) mesh_oracle(s);
+            retained_input_t input = {.damage = damage, .initial = gpu->out_a,
+                .initial_view = initial, .mesh_union = primary, .production_native = primary};
+            retained_input = &input;
+            rmgui_native_result_t r = native_frame(s, gpu, native, 0, NULL, &t, &c, -1);
+            retained_input = NULL;
+            if (r != RMGUI_NATIVE_OK) { d->pass = 0; d->reason = result_name(r); break; }
+            damage = input.damage;
+            d->damage = damage;
+            if (primary && which == 4 && !(i & 1) &&
+                (input.mesh_damage.w <= 0 || input.mesh_damage.h <= 0)) {
+                d->pass = 0; d->reason = "animated legacy globe produced no native mesh damage";
+            }
+            read_output(gpu);
+            memcpy(partial, readback_pixels, bytes);
+            d->counters = c;
+            d->root_pixels = 0;
+            for (size_t p = 0; p < native->writer.pass_count; ++p) {
+                const rmgui__native_pass_t *pass = &native->writer.passes[p];
+                if (pass->kind == RMGUI_NATIVE_PASS_UI)
+                    d->root_pixels += (size_t)pass->region.w * pass->region.h;
+            }
+            if (i >= skipped) {
+                add(&d->total, t.total); add(&d->prepare, t.prepare); add(&d->consume, t.consume);
+                if (t.gpu >= 0) add(&d->gpu, t.gpu);
+                add(&d->snapshot, copy_ms); add(&d->area, (double)damage.w * damage.h);
+            }
+            FATAL(native_frame(s, gpu, native, 1, NULL, &t, &c, -1) == RMGUI_NATIVE_OK);
+            memcpy(full, readback_pixels, bytes);
+            size_t differing = 0, outside = 0, unchanged = 0;
+            rmgui_rect_t differing_bounds = {0}, outside_bounds = {0};
+            for (int y = 0; y < s->height; ++y) for (int x = 0; x < s->width; ++x) {
+                size_t at = ((size_t)(s->height - 1 - y) * s->width + x) * 4;
+                int differs = memcmp(partial + at, full + at, 4) != 0;
+                differing += differs;
+                if (differs) pixel_bounds_add(&differing_bounds, x, y);
+                if (x < damage.x || y < damage.y || x >= damage.x + damage.w || y >= damage.y + damage.h) {
+                    outside += differs;
+                    if (differs) pixel_bounds_add(&outside_bounds, x, y);
+                    unchanged += memcmp(partial + at, previous + at, 4) != 0;
+                }
+            }
+            if (differing > d->differing) d->differing = differing;
+            if (outside > d->outside_differing) d->outside_differing = outside;
+            if (unchanged > d->outside_changed) d->outside_changed = unchanged;
+            d->changed_pixels = different_pixels(previous, full, pixels);
+            d->partial_hash = output_hash(partial, bytes);
+            d->full_hash = output_hash(full, bytes);
+            d->previous_hash = output_hash(previous, bytes);
+            d->snapshot_pixels = pixels;
+            for (int y = 0; y < s->height; ++y)
+                memcpy(readback_scratch + (size_t)y * s->width * 4,
+                    partial + (size_t)(s->height - 1 - y) * s->width * 4, (size_t)s->width * 4);
+            (void)native_bench_compare(result.info.ops, RMGUI_CMD_COUNT, &evidence_run.aggregate,
+                (native_image){reference_pixels, s->width, s->height, (size_t)s->width * 4},
+                (native_image){readback_scratch, s->width, s->height, (size_t)s->width * 4}, &d->cpu_check);
+            d->cpu_checked = 1;
+            d->pass &= !differing && !outside && !unchanged && d->cpu_check.pass;
+            if (primary) {
+                int at = d->transition_count++;
+                FATAL(at < 3);
+                d->transitions[at].entering = !(i & 1);
+                d->transitions[at].production = d->production_damage;
+                d->transitions[at].retained = (size_t)damage.w * damage.h < pixels;
+                d->transitions[at].mesh = input.mesh_damage;
+                d->transitions[at].damage = damage;
+                d->transitions[at].partial_hash = d->partial_hash;
+                d->transitions[at].full_hash = d->full_hash;
+                d->transitions[at].previous_hash = d->previous_hash;
+                d->transitions[at].differing_bounds = differing_bounds;
+                d->transitions[at].outside_bounds = outside_bounds;
+                if (outside) {
+                    const rmgui_layout_snapshot_t *layout = rmgui_layout_snapshot(&g.kernel);
+                    for (size_t node = 0; layout && node < layout->node_count; ++node) {
+                        rmgui_rect_t overlap = rmgui_rect_intersect(outside_bounds, layout->nodes[node].rect);
+                        if (g.roles[node].role != ROLE_STATUS || overlap.w <= 0 || overlap.h <= 0) continue;
+                        rmgui_rect_t status = layout->nodes[node].rect;
+                        printf("NATIVE_RETAINED_ATTRIBUTION scene=%s step=%d role=STATUS "
+                            "status_rect=%d,%d,%d,%d outside_bounds=%d,%d,%d,%d "
+                            "input_kind=%d input_trail_count=%d\n", s->name, i,
+                            status.x, status.y, status.w, status.h,
+                            outside_bounds.x, outside_bounds.y, outside_bounds.w, outside_bounds.h,
+                            (int)g.input.kind, g.input.trail_count);
+                    }
+                }
+                d->transitions[at].differing = differing;
+                d->transitions[at].outside_differing = outside;
+                d->transitions[at].outside_changed = unchanged;
+                d->transitions[at].changed = d->changed_pixels;
+                d->pass &= d->changed_pixels > 0;
+            }
+            if (i == samples + skipped - 1) {
+                (void)snapshot_output(gpu, fbo, gpu->out_a, gpu->out_r);
+                input.damage = (rmgui_rect_t){0, 0, 1, 1};
+                input.mesh_union = 0;
+                retained_input = &input;
+                r = native_frame(s, gpu, native, 1, NULL, &t, &c, -1);
+                retained_input = NULL;
+                d->negative_differing = r == RMGUI_NATIVE_OK ?
+                    different_pixels(readback_pixels, full, pixels) : 0;
+                d->negative_detected = d->negative_differing > 0;
+                d->pass &= d->negative_detected && d->changed_pixels > 0;
+            }
+            memcpy(readback_pixels, full, bytes);
+            d->verification_readbacks += 2 + (i == samples + skipped - 1);
+        }
+        printf("NATIVE_RETAINED %s scene=%s case=%s applicable=%d rect=%d,%d,%d,%d "
+            "differing=%zu outside_differing=%zu outside_changed=%zu changed=%zu "
+            "negative_differing=%zu partial=%016llx full=%016llx reason=%s\n",
+            !d->applicable ? "SKIP" : d->pass ? "PASS" : "FAIL", s->name, d->name, d->applicable,
+            d->damage.x, d->damage.y, d->damage.w, d->damage.h, d->differing, d->outside_differing,
+            d->outside_changed, d->changed_pixels, d->negative_differing,
+            (unsigned long long)d->partial_hash, (unsigned long long)d->full_hash, d->reason ? d->reason : "-");
+        if (primary && which == 3) {
+            primary_damage_action(s, which, 0, x, y);
+            rmgui_showcase_pointer_button(x, y, 0);
+        }
+        if (primary) {
+            rmgui_showcase_pointer_leave();
+            FATAL(rmgui_showcase_frame() == 0);
+        }
+    }
+    retained_measurement = 0;
+    sg_destroy_view(initial);
+    glDeleteFramebuffers(1, &fbo);
+    free(full); free(partial); free(previous);
+}
+
 static void measure_damage(const bench_scene_t *s, gpu_t *gpu, damage_run_t *d, int which, int frames, int warmup)
 {
     d->name = DAMAGE_NAMES[which];
@@ -1838,6 +2477,108 @@ static void json_string(const char *s)
         else fputc(c, json);
     }
     fputc('"', json);
+}
+
+static void thread_probe_json_u64(const char *key, uint64_t before, uint64_t after, int error)
+{
+    fprintf(json, ",\"%s\":", key);
+    if (error) fputs("null", json);
+    else fprintf(json, "%" PRIu64, after - before);
+}
+
+static void thread_probe_json_sample(const char *scene, int index, int errors[7])
+{
+    const thread_probe_sample_t *sample = &thread_probe.samples[index];
+    const thread_probe_edge_t *a = &sample->before, *b = &sample->after;
+    errors[0] = a->wall_error ? a->wall_error : b->wall_error;
+    errors[1] = a->cpu_error ? a->cpu_error : b->cpu_error;
+    errors[2] = a->usage_error ? a->usage_error : b->usage_error;
+    errors[3] = a->cpu_id_error;
+    errors[4] = b->cpu_id_error;
+    errors[5] = a->sched_error ? a->sched_error : b->sched_error;
+    errors[6] = a->perf_error ? a->perf_error : b->perf_error;
+    double wall_ms = thread_probe_elapsed_ms(a->wall, b->wall);
+    double cpu_ms = thread_probe_elapsed_ms(a->cpu, b->cpu);
+    if (!errors[0] && wall_ms < 0) errors[0] = ERANGE;
+    if (!errors[1] && cpu_ms < 0) errors[1] = ERANGE;
+    if (!errors[2] && (b->usage.ru_nvcsw < a->usage.ru_nvcsw ||
+        b->usage.ru_nivcsw < a->usage.ru_nivcsw || b->usage.ru_minflt < a->usage.ru_minflt ||
+        b->usage.ru_majflt < a->usage.ru_majflt)) errors[2] = ERANGE;
+    if (!errors[5] && (b->oncpu_ns < a->oncpu_ns || b->run_delay_ns < a->run_delay_ns ||
+        b->slices < a->slices)) errors[5] = ERANGE;
+    if (!errors[6])
+        for (int i = 1; i < 5; ++i)
+            if (b->perf[i] < a->perf[i]) errors[6] = ERANGE;
+    uint64_t enabled = b->perf[1] - a->perf[1], running = b->perf[2] - a->perf[2];
+    if (!errors[6] && running > enabled) errors[6] = ERANGE;
+    fputs("{\"scene\":", json); json_string(scene);
+    fprintf(json, ",\"schema\":2,\"frame\":%d,\"phase\":\"%s\",\"phase_complete\":%s,\"wall_ms\":",
+        index / THREAD_PROBE_PHASE_COUNT, thread_probe_phase_names[index % THREAD_PROBE_PHASE_COUNT],
+        sample->complete ? "true" : "false");
+    if (errors[0]) fputs("null", json); else fprintf(json, "%.9f", wall_ms);
+    fputs(",\"cpu_ms\":", json);
+    if (errors[1]) fputs("null", json); else fprintf(json, "%.9f", cpu_ms);
+    fprintf(json, ",\"wall_error\":%d,\"cpu_error\":%d,\"rusage_error\":%d",
+        errors[0], errors[1], errors[2]);
+    thread_probe_json_u64("nvcsw", (uint64_t)a->usage.ru_nvcsw, (uint64_t)b->usage.ru_nvcsw, errors[2]);
+    thread_probe_json_u64("nivcsw", (uint64_t)a->usage.ru_nivcsw, (uint64_t)b->usage.ru_nivcsw, errors[2]);
+    thread_probe_json_u64("minflt", (uint64_t)a->usage.ru_minflt, (uint64_t)b->usage.ru_minflt, errors[2]);
+    thread_probe_json_u64("majflt", (uint64_t)a->usage.ru_majflt, (uint64_t)b->usage.ru_majflt, errors[2]);
+    fputs(",\"cpu0\":", json);
+    if (errors[3]) fputs("null", json); else fprintf(json, "%d", a->cpu_id);
+    fputs(",\"cpu1\":", json);
+    if (errors[4]) fputs("null", json); else fprintf(json, "%d", b->cpu_id);
+    fprintf(json, ",\"cpu0_error\":%d,\"cpu1_error\":%d,"
+        "\"schedstat_available\":%s,\"schedstat_error\":%d",
+        errors[3], errors[4], errors[5] ? "false" : "true", errors[5]);
+    thread_probe_json_u64("oncpu_ns", a->oncpu_ns, b->oncpu_ns, errors[5]);
+    thread_probe_json_u64("run_delay_ns", a->run_delay_ns, b->run_delay_ns, errors[5]);
+    thread_probe_json_u64("slices", a->slices, b->slices, errors[5]);
+    fprintf(json, ",\"perf_available\":%s,\"perf_error\":%d,\"perf_counts\":\"raw\","
+        "\"perf_fully_active\":%s",
+        errors[6] ? "false" : "true", errors[6],
+        !errors[6] && enabled && running == enabled ? "true" : "false");
+    thread_probe_json_u64("cycles", a->perf[3], b->perf[3], errors[6]);
+    thread_probe_json_u64("instructions", a->perf[4], b->perf[4], errors[6]);
+    thread_probe_json_u64("time_enabled_ns", a->perf[1], b->perf[1], errors[6]);
+    thread_probe_json_u64("time_running_ns", a->perf[2], b->perf[2], errors[6]);
+    fputs("}\n", json);
+}
+
+static void thread_probe_scene_end(const char *scene)
+{
+    FILE *saved = json;
+    json = thread_probe.file;
+    int available[7] = {0}, first_error[7] = {0}, complete = !thread_probe.active;
+    int expected = thread_probe.frames * THREAD_PROBE_PHASE_COUNT;
+    for (int i = 0; i < thread_probe.count; ++i) {
+        int errors[7];
+        thread_probe_json_sample(scene, i, errors);
+        complete &= thread_probe.samples[i].complete;
+        for (int k = 0; k < 7; ++k) {
+            available[k] += errors[k] == 0;
+            if (!first_error[k]) first_error[k] = errors[k];
+        }
+    }
+    int write_error = ferror(json);
+    if (fflush(json) != 0) write_error = 1;
+    json = saved;
+    int summary = printf("PROBE_SUMMARY scene=%s records=%d expected=%d phases=%d complete=%s "
+        "wall_available=%d wall_error=%d cpu_available=%d cpu_error=%d "
+        "rusage_available=%d rusage_error=%d cpu0_available=%d cpu0_error=%d "
+        "cpu1_available=%d cpu1_error=%d schedstat_available=%d schedstat_error=%d "
+        "perf_available=%d perf_error=%d write_error=%d\n",
+        scene, thread_probe.count, expected, THREAD_PROBE_PHASE_COUNT,
+        complete && thread_probe.count == expected ? "true" : "false",
+        available[0], first_error[0], available[1], first_error[1],
+        available[2], first_error[2], available[3], first_error[3],
+        available[4], first_error[4], available[5],
+        thread_probe.count ? first_error[5] : thread_probe.sched_error,
+        available[6], thread_probe.count ? first_error[6] : thread_probe.perf_error, write_error);
+    FATAL(summary >= 0 && fflush(stdout) == 0);
+    thread_probe.total += (size_t)thread_probe.count;
+    FATAL(!write_error && complete && thread_probe.count == expected);
+    thread_probe.count = 0;
 }
 
 static void json_maybe_string(const char *s)
@@ -1934,7 +2675,7 @@ static void batch_timers_open(const char *dir)
         "\"draw_span\":\"before sg_draw to next traced GL command\","
         "\"pass_span\":\"before sg_begin_pass to next traced GL command; includes attachment setup and clear\","
         "\"timestamp_span_limit\":\"may include GPU idle awaiting host submission and profiler synchronization; not pure shader execution or isolated clear; ordinary benchmark is authoritative end-to-end\","
-        "\"attribution\":\"native instance-buffer offsets and family-kind flags\","
+        "\"attribution\":\"instance offsets, family-kind flags, paint parameter modes; shade/mask/rounded/nine_tiled counts overlap modes; clip is left/top/right/bottom, or null for CHEAP VGRAD whose rect is effective geometry with no extra clip; bbox areas count half-open pixel centers; blend is native blend enum\","
         "\"serialization\":\"whole-record JSONL prefix; omitted frame/batch counts in final summary\","
         "\"json_byte_limit\":%u,\"diagnostic_stdout_byte_limit\":%u}\n",
         batch_renderer_class, batch_timer_bits, BATCH_TIMER_RECORDS, BATCH_TIMER_SAMPLES,
@@ -1986,6 +2727,129 @@ static void batch_timers_close(void)
     FATAL(fclose(batch_json) == 0);
 }
 
+static const rmgui__native_run_t *batch_run(const rmgui_native_t *native,
+    const batch_timer_record_t *record)
+{
+    if (record->is_pass) return NULL;
+    for (size_t i = 0; i < native->writer.run_count; ++i) {
+        const rmgui__native_run_t *run = &native->writer.runs[i];
+        if (record->first >= run->first && record->first - run->first < run->count) return run;
+    }
+    return NULL;
+}
+
+static int instance_has_clip(const rmgui__native_instance_t *v, const rmgui__native_run_t *run)
+{
+    return !run || run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP ||
+        (v->flags & RMGUI_NATIVE_KIND_MASK) != RMGUI_NATIVE_QUAD_VGRAD;
+}
+
+static double instance_bbox(const rmgui__native_instance_t *v, const rmgui__native_run_t *run)
+{
+    double x = v->rect[0], y = v->rect[1];
+    double right = v->rect[0] + v->rect[2], bottom = v->rect[1] + v->rect[3];
+    if (instance_has_clip(v, run)) {
+        x = fmax(x, v->clip[0]); y = fmax(y, v->clip[1]);
+        right = fmin(right, v->clip[2]); bottom = fmin(bottom, v->clip[3]);
+    }
+    return fmax(0, ceil(right - .5) - ceil(x - .5)) *
+        fmax(0, ceil(bottom - .5) - ceil(y - .5));
+}
+
+static void batch_bbox_self_check(void)
+{
+    static const struct {
+        unsigned program, kind;
+        float rect[4], clip[4];
+        double pixels;
+    } cases[] = {
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 131072},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, 0,
+            {10, 20, 512, 256}, {.2f, .3f, .4f, 255}, 0},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {-.5f, -.5f, 3, 2}, {.5f, -.5f, 2.5f, 1.5f}, 4},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD | 256u,
+            {.5f, .5f, 2, 3}, {0, 0, 0, 0}, 6},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {.75f, .75f, .5f, .5f}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {.25f, .25f, .5f, .5f}, {0, 0, 0, 0}, 1},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {0, 0, 0, 4}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_QUAD_VGRAD,
+            {2, 2, -1, 4}, {0, 0, 0, 0}, 0},
+        {RMGUI_NATIVE_PROGRAM_PAINT, RMGUI_NATIVE_QUAD_VGRAD,
+            {0, 0, 4, 4}, {3, 0, 2, 4}, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        rmgui__native_run_t run = {.key = {.program = cases[i].program}};
+        rmgui__native_instance_t v = {.flags = cases[i].kind};
+        memcpy(v.rect, cases[i].rect, sizeof v.rect);
+        memcpy(v.clip, cases[i].clip, sizeof v.clip);
+        FATAL(instance_bbox(&v, &run) == cases[i].pixels);
+    }
+}
+
+static void batch_attribution(const rmgui_native_t *native, const batch_timer_record_t *record,
+    const rmgui__native_run_t *run)
+{
+    static const char *const names[] = {"blit", "stretch", "filtered", "nine", "tile",
+        "promoted_cheap", "shade", "mask", "rounded", "nine_tiled"};
+    size_t counts[10] = {0}, large = 0, omitted = 0;
+    double areas[10] = {0};
+    if (record->is_pass || !run || (run->key.program != RMGUI_NATIVE_PROGRAM_PAINT &&
+        run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP)) return;
+    int paint = run->key.program == RMGUI_NATIVE_PROGRAM_PAINT;
+    for (size_t i = 0; paint && i < record->count; ++i) {
+        const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
+        double area = instance_bbox(v, run);
+        int mode = 5, shade = 0, mask = 0, rounded = 0;
+        if (v->p0[0] >= 0) {
+            size_t base = (size_t)v->p0[0];
+            FATAL(base < native->writer.parameter_count);
+            const float *control = native->writer.parameters[base];
+            mode = (int)control[0];
+            FATAL(mode >= 0 && mode < 5);
+            rounded = control[1] > 0; mask = control[2] > 0;
+            shade = mode >= 3 && base + 6 < native->writer.parameter_count &&
+                native->writer.parameters[base + 6][3] > 0;
+            if (mode == 3 && base + 6 < native->writer.parameter_count &&
+                native->writer.parameters[base + 6][1] > 0) { ++counts[9]; areas[9] += area; }
+        }
+        ++counts[mode]; areas[mode] += area;
+        if (shade) { ++counts[6]; areas[6] += area; }
+        if (mask) { ++counts[7]; areas[7] += area; }
+        if (rounded) { ++counts[8]; areas[8] += area; }
+    }
+    fputs(",\"paint_members\":[", json);
+    int first = 1;
+    for (int k = 0; k < 10; ++k) if (counts[k]) {
+        fprintf(json, "%s{\"mode\":\"%s\",\"instance_count\":%zu,\"clipped_bbox_pixels\":%.0f}",
+            first ? "" : ",", names[k], counts[k], areas[k]);
+        first = 0;
+    }
+    fputs("],\"large\":[", json);
+    for (size_t i = 0; i < record->count; ++i) {
+        const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
+        double area = instance_bbox(v, run);
+        if (area < 65536 && run->key.blend != RMGUI_NATIVE_BLEND_REPLACE) continue;
+        if (large >= 64) { ++omitted; continue; }
+        const char *mode = !paint ? "cheap" : v->p0[0] < 0 ? names[5] :
+            names[(int)native->writer.parameters[(size_t)v->p0[0]][0]];
+        fprintf(json, "%s{\"instance\":%zu,\"rect\":[%.4f,%.4f,%.4f,%.4f],\"clip\":",
+            large++ ? "," : "", record->first + i, v->rect[0], v->rect[1], v->rect[2], v->rect[3]);
+        if (instance_has_clip(v, run))
+            fprintf(json, "[%.4f,%.4f,%.4f,%.4f]", v->clip[0], v->clip[1], v->clip[2], v->clip[3]);
+        else fputs("null", json);
+        fprintf(json, ",\"mode\":\"%s\",\"blend\":%u,\"bbox_pixels\":%.0f}",
+            mode, (unsigned)run->key.blend, area);
+    }
+    fprintf(json, "],\"large_omitted\":%zu", omitted);
+}
+
 static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_native_t *native)
 {
     for (int sample = 0; sample < BATCH_TIMER_SAMPLES; ++sample) {
@@ -1999,7 +2863,7 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
         sg_trace_hooks previous = sg_install_trace_hooks(&hooks);
         frame_times_t times = {0};
         rmgui_native_stats_t counters = {0};
-        rmgui_native_result_t r = native_frame(scene, gpu, native, 0, NULL, &times, &counters);
+        rmgui_native_result_t r = native_frame(scene, gpu, native, 0, NULL, &times, &counters, -1);
         batch_boundary();
         (void)sg_install_trace_hooks(&previous);
         const char *status = r != RMGUI_NATIVE_OK ? "native_error" :
@@ -2040,17 +2904,12 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                 fputs(",\"members\":[", json);
                 size_t kinds[256] = {0};
                 double quad_pixels[256] = {0};
+                const rmgui__native_run_t *run = batch_run(native, record);
                 for (size_t j = 0; j < record->count; ++j) {
                     const rmgui__native_instance_t *instance = &native->writer.instances[record->first + j];
                     unsigned kind = instance->flags & RMGUI_NATIVE_KIND_MASK;
                     ++kinds[kind];
-                    double lo_x = fmax(instance->rect[0], instance->clip[0]);
-                    double lo_y = fmax(instance->rect[1], instance->clip[1]);
-                    double hi_x = fmin(instance->rect[0] + instance->rect[2], instance->clip[2]);
-                    double hi_y = fmin(instance->rect[1] + instance->rect[3], instance->clip[3]);
-                    double width = fmax(0, ceil(hi_x - .5) - ceil(lo_x - .5));
-                    double height = fmax(0, ceil(hi_y - .5) - ceil(lo_y - .5));
-                    quad_pixels[kind] += width * height;
+                    quad_pixels[kind] += instance_bbox(instance, run);
                 }
                 int first = 1;
                 for (unsigned k = 0; k < 256; ++k) if (kinds[k]) {
@@ -2061,7 +2920,9 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                     fputc('}', json);
                     first = 0;
                 }
-                fputs("],\"elapsed_gpu_ns\":", json);
+                fputc(']', json);
+                batch_attribution(native, record, run);
+                fputs(",\"elapsed_gpu_ns\":", json);
                 if (!strcmp(status, "ok")) fprintf(json, "%llu", (unsigned long long)elapsed);
                 else fputs("null", json);
                 fputs("}\n", json);
@@ -2109,7 +2970,7 @@ static void json_phases(const native_run_t *r)
     fputc('}', json);
 }
 
-static void json_native(void)
+static void json_native(const bench_scene_t *s)
 {
     const native_run_t *r = &result.native;
     fprintf(json, ",\"native\":{\"mode\":\"NATIVE\",\"status\":\"%s\",\"prepare_verdict\":",
@@ -2124,6 +2985,11 @@ static void json_native(void)
         else fprintf(json, "%zu", r->verdict.command_index);
         fprintf(json, ",\"capacity_kind\":\"%s\"}", capacity_name(r->verdict.capacity));
     }
+    fputs(",\"output_fingerprint\":", json);
+    if (!r->checked) fputs("null", json);
+    else fprintf(json, "{\"algorithm\":\"fnv1a64\",\"value\":\"%016llx\","
+        "\"format\":\"RGBA8\",\"row_order\":\"GL-bottom-up\",\"region\":[0,0,%d,%d]}",
+        (unsigned long long)r->output_hash, s->width, s->height);
     fputs(",\"stage\":", json); json_maybe_string(r->stage);
     fputs(",\"pool_error\":", json);
     if (!r->pool_error) fputs("null", json);
@@ -2200,6 +3066,96 @@ static void json_native(void)
         "\"reason\":\"family-kind GPU batches are in gpu-batches.jsonl; metric classes are not opcode classes\"}}", json);
 }
 
+static void json_rect(rmgui_rect_t rect)
+{
+    fprintf(json, "[%d,%d,%d,%d]", rect.x, rect.y, rect.w, rect.h);
+}
+
+static void json_retained(void)
+{
+    fputs(",\"native_retained\":[", json);
+    for (int i = 0; i < result.retained_count; ++i) {
+        const retained_run_t *d = &result.retained[i];
+        fprintf(json, "%s{\"case\":\"%s\",\"applicable\":%s,\"status\":\"%s\",\"reason\":",
+            i ? "," : "", d->name, d->applicable ? "true" : "false",
+            !d->applicable ? "SKIP" : d->pass ? "PASS" : "FAIL");
+        json_maybe_string(d->reason);
+        fprintf(json, ",\"damage_provenance\":\"%s\",\"production_probe\":\"%s\","
+            "\"production_damage_rect\":[%d,%d,%d,%d],\"production_damage_pixels\":%zu,"
+            "\"mesh_excluded_from_api_damage_collection\":%s,"
+            "\"performance_scope\":\"%s\"",
+            d->production_native ? "showcase-native-presenter-plus-native-mesh-union" :
+                d->api_only ? "synthetic-api-only" : "showcase-native-presenter",
+            d->api_only ? "preceding independent live action; normal mesh presenter" : "same action",
+            d->production_damage.x, d->production_damage.y, d->production_damage.w, d->production_damage.h,
+            (size_t)d->production_damage.w * d->production_damage.h,
+            d->mesh_damage_excluded ? "true" : "false",
+            d->production_native ? "production native frame API exercise; no idle-host claim" :
+                "native API only; no product dirty-region savings or idle-host claim");
+        if (d->production_native) {
+            if (!strcmp(d->name, "animated-hover")) fputs(",\"animation_advance_ms\":100", json);
+            fputs(",\"production_native\":true,"
+                "\"transition_scope\":\"enter/leave/enter; bell pointer crosses the visible badge corner; "
+                "window first PRESS-to-MOVE/return/move exposes old bounds\","
+                "\"transitions\":[", json);
+            for (int step = 0; step < d->transition_count; ++step) {
+                fprintf(json, "%s{\"phase\":\"%s\",\"production_damage_rect\":",
+                    step ? "," : "", d->transitions[step].entering ? "enter-or-move" : "leave-or-return");
+                json_rect(d->transitions[step].production);
+                fputs(",\"native_mesh_damage_rect\":", json);
+                json_rect(d->transitions[step].mesh);
+                fputs(",\"damage_rect\":", json);
+                json_rect(d->transitions[step].damage);
+                fprintf(json, ",\"load_action\":\"%s\",\"initial_prior_output\":%s",
+                    d->transitions[step].retained ? "LOAD" : "CLEAR",
+                    d->transitions[step].retained ? "true" : "false");
+                fputs(",\"differing_bounds_top_down\":", json);
+                json_rect(d->transitions[step].differing_bounds);
+                fputs(",\"outside_damage_differing_bounds_top_down\":", json);
+                json_rect(d->transitions[step].outside_bounds);
+                fprintf(json, ",\"previous_fnv1a64\":\"%016llx\"",
+                    (unsigned long long)d->transitions[step].previous_hash);
+                fprintf(json, ",\"partial_fnv1a64\":\"%016llx\",\"full_fnv1a64\":\"%016llx\","
+                    "\"differing_pixels\":%zu,\"outside_damage_differing_pixels\":%zu,"
+                    "\"outside_damage_changed_pixels\":%zu,\"changed_pixels\":%zu}",
+                    (unsigned long long)d->transitions[step].partial_hash,
+                    (unsigned long long)d->transitions[step].full_hash,
+                    d->transitions[step].differing, d->transitions[step].outside_differing,
+                    d->transitions[step].outside_changed, d->transitions[step].changed);
+            }
+            fputc(']', json);
+        }
+        if (d->applicable) {
+            fprintf(json, ",\"damage_rect\":[%d,%d,%d,%d],\"damage_pixels\":%zu,"
+                "\"root_ui_pass_pixels\":%zu,\"snapshot_copy_pixels\":%zu,"
+                "\"verification_readbacks\":%zu,\"differing_pixels\":%zu,"
+                "\"outside_damage_differing_pixels\":%zu,\"outside_damage_changed_pixels\":%zu,"
+                "\"changed_pixels\":%zu,\"negative\":{\"damage_rect\":[0,0,1,1],"
+                "\"detected\":%s,\"differing_pixels\":%zu},"
+                "\"fingerprint_algorithm\":\"fnv1a64-RGBA8-GL-bottom-up-full-extent\","
+                "\"partial_fnv1a64\":\"%016llx\",\"full_fnv1a64\":\"%016llx\","
+                "\"previous_fnv1a64\":\"%016llx\",\"cpu_check\":{\"status\":\"%s\","
+                "\"mae\":%.9f,\"filtered_mae\":%.9f,\"max_error\":%.9f},",
+                d->damage.x, d->damage.y, d->damage.w, d->damage.h,
+                (size_t)d->damage.w * d->damage.h, d->root_pixels, d->snapshot_pixels,
+                d->verification_readbacks, d->differing, d->outside_differing, d->outside_changed,
+                d->changed_pixels, d->negative_detected ? "true" : "false", d->negative_differing,
+                (unsigned long long)d->partial_hash, (unsigned long long)d->full_hash,
+                (unsigned long long)d->previous_hash,
+                d->cpu_checked && d->cpu_check.pass ? "PASS" : "FAIL",
+                d->cpu_check.mae, d->cpu_check.filtered_mae, d->cpu_check.max_error);
+            json_stats("end_to_end", &d->total); fputc(',', json);
+            json_stats("prepare", &d->prepare); fputc(',', json);
+            json_stats("consume", &d->consume); fputc(',', json);
+            json_stats("gpu", &d->gpu); fputc(',', json);
+            json_stats("snapshot_copy", &d->snapshot);
+            fputs(",\"counters\":", json); native_bench_counters_print(json, &d->counters);
+        }
+        fputc('}', json);
+    }
+    fputc(']', json);
+}
+
 static void json_scene(const bench_scene_t *s)
 {
     const stream_info_t *in = &result.info;
@@ -2255,7 +3211,8 @@ static void json_scene(const bench_scene_t *s)
         fputc('}', json);
     }
     fputc(']', json);
-    json_native();
+    json_native(s);
+    json_retained();
     fputc('}', json);
     fflush(json);
 }
@@ -2270,10 +3227,45 @@ static int check_failed(const check_t *c)
  * diagnosis; gpu_bench.sh never filters). */
 static const char *scene_filter;
 
+static void retained_probe(const bench_scene_t *s, int frames, int warmup)
+{
+    uint64_t focus = g.focus_id;
+    stream_info_t info = result.info;
+    rmgui_native_storage_desc_t storage = result.desc;
+    if (strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@")) {
+        gesture_phase = 0;
+        rmgui_showcase_pointer_move(gesture_x, gesture_y);
+        FATAL(rmgui_showcase_frame() == 0);
+    }
+    if (!strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD")) {
+        int x = 0, y = 0;
+        bench_hotspot("live-specimen", &x, &y);
+        rmgui_showcase_pointer_move(x, y);
+        rmgui_showcase_pointer_button(x, y, 1);
+        rmgui_showcase_pointer_button(x, y, 0);
+        (void)rmgui_showcase_advance(2000);
+        FATAL(rmgui_showcase_frame() == 0);
+    }
+    FATAL(size_capacity(s) == 0);
+    if (retained_capture_only && mesh_scene(s)) mesh_oracle(s);
+    retained_profile_only = 1;
+    measure_native(s, frames, warmup);
+    retained_profile_only = 0;
+    result.info = info;
+    result.desc = storage;
+    if (g.focus_id != focus) {
+        g.focus_id = focus;
+        g.structure_dirty = 1;
+        FATAL(rmgui_showcase_frame() == 0);
+        (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    }
+}
+
 static void run_scene(const bench_scene_t *s, int frames, int warmup)
 {
     static gpu_t gpu;
-    if (scene_filter && !strstr(s->name, scene_filter)) return;
+    if (scene_filter && (retained_capture_only || thread_probe.enabled ?
+        strcmp(s->name, scene_filter) != 0 : !strstr(s->name, scene_filter))) return;
     memset(&result, 0, sizeof result);
     result.status = "PASS";
     printf("SCENE %s %dx%d\n", s->name, s->width, s->height);
@@ -2281,6 +3273,29 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
     const rmgui_fb_t *fb = cpu_paint(s);
     memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
     int sized = size_capacity(s) == 0;
+    if (retained_capture_only) {
+        FATAL(sized && s->kind == KIND_SHOWCASE &&
+            (!strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD") ||
+             strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@") ||
+             primary_damage_case(s) >= 0));
+        retained_probe(s, frames, warmup);
+        FATAL(result.retained_count > 0);
+        int bad = 0, applicable = 0;
+        for (int i = 0; i < result.retained_count; ++i) {
+            applicable += result.retained[i].applicable;
+            bad |= result.retained[i].applicable && !result.retained[i].pass;
+        }
+        bad |= !applicable;
+        char name[128];
+        FATAL(snprintf(name, sizeof name, "native-retained/%s", s->name) < (int)sizeof name);
+        fputs("{\"name\":", json); json_string(name);
+        fprintf(json, ",\"status\":\"%s\",\"kind\":\"native-retained\",\"width\":%d,"
+            "\"height\":%d,\"dpr\":%d", bad ? "FAIL" : "PASS", s->width, s->height, s->scale);
+        json_retained(); fputc('}', json);
+        if (bad) { ++failures; ++native_failed; }
+        else ++native_passed;
+        return;
+    }
     if (native_profile_only) {
         if (sized) measure_native(s, frames, warmup); else ++batch_diagnostic_failures;
         return;
@@ -2290,6 +3305,7 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         result.native.status = "REFUSED";
         result.native.stage = "record";
     }
+    if (thread_probe.enabled) thread_probe_scene_end(s->name);
     if (sized) {
         result.status = result.native.status;
         result.refused_stage = result.native.stage;
@@ -2309,9 +3325,19 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         }
         gpu_close(&gpu);
         if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
+        if (!scene_filter && !strcmp(result.status, "PASS") && s->kind == KIND_SHOWCASE && !changed_frames &&
+            (strstr(s->name, "-drag-live@") || strstr(s->name, "-resize-live@") ||
+             strstr(s->name, "Desktop-Environment-experience-rest@") ||
+             strstr(s->name, "Desktop-Environment@") ||
+             !strcmp(rmgui_showcase_page_label(s->index), "TEXT_FIELD") ||
+             !strcmp(rmgui_showcase_page_label(s->index), "SCROLL"))) {
+            retained_probe(s, frames, warmup);
+        }
         int bad = check_failed(&result.a_check);
         for (int i = 0; i < result.damages; ++i)
             bad |= check_failed(&result.damage[i].cpu_check);
+        for (int i = 0; i < result.retained_count; ++i)
+            bad |= result.retained[i].applicable && !result.retained[i].pass;
         if (bad && !strcmp(result.status, "PASS")) result.status = "FAIL";
     }
     if (!strcmp(result.native.status, "PASS")) ++native_passed;
@@ -2428,6 +3454,13 @@ static void run_glass_scenes(int frames, int warmup)
                 snprintf(s.name, sizeof s.name, "showcase/Desktop-Environment-%s-%s@%dx",
                     skins[skin], states[state], scale);
                 run_scene(&s, frames, warmup);
+                if (retained_capture_only && skin == 1 && state == 0)
+                    for (int which = 0; which < 4; ++which) {
+                        snprintf(s.name, sizeof s.name,
+                            "showcase/Desktop-Environment-experience-damage-%s@%dx",
+                            PRIMARY_DAMAGE_NAMES[which], scale);
+                        run_scene(&s, frames, warmup);
+                    }
                 if (gesture) rmgui_showcase_pointer_button(x, y, 0);
                 rmgui_showcase_pointer_leave();
                 (void)rmgui_showcase_advance(2000);
@@ -2451,6 +3484,11 @@ static void run_scenes(int frames, int warmup)
         snprintf(s.name, sizeof s.name, "synthetic/dense-text-translucent-windows@%dx", scale);
         run_scene(&s, frames, warmup);
     }
+    for (size_t i = 0; i < sizeof FILL_NAMES / sizeof *FILL_NAMES; ++i) {
+        bench_scene_t s = {KIND_SYNTHETIC, (int)i + 1, 1, 640, 400, ""};
+        snprintf(s.name, sizeof s.name, "synthetic/fill-%s@1x", FILL_NAMES[i]);
+        run_scene(&s, frames, warmup);
+    }
     FATAL(rmgui_showcase_init(1180, 760, 100) == 0);
     FATAL(rmgui_showcase_select_scheme("default") == 0 && rmgui_showcase_select_skin("none") == 0);
     for (int scale = 1; scale <= 2; ++scale) {
@@ -2462,6 +3500,11 @@ static void run_scenes(int frames, int warmup)
             FATAL(fb->width <= MAX_W && fb->height <= MAX_H);
             showcase_scene_name(&s, 0);
             run_scene(&s, frames, warmup);
+            if (retained_capture_only && mesh_scene(&s)) {
+                snprintf(s.name, sizeof s.name, "showcase/Desktop-Environment-damage-animated-hover@%dx", scale);
+                run_scene(&s, frames, warmup);
+                showcase_scene_name(&s, 0);
+            }
             if (mesh_scene(&s)) {
                 rmgui_showcase_mesh_presenter(1);
                 FATAL(rmgui_showcase_repaint() == 0);
@@ -2490,17 +3533,38 @@ static void run_scenes(int frames, int warmup)
 int main(int argc, char **argv)
 {
     if (argc != 4 && argc != 5) {
-        fprintf(stderr, "usage: test-gpu-bench OUTDIR FRAMES WARMUP [SCENE-SUBSTRING]\n");
+        fprintf(stderr, "usage: test-gpu-bench OUTDIR FRAMES WARMUP [SCENE-SUBSTRING|native-retained/EXACT-SCENE]\n");
         return 2;
     }
     FATAL(native_bench_self_check());
+    batch_bbox_self_check();
     if (argc == 5) scene_filter = argv[4];
+    if (scene_filter && !strncmp(scene_filter, "native-retained/", 16)) {
+        retained_capture_only = 1;
+        scene_filter += 16;
+    }
     const char *changed=getenv("RMGUI_BENCH_CHANGED_FRAMES");
     changed_frames=changed && !strcmp(changed,"1");
     const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
     batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
     int frames = atoi(argv[2]), warmup = atoi(argv[3]);
     FATAL(frames >= 1 && frames <= MAX_SAMPLES && warmup >= 0 && warmup <= 100);
+    const char *probe = getenv("RMGUI_BENCH_THREAD_PROBE");
+    thread_probe.enabled = probe && !strcmp(probe, "1");
+    if (thread_probe.enabled) {
+        FATAL(!retained_capture_only);
+        thread_probe_open(argv[1], frames);
+    }
+    if (retained_capture_only) {
+        FATAL(frames == 2 && warmup == 1 && !changed_frames);
+        batch_timer_enabled = 0;
+        puts("RETAINED_CAPTURE frames=2 warmup=1 native_full_finish=1 "
+            "warmup_snapshot_finish=2 warmup_partial_finish=3 warmup_oracle_finish=4 "
+            "timed0_snapshot_finish=5 timed0_partial_finish=6 timed0_oracle_finish=7 "
+            "timed1_snapshot_finish=8 timed1_partial_finish=9 timed1_oracle_finish=10 "
+            "negative_restore_finish=11 negative_partial_finish=12 "
+            "native_finish=after_sg_commit no_earlier_finish_inside_native_frame");
+    }
     big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
     big.payload = malloc(BIG_PAYLOAD);
     big.resources = calloc(BIG_RESOURCES, sizeof *big.resources);
@@ -2517,9 +3581,12 @@ int main(int argc, char **argv)
     FATAL(snprintf(path, sizeof path, "%s/bench.json", argv[1]) < (int)sizeof path);
     json = fopen(path, "w");
     FATAL(json != NULL);
-    fprintf(json, "{\"schema\":\"rmgui-gpu-bench/1\",\"units\":{\"time\":\"ms\",\"memory\":\"bytes\",\"area\":\"device px\"},"
-        "\"frames\":%d,\"warmup\":%d,\"clock\":\"CLOCK_MONOTONIC\",\"sync\":\"glFinish after sg_commit, every frame\","
-        "\"gpu_timer\":\"%s\",\"renderer\":", frames, warmup,
+    fprintf(json, "{\"schema\":\"%s\",\"units\":{\"time\":\"ms\",\"memory\":\"bytes\",\"area\":\"device px\"},"
+        "\"frames\":%d,\"warmup\":%d,\"clock\":\"CLOCK_MONOTONIC\",\"sync\":\"%s\","
+        "\"gpu_timer\":\"%s\",\"renderer\":",
+        retained_capture_only ? "rmgui-gpu-retained/1" : "rmgui-gpu-bench/1", frames, warmup,
+        retained_capture_only ? "glFinish after every native sg_commit; snapshots separately synchronized" :
+            "glFinish after sg_commit, every frame",
         timer_available ? "GL_TIME_ELAPSED_EXT bracketing all GL work of the frame" : "unavailable");
     json_string(gl_renderer);
     if (changed_frames) fputs(",\"changed_frames\":true",json);
@@ -2530,7 +3597,16 @@ int main(int argc, char **argv)
     FATAL(rmgui_font_init(&font, font_data, font_bytes) == 0);
     fixtures();
     mx_fixtures();
+    for (size_t i = 0; i < sizeof fill_source_bytes / 4; ++i) {
+        fill_source_bytes[i * 4] = (unsigned char)(i % 251);
+        fill_source_bytes[i * 4 + 1] = (unsigned char)((i / 2240) % 241);
+        fill_source_bytes[i * 4 + 2] = 113;
+        fill_source_bytes[i * 4 + 3] = 255;
+    }
+    for (int y = 0; y < 10; ++y) for (int x = 0; x < 8; ++x)
+        fill_mask_bytes[y * 8 + x] = x == 0 || y == 0 || x == 7 || y == 9 ? 127 : 255;
     run_scenes(frames, warmup);
+    if (retained_capture_only) FATAL(native_passed + native_failed == 1);
     if (batch_timer_available) {
         native_profile_only = 1;
         run_scenes(frames, warmup);
@@ -2539,7 +3615,7 @@ int main(int argc, char **argv)
     rmgui_font_fini(&font);
     free(font_data);
 
-    size_t total = row_count;
+    size_t total = retained_capture_only ? 1 : row_count;
     fprintf(json, "\n],\"summary\":{\"scenes\":%zu,\"passed\":%zu,\"failed\":%zu,\"refused\":%zu,"
         "\"capacity\":%zu,\"errors\":%zu,\"timer_disjoint_samples\":%zu,\"sokol_errors\":%zu,"
         "\"native\":{\"passed\":%zu,\"refused\":%zu,\"capacity\":%zu,\"failed\":%zu,\"errors\":%zu}}}\n",
@@ -2548,6 +3624,10 @@ int main(int argc, char **argv)
         native_passed, native_refused, native_capacity, native_failed, native_errors);
     FATAL(fclose(json) == 0);
     batch_timers_close();
+    if (thread_probe.enabled) {
+        FATAL(thread_probe.total > 0 && thread_probe.count == 0);
+        FATAL(thread_probe_cleanup() == 0);
+    }
     context_close();
 
     printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "Native scene (median ms)", "status",

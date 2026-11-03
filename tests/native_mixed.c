@@ -72,6 +72,20 @@ static void mixed_assets(void)
     CHECK(rmgui_skin_bind(&set,&image,1,mixed_bound,2,&mixed_binding,error,sizeof error)==0);
 }
 
+
+static rmgui_rect_t mixed_rounded_box(int item)
+{
+    static const rmgui_rect_t boxes[]={{12,44,60,26},{82,44,66,26},
+        {12,82,136,26},{12,116,136,26}};
+    rmgui_rect_t box=boxes[item-2];
+    return mixed_box(box.x,box.y,box.w,box.h);
+}
+
+static rmgui_color_t mixed_rounded_tint(int item, int coverage)
+{
+    return coverage ? (rmgui_color_t){255,255,255,255} : item==2 ?
+        (rmgui_color_t){35,101,173,255} : (rmgui_color_t){48,60,76,255};
+}
 static void mixed_item(rmgui_target_t *target,int item,int coverage)
 {
     int s=mixed_scale;
@@ -87,12 +101,8 @@ static void mixed_item(rmgui_target_t *target,int item,int coverage)
             (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){240*s*Q,0},
             stops,3,RMGUI_DRAW_MODE_OVER)==0);
     } else if (item>=2 && item<=5) {
-        const rmgui_rect_t boxes[]={{12,44,60,26},{82,44,66,26},
-            {12,82,136,26},{12,116,136,26}};
-        rmgui_rect_t box=boxes[item-2];
-        rmgui_color_t fill=coverage ? white : item==2 ?
-            (rmgui_color_t){35,101,173,255} : (rmgui_color_t){48,60,76,255};
-        rmgui_draw_fill_rounded_to(target,mixed_box(box.x,box.y,box.w,box.h),6*s,fill);
+        rmgui_draw_fill_rounded_to(target,mixed_rounded_box(item),6*s,
+            mixed_rounded_tint(item,coverage));
     } else if (item==MIXED_QUAD_FIRST || item==MIXED_QUAD_SECOND) {
         rmgui_rect_t box=item==MIXED_QUAD_FIRST ? mixed_box(162,43,42,31) : mixed_box(181,58,43,30);
         rmgui_color_t fill=item==MIXED_QUAD_FIRST ?
@@ -158,6 +168,19 @@ static void mixed_record_scene(int geometry,int fault)
     CHECK(rmgui_target_finish(&mixed_record.stream)==RMGUI_TARGET_OK);
 }
 
+static void mixed_reference_item(rmgui_fb_t *fb, int item, int coverage,
+    uint8_t *regions)
+{
+    if (mixed_classes[item]==NATIVE_ROUNDED) {
+        CHECK(native_rounded_reference(fb,mixed_rounded_box(item),6*mixed_scale,
+            (rmgui_rect_t){0,0,mixed_width,mixed_height},
+            mixed_rounded_tint(item,coverage),NULL,regions));
+    } else {
+        rmgui_target_t target=rmgui_target_cpu(fb);
+        mixed_item(&target,item,coverage);
+    }
+}
+
 static void mixed_oracle(void)
 {
     size_t bytes=(size_t)mixed_width*(size_t)mixed_height*4;
@@ -171,25 +194,31 @@ static void mixed_oracle(void)
     rmgui_fb_t replayed={mixed_width,mixed_height,mixed_replayed};
     CHECK(rmgui_target_submit(&mixed_record.stream,&replayed,NULL,0)==RMGUI_TARGET_OK);
     CHECK(memcmp(mixed_cpu,mixed_replayed,bytes)==0);
+    memset(mixed_cpu,0,bytes);
+    for (int item=0;item<MIXED_ITEMS;++item)
+        mixed_reference_item(&fb,item,0,NULL);
     fb.pixels=mixed_geometry;
-    target=rmgui_target_cpu(&fb);
-    mixed_scene(&target,1);
+    for (int item=0;item<MIXED_ITEMS;++item)
+        if (mixed_is_geometry(item)) mixed_reference_item(&fb,item,1,NULL);
     for (int i=0;i<mixed_width*mixed_height;++i)
         mixed_reference_coverage[i]=mixed_geometry[4*i+3];
     for (int item=0;item<MIXED_ITEMS;++item) {
         memset(mixed_single,0,bytes);
         fb.pixels=mixed_single;
-        target=rmgui_target_cpu(&fb);
-        mixed_item(&target,item,1);
+        mixed_reference_item(&fb,item,1,mixed_regions);
         for (int y=0;y<mixed_height;++y) for (int x=0;x<mixed_width;++x) {
             int index=y*mixed_width+x,alpha=mixed_single[4*index+3],edge=0;
             if (mixed_is_geometry(item)) {
-                edge=alpha>0 && alpha<255;
-                for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
-                    int nx=x+dx,ny=y+dy;
-                    int occupied=nx>=0 && nx<mixed_width && ny>=0 && ny<mixed_height &&
-                        mixed_single[4*(ny*mixed_width+nx)+3]!=0;
-                    if (occupied!=(alpha!=0)) edge=1;
+                if (mixed_classes[item]==NATIVE_ROUNDED)
+                    edge=(mixed_regions[index]&NATIVE_REGION_EDGE)!=0;
+                else {
+                    edge=alpha>0 && alpha<255;
+                    for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
+                        int nx=x+dx,ny=y+dy;
+                        int occupied=nx>=0 && nx<mixed_width && ny>=0 && ny<mixed_height &&
+                            mixed_single[4*(ny*mixed_width+nx)+3]!=0;
+                        if (occupied!=(alpha!=0)) edge=1;
+                    }
                 }
             }
             if (alpha || edge) {
@@ -265,7 +294,9 @@ static int mixed_compare(int verbose)
             .reference_coverage=geometry ? mixed_reference_coverage : NULL,
             .candidate_coverage=geometry ? mixed_candidate_coverage : NULL,
             .require_fractional=geometry,
-            .hardware_translucent=item==MIXED_QUAD_FIRST || item==MIXED_QUAD_SECOND};
+            .hardware_translucent=item==MIXED_QUAD_FIRST || item==MIXED_QUAD_SECOND,
+            .reference_contract=op==NATIVE_ROUNDED ?
+                NATIVE_REFERENCE_ROUNDED_AA : NATIVE_REFERENCE_CPU_PUBLIC};
         native_report report;
         int pass=native_compare(op,reference,candidate,&meta,&report);
         if (!pass) good=0;

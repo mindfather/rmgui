@@ -8,7 +8,8 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                const char *text, int max_w, int *out_w, int *out_h)
 {
     int w = 0, h = 0;
-    if (k->measure_text(k->measure_text_ud, text, e->font_px, max_w, &w, &h) != 0 ||
+    const void *ud = e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
+    if (k->measure_text(ud, text, e->font_px, max_w, &w, &h) != 0 ||
         w < 0 || h < 0)
         return -1;
     *out_w = w;

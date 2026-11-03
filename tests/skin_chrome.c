@@ -308,6 +308,112 @@ static void wallpaper_cache(void)
     }
 }
 
+static uint32_t wallpaper_hash(void)
+{
+    const desktop_art_t *art = desktop_art_current();
+    uint32_t hash = 2166136261u;
+    if (art == NULL || art->wallpaper == NULL || art->wallpaper->pixels == NULL) {
+        ++failures;
+        return 0;
+    }
+    for (size_t i = 0; i < (size_t)art->wallpaper->width * (size_t)art->wallpaper->height * 4; ++i)
+        hash = (hash ^ art->wallpaper->pixels[i]) * 16777619u;
+    return hash;
+}
+
+static void custom_wallpaper_palette(void)
+{
+    static char text[8192];
+    static const char *const period[] = {"experience", "lion"};
+    for (size_t skin = 0; skin < sizeof period / sizeof period[0]; ++skin) {
+        rmgui_style_palette_t palette;
+        rmgui_style_snapshot_t original, edited;
+        uint32_t previous;
+        if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin(period[skin]) != 0 ||
+            rmgui_showcase_select_scheme("gruvbox-dark") != 0 ||
+            rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_GRUVBOX_DARK, &palette) != 0 ||
+            rmgui_showcase_frame() != 0) {
+            ++failures;
+            rmgui_showcase_shutdown();
+            return;
+        }
+        original = g.style;
+        previous = wallpaper_hash();
+        for (int replacement = 0; replacement < 3; ++replacement) {
+            const sk_art_context_t *context;
+            size_t length;
+            uint32_t current;
+            if (replacement == 0) {
+                palette.base[9] = (rmgui_color_t){251, 23, 191, 255};
+                palette.base[11] = (rmgui_color_t){19, 239, 241, 255};
+            } else if (replacement == 1) {
+                palette.base[9] = (rmgui_color_t){31, 61, 249, 255};
+            } else {
+                palette.base[11] = (rmgui_color_t){241, 41, 17, 255};
+            }
+            length = rmgui_style_palette_encode_kdl(&palette, text, sizeof text);
+            if (length == 0 || length >= sizeof text ||
+                rmgui_showcase_install_palette_text(text, length) != 0) {
+                fprintf(stderr, "skin-chrome: custom Base16 palette installation failed skin=%s\n", period[skin]);
+                ++failures;
+                break;
+            }
+            context = skins_art_context(g.skin);
+            if (context == NULL ||
+                memcmp(&context->palette.decorative_string, &palette.base[11], sizeof(rmgui_color_t)) != 0 ||
+                memcmp(&context->palette.decorative_number, &palette.base[9], sizeof(rmgui_color_t)) != 0 ||
+                memcmp(&g.style, &original, sizeof original) != 0) {
+                fprintf(stderr, "skin-chrome: staged custom Base16 slots lost or changed literal roles skin=%s replacement=%d\n",
+                    period[skin], replacement);
+                ++failures;
+            }
+            current = wallpaper_hash();
+            if (skin == 0 && current == previous) {
+                fprintf(stderr, "skin-chrome: new Vista wallpaper retained old Base16 palette replacement=%d\n", replacement);
+                ++failures;
+            }
+            previous = current;
+            edited = g.style;
+            edited.colors.accent.r ^= 127;
+            edited.colors.accent.b ^= 63;
+            if (install_candidate(&edited) != 0) {
+                ++failures;
+                break;
+            }
+            context = skins_art_context(g.skin);
+            if (context == NULL ||
+                memcmp(&context->palette.accent, &edited.colors.accent, sizeof(rmgui_color_t)) != 0 ||
+                memcmp(&context->palette.decorative_string, &palette.base[11], sizeof(rmgui_color_t)) != 0 ||
+                memcmp(&context->palette.decorative_number, &palette.base[9], sizeof(rmgui_color_t)) != 0 ||
+                memcmp(&g.style.colors, &edited.colors, sizeof edited.colors) != 0) {
+                fprintf(stderr, "skin-chrome: role edit overlaid custom palette roles or dropped decorative slots skin=%s\n", period[skin]);
+                ++failures;
+            }
+            if (install_candidate(&original) != 0) {
+                ++failures;
+                break;
+            }
+            if (wallpaper_hash() != previous) {
+                fprintf(stderr, "skin-chrome: restored role tuple did not restore custom wallpaper skin=%s\n", period[skin]);
+                ++failures;
+            }
+        }
+        {
+            rmgui_style_snapshot_t saved = g.style;
+            uint32_t saved_wallpaper = wallpaper_hash();
+            const char invalid[] = "not a palette";
+            if (rmgui_showcase_install_palette_text(invalid, sizeof invalid - 1) == 0 ||
+                memcmp(&saved, &g.style, sizeof saved) != 0 || wallpaper_hash() != saved_wallpaper) {
+                fprintf(stderr, "skin-chrome: rejected palette changed published style/wallpaper skin=%s\n", period[skin]);
+                ++failures;
+            }
+        }
+        rmgui_showcase_shutdown();
+    }
+}
+
 static void tiger_chrome(void)
 {
     int scale;
@@ -566,6 +672,7 @@ int main(int argc, char **argv)
     tiger_segment_dividers();
     aqua_reference_surfaces();
     wallpaper_cache();
+    custom_wallpaper_palette();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)
         for (settings = 0; settings < 2; ++settings) {
             memset(counts, 0, sizeof counts);

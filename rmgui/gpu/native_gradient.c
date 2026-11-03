@@ -80,12 +80,14 @@ static void field_sample(const float (*stops)[4],int count,float position,float 
             stops[2*(i+(i+1<count))+1][channel]*fraction;
 }
 
-static int field_ramp(field_program_t *p,const void *key,size_t key_size,
+static int field_ramp(rmgui__gpu_store_t *store, field_program_t *p,
+    const void *key,size_t key_size,
     const float (*stops)[4],int count,const rmgui_color_t *palette)
 {
     size_t chosen=p->rows;
     for (size_t i=0;i<p->populated;++i) {
-        if (p->cache[i].key_size==key_size && !memcmp(p->cache[i].key,key,key_size)) {
+        if (p->cache[i].key_size==key_size &&
+            !rmgui__gpu_compare(store,p->cache[i].key,key,key_size)) {
             p->cache[i].pinned=1;
             return (int)i;
         }
@@ -139,6 +141,31 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         memcpy(&gradient,c->stream->payload+array.offset,sizeof gradient);
         count=gradient.count;
     } else memcpy(&backdrop,c->stream->payload+array.offset,sizeof backdrop);
+    if (kind==0 && (count==2 || count==3)) {
+        size_t first=c->writer->instance_count;
+        rmgui__native_instance_t *v=NULL;
+        rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&v);
+        if (result!=RMGUI_NATIVE_OK) return result;
+        if (v) {
+            *v=(rmgui__native_instance_t){.flags=RMGUI_NATIVE_QUAD_VGRAD,
+                .resource=(uint32_t)count};
+            v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
+            v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
+            float *tuples[3]={v->p0,v->clip,v->uv};
+            for (int i=0;i<count;++i) {
+                rmgui_draw_vgrad_stop_t stop;
+                memcpy(&stop,c->stream->payload+array.offset+(size_t)i*sizeof stop,sizeof stop);
+                field_color(tuples[i],stop.color,1);
+                tuples[i][3]=(float)((int64_t)stop.row+cmd->rect.y-box[1]);
+            }
+        }
+        rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,
+            .blend=RMGUI_NATIVE_BLEND_OVER,.target=c->target,
+            .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
+            .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
+            .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
+        return rmgui__native_batch_append(c,&key,first,1,1u<<4);
+    }
     size_t rows=count ? (size_t)count*2 : 2;
     field_program_t *program=c->native->family_state[FIELD_STATE];
     size_t parameter=c->writer->parameter_count,first=c->writer->instance_count;
@@ -211,7 +238,7 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
             key_size=rows*sizeof *stops;
             memcpy(key,stops,key_size);
         }
-        int row=field_ramp(program,key,key_size,(const float (*)[4])stops,count,palette);
+        int row=field_ramp(c->store,program,key,key_size,(const float (*)[4])stops,count,palette);
         if (row<0) {
             c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
             return RMGUI_NATIVE_STORAGE_EXHAUSTED;
@@ -233,7 +260,7 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         if (last->key.program==key.program && last->key.target==key.target &&
             last->key.blend==key.blend && last->first+last->count==first &&
             previous->flags%256==3 && previous->tint &&
-            !memcmp(previous->rect,v->rect,sizeof v->rect)) {
+            !rmgui__gpu_compare(c->store,previous->rect,v->rect,sizeof v->rect)) {
             previous->flags=(previous->flags&~255u)|5u;
             memcpy(previous->clip,v->p0,sizeof previous->clip);
             previous->uv[0]=v->p1[3];
@@ -464,7 +491,7 @@ static void field_retain(rmgui_native_t *g)
     if (selected==SIZE_MAX) return;
     const rmgui__native_run_t *run=&g->writer.runs[selected];
     if (!field_retained_key(g,run,&key)) return;
-    if (!p->retained_seen || memcmp(&p->retained_key,&key,sizeof key)) {
+    if (!p->retained_seen || rmgui__gpu_compare(g->store,&p->retained_key,&key,sizeof key)) {
         p->retained_key=key;
         p->retained_seen=1; p->retained_valid=0;
         return;
@@ -495,7 +522,7 @@ rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
     size_t parameter_bytes=g->writer.parameter_count*sizeof *g->writer.parameters;
     size_t parameter_height=(g->writer.parameter_count+255)/256;
     if (parameter_bytes && (p->parameter_count!=g->writer.parameter_count ||
-        memcmp(p->parameter_data,g->writer.parameters,parameter_bytes))) {
+        rmgui__gpu_compare(g->store,p->parameter_data,g->writer.parameters,parameter_bytes))) {
         memcpy(p->parameter_data,g->writer.parameters,parameter_bytes);
         size_t bytes=parameter_height*256*sizeof *p->parameter_data;
         sg_write_buffer_transient(&(sg_write_buffer_desc){
