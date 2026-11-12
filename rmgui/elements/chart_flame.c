@@ -114,17 +114,34 @@ static int row_edge(rmgui_rect_t rect, int d, int rows)
     return (int)(rect.y + ((int64_t)d * rect.h) / (rows + 1));
 }
 
-/* rs->series[depth % 6] darkened `depth` steps: c -> c*224/256 per step. */
+/* Each depth step blends 1/8 toward the chart surface. */
 static rmgui_color_t depth_color(const rmgui_style_resolved_t *rs, int depth)
 {
     rmgui_color_t c = rs->series[depth % 6];
     for (int k = 0; k < depth; ++k) {
-        c.r = (uint8_t)((c.r * 224) / 256);
-        c.g = (uint8_t)((c.g * 224) / 256);
-        c.b = (uint8_t)((c.b * 224) / 256);
+        c.r = (uint8_t)((c.r * 224 + rs->background.r * 32) / 256);
+        c.g = (uint8_t)((c.g * 224 + rs->background.g * 32) / 256);
+        c.b = (uint8_t)((c.b * 224 + rs->background.b * 32) / 256);
     }
     c.a = 255;
     return c;
+}
+
+static int luminance(rmgui_color_t c)
+{
+    return (c.r * 54 + c.g * 183 + c.b * 19) / 256;
+}
+
+static rmgui_color_t label_ink(const rmgui_style_resolved_t *rs, rmgui_color_t fill)
+{
+    int face = luminance(fill);
+    int text = luminance(rs->text) - face;
+    int background = luminance(rs->background) - face;
+    if (text < 0)
+        text = -text;
+    if (background < 0)
+        background = -background;
+    return background > text ? rs->background : rs->text;
 }
 
 void rmgui_chart_flame_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
@@ -151,14 +168,15 @@ void rmgui_chart_flame_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
         rmgui_rect_t inner = rmgui_rect_intersect(box, bounds);
         if (inner.w <= 0 || inner.h <= 0)
             continue;
-        rmgui_draw_fill_rect_to(fb, inner, depth_color(rs, cell.depth));
+        rmgui_color_t fill = depth_color(rs, cell.depth);
+        rmgui_draw_fill_rect_to(fb, inner, fill);
         if (font != NULL && frames[i].text != NULL && frames[i].text_len > 0 &&
             font_px >= 1) {
             int lh = rmgui_font_line_height(font_px);
             int ty = y0 + (y1 - y0 - lh) / 2;
             rmgui_paint_text_to(fb, font, box, bounds, box.x + 2, ty,
                              frames[i].text, frames[i].text_len, font_px,
-                             rs->text);
+                             label_ink(rs, fill));
         }
     }
 }

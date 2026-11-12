@@ -120,7 +120,7 @@ static const rmgui_style_snapshot_t BUILTIN = {
     .chart = {
         .padding_x = 8, .padding_y = 4,
         .axis_text_style = RMGUI_STYLE_TEXT_BODY,
-        .background = BACKGROUND, .grid = RGBA(48, 58, 72, 255),
+        .background = BACKGROUND, .grid = RAISED,
         .grid_strong = BORDER, .border = BORDER, .crosshair = FOCUS,
         .series = {ACCENT, FOCUS, TEXT, HOVER, PRESSED, RAISED},
         .up = RGBA(46, 184, 92, 255), .down = RGBA(226, 36, 36, 255),
@@ -256,6 +256,7 @@ static const rmgui_style_snapshot_t BUILTIN = {
         REF(CHART, padding_x, SPACING, md),
         REF(CHART, padding_y, SPACING, sm),
         REF(CHART, background, COLORS, background),
+        REF(CHART, grid, COLORS, raised),
         REF(CHART, grid_strong, COLORS, border),
         REF(CHART, border, COLORS, border),
         REF(CHART, crosshair, COLORS, focus),

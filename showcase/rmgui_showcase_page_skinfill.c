@@ -142,7 +142,7 @@ static void skin_paint(rmgui_target_t *target, int prepare, size_t index, const 
             showcase_rmgui_scroll_paint_styled(target, prepare, rmgui_layout_scroll_state(&g.kernel, sk.scroll),
                                       node->clip, &rs);
         else
-            showcase_rmgui_scroll_paint(target, prepare,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
+            ((void)SHOW(rmgui_scroll_paint), showcase_rmgui_scroll_paint)(target, prepare,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
         return;
     }
     if (cell < 0 || cell >= SKIN_CELLS || !sk.entered)

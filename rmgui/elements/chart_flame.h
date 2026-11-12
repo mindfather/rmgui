@@ -43,12 +43,12 @@ typedef struct {
  * RMGUI_CHART_FLAME_MAX_DEPTH is not painted, nor are its descendants'
  * widths derived from it (they still resolve through their own chain).
  *
- * A frame at depth d paints rs->series[d % 6] darkened d steps toward
- * black: each step maps every channel c to c*224/256 (a fixed 1/8-toward-
- * black integer blend), alpha stays 255. The label `text` is painted in
- * rs->text at `font_px` through `font`, top-left inset 2 px, vertically
- * centred in the cell, and clipped to the cell (it never bleeds into a
- * neighbour).
+ * A frame at depth d paints rs->series[d % 6] blended d steps toward
+ * rs->background: each step maps every channel c to (c*224 + background*32)/256,
+ * alpha stays 255. The label `text` uses whichever of rs->text and
+ * rs->background is farther in (54R+183G+19B)/256 luminance from its fill.
+ * It paints at `font_px` through `font`, top-left inset 2 px, vertically
+ * centred in the cell, and clipped to the cell.
  *
  * NULL fb, rs or frames, zero count, an empty rect, or total <= 0 paints
  * nothing; a NULL font paints the cells without their labels. Pixels are

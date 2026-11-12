@@ -778,13 +778,18 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
              * face is handed the padding the kernel measured, so the label
              * cannot sit outside the content box of its own element. */
             rmgui_layout_node_t declared = node_declared(index);
-            if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL,
+            if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL,
                         &rs) != 0)
                 break;
             rs.padding_x = declared.pad_l;
             rs.padding_y = declared.pad_t;
-            showcase_rmgui_list_row_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                                 declared.text != NULL ? declared.text : "");
+            showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+            showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
+                                     node->rect.x + rs.padding_x,
+                                     node->rect.y + rs.padding_y,
+                                     declared.text != NULL ? declared.text : "",
+                                     declared.text != NULL ? strlen(declared.text) : 0,
+                                     rs.font_px, rs.text);
             break;
         }
         case ROLE_SCROLLBAR: {

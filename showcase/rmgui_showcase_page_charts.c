@@ -25,16 +25,13 @@
  *   series lines, the value labels, and the crosshair last. The ghost
  *   strip is its own cell under the plot, so no band ever paints under
  *   another series' line in the main plot.
- * - The flame's depth ramp: rmgui_chart_flame_paint darkens
- *   rs->series[d % 6] one 1/8-toward-black step per depth, which is
- *   invisible on this one-root fixture (every depth shares series[0]).
- *   The page instead paints one clipped pass per depth with an explicit
- *   per-depth colour — rs->series[0] darkened FLAME_DEPTH_STEP painter
- *   steps per depth — so row d and row d+1 differ visibly while the
- *   layout, labels and hit test stay the painter's own.
+ * - The flame's depth ramp blends rs->series[d % 6] one 1/8 step toward
+ *   the chart background per depth. The page paints one clipped pass per
+ *   depth with rs->series[0] blended FLAME_DEPTH_STEP additional steps per
+ *   depth, keeping the layout, labels and hit test the painter's own.
  * - The flame's labels carry each frame's share of the total ("render
  *   30%"), computed at entry as value*100/total into a static text
- *   table; chart_flame_paint is untouched.
+ *   table passed to the painter.
  * - The candles model OHLC over time: one candle FORMS per CANDLE_SPAN
  *   ticks — its open fixed where the walk started the slice, its close
  *   the latest random-walk price, its high/low the slice's running
@@ -132,9 +129,7 @@ enum {
  * samples, at most GHOST_MAX of them. */
 #define GHOST_REDUCTION 8u
 #define GHOST_MAX (RING / GHOST_REDUCTION)
-/* The flame's per-depth colours: rs->series[0] darkened this many
- * 1/8-toward-black painter steps per depth, so three depths read as
- * three clearly different shades of one hue. */
+/* Additional 1/8-toward-surface steps per depth. */
 #define FLAME_DEPTH_STEP 3
 
 /* The flame fixture: one root, four children, three grandchildren — ten
@@ -618,7 +613,7 @@ static void paint_spark(rmgui_target_t *target, int prepare, const rmgui_layout_
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
-    ((void)SHOW(rmgui_chart_spark_paint), showcase_rmgui_chart_spark_paint)(target, prepare, node->rect, node->clip, &rs, &ct.s[2], 2, 1);
+    ((void)SHOW(rmgui_chart_spark_paint), showcase_rmgui_chart_spark_paint)(target, prepare, node->rect, node->clip, &rs, &ct.s[2], 0, 1);
 }
 
 static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
@@ -673,12 +668,7 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
-    /* The per-depth colours: one clipped pass per depth, the style's
-     * depth colour replaced by an explicit one (rs->series[0] darkened
-     * FLAME_DEPTH_STEP painter steps per depth) — the painter's own
-     * one-step-per-depth ramp is invisible on this one-root fixture. The
-     * pass paints the whole layout, so geometry, labels and hit test stay
-     * the painter's; the clip keeps only depth d's row on the sheet. */
+    /* Each clipped pass preserves the painter's layout and label contrast. */
     rows = fixture_rows();
     if (rows >= (int)SHOW(RMGUI_CHART_FLAME_MAX_DEPTH))
         return;
@@ -688,9 +678,9 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
         rmgui_rect_t band = node->rect;
         int step;
         for (step = 0; step < depth * FLAME_DEPTH_STEP; ++step) {
-            c.r = (uint8_t)(c.r * 224 / 256);
-            c.g = (uint8_t)(c.g * 224 / 256);
-            c.b = (uint8_t)(c.b * 224 / 256);
+            c.r = (uint8_t)((c.r * 224 + rs.background.r * 32) / 256);
+            c.g = (uint8_t)((c.g * 224 + rs.background.g * 32) / 256);
+            c.b = (uint8_t)((c.b * 224 + rs.background.b * 32) / 256);
         }
         c.a = 255;
         rs.series[depth % 6] = c;

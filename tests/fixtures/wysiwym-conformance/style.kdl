@@ -148,7 +148,7 @@ chart {
     padding-y sm
     axis-text-style body
     background panel
-    grid 48 58 72 255
+    grid raised
     grid-strong border
     border border
     crosshair focus

@@ -111,15 +111,14 @@ static int unchanged(const unsigned char *before)
                   (size_t)g_fb.width * (size_t)g_fb.height * 4) == 0;
 }
 
-/* chart_flame.c's depth colour, rederived: series[d % 6] darkened d steps
- * of c -> c*224/256. */
+/* The depth ramp blends 1/8 toward the chart background per step. */
 static rmgui_color_t depth_color(int d)
 {
     rmgui_color_t c = g_rs.series[d % 6];
     for (int k = 0; k < d; ++k) {
-        c.r = (uint8_t)((c.r * 224) / 256);
-        c.g = (uint8_t)((c.g * 224) / 256);
-        c.b = (uint8_t)((c.b * 224) / 256);
+        c.r = (uint8_t)((c.r * 224 + g_rs.background.r * 32) / 256);
+        c.g = (uint8_t)((c.g * 224 + g_rs.background.g * 32) / 256);
+        c.b = (uint8_t)((c.b * 224 + g_rs.background.b * 32) / 256);
     }
     return c;
 }
@@ -314,23 +313,31 @@ static void check_flame_clamp(void)
            "flame-clamp", "child width exceeds its parent");
 }
 
-/* flame-depth-color: depth d paints series[d % 6] darkened d steps of
- * c*224/256. Catches the blend applied once regardless of depth, the
- * series picked by frame index. */
 static void check_flame_depth_color(void)
 {
-    rmgui_color_t d1 = g_rs.series[1];
-    rmgui_color_t d2 = g_rs.series[2];
     clear();
     paint_flame_bare();
-    d1.r = (uint8_t)((d1.r * 224) / 256);
-    d1.g = (uint8_t)((d1.g * 224) / 256);
-    d1.b = (uint8_t)((d1.b * 224) / 256);
-    d2.r = (uint8_t)(((d2.r * 224) / 256 * 224) / 256);
-    d2.g = (uint8_t)(((d2.g * 224) / 256 * 224) / 256);
-    d2.b = (uint8_t)(((d2.b * 224) / 256 * 224) / 256);
-    expect(pixel_is(15, 45, d1) && pixel_is(5, 75, d2),
-           "flame-depth-color", "depth blend wrong");
+    expect(pixel_is(15, 45, (rmgui_color_t){1, 88, 176, 255}) &&
+           pixel_is(5, 75, (rmgui_color_t){37, 143, 72, 255}),
+           "flame-depth-color", "depth blend must approach the chart background");
+    for (int light = 0; light < 2; ++light) {
+        rmgui_color_t root = {80, 140, 200, 255};
+        rmgui_color_t deepest;
+        for (int i = 0; i < 6; ++i)
+            g_rs.series[i] = root;
+        g_rs.background = light ? (rmgui_color_t){240, 240, 240, 255}
+                                : (rmgui_color_t){10, 10, 10, 255};
+        clear();
+        paint_flame_bare();
+        deepest = pixel(5, 75);
+        expect(pixel_is(15, 15, root) &&
+               (light ? pixel_is(5, 75, (rmgui_color_t){117, 163, 209, 255})
+                      : pixel_is(5, 75, (rmgui_color_t){63, 108, 155, 255})) &&
+               (light ? deepest.r > root.r && deepest.g > root.g && deepest.b > root.b
+                      : deepest.r < root.r && deepest.g < root.g && deepest.b < root.b),
+               "flame-depth-direction", "depth must fade toward either light or dark background");
+    }
+    init_style();
 }
 
 /* flame-hit: every painted cell centre round-trips to its frame; a point
@@ -389,6 +396,17 @@ static void check_flame_label(void)
             if (!pixel_is(x, y, depth_color(0)))
                 bled = 1;
     expect(!bled, "flame-label", "label bled into the neighbour cell");
+    g_rs.background = (rmgui_color_t){255, 255, 255, 255};
+    g_rs.text = g_rs.series[0] = (rmgui_color_t){0, 0, 0, 255};
+    clear();
+    paint_flame(frames, 6);
+    labelled = 0;
+    for (int y = 1; y < 29 && !labelled; ++y)
+        for (int x = 1; x < 59; ++x)
+            if (pixel(x, y).r > 128)
+                labelled = 1;
+    expect(labelled, "flame-label-contrast", "dark cells need the light background role for labels");
+    init_style();
 }
 
 /* ------------------------------------------------------------- heat */

@@ -269,6 +269,7 @@ static void check_chart(void)
         return;
     expect(rs.padding_x == 12 && rs.padding_y == 6 &&
            same_color(rs.background, style.colors.background) &&
+           same_color(rs.grid, style.colors.raised) &&
            same_color(rs.grid_strong, style.colors.border) &&
            same_color(rs.crosshair, style.colors.focus),
            "chart metrics and roles resolve at UI scale");
@@ -280,6 +281,26 @@ static void check_chart(void)
     style.chart.axis_text_style = RMGUI_STYLE_TEXT_HEADING;
     expect(rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 100, &rs) == 0 &&
            rs.font_px == 17, "chart axis typography uses named heading delta");
+    expect(rmgui_style_scheme_apply(&style, RMGUI_STYLE_SCHEME_AQUA) == 0 &&
+           rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 100, &rs) == 0 &&
+           rmgui_style_field_reference(&style, field(RMGUI_STYLE_SECTION_CHART, "grid")) ==
+               field(RMGUI_STYLE_SECTION_COLORS, "raised") &&
+           same_color(rs.grid, style.colors.raised) &&
+           same_color(rs.grid_strong, style.colors.border) &&
+           rs.grid.r > rs.grid_strong.r && rs.grid.r < rs.background.r,
+           "light chart grid follows the quieter surface role");
+    for (i = 0; i < RMGUI_STYLE_SCHEME_COUNT; ++i) {
+        int background, grid, zero;
+        expect(rmgui_style_scheme_apply(&style, (rmgui_style_scheme_t)i) == 0 &&
+               rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 100, &rs) == 0,
+               "every scheme resolves chart colours");
+        background = (54 * rs.background.r + 183 * rs.background.g + 19 * rs.background.b) / 256;
+        grid = (54 * rs.grid.r + 183 * rs.grid.g + 19 * rs.grid.b) / 256;
+        zero = (54 * rs.grid_strong.r + 183 * rs.grid_strong.g + 19 * rs.grid_strong.b) / 256;
+        expect(abs(grid - background) > 0 &&
+               abs(grid - background) < abs(zero - background),
+               "every scheme keeps grid rules quieter than the zero line");
+    }
 }
 
 static char *encoded(const rmgui_style_snapshot_t *s, size_t *length)

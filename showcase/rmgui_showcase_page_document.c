@@ -1650,7 +1650,7 @@ static void paint_prose(rmgui_target_t *target, int prepare, const rmgui_layout_
             view.y)
             paint_prose_line(target, prepare, line, view, node->rect.x + dpx(PANE_PAD), top);
     }
-    ((void)SHOW(rmgui_scroll_paint), showcase_rmgui_scroll_paint)(target, prepare, s, node->clip);
+    paint_scroll_default(target, prepare, s, node->clip, &g.style);
 }
 
 /* Where the code pane's tokens land this frame. */
@@ -1828,7 +1828,7 @@ static void paint_code(rmgui_target_t *target, int prepare, const rmgui_layout_s
         if (y + line_h > view.y)
             paint_code_line(target, prepare, &pen, view, gutter_x, i, y);
     }
-    ((void)SHOW(rmgui_scroll_paint), showcase_rmgui_scroll_paint)(target, prepare, s, node->clip);
+    paint_scroll_default(target, prepare, s, node->clip, &g.style);
 }
 
 /* The pane's scroll state, and how many bytes of it are selected. */

@@ -277,5 +277,22 @@ readout_row() {
     "$(readout_row "$out/charts-q2.raw" 0 "$ry" 900)" ] ||
     fail "x-charts-quiet: pointing out did not restore the readout at y=$ry"
 
+for skin in lion experience; do
+    show "x-charts-grid-$skin" --page "$charts_page" --skin "$skin" --leave \
+        --sheet "$out/charts-grid-$skin.raw" ||
+        fail "x-charts-grid: $skin did not run"
+    # shellcheck disable=SC2046
+    set -- $(pixel "$out/charts-grid-$skin.raw" 1180 900 104)
+    grid_luma=$(((54 * $1 + 183 * $2 + 19 * $3) / 256))
+    # shellcheck disable=SC2046
+    set -- $(pixel "$out/charts-grid-$skin.raw" 1180 900 185)
+    zero_luma=$(((54 * $1 + 183 * $2 + 19 * $3) / 256))
+    # shellcheck disable=SC2046
+    set -- $(pixel "$out/charts-grid-$skin.raw" 1180 900 110)
+    panel_luma=$(((54 * $1 + 183 * $2 + 19 * $3) / 256))
+    [ "$zero_luma" -lt "$grid_luma" ] && [ "$grid_luma" -lt "$panel_luma" ] ||
+        fail "x-charts-grid: $skin grid/zero/panel luminance is $grid_luma/$zero_luma/$panel_luma"
+done
+
 rm -f "$out"/charts-*.raw "$out"/flame-*.raw "$out"/candles-*.raw "$out"/wick-*.raw
 echo "charts: warm boot is populated and resting, the live series advance and clip, the crosshair follows and reports, the flame reads depths and shares and highlights under the pointer, candles form one per 512ms in up/down colours with a growing active wick, quiet moves stay quiet and damaged frames match whole ones PASS"
