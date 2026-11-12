@@ -810,6 +810,65 @@ static void effect_ordered_blurs(rmgui_native_t *native)
         }
 }
 
+static int effect_import_depth;
+
+static void effect_import_paint(rmgui_target_t *target,int fault)
+{
+    rmgui_rect_t all={0,0,target->width,target->height};
+    effect_source=(rmgui_fb_t){all.w,all.h,effect_source_pixels};
+    if (fault==NATIVE_WRONG_EPOCH) rmgui_capture_to(target,all,&effect_source);
+    rmgui_fb_fill_rect_to(target,all,(rmgui_color_t){17,43,139,255});
+    rmgui_fb_fill_rect_to(target,(rmgui_rect_t){0,0,all.w/2,all.h},
+        (rmgui_color_t){251,193,19,255});
+    if (fault!=NATIVE_WRONG_EPOCH) rmgui_capture_to(target,all,&effect_source);
+    rmgui_target_t child,outer;
+    rmgui_fb_t surface={all.w,all.h,effect_child_pixels[0]};
+    if (target->kind==RMGUI_TARGET_CPU) {
+        memset(surface.pixels,0,(size_t)all.w*(size_t)all.h*4);
+        child=rmgui_target_cpu(&surface);
+    } else {
+        child=record_begin(&effect_child,all.w,all.h);
+        effect_child.resources[effect_child.stream.resource_count++]=
+            target->destination.record->resources[0];
+        effect_child.resources[0].offset=SIZE_MAX;
+    }
+    rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+    rmgui_blur_desc_t blur={.source_rect=all,.rect=all,.clip=all,.mask=all,
+        .sigma=3,.tint={255,255,255,255}};
+    CHECK(rmgui_image_blur_to(&child,&source,&blur,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+    if (target->kind==RMGUI_TARGET_RECORD && effect_import_depth) {
+        outer=record_begin(&effect_nested[0],all.w,all.h);
+        rmgui_layer_transform_t identity=RMGUI_LAYER_IDENTITY;
+        CHECK(rmgui_layer_composite_to(&outer,&child,all,all,&identity,NULL)==0);
+        child=outer;
+    }
+    rmgui_fb_fill_rect_to(target,all,(rmgui_color_t){193,17,71,255});
+    rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+    transform.scale_x_q16=transform.scale_y_q16=RMGUI_MOTION_ONE*106/100;
+    if (target->kind==RMGUI_TARGET_RECORD) {
+        CHECK(rmgui_layer_composite_to(target,&child,all,all,&transform,NULL)==0);
+    } else {
+        rmgui_layer_t layer={0};
+        CHECK(rmgui_layer_composite(&layer,target->destination.cpu,&surface,all,all,
+            &transform,NULL)==0);
+    }
+}
+
+static void effect_imports(rmgui_native_t *native)
+{
+    for (effect_import_depth=0;effect_import_depth<2;++effect_import_depth)
+      for (int variant=0;variant<=2;variant+=2) {
+        effect_custom_begin(NATIVE_IMAGE_BLUR,1,1,variant);
+        rmgui_rect_t all={0,0,64,56};
+        effect_custom_reference(effect_import_paint,all,0);
+        effect_custom_frame(native,effect_import_paint,-1);
+        effect_result("ancestor-capture-lifted-glass",0);
+        CHECK(effect_stats.capture_copies==1);
+        effect_custom_frame(native,effect_import_paint,NATIVE_WRONG_EPOCH);
+        effect_result("ancestor-capture-wrong-epoch",1);
+    }
+}
+
 static void effect_capture_paint(rmgui_target_t *target,int fault)
 {
     (void)fault;
@@ -1759,6 +1818,7 @@ int main(void)
     size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
     effect_ordered_blurs(native);
+    effect_imports(native);
     effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);

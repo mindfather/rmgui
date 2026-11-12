@@ -594,7 +594,8 @@ static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
         if (cmd->resource>=c->stream->resource_count) return RMGUI_NATIVE_INVALID;
         const rmgui_draw_resource_t *r=&c->stream->resources[cmd->resource];
         if (r->kind!=RMGUI_RESOURCE_PINNED_RGBA && r->kind!=RMGUI_RESOURCE_SNAPSHOT_RGBA &&
-            r->kind!=RMGUI_RESOURCE_SUBSTREAM) return RMGUI_NATIVE_INVALID;
+            r->kind!=RMGUI_RESOURCE_CAPTURE_RGBA && r->kind!=RMGUI_RESOURCE_SUBSTREAM)
+            return RMGUI_NATIVE_INVALID;
         width=r->width; height=r->height;
     }
     if (a.src.x<0 || a.src.y<0 || (int64_t)a.src.x+a.src.w>width ||
@@ -621,7 +622,9 @@ static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
         if (result!=RMGUI_NATIVE_OK) return result;
         source=c->target;
     } else if (!c->writer->counting) source=c->resource_map[cmd->resource];
-    int straight_child=!backdrop && c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM;
+    int straight_child=!backdrop &&
+        (c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM ||
+         c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA);
     result=blur_source_as(c,source,region,args.sigma,
         backdrop || straight_child ? RMGUI_NATIVE_STRAIGHT_RGBA : -1,&output);
     if (result!=RMGUI_NATIVE_OK) return result;

@@ -154,6 +154,50 @@ static void capture_metadata_controls(void)
     puts("nested captures reject parent/sibling storage and borrowed/self/destination headers before prefix PASS");
 }
 
+static void capture_import_controls(void)
+{
+    for (int variant=0;variant<5;++variant) {
+        rmgui_draw_command_t child_commands[4];
+        rmgui_draw_resource_t child_resources[2];
+        rmgui_draw_stream_t child_stream={.commands=child_commands,.command_capacity=4,
+            .resources=child_resources,.resource_capacity=2};
+        unsigned char pixels[W*H*4],before[sizeof pixels],captured[4],scratch[4];
+        memset(pixels,73,sizeof pixels); memcpy(before,pixels,sizeof pixels);
+        rmgui_fb_t destination={W,H,pixels},output={1,1,captured};
+        rmgui_target_t parent=reset(),child=rmgui_target_record(&child_stream,1,1);
+        rmgui_draw_pixel_to(&parent,0,0,(rmgui_color_t){13,29,47,255});
+        rmgui_capture_to(&parent,(rmgui_rect_t){0,0,1,1},&output);
+        child_resources[child_stream.resource_count++]=resources[0];
+        child_resources[0].offset=SIZE_MAX;
+        rmgui_fb_blit_to(&child,&output,0,0);
+        rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+        CHECK(rmgui_layer_composite_to(&parent,&child,(rmgui_rect_t){1,1,1,1},
+            (rmgui_rect_t){0,0,W,H},&transform,NULL)==0);
+        if (variant==1) {
+            rmgui_draw_command_t saved=commands[1];
+            commands[1]=commands[2]; commands[2]=saved; resources[0].offset=2;
+        }
+        if (variant==2) child_resources[0].borrowed=&destination;
+        if (variant==3) {
+            child_commands[0].op=RMGUI_CMD_CAPTURE;
+            child_commands[0].rect=(rmgui_rect_t){0,0,1,1};
+        }
+        if (variant==4) {
+            output.pixels=pixels;
+            resources[0].identity=child_resources[0].identity=(uint64_t)(uintptr_t)pixels;
+        }
+        rmgui_target_status_t status=rmgui_target_submit(&stream,&destination,scratch,sizeof scratch);
+        if (variant==0) {
+            CHECK(status==RMGUI_TARGET_OK);
+            CHECK(memcmp(pixels,captured,4)==0 && memcmp(pixels+4*(W+1),captured,4)==0);
+        } else {
+            CHECK(status!=RMGUI_TARGET_OK);
+            CHECK(memcmp(pixels,before,sizeof pixels)==0);
+        }
+    }
+    puts("ancestor capture imports preserve ordering and reject late/foreign/writable/aliased imports atomically PASS");
+}
+
 
 int main(void)
 {
@@ -161,6 +205,7 @@ int main(void)
     capture_controls();
     frame_shadow_controls();
     capture_metadata_controls();
+    capture_import_controls();
     puts("target_record_total PASS");
     return 0;
 }

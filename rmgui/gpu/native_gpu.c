@@ -302,8 +302,16 @@ static rmgui_native_result_t preflight(rmgui_native_t *g,
     }
     size_t first=g->map_count;
     g->map_count+=s->resource_count;
-    for (size_t i=0;i<s->resource_count;++i) g->resource_map[first+i]=RMGUI_GPU_SLOT_INVALID;
     guard_stream(g,s);
+    size_t guard_index=g->stream_guard_count-1;
+    rmgui__native_stream_guard_t *guard=&g->stream_guards[guard_index];
+    guard->map_first=first;
+    guard->capture_dependent=guard->encoded=0;
+    for (size_t i=0;i<s->resource_count;++i) {
+        g->resource_map[first+i]=RMGUI_GPU_SLOT_INVALID;
+        if (s->resources[i].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
+            s->resources[i].offset==SIZE_MAX) guard->capture_dependent=1;
+    }
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *command=&s->commands[i];
         g->status.opcode=command->op; g->status.command_index=i;
@@ -320,9 +328,13 @@ static rmgui_native_result_t preflight(rmgui_native_t *g,
     }
     for (size_t i=0;i<s->resource_count;++i) {
         if (s->resources[i].kind!=RMGUI_RESOURCE_SUBSTREAM) continue;
+        size_t child_index=g->stream_guard_count;
         rmgui_native_result_t result=preflight(g,s->resources[i].borrowed,depth+1,next_scope);
         if (result!=RMGUI_NATIVE_OK) return result;
+        if (g->stream_guards[child_index].capture_dependent)
+            guard->capture_dependent=1;
     }
+    guard->subtree_end=g->stream_guard_count;
     return RMGUI_NATIVE_OK;
 }
 

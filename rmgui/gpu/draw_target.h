@@ -81,6 +81,9 @@ struct rmgui_draw_stream;
 /* Caller-owned resource entry; release clears every pointer on success/error.
  * identity is a face generation for GLYPH, original pixel-address bits for
  * PINNED_RGBA/MASK, and zero for snapshots/substreams. */
+/* CAPTURE_RGBA with offset SIZE_MAX imports the identical framebuffer captured
+ * by an ancestor before the command consuming this scope. Imports are read-only;
+ * their producer and every intervening scope must remain alive through submit. */
 typedef struct {
     rmgui_resource_kind_t kind;
     uint64_t identity;
@@ -242,10 +245,10 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
 
 /* Maximum active layer scopes, including the root. Cycles and deeper trees
  * fail before any destination write. LAYER is a first-class scope: its
- * SUBSTREAM starts on transparent black, reads only its own destination,
- * then composites into its parent with transform and opacity. Parent pixels
- * are not visible inside that scope. The child remains sealed and immutable
- * until parent submit/discard; scopes may nest to this bound. */
+ * SUBSTREAM starts on transparent black, reads only its own destination and
+ * explicit ancestor capture imports, then composites into its parent with
+ * transform and opacity. The child remains sealed and immutable until parent
+ * submit/discard; scopes may nest to this bound. */
 #define RMGUI_TARGET_LAYER_DEPTH_MAX 32
 
 /* Extension opcodes use array.offset for the corresponding value payload.
@@ -269,9 +272,10 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
  * CAPTURE: rect is the source region; resource is a caller-owned writable
  * RGBA framebuffer of exactly rect.w by rect.h. Out-of-destination pixels
  * become transparent black. Capture is ordered and available only to later
- * commands, never to CPU reads while recording; output must not alias any
- * stream storage, source or destination. Record-mode page diagnostics must
- * evaluate isolated CPU fixtures, not read an unfinished recorded frame.
+ * commands and descendant scopes consumed by later commands; output must not
+ * alias any storage, source or destination except explicit read-only imports.
+ * Record-mode page diagnostics must evaluate isolated CPU fixtures, not read
+ * an unfinished recorded frame.
  *
  * Destination reads: all OVER/ADD commands read the covered destination
  * (including backdrops, masks, emboss, particles, rounded strokes/glows,

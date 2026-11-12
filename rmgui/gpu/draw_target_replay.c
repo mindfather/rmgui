@@ -168,9 +168,12 @@ int rmgui__target_replay_valid(const rmgui_draw_stream_t *s)
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
         if (!command_valid(s,c)) return 0;
+        if (c->op==RMGUI_CMD_CAPTURE &&
+            s->resources[c->resource].offset!=i) return 0;
         if (c->resource<s->resource_count &&
             s->resources[c->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
-            c->op!=RMGUI_CMD_CAPTURE && s->resources[c->resource].offset>=i)
+            c->op!=RMGUI_CMD_CAPTURE && s->resources[c->resource].offset!=SIZE_MAX &&
+            s->resources[c->resource].offset>=i)
             return 0;
     }
     for (size_t i=0;i<s->resource_count;++i)
@@ -238,8 +241,10 @@ static int aliases_stream(const rmgui_draw_stream_t *s,const void *p,size_t byte
         } else if (r->kind==RMGUI_RESOURCE_PINNED_RGBA ||
                    r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
             const rmgui_fb_t *fb=r->borrowed;
+            int imported=ignore!=NULL && r->kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
+                r->offset==SIZE_MAX && r->borrowed==ignore->borrowed;
             if (overlaps(p,bytes,fb,sizeof *fb) ||
-                (r!=ignore && overlaps(p,bytes,fb->pixels,r->bytes))) return 1;
+                (r!=ignore && !imported && overlaps(p,bytes,fb->pixels,r->bytes))) return 1;
         } else if (r->kind==RMGUI_RESOURCE_PINNED_MASK) {
             const rmgui_mask_t *mask=r->borrowed;
             if (overlaps(p,bytes,mask,sizeof *mask) ||
@@ -254,7 +259,7 @@ static int captures_safe(const rmgui_draw_stream_t *root,
 {
     for (size_t i=0;i<s->resource_count;++i) {
         const rmgui_draw_resource_t *r=&s->resources[i];
-        if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
+        if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset!=SIZE_MAX) {
             const rmgui_fb_t *fb=r->borrowed;
             if (aliases_stream(root,fb->pixels,r->bytes,r) ||
                 overlaps(fb->pixels,r->bytes,destination,sizeof *destination))

@@ -495,7 +495,7 @@ static void vista_blur_strip(rmgui_target_t *target, rmgui_rect_t frame,
         glass_capacity = capacity;
     }
     exhibit("rmgui_image_blur_to");
-    if (vista_cached(target, &blur, backdrop, captured)) return;
+    if (target->kind == RMGUI_TARGET_CPU && vista_cached(target, &blur, backdrop, captured)) return;
     if (vista_image_blur(target, &blur, backdrop, captured) != 0)
         note_diagnostic("Aero backdrop blur refused");
 }
@@ -522,7 +522,12 @@ static void vista_backdrop(rmgui_target_t *target,
     rmgui_fb_t *backdrop = vista_capture_storage(captured);
     if (backdrop == NULL) return;
     exhibit("rmgui_capture_to");
-    anim_capture_backdrop(target, captured, backdrop);
+    int imported = anim_capture_backdrop(target, captured, backdrop);
+    if (imported) {
+        for (size_t i = 0; i < sizeof strips / sizeof strips[0]; ++i)
+            vista_blur_strip(target, frame, strips[i], clip, backdrop, captured);
+        return;
+    }
     if (target->kind == RMGUI_TARGET_RECORD) {
         rmgui_blur_desc_t blur = {.source_rect = captured, .rect = captured, .clip = clip,
             .mask = frame, .sigma = (float)g.scale_percent * 0.025f,

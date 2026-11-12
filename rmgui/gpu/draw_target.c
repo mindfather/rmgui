@@ -534,6 +534,32 @@ static uint64_t validate_pinned_hash(const void *bytes, size_t count,
     return rmgui__target_pinned_hash(bytes,count);
 }
 
+static int capture_import_valid(const rmgui_draw_stream_t *s,
+    const rmgui_draw_resource_t *r, const rmgui_draw_stream_t **ancestors, unsigned depth)
+{
+    const rmgui_draw_stream_t *child = s;
+    for (unsigned level = depth; level != 0; --level) {
+        const rmgui_draw_stream_t *parent = ancestors[level - 1];
+        for (size_t i = 0; i < parent->resource_count; ++i) {
+            const rmgui_draw_resource_t *producer = &parent->resources[i];
+            if (producer->kind != RMGUI_RESOURCE_CAPTURE_RGBA ||
+                producer->offset == SIZE_MAX || producer->borrowed != r->borrowed)
+                continue;
+            for (size_t j = 0; j < parent->command_count; ++j) {
+                const rmgui_draw_command_t *c = &parent->commands[j];
+                if (c->resource < parent->resource_count &&
+                    parent->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM &&
+                    parent->resources[c->resource].borrowed == child &&
+                    j <= producer->offset)
+                    return 0;
+            }
+            return 1;
+        }
+        child = parent;
+    }
+    return 0;
+}
+
 static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
     const rmgui_draw_stream_t **ancestors, unsigned depth, size_t *hashed_bytes)
 {
@@ -597,7 +623,10 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
                 (bytes != 0 && fb->pixels == NULL) ||
                 (uint64_t)(uintptr_t)fb->pixels != r->identity)
                 return RMGUI_TARGET_RESOURCE_CHANGED;
-            if (r->offset >= s->command_count ||
+            if (r->offset == SIZE_MAX) {
+                if (!capture_import_valid(s, r, ancestors, depth))
+                    return RMGUI_TARGET_INVALID;
+            } else if (r->offset >= s->command_count ||
                 s->commands[r->offset].op != RMGUI_CMD_CAPTURE ||
                 s->commands[r->offset].resource != i)
                 return RMGUI_TARGET_INVALID;

@@ -835,6 +835,89 @@ static void vista_partial_equal(unsigned char *pixels, const char *step)
     }
 }
 
+static void vista_record_frame(const char *name, int lifted)
+{
+    const size_t scratch_capacity = 64u * 1024u * 1024u;
+    size_t bytes = (size_t)g.fb.width * (size_t)g.fb.height * 4;
+    rmgui_draw_stream_t stream = {0};
+    void *scratch = malloc(scratch_capacity);
+    unsigned char *reference = malloc(bytes);
+    stream.command_capacity = 262144;
+    stream.commands = malloc(stream.command_capacity * sizeof *stream.commands);
+    stream.payload_capacity = 32u * 1024u * 1024u;
+    stream.payload = malloc(stream.payload_capacity);
+    stream.resource_capacity = 8192;
+    stream.resources = calloc(stream.resource_capacity, sizeof *stream.resources);
+    require(scratch && reference && stream.commands && stream.payload && stream.resources,
+        "glass record storage");
+    if (!scratch || !reference || !stream.commands || !stream.payload || !stream.resources)
+        goto cleanup;
+    memcpy(reference, g.fb.pixels, bytes);
+    require(rmgui_showcase_repaint() == 0, "glass direct oracle");
+    if (lifted)
+        require(memcmp(reference, g.fb.pixels, bytes) == 0,
+            "lifted glass partial damage equals full repaint byte-for-byte");
+    memcpy(reference, g.fb.pixels, bytes);
+    desktop_clients_invalidate();
+    rmgui_target_t target = rmgui_target_record(&stream, g.fb.width, g.fb.height);
+    require(rmgui_showcase_target_prepare(&target) == 0, "glass record preparation");
+    showcase_target_record(&target);
+    require(showcase_target_submit(&target, scratch, scratch_capacity) == 0,
+        "glass recorded frame replay");
+    int maximum = 0;
+    if (lifted) {
+        for (int x = 551; x < 590; ++x) {
+            const unsigned char *p = g.fb.pixels + ((size_t)143 * (size_t)g.fb.width + (size_t)x) * 4;
+            int delta = abs((54 * (int)p[0] + 183 * (int)p[1] + 19 * (int)p[2]) -
+                (54 * (int)p[-4] + 183 * (int)p[-3] + 19 * (int)p[-2]));
+            if (delta > maximum) maximum = delta;
+        }
+        printf("GLASS record_lifted_title_maximum_delta_q8=%d\n", maximum);
+        require(maximum < 12 * 256, "recorded lifted title glass smooths the background edge");
+    }
+    printf("GLASS record_scene=%s direct_equal=%d hash=%08x\n", name,
+        memcmp(reference, g.fb.pixels, bytes) == 0,
+        hash_rect(&g.fb, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}));
+    if (memcmp(reference, g.fb.pixels, bytes) != 0) {
+        size_t changed = 0, first = 0;
+        int maximum_error = 0;
+        for (size_t i = 0; i < bytes; ++i) {
+            int error = abs((int)reference[i] - (int)g.fb.pixels[i]);
+            if (error != 0) { if (!changed) first = i; ++changed; }
+            if (error > maximum_error) maximum_error = error;
+        }
+        fprintf(stderr, "GLASS disagreement scene=%s changed_channels=%zu first=%zu,%zu channel=%zu maximum_error=%d direct=%u replay=%u\n",
+            name, changed, first / 4 % (size_t)g.fb.width, first / 4 / (size_t)g.fb.width,
+            first % 4, maximum_error, reference[first], g.fb.pixels[first]);
+    }
+    require(memcmp(reference, g.fb.pixels, bytes) == 0,
+        "glass CPU record/replay byte equality");
+    const char *prefix = getenv("GLASS_ARTIFACT_PREFIX");
+    if (prefix != NULL) {
+        char path[512];
+        require(snprintf(path, sizeof path, "%s-%s.rgba", prefix, name) < (int)sizeof path,
+            "glass artifact path");
+        FILE *file = fopen(path, "wb");
+        require(file != NULL, "glass artifact open");
+        if (file != NULL) {
+            require(fwrite(g.fb.pixels, 1, bytes, file) == bytes, "glass artifact pixels");
+            require(fclose(file) == 0, "glass artifact close");
+        }
+        require(snprintf(path, sizeof path, "%s-%s-direct.rgba", prefix, name) < (int)sizeof path,
+            "glass direct artifact path");
+        file = fopen(path, "wb");
+        require(file != NULL, "glass direct artifact open");
+        if (file != NULL) {
+            require(fwrite(reference, 1, bytes, file) == bytes, "glass direct artifact pixels");
+            require(fclose(file) == 0, "glass direct artifact close");
+        }
+    }
+cleanup:
+    rmgui_target_discard(&stream);
+    free(stream.commands); free(stream.payload); free(stream.resources);
+    free(reference); free(scratch);
+}
+
 static void vista_lifted_glass(void)
 {
     int maximum = 0;
@@ -850,6 +933,7 @@ static void vista_lifted_glass(void)
     rmgui_showcase_pointer_leave();
     (void)rmgui_showcase_advance(2000);
     require(rmgui_showcase_frame() == 0, "settled Settings window");
+    vista_record_frame("settings-rest", 0);
     rmgui_showcase_pointer_move(896, 62);
     require(rmgui_showcase_frame() == 0, "Settings title hover");
     rmgui_showcase_pointer_button(896, 62, 1);
@@ -870,10 +954,27 @@ static void vista_lifted_glass(void)
     }
     printf("GLASS lifted_title_maximum_delta_q8=%d\n", maximum);
     require(maximum < 12 * 256, "lifted title glass smooths the background edge");
+    vista_record_frame("settings-held", 1);
     rmgui_showcase_pointer_button(596, 182, 0);
     (void)rmgui_showcase_advance(2000);
     require(rmgui_showcase_frame() == 0 && click("settings") == 0,
         "lifted glass Settings close");
+    rmgui_showcase_shutdown();
+    scene_settings = 0;
+    require(rmgui_showcase_init(1180, 760, 100) == 0 &&
+        rmgui_showcase_select_skin("experience") == 0 &&
+        rmgui_showcase_select_page(23) == 0, "desktop record control");
+    rmgui_showcase_pointer_leave();
+    (void)rmgui_showcase_advance(2000);
+    require(rmgui_showcase_frame() == 0, "desktop record settled");
+    int x = 0, y = 0;
+    require(hotspot("desk-title-volume", &x, &y) == 0, "desktop record title");
+    rmgui_showcase_pointer_move(x, y);
+    rmgui_showcase_pointer_button(x, y, 1);
+    rmgui_showcase_pointer_move(x + 45, y + 20);
+    (void)rmgui_showcase_advance(400);
+    require(rmgui_showcase_frame() == 0, "desktop record held");
+    vista_record_frame("desktop-held", 0);
     rmgui_showcase_shutdown();
 }
 
@@ -1032,6 +1133,10 @@ cleanup:
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--glass-record") == 0) {
+        vista_lifted_glass();
+        return failures ? 1 : 0;
+    }
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
     caption_geometry();
     vista_cases();

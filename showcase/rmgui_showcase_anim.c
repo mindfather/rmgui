@@ -874,19 +874,46 @@ static void block_copy(plane_t dst, int x, int y, plane_t src, rmgui_rect_t from
                (size_t)from.w * RMGUI_FB_BYTES_PER_PIXEL);
 }
 
-void anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t *out)
+int anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t *out)
 {
     const anim_paint_t *paint = an.backdrop;
     rmgui_rect_t held;
+    if (target->kind == RMGUI_TARGET_RECORD && show_scopes.depth != 0) {
+        show_scope_t *scope = show_scopes.stack[show_scopes.depth - 1];
+        if (target->destination.record == &scope->stream && !scope->direct) {
+            rmgui_draw_stream_t *stream = target->destination.record;
+            if (stream->resource_count == stream->resource_capacity) {
+                show_scope_fail(target, RMGUI_TARGET_CAPACITY, "showcase backdrop import");
+                return 1;
+            }
+            rmgui_rect_t parent_rect = rect;
+            parent_rect.x += scope->rect.x;
+            parent_rect.y += scope->rect.y;
+            --show_scopes.depth;
+            (void)anim_capture_backdrop(&scope->parent, parent_rect, out);
+            ++show_scopes.depth;
+            rmgui_draw_stream_t *parent = scope->parent.destination.record;
+            for (size_t i = 0; i < parent->resource_count; ++i) {
+                rmgui_draw_resource_t resource = parent->resources[i];
+                if (resource.kind != RMGUI_RESOURCE_CAPTURE_RGBA || resource.borrowed != out)
+                    continue;
+                resource.offset = SIZE_MAX;
+                stream->resources[stream->resource_count++] = resource;
+                return 1;
+            }
+            show_scope_fail(target, RMGUI_TARGET_INVALID, "showcase backdrop producer");
+            return 1;
+        }
+    }
     if (target->kind != RMGUI_TARGET_CPU || target->destination.cpu != &g.fb ||
         paint == NULL) {
         rmgui_capture_to(target, rect, out);
-        return;
+        return 0;
     }
     held = rmgui_rect_intersect(rect, paint->held);
     if (rect_empty(held)) {
         rmgui_capture_to(target, rect, out);
-        return;
+        return 0;
     }
     const rmgui_rect_t sheet[] = {
         {rect.x, rect.y, rect.w, held.y - rect.y},
@@ -900,6 +927,7 @@ void anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t
                 plane_of(&g.fb), sheet[i]);
     block_copy(plane_of(out), held.x - rect.x, held.y - rect.y, plane_of(paint->target),
         (rmgui_rect_t){held.x - paint->rect.x, held.y - paint->rect.y, held.w, held.h});
+    return 0;
 }
 
 /* Exchanges the pixels of `a` inside `r` with those of the block of r's size

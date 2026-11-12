@@ -129,7 +129,7 @@ int rmgui__target_blur_valid(const rmgui_draw_stream_t *s, const rmgui_draw_comm
         if (c->resource >= s->resource_count) return 0;
         const rmgui_draw_resource_t *r=&s->resources[c->resource];
         if (r->kind != RMGUI_RESOURCE_PINNED_RGBA && r->kind != RMGUI_RESOURCE_SNAPSHOT_RGBA &&
-            r->kind != RMGUI_RESOURCE_SUBSTREAM) return 0;
+            r->kind != RMGUI_RESOURCE_CAPTURE_RGBA && r->kind != RMGUI_RESOURCE_SUBSTREAM) return 0;
         width=r->width;
         height=r->height;
     } else if (c->op != RMGUI_CMD_BACKDROP_BLUR || c->resource != UINT32_MAX) return 0;
@@ -161,7 +161,7 @@ int rmgui__target_blur_replay(const rmgui_draw_stream_t *s, const rmgui_draw_com
         scratch=(unsigned char *)scratch+bytes;
         capacity-=bytes;
         if (rmgui__target_replay_stream(r->borrowed,&view,scratch,capacity) != 0) return -1;
-    } else if (r->kind == RMGUI_RESOURCE_PINNED_RGBA) {
+    } else if (r->kind == RMGUI_RESOURCE_PINNED_RGBA || r->kind == RMGUI_RESOURCE_CAPTURE_RGBA) {
         src=r->borrowed;
     } else {
         view.pixels=s->payload+r->offset;

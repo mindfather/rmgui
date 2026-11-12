@@ -1493,8 +1493,9 @@ void anim_paint_end(rmgui_target_t *target, int prepare);
 void anim_group_end(rmgui_target_t *target, int prepare);
 void anim_glows_under(rmgui_target_t *target, int prepare, size_t root);
 /* Captures the backdrop beneath an open staged surface, or the target otherwise.
- * rect lies inside target; out is a distinct framebuffer of rect.w by rect.h. */
-void anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t *out);
+ * rect lies inside target; out is a distinct framebuffer of rect.w by rect.h.
+ * Returns one for an imported recorded capture, zero for a local capture. */
+int anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t *out);
 /* A lifted element's lean (rmgui_element_sway_*), by at most the Settings
  * window's angle about the point where the drag grabbed it. */
 typedef struct {

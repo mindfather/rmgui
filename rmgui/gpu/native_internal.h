@@ -173,6 +173,8 @@ typedef struct {
     const rmgui_draw_stream_t *source;
     rmgui_draw_stream_t header;
     uint64_t commands, payload, resources;
+    size_t map_first, subtree_end;
+    int capture_dependent, encoded;
 } rmgui__native_stream_guard_t;
 typedef struct {
     uint64_t commands, payload, resources, bindings;
