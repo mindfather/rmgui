@@ -522,7 +522,7 @@ static void vista_backdrop(rmgui_target_t *target,
     rmgui_fb_t *backdrop = vista_capture_storage(captured);
     if (backdrop == NULL) return;
     exhibit("rmgui_capture_to");
-    rmgui_capture_to(target, captured, backdrop);
+    anim_capture_backdrop(target, captured, backdrop);
     if (target->kind == RMGUI_TARGET_RECORD) {
         rmgui_blur_desc_t blur = {.source_rect = captured, .rect = captured, .clip = clip,
             .mask = frame, .sigma = (float)g.scale_percent * 0.025f,

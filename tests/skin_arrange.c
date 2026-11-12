@@ -835,6 +835,48 @@ static void vista_partial_equal(unsigned char *pixels, const char *step)
     }
 }
 
+static void vista_lifted_glass(void)
+{
+    int maximum = 0;
+    scene_skin = "experience";
+    scene_settings = 1;
+    require(rmgui_showcase_init(1180, 760, 100) == 0 &&
+        rmgui_showcase_select_page(6) == 0 &&
+        rmgui_showcase_select_skin(scene_skin) == 0, "lifted glass scene");
+    rmgui_showcase_pointer_leave();
+    (void)rmgui_showcase_advance(2000);
+    require(rmgui_showcase_frame() == 0 && click("settings") == 0,
+        "lifted glass Settings window");
+    rmgui_showcase_pointer_leave();
+    (void)rmgui_showcase_advance(2000);
+    require(rmgui_showcase_frame() == 0, "settled Settings window");
+    rmgui_showcase_pointer_move(896, 62);
+    require(rmgui_showcase_frame() == 0, "Settings title hover");
+    rmgui_showcase_pointer_button(896, 62, 1);
+    require(rmgui_showcase_frame() == 0, "Settings title press");
+    rmgui_showcase_pointer_move(746, 122);
+    require(rmgui_showcase_frame() == 0, "first title move");
+    (void)rmgui_showcase_advance(400);
+    require(rmgui_showcase_frame() == 0, "first lifted title drag");
+    rmgui_showcase_pointer_move(596, 182);
+    require(rmgui_showcase_frame() == 0, "second title move");
+    (void)rmgui_showcase_advance(400);
+    require(rmgui_showcase_frame() == 0, "held lifted title drag");
+    for (int x = 551; x < 590; ++x) {
+        const unsigned char *p = g.fb.pixels + ((size_t)143 * (size_t)g.fb.width + (size_t)x) * 4;
+        int delta = abs((54 * (int)p[0] + 183 * (int)p[1] + 19 * (int)p[2]) -
+            (54 * (int)p[-4] + 183 * (int)p[-3] + 19 * (int)p[-2]));
+        if (delta > maximum) maximum = delta;
+    }
+    printf("GLASS lifted_title_maximum_delta_q8=%d\n", maximum);
+    require(maximum < 12 * 256, "lifted title glass smooths the background edge");
+    rmgui_showcase_pointer_button(596, 182, 0);
+    (void)rmgui_showcase_advance(2000);
+    require(rmgui_showcase_frame() == 0 && click("settings") == 0,
+        "lifted glass Settings close");
+    rmgui_showcase_shutdown();
+}
+
 static void vista_partial(void)
 {
     scene_skin = "experience";
@@ -1002,6 +1044,7 @@ int main(int argc, char **argv)
     group_hover();
     scroll_scenes();
     vista_glass();
+    vista_lifted_glass();
     vista_partial();
     opaque_sheets();
     if (failures) return 1;

@@ -462,6 +462,7 @@ static struct {
      * pixels inside `held`. */
     int staged;
     rmgui_rect_t held;
+    const anim_paint_t *backdrop;
     anim_paint_t element; /* the element being painted */
     anim_paint_t group;   /* the Settings window's open group */
     anim_paint_t host;    /* the open anim_lift_open */
@@ -873,6 +874,34 @@ static void block_copy(plane_t dst, int x, int y, plane_t src, rmgui_rect_t from
                (size_t)from.w * RMGUI_FB_BYTES_PER_PIXEL);
 }
 
+void anim_capture_backdrop(rmgui_target_t *target, rmgui_rect_t rect, rmgui_fb_t *out)
+{
+    const anim_paint_t *paint = an.backdrop;
+    rmgui_rect_t held;
+    if (target->kind != RMGUI_TARGET_CPU || target->destination.cpu != &g.fb ||
+        paint == NULL) {
+        rmgui_capture_to(target, rect, out);
+        return;
+    }
+    held = rmgui_rect_intersect(rect, paint->held);
+    if (rect_empty(held)) {
+        rmgui_capture_to(target, rect, out);
+        return;
+    }
+    const rmgui_rect_t sheet[] = {
+        {rect.x, rect.y, rect.w, held.y - rect.y},
+        {rect.x, held.y + held.h, rect.w, rect.y + rect.h - held.y - held.h},
+        {rect.x, held.y, held.x - rect.x, held.h},
+        {held.x + held.w, held.y, rect.x + rect.w - held.x - held.w, held.h}
+    };
+    for (size_t i = 0; i < sizeof sheet / sizeof sheet[0]; ++i)
+        if (!rect_empty(sheet[i]))
+            block_copy(plane_of(out), sheet[i].x - rect.x, sheet[i].y - rect.y,
+                plane_of(&g.fb), sheet[i]);
+    block_copy(plane_of(out), held.x - rect.x, held.y - rect.y, plane_of(paint->target),
+        (rmgui_rect_t){held.x - paint->rect.x, held.y - paint->rect.y, held.w, held.h});
+}
+
 /* Exchanges the pixels of `a` inside `r` with those of the block of r's size
  * whose top-left is (x, y) in `b`. Both blocks lie inside their planes,
  * which are distinct. */
@@ -1251,6 +1280,7 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
                        held);
             rmgui_fb_fill_rect(&g.fb, held, (rmgui_color_t){0, 0, 0, 0});
         }
+        an.backdrop = p;
     } else {
         /* The scratch parks the sheet's pixels; the element paints over
          * what the sheet holds under its moved rect, staged beneath it. The
@@ -1374,6 +1404,7 @@ static void paint_close(rmgui_target_t *target, anim_paint_t *p)
          * its pixels back. A composite refused at the close loses the
          * element's frame and counts a fallback. */
         an.staged = 0;
+        an.backdrop = NULL;
         if (!rect_empty(p->held))
             block_swap(plane_of(&g.fb), p->held, plane_of(p->target), p->held.x - p->rect.x,
                        p->held.y - p->rect.y);
