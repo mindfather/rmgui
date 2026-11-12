@@ -432,7 +432,8 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
         memcpy(&p,s->payload+array.offset,c->op==RMGUI_CMD_LAYER_SHADOW ?
             sizeof p : sizeof(rmgui_target_layer_args_t));
         rmgui_layer_t layer={0};
-        layer.mask=(rmgui_fb_t){64,64,(unsigned char *)scratch+bytes};
+        if (mask_bytes!=0)
+            layer.mask=(rmgui_fb_t){64,64,(unsigned char *)scratch+bytes};
         layer.scale_percent=400;
         if (rmgui_layer_composite(&layer,dst,&surface,r,c->clip,&p.transform,
             c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL)!=0) return -1;

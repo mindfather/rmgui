@@ -198,6 +198,27 @@ static void capture_import_controls(void)
     puts("ancestor capture imports preserve ordering and reject late/foreign/writable/aliased imports atomically PASS");
 }
 
+/* Wrong replay hands the shadowless layer a mask at the scratch end, which
+ * here is the destination, and refuses after the parent prefix has drawn. */
+static void adjacent_scratch_control(void)
+{
+    rmgui_draw_command_t child_commands[2];
+    rmgui_draw_stream_t child_stream={.commands=child_commands,.command_capacity=2};
+    unsigned char block[4+W*H*4];
+    unsigned char *pixels=block+4;
+    memset(block,73,sizeof block);
+    rmgui_fb_t destination={W,H,pixels};
+    rmgui_target_t parent=reset(),child=rmgui_target_record(&child_stream,1,1);
+    rmgui_color_t color={13,29,47,255};
+    rmgui_draw_pixel_to(&parent,0,0,color);
+    rmgui_draw_pixel_to(&child,0,0,color);
+    rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+    CHECK(rmgui_layer_composite_to(&parent,&child,(rmgui_rect_t){1,1,1,1},
+        (rmgui_rect_t){0,0,W,H},&transform,NULL)==0);
+    CHECK(rmgui_target_submit(&stream,&destination,block,4)==RMGUI_TARGET_OK);
+    CHECK(memcmp(pixels,pixels+4*(W+1),4)==0 && memcmp(pixels,pixels+4,4)!=0);
+    puts("exact layer scratch ending at the destination pixels replays PASS");
+}
 
 int main(void)
 {
@@ -206,6 +227,7 @@ int main(void)
     frame_shadow_controls();
     capture_metadata_controls();
     capture_import_controls();
+    adjacent_scratch_control();
     puts("target_record_total PASS");
     return 0;
 }
