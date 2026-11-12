@@ -869,6 +869,56 @@ static void effect_imports(rmgui_native_t *native)
     }
 }
 
+static void effect_ambiguous_imports(rmgui_native_t *native)
+{
+    const char *names[]={"ancestor-capture-nested-producers","ancestor-capture-sibling-producer"};
+    rmgui_rect_t all={0,0,64,56};
+    rmgui_layer_transform_t identity=RMGUI_LAYER_IDENTITY;
+    for (int sibling=0;sibling<=1;++sibling) {
+        effect_source=(rmgui_fb_t){all.w,all.h,effect_source_pixels};
+        rmgui_target_t root=record_begin(&effect_record,all.w,all.h);
+        rmgui_fb_fill_rect_to(&root,all,(rmgui_color_t){17,43,139,255});
+        rmgui_capture_to(&root,all,&effect_source);
+        rmgui_target_t producer=record_begin(&effect_nested[0],all.w,all.h);
+        rmgui_fb_fill_rect_to(&producer,all,(rmgui_color_t){251,193,19,255});
+        rmgui_capture_to(&producer,all,&effect_source);
+        rmgui_target_t importer=record_begin(&effect_child,all.w,all.h);
+        effect_child.resources[effect_child.stream.resource_count++]=effect_record.resources[0];
+        effect_child.resources[0].offset=SIZE_MAX;
+        rmgui_fb_blit_to(&importer,&effect_source,0,0);
+        if (sibling) {
+            CHECK(rmgui_layer_composite_to(&root,&producer,all,all,&identity,NULL)==0);
+            CHECK(rmgui_layer_composite_to(&root,&importer,all,all,&identity,NULL)==0);
+        } else {
+            CHECK(rmgui_layer_composite_to(&producer,&importer,all,all,&identity,NULL)==0);
+            CHECK(rmgui_layer_composite_to(&root,&producer,all,all,&identity,NULL)==0);
+        }
+        CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_prepare_desc_t frame={.width=all.w,.height=all.h,.transparent_initial=1};
+        rmgui_native_result_t result=rmgui_native_prepare(native,&effect_record.stream,&frame);
+        uint8_t sample[4]={0};
+        if (result==RMGUI_NATIVE_OK) {
+            sg_image output=sg_make_image(&(sg_image_desc){.width=all.w,.height=all.h,
+                .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+            sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output});
+            sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+                .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
+            CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+            glPixelStorei(GL_PACK_ALIGNMENT,1);
+            glReadPixels(all.w/2,all.h/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,sample);
+            sg_end_pass();
+            sg_destroy_view(attachment); sg_destroy_image(output);
+        }
+        int good=result==RMGUI_NATIVE_INVALID;
+        if (!good) ++effect_failures;
+        ++effect_cases; ++effect_frames;
+        printf("%s native-effects case=%s result=%d expected=%d sample=%u,%u,%u,%u contract=display-unorm-v1\n",
+            good ? "PASS" : "FAIL",names[sibling],result,RMGUI_NATIVE_INVALID,
+            (unsigned)sample[0],(unsigned)sample[1],(unsigned)sample[2],(unsigned)sample[3]);
+        sg_commit();
+    }
+}
+
 static void effect_capture_paint(rmgui_target_t *target,int fault)
 {
     (void)fault;
@@ -1818,7 +1868,7 @@ int main(void)
     size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
     effect_ordered_blurs(native);
-    effect_imports(native);
+    effect_imports(native); effect_ambiguous_imports(native);
     effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);

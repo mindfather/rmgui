@@ -116,16 +116,16 @@ static rmgui_native_result_t bind_resources(rmgui_native_t *g,
         rmgui__gpu_slot_id *slot=&g->resource_map[first+i];
         if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset==SIZE_MAX) {
             int found=0;
-            for (size_t j=0;j<g->stream_guard_count && !found;++j) {
+            for (size_t j=0;j<g->stream_guard_count;++j) {
                 const rmgui__native_stream_guard_t *guard=&g->stream_guards[j];
                 const rmgui_draw_stream_t *owner=guard->source;
                 for (size_t k=0;k<owner->resource_count;++k)
                     if (owner->resources[k].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
                         owner->resources[k].offset!=SIZE_MAX &&
                         owner->resources[k].borrowed==r->borrowed) {
+                        if (found) return RMGUI_NATIVE_INVALID;
                         *slot=g->resource_map[guard->map_first+k];
                         found=1;
-                        break;
                     }
             }
             if (!found || *slot==RMGUI_GPU_SLOT_INVALID) return RMGUI_NATIVE_INVALID;

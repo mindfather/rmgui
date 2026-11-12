@@ -82,7 +82,8 @@ struct rmgui_draw_stream;
  * identity is a face generation for GLYPH, original pixel-address bits for
  * PINNED_RGBA/MASK, and zero for snapshots/substreams. */
 /* CAPTURE_RGBA with offset SIZE_MAX imports the identical framebuffer captured
- * by an ancestor before the command consuming this scope. Imports are read-only;
+ * by an ancestor before the command consuming this scope. The imported framebuffer
+ * must have exactly one producing capture in the whole tree. Imports are read-only;
  * their producer and every intervening scope must remain alive through submit. */
 typedef struct {
     rmgui_resource_kind_t kind;
