@@ -135,14 +135,17 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
                     rmgui_style_states_t states);
 /* Paint the normalized target/part/state with nearest permitted tier. State
  * priority is DISABLED, PRESSED, HOVER, SELECTED, FOCUSED, DEFAULT; INACTIVE
- * is independent. Never inherit another state/part. When SELECTED and FOCUSED
- * are both set without DISABLED, paint the winning state first, then the
- * matching FOCUSED nine-patch through disjoint outer destination bands.
- * Each band's width is its scaled source inset capped at two logical pixels
- * (rounded to device pixels, minimum cap one); opposing bands shrink
- * proportionally when the destination is smaller. Physical corner-preserving
- * caps are not focus-ring widths. Focus tiles, zero-width bands and absent
- * focused entries contribute nothing. The selected interior is untouched.
+ * is independent. Never inherit another state/part. SELECTED overrides
+ * HOVER/PRESSED only when its matching entry is a nine-patch with non-zero
+ * insets. Missing, tile and zero-inset selected art retain interaction art.
+ * For enabled SELECTED controls, compose at most one matching nine-patch
+ * perimeter: PRESSED, otherwise FOCUSED, otherwise HOVER.
+ * The selected interior is untouched by perimeter composition.
+ * Each disjoint outer destination band's width is its scaled source inset
+ * capped at two logical pixels (rounded to device pixels, minimum cap one);
+ * opposing bands shrink proportionally when the destination is smaller.
+ * Physical corner-preserving caps are not perimeter widths. Tiles,
+ * zero-width bands and absent entries contribute nothing.
  * Return 1 for present base skin (even transparent), 0 for no match, NULL
  * inputs or empty dst/clip. Origin is absolute device px; no allocation or
  * procedural fallback is performed. WINDOW/TOOLBAR and WINDOW/STATUS use

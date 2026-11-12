@@ -321,6 +321,11 @@ static void declaration_art(const char *style)
         printf("DECL style=%s target=%u part=%u state=%u tier=%u source=%d,%d,%d,%d\n",
                style, d->target, d->part, d->states, d->tier_percent,
                d->source.x, d->source.y, d->source.w, d->source.h);
+        if ((d->states & RMGUI_STYLE_STATE_SELECTED) && d->tier_percent == 100 &&
+            (d->mode != RMGUI_SKIN_NINE_PATCH || !(d->left | d->top | d->right | d->bottom)))
+            printf("BORDERLESS style=%s target=%s part=%s inactive=%u mode=%u\n",
+                style, target_names[d->target], part_names[d->part],
+                !!(d->states & RMGUI_STYLE_STATE_INACTIVE), d->mode);
     }
     for (i = 0; i < RMGUI_SKIN_TARGET_COUNT; ++i)
         require(seen[i] != 0, style, "missing entire target");
@@ -344,7 +349,7 @@ static void declaration_art(const char *style)
                 int inset = 0, y, jump = 0;
                 while (inset < r.w / 2 && pixel(b->sheet, r.x + inset, r.y)[3] < 128) ++inset;
                 require(inset >= 8, style, "lion pill top corner radius is below8");
-                for (y = r.y + 2; y < r.y + r.h / 2; ++y) {
+                for (y = r.y + 2; y <= r.y + r.h / 2; ++y) {
                     int d = delta(gray(pixel(b->sheet, midx, y)), gray(pixel(b->sheet, midx, y - 1)));
                     if (d > jump) jump = d;
                 }
@@ -1233,6 +1238,156 @@ static int surface_roles(void)
 }
 
 
+static void interaction_parity(const char *style, const rmgui_style_resolved_t *rs,
+    unsigned target, unsigned part, unsigned states, const rmgui_fb_t *actual,
+    rmgui_fb_t *replay, rmgui_skin_cache_t *cache)
+{
+    rmgui_draw_command_t commands[8]; rmgui_draw_resource_t resources[4];
+    unsigned char payload[1024];
+    rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 8,
+        .resources = resources, .resource_capacity = 4,
+        .payload = payload, .payload_capacity = sizeof payload};
+    rmgui_rect_t rect = {0, 0, actual->width, actual->height};
+    rmgui_target_t record = rmgui_target_record(&stream, rect.w, rect.h);
+    rmgui_skin_cache_t *previous;
+    rmgui_fb_clear(replay, g.style.colors.background);
+    require(rmgui_skin_paint_to(&record, rs, (rmgui_skin_target_t)target,
+        (rmgui_skin_part_t)part, states, rect, rect, 0, 0) &&
+        rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
+        rmgui_target_submit(&stream, replay, NULL, 0) == RMGUI_TARGET_OK &&
+        memcmp(actual->pixels, replay->pixels, (size_t)rect.w * rect.h * 4) == 0,
+        style, "selected interaction direct and record geometry agree");
+    previous = rmgui_skin_cache_scope(cache);
+    for (int warm = 0; warm < 2; ++warm) {
+        rmgui_fb_clear(replay, g.style.colors.background);
+        require(rmgui_skin_paint(replay, rs, (rmgui_skin_target_t)target,
+            (rmgui_skin_part_t)part, states, rect, rect, 0, 0) &&
+            memcmp(actual->pixels, replay->pixels, (size_t)rect.w * rect.h * 4) == 0,
+            style, "selected interaction direct and cold/warm cache agree");
+    }
+    (void)rmgui_skin_cache_scope(previous);
+}
+
+static void selected_interactions(const char *style, const char *out)
+{
+    static const unsigned targets[] = {RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_TAB,
+        RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_TARGET_LIST_ROW};
+    static const unsigned parts[] = {RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_FACE,
+        RMGUI_SKIN_PART_INDICATOR, RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_FACE};
+    static const unsigned cues[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_FOCUSED | RMGUI_STYLE_STATE_HOVER,
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_HOVER |
+        RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_FOCUSED | RMGUI_STYLE_STATE_PRESSED};
+    rmgui_fb_t selected = {0}, interaction = {0}, contact = {0}, replay = {0};
+    rmgui_skin_cache_t *cache = rmgui_skin_cache_create(131072);
+    rmgui_rect_t rect = {0, 0, 96, 48};
+    char path[1024];
+    if (rmgui_fb_alloc(&selected, rect.w, rect.h) != 0 ||
+        rmgui_fb_alloc(&interaction, rect.w, rect.h) != 0 ||
+        rmgui_fb_alloc(&contact, rect.w * 8, rect.h * 5) != 0 ||
+        rmgui_fb_alloc(&replay, rect.w, rect.h) != 0 || cache == NULL) { ++errors; return; }
+    for (size_t t = 0; t < sizeof targets / sizeof targets[0]; ++t) {
+        rmgui_style_resolved_t rs;
+        uint32_t hashes[4] = {0};
+        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_SELECTED, 14, 100, &rs) == 0,
+            style, "selected interaction resolve");
+        for (size_t c = 0; c < sizeof cues / sizeof cues[0]; ++c) {
+            rmgui_fb_clear(&interaction, g.style.colors.background);
+            require(rmgui_skin_paint(&interaction, &rs, (rmgui_skin_target_t)targets[t],
+                (rmgui_skin_part_t)parts[t], rs.states | cues[c], rect, rect, 0, 0),
+                style, "selected interaction paint");
+            rmgui_fb_blit(&contact, &interaction, (int)c * rect.w, (int)t * rect.h);
+            interaction_parity(style, &rs, targets[t], parts[t], rs.states | cues[c],
+                &interaction, &replay, cache);
+            if (c < 4) hashes[c] = rect_hash(&interaction, rect);
+            if (c == 0 || c == 3 || c == 5)
+                memcpy(selected.pixels, interaction.pixels, (size_t)rect.w * rect.h * 4);
+            if (c == 1 || c == 2 || c == 7)
+                require(memcmp(pixel(&contact, rect.w / 2, (int)t * rect.h + rect.h / 2),
+                    pixel(&interaction, rect.w / 2, rect.h / 2), 4) == 0,
+                    style, "selected hover and press retain the selected interior");
+            if (c == 4 || c == 6)
+                require(memcmp(selected.pixels, interaction.pixels, (size_t)rect.w * rect.h * 4) == 0,
+                    style, "selected focus and disabled art are not overpainted by hover or press");
+            if (c == 7) {
+                uint32_t pressed = rect_hash(&interaction, rect);
+                require(pressed == hashes[2], style, "pressed cue takes priority over focus");
+                if (t == 0 && strcmp(style, "experience") == 0)
+                    require(pressed != hashes[3], style, "focused selected press has visible feedback");
+                printf("FOCUSED_PRESS style=%s target=%u focus=%08x pressed=%08x\n",
+                    style, targets[t], hashes[3], pressed);
+            }
+        }
+        if (t == 0 && strcmp(style, "experience") == 0)
+            require(hashes[0] != hashes[1] && hashes[1] != hashes[2] && hashes[0] != hashes[2],
+                style, "selected, hovered selected and pressed selected have distinct cues");
+        printf("SELECTED style=%s target=%u plain=%08x hover=%08x press=%08x\n",
+            style, targets[t], hashes[0], hashes[1], hashes[2]);
+    }
+    require(snprintf(path, sizeof path, "%s/%s-selected-interactions.ppm", out, style) < (int)sizeof path &&
+        ppm(path, &contact, 1) == 0, style, "selected interaction contact sheet");
+    rmgui_fb_free(&selected); rmgui_fb_free(&interaction); rmgui_fb_free(&contact);
+    rmgui_fb_free(&replay); rmgui_skin_cache_destroy(cache);
+}
+
+static int gloss_end(const rmgui_fb_t *fb, rmgui_rect_t rect)
+{
+    int row = -1, strongest = 0, x = rect.x + rect.w / 2;
+    for (int y = rect.h / 8; y < rect.h * 2 / 3; ++y) {
+        int drop = gray(pixel(fb, x, rect.y + y - 1)) - gray(pixel(fb, x, rect.y + y));
+        if (drop > strongest) { strongest = drop; row = y; }
+    }
+    return row;
+}
+
+static void capsule_proportions(const char *out)
+{
+    rmgui_fb_t fb = {0};
+    rmgui_rect_t clip = {0, 0, 240, 160};
+    if (rmgui_fb_alloc(&fb, clip.w, clip.h) != 0) { ++errors; return; }
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t short_rect = {0, 0, 96 * scale / 100, 28 * scale / 100};
+        rmgui_rect_t tall_rect = {0, 0, 114 * scale / 100, 64 * scale / 100};
+        int short_end, tall_end;
+        const rmgui_skin_bound_t *b = entry(RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE, 0, (unsigned)scale);
+        require(b != NULL && b->declaration->top == b->declaration->bottom &&
+            b->declaration->source.h > 2 * b->declaration->top &&
+            (b->declaration->source.h - 2 * b->declaration->top) % 2 == 0,
+            "capsule", "symmetric slices put the half-height seam between centre rows");
+        char path[1024];
+        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_BUTTON, 0, 14, scale, &rs) == 0, "capsule", "resolve");
+        rmgui_fb_clear(&fb, g.style.colors.background);
+        require(rmgui_skin_paint(&fb, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, 0, short_rect, clip, 0, 0), "capsule", "short paint");
+        short_end = gloss_end(&fb, short_rect);
+        require(snprintf(path, sizeof path, "%s/lion-short-%d.ppm", out, scale) < (int)sizeof path &&
+            ppm(path, &fb, 1) == 0, "capsule", "short sample");
+        rmgui_fb_clear(&fb, g.style.colors.background);
+        require(rmgui_skin_paint(&fb, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, 0, tall_rect, clip, 0, 0), "capsule", "tall paint");
+        tall_end = gloss_end(&fb, tall_rect);
+        require(snprintf(path, sizeof path, "%s/lion-tall-%d.ppm", out, scale) < (int)sizeof path &&
+            ppm(path, &fb, 1) == 0, "capsule", "tall sample");
+        printf("CAPSULE scale=%d short=%d/%d tall=%d/%d\n",
+            scale, short_end, short_rect.h, tall_end, tall_rect.h);
+        require(short_end > 0 && tall_end > 0 &&
+            delta(tall_end, (short_end * tall_rect.h + short_rect.h / 2) / short_rect.h) <= 1,
+            "capsule", "short and tall gloss boundaries have equal height fractions");
+        for (int height = 18; height <= 24; height += 6) {
+            rmgui_rect_t rect = {0, 0, short_rect.w, height * scale / 100};
+            rmgui_fb_clear(&fb, g.style.colors.background);
+            require(rmgui_skin_paint(&fb, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, rect, clip, 0, 0) &&
+                delta(gloss_end(&fb, rect), rect.h / 2) <= 1,
+                "capsule", "short and reference buttons keep the half-height gloss boundary");
+        }
+    }
+    rmgui_fb_free(&fb);
+}
+
 static int art(const char *out)
 {
     static const char *const structure_schemes[] = {"default", "catppuccin-latte"};
@@ -1266,9 +1421,11 @@ static int art(const char *out)
         }
         tuple_inventory(styles[s]);
         declaration_art(styles[s]);
+        selected_interactions(styles[s], out);
         if (strcmp(styles[s], "lion") == 0) {
             segment_and_grain_structure();
             lion_window_material();
+            capsule_proportions(out);
         }
         if (strcmp(styles[s], "lion") == 0 || strcmp(styles[s], "experience") == 0)
             scrollbar_structure(styles[s]);

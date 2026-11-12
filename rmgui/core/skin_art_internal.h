@@ -679,7 +679,7 @@ static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_mater
                     int selected = (s->states & (GS | GA)) != 0;
                     int sphere = r.w == r.h && radius == r.h / 2;
                     int segmented = s->rounded_corners != SK_MATERIAL_CORNERS_ALL;
-                    int band = t < 112 ? 190 - t * 3 / 4 :
+                    int band = (radius * 2 == span ? axis * 2 < span : t < 112) ? 190 - t * 3 / 4 :
                         t > 176 ? (t - 176) * 3 / 2 : 0;
                     c = sk_art_blend(base, p->shadow, t / (selected ? 8 : 3));
                     if (segmented) {

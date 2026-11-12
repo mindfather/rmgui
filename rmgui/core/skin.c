@@ -88,8 +88,8 @@ int rmgui_style_resolve_with_skins(const rmgui_style_snapshot_t *snapshot,
 static uint8_t normalized(rmgui_style_states_t states)
 {
     static const rmgui_style_states_t priority[] = {
-        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_PRESSED,
-        RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_SELECTED,
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_SELECTED,
+        RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_HOVER,
         RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DEFAULT
     };
     size_t i;
@@ -118,7 +118,13 @@ static rmgui_color_t tint_role(const rmgui_style_colors_t *colors, unsigned role
     }
 }
 
-static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
+static int has_perimeter(const rmgui_skin_t *skin)
+{
+    return skin->mode == RMGUI_SKIN_NINE_PATCH &&
+        (skin->left | skin->top | skin->right | skin->bottom) != 0;
+}
+
+static const rmgui_skin_bound_t *find_state(const rmgui_skin_binding_t *binding,
                     unsigned target, unsigned part, unsigned states, int percent)
 {
     rmgui_skin_t key = {0};
@@ -127,7 +133,7 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
     if (binding == NULL || binding->entries == NULL || binding->count == 0)
         return NULL;
     key.target = (uint8_t)target; key.part = (uint8_t)part;
-    key.states = normalized(states);
+    key.states = (uint8_t)states;
     hi = binding->count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -146,6 +152,20 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
         skin = next; ++chosen;
     }
     return &binding->entries[chosen];
+}
+
+static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
+                    unsigned target, unsigned part, unsigned states, int percent)
+{
+    const rmgui_skin_bound_t *selected;
+    if (!(states & RMGUI_STYLE_STATE_DISABLED) &&
+        (states & RMGUI_STYLE_STATE_SELECTED) &&
+        (states & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED))) {
+        selected = find_state(binding, target, part, normalized(states), percent);
+        if (selected != NULL && has_perimeter(selected->declaration)) return selected;
+        states &= ~RMGUI_STYLE_STATE_SELECTED;
+    }
+    return find_state(binding, target, part, normalized(states), percent);
 }
 
 /* WCAG sRGB transfer, rounded to linear Q24; painting performs no powers. */
@@ -1002,14 +1022,14 @@ static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         &patch, scale, tint) == 0;
 }
 
-static void focus_perimeter_to(rmgui_target_t *fb,
+static void state_perimeter_to(rmgui_target_t *fb,
     const rmgui_style_resolved_t *rs, const rmgui_skin_bound_t *bound,
     rmgui_rect_t dst, rmgui_rect_t clip, int origin_x, int origin_y)
 {
     const rmgui_skin_t *skin = bound->declaration;
     int64_t scale, cap, left, top, right, bottom;
     int64_t x = dst.x, y = dst.y, end_x = x + dst.w, end_y = y + dst.h;
-    if (skin->mode != RMGUI_SKIN_NINE_PATCH) return;
+    if (!has_perimeter(skin)) return;
     scale = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
         skin->tier_percent;
     if (scale < 1) scale = 1;
@@ -1056,8 +1076,8 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y)
 {
-    const rmgui_skin_bound_t *bound, *focus;
-    rmgui_style_states_t focus_state;
+    const rmgui_skin_bound_t *bound, *perimeter;
+    rmgui_style_states_t perimeter_state;
     int painted;
     if (fb == NULL || rs == NULL || rs->skin == NULL ||
         (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
@@ -1070,12 +1090,16 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     painted = paint_bound_to(fb, rs, bound, dst, clip, origin_x, origin_y, 0);
     if (!painted || (states & RMGUI_STYLE_STATE_DISABLED) ||
         !(states & RMGUI_STYLE_STATE_SELECTED) ||
-        !(states & RMGUI_STYLE_STATE_FOCUSED)) return painted;
-    focus_state = (rmgui_style_states_t)(RMGUI_STYLE_STATE_FOCUSED |
-                                        (states & RMGUI_STYLE_STATE_INACTIVE));
-    focus = find_part(rs->skin, (unsigned)target, (unsigned)part, focus_state, rs->scale_percent);
-    if (focus != NULL)
-        focus_perimeter_to(fb, rs, focus, dst, clip, origin_x, origin_y);
+        !(bound->declaration->states & RMGUI_STYLE_STATE_SELECTED)) return painted;
+    perimeter_state = states & RMGUI_STYLE_STATE_PRESSED ? RMGUI_STYLE_STATE_PRESSED :
+        states & RMGUI_STYLE_STATE_FOCUSED ? RMGUI_STYLE_STATE_FOCUSED :
+        states & RMGUI_STYLE_STATE_HOVER ? RMGUI_STYLE_STATE_HOVER : 0;
+    if (perimeter_state == 0) return painted;
+    perimeter_state |= states & RMGUI_STYLE_STATE_INACTIVE;
+    perimeter = find_part(rs->skin, (unsigned)target, (unsigned)part,
+        perimeter_state, rs->scale_percent);
+    if (perimeter != NULL)
+        state_perimeter_to(fb, rs, perimeter, dst, clip, origin_x, origin_y);
     return painted;
 }
 
