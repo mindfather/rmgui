@@ -638,7 +638,7 @@ static int declare(const rmgui_style_resolved_t *window,
             int tiger = spec.kind == SHOWCASE_CHROME_TIGER;
             if (id == 0)
                 content = (rmgui_size_t){dpx(300),
-                    tiger ? dpx(31) + dpx(23) + dpx(50) : dpx(180)};
+                    tiger ? dpx(29) + dpx(23) + dpx(50) : dpx(180)};
             else if (id == 4)
                 content = (rmgui_size_t){dpx(tiger ? 225 : 220), dpx(tiger ? 50 : 156)};
         }

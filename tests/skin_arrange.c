@@ -479,6 +479,41 @@ static void vista_cases(void)
     rmgui_showcase_shutdown();
 }
 
+static void lion_caption_geometry(void)
+{
+    scene_skin = "lion";
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_window_frame_window_t w;
+        showcase_chrome_spec_t spec = {SHOWCASE_CHROME_TIGER, scale, 0, 0, 0};
+        int ready = rmgui_showcase_init(1180, 760, scale) == 0 &&
+            rmgui_showcase_select_skin("lion") == 0 &&
+            rmgui_style_resolve(&g.style, RMGUI_STYLE_CLASS_WINDOW, 0, SHEET_FONT_PX,
+                scale, &rs) == 0 &&
+            showcase_chrome_arrange(&rs, &spec, (rmgui_rect_t){20, 20, 600, 400},
+                80, FRAME_FLAGS_STANDARD | RMGUI_WINDOW_FRAME_MAXIMIZABLE, 0, &w, NULL) == 0;
+        require(ready, "Lion caption contract setup");
+        if (!ready) { rmgui_showcase_shutdown(); continue; }
+        const rmgui_rect_t controls[] = {w.close_button, w.minimize_button, w.maximize_button};
+        int strip = w.content.y - w.frame.y;
+        require(strip == caption_px(24, scale), "Lion visible title strip is 24 logical pixels");
+        for (int i = 0; i < 3; ++i) {
+            int offset = 2 * (controls[i].y - w.frame.y) + controls[i].h - strip;
+            printf("LION_CAPTION scale=%d control=%d strip=%d size=%d twice_offset=%d\n",
+                scale, i, strip, controls[i].h, offset);
+            require(abs(offset) <= 1, "Lion caption control centred by its own height");
+            require(controls[i].w == caption_px(14, scale) &&
+                controls[i].h == caption_px(14, scale), "Lion caption diameter is 14 logical pixels");
+        }
+        require(w.close_button.x - w.frame.x == caption_px(8, scale),
+            "Lion caption edge margin is 8 logical pixels");
+        require(w.minimize_button.x - w.close_button.x - w.close_button.w == caption_px(7, scale) &&
+            w.maximize_button.x - w.minimize_button.x - w.minimize_button.w == caption_px(7, scale),
+            "Lion caption gaps are 7 logical pixels");
+        rmgui_showcase_shutdown();
+    }
+}
+
 static void caption_geometry(void)
 {
     const char *skins[] = {"none", "experience", "lion"};
@@ -1133,11 +1168,16 @@ cleanup:
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--lion-caption") == 0) {
+        lion_caption_geometry();
+        return failures ? 1 : 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--glass-record") == 0) {
         vista_lifted_glass();
         return failures ? 1 : 0;
     }
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
+    lion_caption_geometry();
     caption_geometry();
     vista_cases();
     if (argc == 2) {

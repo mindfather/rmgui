@@ -106,6 +106,19 @@ for page in "$(page_of WINDOW)"; do
             split(f,a,","); split(c,b,","); split(m,d,",")
             exit !(b[1] < a[1]+a[3]/2 && d[1] < a[1]+a[3]/2 && b[1] < d[1])
         }' || fail "windowparts: Lion controls are not left-side close-before-minimize"
+        title=$(wp "$f" "$n" "$who" title)
+        maximize=$(wp "$f" "$n" "$who" maximize)
+        awk -v f="$frame" -v t="$title" -v c="$close" -v m="$minimize" -v z="$maximize" 'BEGIN {
+            split(f,a,","); split(t,tb,","); split(c,b,","); split(m,d,","); split(z,e,",")
+            strip=tb[2]+tb[4]-a[2]
+            if (strip != 24 || b[1]-a[1] != 8 || d[1]-b[1]-b[3] != 7 ||
+                e[1]-d[1]-d[3] != 7) exit 1
+            for (i=1; i<=3; ++i) {
+                r=i==1?c:i==2?m:z; split(r,p,",")
+                offset=2*(p[2]-a[2])+p[4]-strip
+                if (p[3] != 14 || p[4] != 14 || offset < -1 || offset > 1) exit 1
+            }
+        }' || fail "windowparts: Lion caption strip, centring, diameter, gap or margin violates the chrome contract"
     done
     for key in close minimize maximize; do
         [ "$(wp "$f" 1 "$who" "$key")" = "$(wp "$f" 6 "$who" "$key")" ] ||

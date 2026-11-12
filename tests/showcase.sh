@@ -1521,7 +1521,7 @@ for skin in lion experience; do
         }
         function caption(frame, close_rect, tiger, f, c) {
             split(frame, f, ","); split(close_rect, c, ",")
-            if (tiger) return c[1] == f[1] + 7 && c[2] == f[2] + 5 && c[3] == 14 && c[4] == 14
+            if (tiger) return c[1] == f[1] + 8 && c[2] == f[2] + (24 - c[4]) / 2 && c[3] == 14 && c[4] == 14
             return c[1] == f[1] + f[3] - 6 - 42 && c[2] == f[2] && c[3] == 42 && c[4] == 18
         }
         /^rmgui-showcase: target=/ { ++r }

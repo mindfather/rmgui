@@ -94,13 +94,13 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         *w = 128; *h = 32; *ix = *iy = 8;
         e->skip_center = e->part == RMGUI_SKIN_PART_FACE;
         if (e->part == RMGUI_SKIN_PART_TITLE) { *h = 28; *iy = 8; }
-        if (e->part == RMGUI_SKIN_PART_TOOLBAR) { *h = 31; *ix = *iy = 0; }
+        if (e->part == RMGUI_SKIN_PART_TOOLBAR) { *h = 29; *ix = *iy = 0; }
         if (e->part == RMGUI_SKIN_PART_STATUS) { *h = 23; *iy = 8; }
         e->tile_center = e->tile_edges = 1;
         if (e->part == RMGUI_SKIN_PART_TITLE)
             e->tile_center = e->tile_edges = 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
-        *w = 32; *h = 18; *ix = 5; *iy = 1;
+        *w = 32; *h = 18; *ix = *iy = 4;
         if (e->part == RMGUI_SKIN_PART_FILL) *ix = 1;
     } else if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
         *w = 64; *h = 22; *ix = 18; *iy = 4;
@@ -125,7 +125,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         *w = 16; *h = 32; *ix = *iy = 1;
     } else {
-        *w = 48; *h = 24; *ix = 12; *iy = 11;
+        *w = 48; *h = 24; *ix = *iy = 4;
     }
 }
 
@@ -137,7 +137,7 @@ static int radius(const rmgui_skin_t *e)
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW || e->part == RMGUI_SKIN_PART_BODY ||
         e->target == RMGUI_SKIN_TARGET_BACKDROP || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU) r = 0;
     if (e->target == RMGUI_SKIN_TARGET_TEXT_FIELD) r = 3;
-    if (e->target == RMGUI_SKIN_TARGET_BUTTON) r = 12;
+    if (e->target == RMGUI_SKIN_TARGET_BUTTON || e->target == RMGUI_SKIN_TARGET_TAB) r = 4;
     if (e->target == RMGUI_SKIN_TARGET_CHOICE) r = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 3;
     if (e->target == RMGUI_SKIN_TARGET_SLIDER) r = e->part == RMGUI_SKIN_PART_THUMB ? 6 : 2;
     if (e->target == RMGUI_SKIN_TARGET_PROGRESS || e->target == RMGUI_SKIN_TARGET_SCROLLBAR) r = 6;
@@ -295,6 +295,52 @@ static void selection(rmgui_fb_t *fb, const rmgui_skin_t *e,
     }
 }
 
+static int toolbar_glass(rmgui_fb_t *fb, const rmgui_skin_t *e,
+                          const sk_material_palette_t *p, const sk_material_spec_t *s)
+{
+    rmgui_rect_t r = e->source;
+    int bw = s->border_px, half = r.h / 2;
+    int selected = (s->states & (GS | GA)) && !(s->states & (GD | GI));
+    rmgui_color_t light = sk_art_light(p);
+    rmgui_color_t upper = selected ? blend(p->focus, light, 112) :
+        blend(p->panel, p->foreground, 2);
+    rmgui_color_t middle = selected ? blend(p->accent, light, 112) :
+        blend(p->panel, light, 40);
+    rmgui_color_t lower = selected ? blend(p->accent, light, 48) :
+        blend(p->panel, p->foreground, 15);
+    rmgui_color_t bottom = selected ? blend(p->accent, light, 72) :
+        blend(p->panel, light, 80);
+    rmgui_color_t border = blend(p->foreground, p->border, selected ? 160 : 112);
+    if (s->states & GF) border = blend(border, p->focus, 144);
+    if (s->states & GI) border = blend(border, p->panel, 64);
+    if (s->states & GD) border = blend(border, p->panel, 128);
+    for (int y = 0; y < r.h; ++y) {
+        int t = y < half ? y * 256 / (half > 1 ? half - 1 : 1) :
+            (y - half) * 256 / (r.h - half > 1 ? r.h - half - 1 : 1);
+        rmgui_color_t fill = y < half ? blend(upper, middle, t) : blend(lower, bottom, t);
+        if (s->states & GD) fill = blend(fill, p->panel, 160);
+        else if (s->states & GI) fill = blend(fill, p->panel, 104);
+        else if (s->states & GP) fill = blend(fill, p->shadow, 28);
+        else if (s->states & GH) fill = blend(fill, light, 48);
+        for (int x = 0; x < r.w; ++x) {
+            int alpha = sk_art_rounded(x, y, r.w, r.h, s->radius_px, s->rounded_corners);
+            int inner = x >= bw && y >= bw && x < r.w - bw && y < r.h - bw ?
+                sk_art_rounded(x - bw, y - bw, r.w - 2 * bw, r.h - 2 * bw,
+                    s->radius_px > bw ? s->radius_px - bw : 0, s->rounded_corners) : 0;
+            rmgui_color_t c = blend(border, fill, inner * 256 / 255);
+            if (!(s->rounded_corners & (SK_MATERIAL_CORNER_TL | SK_MATERIAL_CORNER_BL)) &&
+                x < bw && y >= bw && y < r.h - bw)
+                c = selected ? border : fill;
+            if (!(s->rounded_corners & (SK_MATERIAL_CORNER_TR | SK_MATERIAL_CORNER_BR)) &&
+                x >= r.w - bw && y >= bw && y < r.h - bw)
+                c = selected ? border : blend(fill, p->foreground, 24);
+            c.a = (uint8_t)(c.a * alpha / 255);
+            sk_put(fb, r.x + x, r.y + y, c);
+        }
+    }
+    return 0;
+}
+
 static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     sk_material_palette_t p;
@@ -331,7 +377,9 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     if (sk_global_caption(e->part)) {
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
             e->part == RMGUI_SKIN_PART_MINIMIZE ? 54 : 90);
-        if (!(e->states & GD)) p.border = blend(p.foreground, p.shadow, 112);
+        if (!(e->states & GD))
+            p.border = blend(p.foreground, p.shadow, e->states & GI ? 48 : 32);
+        if (e->states & GF) p.border = blend(p.border, p.focus, 32);
         s.radius_px = r.h / 2;
         s.states |= GS;
         s.states &= ~(GI | GF | GA);
@@ -371,8 +419,8 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         selection(fb, e, &p);
         focus(fb, e, &p);
         return 0;
-    } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
-        result = rmgui__skin_aqua_capsule(fb, r, &p, &s);
+    } else if (e->target == RMGUI_SKIN_TARGET_TAB || e->target == RMGUI_SKIN_TARGET_BUTTON) {
+        result = toolbar_glass(fb, e, &p, &s);
     } else if (scrollbar_track || e->part == RMGUI_SKIN_PART_TRACK ||
         (e->target == RMGUI_SKIN_TARGET_DROPDOWN && (e->states & (GS | GA)))) {
         result = rmgui__skin_gel(fb, r, &p, &s);

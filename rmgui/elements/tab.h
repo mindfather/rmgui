@@ -140,9 +140,10 @@ void rmgui_tab_paint_to(rmgui_target_t *, rmgui_font_t *,
 /** Paint one visible segment using TAB/FACE, TAB_SEGMENT_FIRST, FILL or
  * TAB_SEGMENT_LAST for SINGLE/FIRST/MIDDLE/LAST. Segmented skins retain
  * SELECTED art through hover/press/focus, with DISABLED taking precedence
- * and INACTIVE preserved. FIRST/MIDDLE own one right-edge divider; all
- * segments own their label once in resolved role ink. Paint the shelf first.
- * Without segment declarations, behavior matches rmgui_tab_paint_to.
+ * and INACTIVE preserved. When segment art is present, it owns inter-segment
+ * dividers; the element paints none. Each segment paints its label once in
+ * resolved role ink. Paint the shelf first. Without segment declarations,
+ * behavior is unchanged and matches rmgui_tab_paint_to.
  * Invalid position or NULL destination/style paints nothing. RECORD label
  * preparation and clipping match rmgui_tab_paint_to. */
 void rmgui_tab_paint_segment_to(rmgui_target_t *, rmgui_font_t *,

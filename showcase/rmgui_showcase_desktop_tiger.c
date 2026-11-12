@@ -539,8 +539,8 @@ static int arrange_finder(const desktop_shell_frame_t *f, desktop_shell_layout_t
     l->status[0] = (rmgui_rect_t){r.x, r.y + r.h - px(f, 23), r.w, px(f, 23)};
     r.h -= px(f, 23);
     if (w->toolbar_visible) {
-        l->toolbar[0] = (rmgui_rect_t){r.x, r.y, r.w, px(f, 31)};
-        r.y += px(f, 31); r.h -= px(f, 31);
+        l->toolbar[0] = (rmgui_rect_t){r.x, r.y, r.w, px(f, 29)};
+        r.y += px(f, 29); r.h -= px(f, 29);
     }
     if (r.w < px(f, 180) || r.h < px(f, 50)) return -1;
     l->client[0] = r;
@@ -550,16 +550,17 @@ static int arrange_finder(const desktop_shell_frame_t *f, desktop_shell_layout_t
         DESKTOP_HIT_COLLAPSE, l->collapse[0], 0) != 0) return -1;
     bar = l->toolbar[0];
     if (bar.h > 0) {
-        static const int widths[] = {26, 26, 26, 26, 26, 44};
-        x = bar.x + px(f, 4); y = bar.y + px(f, 4);
+        static const int widths[] = {27, 26, 27, 27, 27, 46};
+        x = w->chrome.frame.x + px(f, 9);
+        y = bar.y;
         for (i = 0; i < 6; ++i) {
-            rmgui_rect_t control = {x, y, px(f, widths[i]), px(f, 22)};
+            rmgui_rect_t control = {x, y, px(f, widths[i]), px(f, 23)};
             if (i == 5 && x + control.w + px(f, 128) > bar.x + bar.w) continue;
             if (add_hit(l, hit_id(0, i), 0, i, DESKTOP_HIT_TOOLBAR, control,
                 (i == CONTROL_BACK && tiger.history_pos == 0) ||
                 (i == CONTROL_FORWARD && tiger.history_pos + 1 == tiger.history_count)) != 0) return -1;
             x += control.w;
-            if (i == 1 || i == 4 || i == 5) x += px(f, 8);
+            if (i == 1 || i == 4 || i == 5) x += px(f, 7);
         }
         r = (rmgui_rect_t){x, y, bar.x + bar.w - x - px(f, 4), px(f, 22)};
         if (r.w > px(f, 240)) { r.x += r.w - px(f, 240); r.w = px(f, 240); }
@@ -963,6 +964,10 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, const desktop_she
         int selected = i == CONTROL_LIST ? tiger.list : (i == CONTROL_ICONS && !tiger.list);
         if (!h || resolve(RMGUI_STYLE_CLASS_BUTTON, hit_states(f, h, selected), &rs) != 0) continue;
         rs.font_px = px(f, 13);
+        if (i != CONTROL_SEARCH)
+            fill(target, prepare, (rmgui_rect_t){h->rect.x + px(f, 4),
+                h->rect.y + h->rect.h, h->rect.w - px(f, 8), px(f, 1)}, clip,
+                blend(f->skin->palette.panel, f->skin->palette.background, 128));
         if (i == CONTROL_SEARCH) {
             rmgui_rect_t inside = inset_rect(h->rect, px(f, 1));
             rounded(target, prepare, h->rect, px(f, 11), clip,

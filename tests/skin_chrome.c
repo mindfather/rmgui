@@ -3,6 +3,7 @@
 #include "../showcase/rmgui_showcase_chrome.h"
 #include "../showcase/rmgui_showcase_desktop_art.h"
 #include "../showcase/rmgui_showcase_skin_internal.h"
+#include "../rmgui/core/skin_internal.h"
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
@@ -437,8 +438,9 @@ static void tiger_chrome(void)
                 (rmgui_rect_t){40 * unit, 40 * unit, 600 * unit, 400 * unit},
                 80 * unit, RMGUI_WINDOW_FRAME_FLAGS_ALL, 0, &window, NULL) != 0 ||
             window.title_label.x + window.title_label.w / 2 != 340 * unit ||
-            window.title_label.y != window.title.y) {
-            fprintf(stderr, "skin-chrome: Tiger title is not frame-centred at the traffic-light baseline\n");
+            abs(2 * (window.title_label.y - window.frame.y) + window.title_label.h -
+                (window.content.y - window.frame.y)) > 1) {
+            fprintf(stderr, "skin-chrome: Tiger title is not centred in the visible title strip\n");
             ++failures;
         }
         for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
@@ -488,6 +490,49 @@ static void tiger_chrome(void)
     }
 }
 
+static int separator_gray(const rmgui_fb_t *fb, int x, int y)
+{
+    const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+    return (54 * p[0] + 183 * p[1] + 19 * p[2]) / 256;
+}
+
+static void tiger_separator(const rmgui_fb_t *fb, rmgui_rect_t left,
+                             rmgui_rect_t right, int selected, int unit)
+{
+    int seam = left.x + left.w, bad = seam != right.x;
+    for (int y = left.y; y < left.y + left.h; ++y) {
+        int a = separator_gray(fb, seam - 3 * unit, y);
+        int b = separator_gray(fb, seam + 2 * unit, y);
+        int l = separator_gray(fb, seam - 1, y);
+        int r = separator_gray(fb, seam, y);
+        int separator = l < r ? l : r, count = 0;
+        for (int x = seam - unit; x < seam + unit; ++x) {
+            const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+            if (memcmp(p, &g.style.colors.background, 4) == 0) bad = 1;
+            if (y < left.y + unit || y >= left.y + left.h - unit) continue;
+            int value = separator_gray(fb, x, y), fill = x < seam ? a : b;
+            if (selected ? value <= 150 : fill - value >= 10) ++count;
+            else if (abs(value - fill) > 40) bad = 1;
+        }
+        if (y < left.y + unit || y >= left.y + left.h - unit) continue;
+        if (separator >= a || separator >= b || count != unit ||
+            (selected ? separator > 150 :
+                a - separator < 10 || a - separator > 40 ||
+                b - separator < 10 || b - separator > 40))
+            bad = 1;
+    }
+    int y = left.y + left.h / 2;
+    printf("TIGER_SEPARATOR scale=%d selected=%d fills=%d,%d seam=%d,%d verdict=%s\n",
+        unit * 100, selected, separator_gray(fb, seam - 3 * unit, y),
+        separator_gray(fb, seam + 2 * unit, y), separator_gray(fb, seam - 1, y),
+        separator_gray(fb, seam, y), bad ? "FAIL" : "PASS");
+    if (bad) {
+        fprintf(stderr, "skin-chrome: Tiger seam must have one darker separator, "
+            "selected <=150 or unselected 10..40 below both fills, without a second border\n");
+        ++failures;
+    }
+}
+
 static void tiger_segment_dividers(void)
 {
     int scale;
@@ -506,45 +551,64 @@ static void tiger_segment_dividers(void)
         }
         part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, tabs, PANEL_TABS);
         fb = rmgui_showcase_framebuffer();
-        for (i = 0; i < PANEL_TABS - 1; ++i) {
-            int seam = tabs[i].x + tabs[i].w;
-            if (seam != tabs[i + 1].x) {
-                fprintf(stderr, "skin-chrome: Tiger segmented tabs have an inter-segment gap\n");
-                ++failures;
-            }
-            for (y = tabs[i].y; y < tabs[i].y + tabs[i].h; ++y) {
-                const uint8_t *divider = fb->pixels +
-                    ((size_t)y * (size_t)fb->width + (size_t)(seam - 1)) * 4;
-                const uint8_t *joined = divider + 4;
-                if (memcmp(divider, &rs.border, 4) != 0 ||
-                    memcmp(joined, &g.style.colors.background, 4) == 0) {
-                    fprintf(stderr, "skin-chrome: Tiger divider column contains gap/background pixels\n");
-                    ++failures;
-                    break;
-                }
-            }
-            y = tabs[i].y + tabs[i].h / 2;
-            if (memcmp(fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)seam) * 4,
-                &rs.border, 4) == 0) {
-                fprintf(stderr, "skin-chrome: Tiger next segment duplicates the divider border\n");
-                ++failures;
-            }
-        }
+        for (i = 0; i < PANEL_TABS - 1; ++i)
+            tiger_separator(fb, tabs[i], tabs[i + 1],
+                i == g.panel_tabs.selected || i + 1 == g.panel_tabs.selected, unit);
         for (i = 0; i < PANEL_TABS; ++i) {
-            unsigned long red = 0, blue = 0;
             int x, background = 0;
             for (y = tabs[i].y + 2 * unit; y < tabs[i].y + tabs[i].h - 2 * unit; ++y)
                 for (x = tabs[i].x + 4 * unit; x < tabs[i].x + tabs[i].w - 4 * unit; ++x) {
                     const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
                     background += memcmp(p, &g.style.colors.background, 4) == 0;
-                    red += p[0]; blue += p[2];
                 }
+            const uint8_t *face = fb->pixels +
+                ((size_t)(tabs[i].y + tabs[i].h / 2) * (size_t)fb->width +
+                    (size_t)(tabs[i].x + 4 * unit)) * 4;
+            rmgui_style_resolved_t selected;
+            if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, &selected) != 0) {
+                ++failures;
+                continue;
+            }
+            rmgui_color_t ink = rmgui__skin_label_ink(&selected, RMGUI_SKIN_TARGET_TAB,
+                i == 0 ? RMGUI_SKIN_PART_TAB_SEGMENT_FIRST :
+                i == PANEL_TABS - 1 ? RMGUI_SKIN_PART_TAB_SEGMENT_LAST : RMGUI_SKIN_PART_FILL,
+                RMGUI_STYLE_STATE_SELECTED);
+            int luminance = (54 * face[0] + 183 * face[1] + 19 * face[2]) / 256;
             if (background || (i == g.panel_tabs.selected &&
-                (red >= blue || (blue - red) * 100 < blue * 38))) {
-                fprintf(stderr, "skin-chrome: Aqua segment %d background=%d blue-saturation=%lu%%\n",
-                    i, background, blue ? (blue - red) * 100 / blue : 0);
+                (face[2] <= face[0] || face[2] <= face[1] || luminance < 175 || luminance > 215 ||
+                    (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256 > 80))) {
+                fprintf(stderr, "skin-chrome: Aqua segment %d background=%d "
+                    "fill=%u,%u,%u luminance=%d label-luminance=%d\n",
+                    i, background, face[0], face[1], face[2], luminance,
+                    (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256);
                 ++failures;
             }
+        }
+        rmgui_showcase_shutdown();
+        rmgui_rect_t toolbar[5] = {{0}};
+        if (rmgui_showcase_init(1180 * unit, 900 * unit, scale) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin("lion") != 0 ||
+            rmgui_showcase_frame() != 0) {
+            ++failures;
+            return;
+        }
+        for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+            const char *line = rmgui_showcase_desktop_line(i), *rect = strstr(line, "rect=");
+            int id;
+            if (rect && sscanf(line, "shell_hit=%d ", &id) == 1 &&
+                id >= 1000 && id <= 1004)
+                (void)sscanf(rect + 5, "%d,%d,%d,%d", &toolbar[id - 1000].x,
+                    &toolbar[id - 1000].y, &toolbar[id - 1000].w, &toolbar[id - 1000].h);
+        }
+        fb = rmgui_showcase_framebuffer();
+        for (i = 0; i < 4; ++i) {
+            if (i == 1) continue;
+            if (toolbar[i].w <= 0 || toolbar[i + 1].w <= 0) {
+                ++failures;
+                continue;
+            }
+            tiger_separator(fb, toolbar[i], toolbar[i + 1], i == 2, unit);
         }
         rmgui_showcase_shutdown();
     }

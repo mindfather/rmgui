@@ -28,8 +28,9 @@ void showcase_chrome_shutdown(void);
  * size as one transaction. Labels elide inside the available title interval.
  * Vista uses top-attached close 42x18, minimize/maximize 24x18 logical px,
  * right inset 6, gap 0; absent controls close gaps and restore retains its slot.
- * Tiger uses 14 px lights, 7 px inset/gaps, 23 px title and a title/proxy unit
- * centred on the frame, clamped to reservations. Side/bottom borders are Tiger 5/Vista 6 logical px;
+ * Tiger uses 14 px lights centred in a 24 px visible title strip, 8 px inset,
+ * 7 px gaps and a title/proxy unit centred on the frame, clamped to reservations.
+ * Side/bottom borders are Tiger 5/Vista 6 logical px;
  * Vista title is 24 px. CARD geometry remains unchanged. Returns 0, or -1
  * for invalid/nonfitting/overflow geometry, leaving out/proxy unchanged.
  * out may alias arranged. All consumers must use out, never the old geometry. */

@@ -348,7 +348,7 @@ static void declaration_art(const char *style)
             if (strcmp(style, "lion") == 0) {
                 int inset = 0, y, jump = 0;
                 while (inset < r.w / 2 && pixel(b->sheet, r.x + inset, r.y)[3] < 128) ++inset;
-                require(inset >= 8, style, "lion pill top corner radius is below8");
+                require(inset >= 2 && inset <= 4, style, "Lion button has radius 4 rather than capsule corners");
                 for (y = r.y + 2; y <= r.y + r.h / 2; ++y) {
                     int d = delta(gray(pixel(b->sheet, midx, y)), gray(pixel(b->sheet, midx, y - 1)));
                     if (d > jump) jump = d;
@@ -1356,6 +1356,13 @@ static void capsule_proportions(const char *out)
             b->declaration->source.h > 2 * b->declaration->top &&
             (b->declaration->source.h - 2 * b->declaration->top) % 2 == 0,
             "capsule", "symmetric slices put the half-height seam between centre rows");
+        if (b != NULL) {
+            rmgui_rect_t r = b->declaration->source;
+            int inset = 0;
+            while (inset < r.w / 2 && pixel(b->sheet, r.x + inset, r.y)[3] < 128) ++inset;
+            require(inset >= 2 * scale / 100 && inset <= 4 * scale / 100,
+                "lion-radius", "button radius is 4 logical pixels at every scale");
+        }
         char path[1024];
         require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
             RMGUI_STYLE_CLASS_BUTTON, 0, 14, scale, &rs) == 0, "capsule", "resolve");
@@ -1386,6 +1393,30 @@ static void capsule_proportions(const char *out)
         }
     }
     rmgui_fb_free(&fb);
+}
+
+static void lion_selected_glass(void)
+{
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        const rmgui_skin_bound_t *b = entry(RMGUI_SKIN_TARGET_TAB,
+            RMGUI_SKIN_PART_TAB_SEGMENT_FIRST, RMGUI_STYLE_STATE_SELECTED, (unsigned)scale);
+        require(b != NULL && rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, 14, scale, &rs) == 0,
+            "lion-selected", "selected segment setup");
+        if (b != NULL) {
+            rmgui_rect_t r = b->declaration->source;
+            const unsigned char *fill = pixel(b->sheet, r.x + r.w / 2, r.y + r.h / 2);
+            rmgui_color_t ink = rmgui__skin_label_ink(&rs, RMGUI_SKIN_TARGET_TAB,
+                RMGUI_SKIN_PART_TAB_SEGMENT_FIRST, RMGUI_STYLE_STATE_SELECTED);
+            int luminance = (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256;
+            printf("LION_SELECTED scale=%d fill=%u,%u,%u luminance=%d label=%d\n",
+                scale, fill[0], fill[1], fill[2], gray(fill), luminance);
+            require(gray(fill) >= 175 && gray(fill) <= 215 && fill[2] > fill[0] &&
+                fill[2] > fill[1] && luminance <= 80,
+                "lion-selected", "selected segment keeps dark ink on pale blue glass");
+        }
+    }
 }
 
 static int art(const char *out)
@@ -1426,6 +1457,7 @@ static int art(const char *out)
             segment_and_grain_structure();
             lion_window_material();
             capsule_proportions(out);
+            lion_selected_glass();
         }
         if (strcmp(styles[s], "lion") == 0 || strcmp(styles[s], "experience") == 0)
             scrollbar_structure(styles[s]);
@@ -2391,6 +2423,14 @@ static int taskbar_unplated(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "lion") == 0) {
+        if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0 ||
+            rmgui_showcase_select_skin("lion") != 0) return 1;
+        capsule_proportions(argv[2]);
+        lion_selected_glass();
+        rmgui_showcase_shutdown();
+        return errors != 0;
+    }
     if (argc == 2 && strcmp(argv[1], "discriminate") == 0) return discriminate();
     if (argc == 2 && strcmp(argv[1], "caption") == 0) {
         rmgui_fb_t face = {0};

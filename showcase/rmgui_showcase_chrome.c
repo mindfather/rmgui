@@ -40,7 +40,8 @@ static int rect(rmgui_rect_t *r, int64_t x, int64_t y, int64_t w, int64_t h)
 static int reflow_body(const showcase_chrome_spec_t *s, rmgui_window_frame_window_t *w)
 {
     int border = scaled(s->kind == SHOWCASE_CHROME_TIGER ? 5 : 6, s->scale_percent);
-    int title = scaled(s->kind == SHOWCASE_CHROME_TIGER ? 23 : 24, s->scale_percent);
+    int title = s->kind == SHOWCASE_CHROME_TIGER ?
+        scaled(24, s->scale_percent) - border : scaled(24, s->scale_percent);
     int64_t old_border = (int64_t)w->content.x - w->frame.x;
     int64_t old_top = (int64_t)w->content.y - w->frame.y;
     int64_t old_bottom = (int64_t)w->frame.y + w->frame.h - w->content.y - w->content.h;
@@ -61,7 +62,7 @@ static int reflow_body(const showcase_chrome_spec_t *s, rmgui_window_frame_windo
         w->frame.y + (border + title - line) / 2 :
         w->title.y + (title - line) / 2;
     if (s->kind == SHOWCASE_CHROME_TIGER)
-        w->title_label.y = w->title.y;
+        w->title_label.y = w->frame.y + (border + title - line) / 2;
     w->title_label.h = line;
     w->min_frame_w = (int)min_w;
     w->min_frame_h = (int)min_h;
@@ -102,7 +103,7 @@ int showcase_chrome_reflow(const showcase_chrome_spec_t *s,
         bits[1] = RMGUI_WINDOW_FRAME_MAXIMIZABLE;
         bits[2] = RMGUI_WINDOW_FRAME_MINIMIZE;
     }
-    inset = scaled(tiger ? 7 : 6, s->scale_percent);
+    inset = scaled(tiger ? 8 : 6, s->scale_percent);
     gap = scaled(tiger ? 7 : 0, s->scale_percent);
     height = scaled(tiger ? 14 : 18, s->scale_percent);
     pad = scaled(6, s->scale_percent);
@@ -138,7 +139,8 @@ int showcase_chrome_reflow(const showcase_chrome_spec_t *s,
     x = tiger ? (int64_t)w.frame.x + inset : (int64_t)w.frame.x + w.frame.w - inset;
     for (i = 0; i < 3; ++i) {
         int bw = scaled(tiger ? 14 : i == 0 ? 42 : 24, s->scale_percent);
-        int64_t y = (int64_t)w.frame.y + (tiger ? scaled(5, s->scale_percent) : 0);
+        int64_t y = (int64_t)w.frame.y +
+            (tiger ? (w.content.y - w.frame.y - height) / 2 : 0);
         if (!(w.flags & bits[i])) continue;
         if (!tiger) x -= bw;
         if (rect(buttons[i], x, y, bw, height) != 0) return -1;
@@ -148,7 +150,8 @@ int showcase_chrome_reflow(const showcase_chrome_spec_t *s,
     w.control_group = (rmgui_rect_t){0, 0, 0, 0};
     if (count && rect(&w.control_group,
             tiger ? (int64_t)w.frame.x + inset : (int64_t)w.frame.x + w.frame.w - inset - total,
-            (int64_t)w.frame.y + (tiger ? scaled(5, s->scale_percent) : 0), total, height) != 0)
+            (int64_t)w.frame.y + (tiger ? (w.content.y - w.frame.y - height) / 2 : 0),
+            total, height) != 0)
         return -1;
     width = unit < right - left ? unit : right - left;
     x = tiger ? (int64_t)w.frame.x + (w.frame.w - width) / 2 : left;
@@ -182,7 +185,8 @@ static int chrome_style(const rmgui_style_resolved_t *style,
     if (s->kind != SHOWCASE_CHROME_LEGACY) {
         int tiger = s->kind == SHOWCASE_CHROME_TIGER;
         out->border_width = scaled(tiger ? 5 : 6, s->scale_percent);
-        out->min_height = scaled(tiger ? 23 : 24, s->scale_percent);
+        out->min_height = tiger ? scaled(24, s->scale_percent) - out->border_width :
+            scaled(24, s->scale_percent);
         out->title_button_size = scaled(tiger ? 14 : 18, s->scale_percent);
         out->close_size = out->minimize_size = out->maximize_size = 0;
         out->title_button_margin_right = 0;
@@ -223,7 +227,7 @@ rmgui_size_t showcase_chrome_measure(const rmgui_style_resolved_t *style,
         return zero;
     size = SHOW(rmgui_window_frame_measure)(&rs, title_width, content, flags);
     if (size.w <= 0 || size.h <= 0 || s->kind == SHOWCASE_CHROME_LEGACY) return size;
-    width = 2 * (int64_t)scaled(s->kind == SHOWCASE_CHROME_TIGER ? 7 : 6, s->scale_percent) +
+    width = 2 * (int64_t)scaled(s->kind == SHOWCASE_CHROME_TIGER ? 8 : 6, s->scale_percent) +
             title_width + s->trailing_width + (s->proxy_size ? (int64_t)s->proxy_size + s->proxy_gap : 0);
     for (i = 0; i < 3; ++i) if (flags & bits[i]) {
         width += scaled(s->kind == SHOWCASE_CHROME_TIGER ? 14 : i == 0 ? 42 : 24, s->scale_percent);

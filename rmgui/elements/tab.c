@@ -342,8 +342,7 @@ rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
 static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
                      const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                      rmgui_rect_t clip, const char *label,
-                     rmgui_skin_part_t part, rmgui_style_states_t states,
-                     int divider)
+                     rmgui_skin_part_t part, rmgui_style_states_t states)
 {
     rmgui_rect_t bound;
     int border;
@@ -369,12 +368,6 @@ static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
         if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
             rmgui__paint_rule_to(fb, rect.x, rect.y + rect.h - border, rect.w, border,
                                  bound, rs->border);
-    } else if (divider) {
-        int width = border > 0 ? border : 1;
-        if (width > rect.w)
-            width = rect.w;
-        rmgui__paint_rule_to(fb, rect.x + rect.w - width, rect.y, width,
-                            rect.h, bound, rs->border);
     }
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
@@ -392,7 +385,7 @@ void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     if (rs == NULL)
         return;
     tab_paint_part_to(fb, font, rs, rect, clip, label,
-                     RMGUI_SKIN_PART_FACE, rs->states, 0);
+                     RMGUI_SKIN_PART_FACE, rs->states);
 }
 
 static int tab_segmented(const rmgui_style_resolved_t *rs)
@@ -445,9 +438,7 @@ void rmgui_tab_paint_segment_to(rmgui_target_t *fb, rmgui_font_t *font,
         (states & RMGUI_STYLE_STATE_DISABLED) == 0)
         states = (states & RMGUI_STYLE_STATE_INACTIVE) |
                  RMGUI_STYLE_STATE_SELECTED;
-    tab_paint_part_to(fb, font, rs, rect, clip, label, parts[position], states,
-        position == RMGUI_TAB_SEGMENT_FIRST ||
-        position == RMGUI_TAB_SEGMENT_MIDDLE);
+    tab_paint_part_to(fb, font, rs, rect, clip, label, parts[position], states);
 }
 
 void rmgui_tab_paint_shelf_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
