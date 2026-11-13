@@ -10,6 +10,7 @@
 #include "../gpu/target_font.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "skin_internal.h"
 #include "text.h"
 
 rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
@@ -162,6 +163,111 @@ void rmgui_paint_box_clipped_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t
                              (rmgui_rect_t){r.x + inset, r.y + inset,
                                             r.w - 2 * inset, r.h - 2 * inset},
                              clip, style->border);
+}
+
+static unsigned ground_coverage(const uint8_t *pixel, const uint8_t *centre)
+{
+    enum { CONTRAST = 32 };
+    int difference = 0, channel;
+    for (channel = 0; channel < 4; ++channel) {
+        int d = (int)pixel[channel] - (int)centre[channel];
+        if (d < 0) d = -d;
+        if (d > difference) difference = d;
+    }
+    if (difference >= CONTRAST)
+        return 0;
+    return 255u - (unsigned)(difference * 255 + CONTRAST / 2) / CONTRAST;
+}
+
+/* Allocates *out as `part` of the two renders: each pixel the lesser of
+ * its coverages against the centre pixel (cx, cy). An empty part stays an
+ * empty mask. */
+static int ground_mask(rmgui_mask_t *out, const rmgui_fb_t renders[2],
+                       rmgui_rect_t part, int cx, int cy)
+{
+    int x, y, i;
+    if (part.w <= 0 || part.h <= 0)
+        return 0;
+    if (rmgui_mask_alloc(out, part.w, part.h) != 0)
+        return -1;
+    for (y = 0; y < part.h; ++y)
+        for (x = 0; x < part.w; ++x) {
+            unsigned coverage = 255;
+            for (i = 0; i < 2; ++i) {
+                size_t stride = (size_t)renders[i].width * RMGUI_FB_BYTES_PER_PIXEL;
+                const uint8_t *base = renders[i].pixels;
+                unsigned c = ground_coverage(
+                    base + (size_t)(part.y + y) * stride +
+                        (size_t)(part.x + x) * RMGUI_FB_BYTES_PER_PIXEL,
+                    base + (size_t)cy * stride + (size_t)cx * RMGUI_FB_BYTES_PER_PIXEL);
+                if (c < coverage) coverage = c;
+            }
+            out->coverage[(size_t)y * (size_t)part.w + (size_t)x] = (uint8_t)coverage;
+        }
+    return 0;
+}
+
+int rmgui_paint_box_ground(const rmgui_style_resolved_t *style,
+                           rmgui_mask_nine_t *ground)
+{
+    enum { PROBE = 1 << 16 };
+    static const rmgui_color_t under[2] = {{0, 0, 0, 255}, {255, 255, 255, 255}};
+    const rmgui_skin_target_t target = RMGUI_SKIN_TARGET_PANEL;
+    const rmgui_skin_part_t part = RMGUI_SKIN_PART_FACE;
+    rmgui_fb_t renders[2] = {{0, 0, NULL}, {0, 0, NULL}};
+    rmgui_rect_t centre, all;
+    int left, top, right, bottom, i, result = -1;
+
+    if (ground == NULL)
+        return -1;
+    rmgui_mask_nine_free(ground);
+    if (style == NULL)
+        return -1;
+    if (!rmgui__skin_bound(style, target, part, style->states)) {
+        int width = style->border_width > 0 ? style->border_width : 0;
+        ground->left = ground->top = ground->right = ground->bottom = width;
+        return 0;
+    }
+    centre = rmgui__skin_opaque_center(style, target, part, style->states,
+                                       (rmgui_rect_t){0, 0, PROBE, PROBE});
+    if (centre.w <= 0 || centre.h <= 0)
+        return 0;
+    left = centre.x;
+    top = centre.y;
+    right = PROBE - left - centre.w;
+    bottom = PROBE - top - centre.h;
+    all = (rmgui_rect_t){0, 0, left + 1 + right, top + 1 + bottom};
+    for (i = 0; i < 2; ++i) {
+        if (rmgui_fb_alloc(&renders[i], all.w, all.h) != 0)
+            goto done;
+        rmgui_fb_clear(&renders[i], under[i]);
+        if (rmgui_skin_paint(&renders[i], style, target, part, style->states, all, all,
+                             style->skin_origin_x, style->skin_origin_y) != 1)
+            goto done;
+    }
+    {
+        const rmgui_rect_t corners[4] = {
+            {0, 0, left, top}, {left + 1, 0, right, top},
+            {0, top + 1, left, bottom}, {left + 1, top + 1, right, bottom}};
+        const rmgui_rect_t edges[4] = {
+            {left, 0, 1, top}, {left, top + 1, 1, bottom},
+            {0, top, left, 1}, {left + 1, top, right, 1}};
+        for (i = 0; i < 4; ++i)
+            if (ground_mask(&ground->corner[i], renders, corners[i], left, top) != 0 ||
+                ground_mask(&ground->edge[i], renders, edges[i], left, top) != 0)
+                goto done;
+    }
+    ground->left = left;
+    ground->top = top;
+    ground->right = right;
+    ground->bottom = bottom;
+    result = 0;
+done:
+    rmgui_fb_free(&renders[0]);
+    rmgui_fb_free(&renders[1]);
+    if (result != 0)
+        rmgui_mask_nine_free(ground);
+    return result;
 }
 
 /* The kernel's measured prefix, then U+2026 where the prefix ends when it

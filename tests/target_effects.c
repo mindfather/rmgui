@@ -298,11 +298,46 @@ static void unknown(void)
     assert(memcmp(before,pixels,sizeof pixels)==0);
 }
 
+/* A recorded nine-slice tile replays to the CPU painter's bytes, under a
+ * clip that cuts pieces and one that leaves none. */
+static void nine_differential(void)
+{
+    static unsigned char corner[4][6], edge[2][3];
+    fixture_t f;
+    unsigned char expected[WIDTH * HEIGHT * 4], actual[sizeof expected];
+    rmgui_fb_t cpu = {WIDTH, HEIGHT, expected}, dst = {WIDTH, HEIGHT, actual};
+    rmgui_rect_t rect = {2, 2, 32, 24};
+    static const rmgui_rect_t clips[3] = {{-50, -50, 200, 200}, {4, 3, 9, 30}, {30, 26, 9, 9}};
+    static const size_t pieces[3] = {7, 5, 0};
+    rmgui_mask_nine_t nine = {3, 2, 2, 3,
+        {{3, 2, corner[0]}, {2, 2, corner[1]}, {3, 3, corner[2]}, {2, 3, corner[3]}},
+        {{1, 2, edge[0]}, {0, 0, NULL}, {3, 1, edge[1]}, {0, 0, NULL}}};
+    for (size_t i = 0; i < sizeof corner; ++i)
+        ((unsigned char *)corner)[i] = (unsigned char)(i * 53 + 11);
+    for (size_t i = 0; i < sizeof edge; ++i)
+        ((unsigned char *)edge)[i] = (unsigned char)(i * 97 + 40);
+    for (int variant = 0; variant < 6; ++variant) {
+        rmgui_draw_mode_t mode = (rmgui_draw_mode_t)(variant & 1);
+        rmgui_rect_t clip = clips[variant / 2];
+        initialize(&f);
+        initial_pixels(expected);
+        memcpy(actual, expected, sizeof actual);
+        rmgui_backdrop_tile_nine(&cpu, rect, clip, &f.tile, -7, 4, &nine, mode);
+        rmgui_backdrop_tile_nine_to(&f.target, rect, clip, &f.tile, -7, 4, &nine, mode);
+        assert(f.stream.command_count == pieces[variant / 2]);
+        assert(rmgui_target_submit(&f.stream, &dst, NULL, 0) == RMGUI_TARGET_OK);
+        assert(memcmp(expected, actual, sizeof actual) == 0);
+        initial_pixels(actual);
+        assert((variant / 2 == 2) == (memcmp(expected, actual, sizeof actual) == 0));
+    }
+}
+
 int main(void)
 {
     differential();
     malformed();
     unknown();
+    nine_differential();
     puts("target effects: ok");
     return 0;
 }

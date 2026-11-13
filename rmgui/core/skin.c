@@ -381,6 +381,16 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
     return opaque_source(rs, bound, skin->source);
 }
 
+int rmgui__skin_bound(const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part,
+    rmgui_style_states_t states)
+{
+    if (rs == NULL || target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT) return 0;
+    return find_part(rs->skin, (unsigned)target, (unsigned)part, states,
+                     rs->scale_percent) != NULL;
+}
+
 rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states, rmgui_rect_t dst)

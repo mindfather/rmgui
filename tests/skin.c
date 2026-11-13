@@ -828,6 +828,7 @@ static size_t allocator_calls;
 #define rmgui__skin_title_ink counted_skin_title_ink
 #define rmgui__skin_label_ink counted_skin_label_ink
 #define rmgui__skin_opaque_center counted_skin_opaque_center
+#define rmgui__skin_bound counted_skin_bound
 #define rmgui_skin_paint_to counted_skin_paint_to
 #define rmgui__draw_nine_patch_ramp_to counted_nine_patch_ramp_to
 #define rmgui__draw_tile_ramp_to counted_tile_ramp_to
@@ -868,6 +869,7 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui__skin_title_ink
 #undef rmgui__skin_label_ink
 #undef rmgui__skin_opaque_center
+#undef rmgui__skin_bound
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
 #undef rmgui__draw_tile_ramp
@@ -1464,6 +1466,67 @@ static void opaque_center_contract(void)
     }
 }
 
+/* The background of a bound box: the art's insets as bands, the pixels of
+ * its centre colour whole, a pixel within the contrast bound in part, and
+ * the border ring and the transparent corner excluded. */
+static void box_ground_contract(void)
+{
+    enum { N = 6 };
+    static const uint8_t face[4] = {200, 210, 220, 255}, ring[4] = {40, 50, 60, 255};
+    uint8_t data[N * N * 4] = {0};
+    rmgui_fb_t source = {N, N, data};
+    rmgui_skin_image_t image = {"ground", &source};
+    rmgui_skin_t declaration = {.source = {0, 0, N, N}, .left = 2, .right = 2,
+        .top = 2, .bottom = 2, .tier_percent = 100, .target = RMGUI_SKIN_TARGET_PANEL,
+        .part = RMGUI_SKIN_PART_FACE, .mode = RMGUI_SKIN_NINE_PATCH,
+        .tint_kind = RMGUI_SKIN_TINT_LITERAL, .tint = {255, 255, 255, 255}};
+    rmgui_skin_set_t set = {&declaration, 1};
+    rmgui_skin_bound_t bound;
+    rmgui_skin_binding_t binding;
+    rmgui_style_resolved_t rs, plain;
+    rmgui_mask_nine_t nine = {0};
+    memcpy(declaration.sheet, "ground", sizeof "ground");
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            int rim = x == 0 || y == 0 || x == N - 1 || y == N - 1;
+            int corner = (x == 0 || x == N - 1) && (y == 0 || y == N - 1);
+            if (!corner) memcpy(&data[(y * N + x) * 4], rim ? ring : face, 4);
+        }
+    data[(1 * N + 1) * 4] = 184; /* 16 of the 32 allowed from the face's red */
+    expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+        "box ground bind");
+    expect(rmgui_style_resolve_with_skins(rmgui_style_builtin(), &binding,
+        RMGUI_STYLE_CLASS_TEXT_FIELD, 0, 14, 100, &rs) == 0, "box ground resolve");
+    expect(rmgui_paint_box_ground(&rs, &nine) == 0, "bound box ground");
+    expect(nine.left == 2 && nine.top == 2 && nine.right == 2 && nine.bottom == 2,
+        "box ground bands are the art's insets");
+    expect(nine.corner[0].width == 2 && nine.corner[0].height == 2 &&
+        nine.corner[0].coverage[0] == 0 && nine.corner[0].coverage[1] == 0 &&
+        nine.corner[0].coverage[2] == 0 && nine.corner[0].coverage[3] == 127,
+        "box ground corner excludes transparency and ring, part-covers near-face");
+    expect(nine.corner[3].coverage[0] == 255 && nine.corner[3].coverage[3] == 0,
+        "box ground far corner keeps the face and excludes the transparent pixel");
+    expect(nine.edge[0].width == 1 && nine.edge[0].height == 2 &&
+        nine.edge[0].coverage[0] == 0 && nine.edge[0].coverage[1] == 255 &&
+        nine.edge[3].width == 2 && nine.edge[3].height == 1 &&
+        nine.edge[3].coverage[0] == 255 && nine.edge[3].coverage[1] == 0,
+        "box ground edges exclude the ring and keep the face");
+    data[(2 * N + 2) * 4 + 3] = 254;
+    expect(rmgui_paint_box_ground(&rs, &nine) == 0 && nine.left == 0 && nine.top == 0 &&
+        nine.corner[0].coverage == NULL && nine.edge[0].coverage == NULL,
+        "a face without an opaque centre is whole background");
+    data[(2 * N + 2) * 4 + 3] = 255;
+    expect(rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_TEXT_FIELD, 0, 14,
+        200, &plain) == 0 && plain.border_width > 0, "plain box resolve");
+    expect(rmgui_paint_box_ground(&plain, &nine) == 0 && nine.left == plain.border_width &&
+        nine.bottom == plain.border_width && nine.corner[0].coverage == NULL &&
+        nine.edge[2].coverage == NULL,
+        "an unbound box's ground stops at its border rings");
+    expect(rmgui_paint_box_ground(NULL, &nine) == -1 && nine.left == 0 &&
+        rmgui_paint_box_ground(&rs, NULL) == -1, "box ground refusals");
+    rmgui_mask_nine_free(&nine);
+}
+
 int main(int argc, char **argv)
 {
     int only_digest = argc == 3 && strcmp(argv[1], "--digest") == 0;
@@ -1480,6 +1543,7 @@ int main(int argc, char **argv)
     directional_arrow_hooks();
     sprite_cache_contract();
     opaque_center_contract();
+    box_ground_contract();
     ink_cache_contract();
     sprite_slot_contract();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");

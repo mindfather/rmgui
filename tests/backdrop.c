@@ -558,6 +558,106 @@ static void check_tile(void)
     rmgui_fb_free(&tile);
 }
 
+/* A nine-slice shape over a rect equals the one mask it describes: corners
+ * at their own size, each edge's line repeated along its side, the centre
+ * whole. So does every clip of it, and a rect the bands do not fit paints
+ * nothing. Catches a piece that restarts the tile at its own corner, a
+ * corner or edge stretched with the rect, an edge laid across its band, a
+ * clip that moves the shape, and a centre left open under an empty mask. */
+static void check_tile_nine(void)
+{
+    enum { W = 41, H = 33, L = 3, T = 2, R = 4, B = 5 };
+    rmgui_fb_t tile = star_tile();
+    rmgui_rect_t rect = {-2, 4, 38, 25}, all = {0, 0, W, H}, clip = {6, 1, 22, 27};
+    rmgui_mask_nine_t nine = {L, T, R, B, {{0, 0, NULL}}, {{0, 0, NULL}}};
+    rmgui_mask_t whole = {0, 0, NULL};
+    static const int corner_w[4] = {L, R, L, R}, corner_h[4] = {T, T, B, B};
+    static const int edge_w[4] = {1, 1, L, R}, edge_h[4] = {T, B, 1, 1};
+    rmgui_draw_mode_t modes[2] = {RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD};
+    int ok = rmgui_mask_alloc(&whole, rect.w, rect.h) == 0;
+    for (int i = 0; i < 4 && ok; ++i) {
+        /* The bottom edge stays empty: coverage 0 along the whole side. */
+        ok = rmgui_mask_alloc(&nine.corner[i], corner_w[i], corner_h[i]) == 0 &&
+             (i == 1 || rmgui_mask_alloc(&nine.edge[i], edge_w[i], edge_h[i]) == 0);
+        for (int p = 0; ok && p < corner_w[i] * corner_h[i]; ++p)
+            nine.corner[i].coverage[p] = (uint8_t)(17 + 61 * i + 43 * p);
+        for (int p = 0; ok && i != 1 && p < edge_w[i] * edge_h[i]; ++p)
+            nine.edge[i].coverage[p] = (uint8_t)(90 + 37 * i + 71 * p);
+    }
+    if (!ok) {
+        fprintf(stderr, "backdrop: out of memory building the nine-slice fixture\n");
+        exit(2);
+    }
+    for (int y = 0; y < rect.h; ++y)
+        for (int x = 0; x < rect.w; ++x) {
+            int col = x < L ? 0 : x >= rect.w - R ? 2 : 1;
+            int row = y < T ? 0 : y >= rect.h - B ? 2 : 1;
+            int cx = col == 2 ? x - (rect.w - R) : x, cy = row == 2 ? y - (rect.h - B) : y;
+            uint8_t c = 255;
+            if (row != 1 && col != 1) {
+                const rmgui_mask_t *m = &nine.corner[(row == 2) * 2 + (col == 2)];
+                c = m->coverage[cy * m->width + cx];
+            } else if (row == 0) {
+                c = nine.edge[0].coverage[cy];
+            } else if (row == 2) {
+                c = 0;
+            } else if (col != 1) {
+                c = nine.edge[col == 0 ? 2 : 3].coverage[cx];
+            }
+            whole.coverage[y * rect.w + x] = c;
+        }
+    for (int m = 0; m < 2; ++m) {
+        rmgui_fb_t before = fb_make(W, H), want = fb_make(W, H), got = fb_make(W, H);
+        int outside = 0, inside = 0;
+        fb_pattern(&before, 9);
+        memcpy(want.pixels, before.pixels, fb_bytes(&want));
+        memcpy(got.pixels, before.pixels, fb_bytes(&got));
+        rmgui_backdrop_tile_shaped(&want, rect, &tile, 5, -7, &whole, modes[m]);
+        rmgui_backdrop_tile_nine(&got, rect, all, &tile, 5, -7, &nine, modes[m]);
+        expect(fb_equal(&got, &want),
+               "a nine-slice shape paints the one mask it describes", m == 0 ? "OVER" : "ADD");
+        expect(!fb_equal(&got, &before), "the nine-slice tile paints", m == 0 ? "OVER" : "ADD");
+        memcpy(got.pixels, before.pixels, fb_bytes(&got));
+        rmgui_backdrop_tile_nine(&got, rect, clip, &tile, 5, -7, &nine, modes[m]);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                int in = x >= clip.x && x < clip.x + clip.w && y >= clip.y && y < clip.y + clip.h;
+                const uint8_t *ref = fb_px(in ? &want : &before, x, y);
+                if (memcmp(fb_px(&got, x, y), ref, BPP) != 0)
+                    ++*(in ? &inside : &outside);
+            }
+        expect(inside == 0, "a clip never shifts the nine-slice tile or shape",
+               m == 0 ? "OVER" : "ADD");
+        expect(outside == 0, "a nine-slice tile writes nothing outside its clip",
+               m == 0 ? "OVER" : "ADD");
+        memcpy(got.pixels, before.pixels, fb_bytes(&got));
+        rmgui_backdrop_tile_nine(&got, (rmgui_rect_t){3, 3, L + R - 1, 20}, all, &tile, 0, 0,
+                                 &nine, modes[m]);
+        rmgui_backdrop_tile_nine(&got, (rmgui_rect_t){3, 3, 20, T + B - 1}, all, &tile, 0, 0,
+                                 &nine, modes[m]);
+        rmgui_backdrop_tile_nine(&got, rect, all, &tile, 0, 0, NULL, modes[m]);
+        rmgui_backdrop_tile_nine(&got, rect, all, NULL, 0, 0, &nine, modes[m]);
+        rmgui_backdrop_tile_nine(NULL, rect, all, &tile, 0, 0, &nine, modes[m]);
+        expect(fb_equal(&got, &before), "refused nine-slice tiles paint nothing",
+               m == 0 ? "OVER" : "ADD");
+        memcpy(want.pixels, before.pixels, fb_bytes(&want));
+        rmgui_backdrop_tile(&want, rect, &tile, 5, -7, modes[m]);
+        rmgui_backdrop_tile_nine(&got, rect, all, &tile, 5, -7, &(rmgui_mask_nine_t){0},
+                                 modes[m]);
+        expect(fb_equal(&got, &want), "a zero nine-slice shape is the whole rect",
+               m == 0 ? "OVER" : "ADD");
+        rmgui_fb_free(&before);
+        rmgui_fb_free(&want);
+        rmgui_fb_free(&got);
+    }
+    rmgui_mask_free(&whole);
+    rmgui_mask_nine_free(&nine);
+    expect(nine.left == 0 && nine.bottom == 0 && nine.corner[3].coverage == NULL &&
+               nine.edge[3].coverage == NULL,
+           "freeing a nine-slice shape leaves the whole rect", "bands or masks remain");
+    rmgui_fb_free(&tile);
+}
+
 /* An opaque tile at rect = the tile's own rect and offset 0 equals
  * rmgui_fb_blit, and an ADD tile never darkens a channel. Catches an
  * opaque pixel blended instead of copied. */
@@ -759,6 +859,7 @@ int main(int argc, char **argv)
     check_noise_offset();
     check_noise_smooth();
     check_tile();
+    check_tile_nine();
     check_tile_blit();
     check_clipping();
     check_refusals();

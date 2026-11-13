@@ -92,4 +92,19 @@ void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_f
                                 int offset_x, int offset_y, const rmgui_mask_t *shape,
                                 rmgui_draw_mode_t mode);
 
+/*
+ * rmgui_backdrop_tile through the nine-slice shape `shape` (mask.h) laid
+ * over `rect`, written only inside `clip`: the tile pixel landing on (x, y)
+ * is the one rmgui_backdrop_tile puts there for the same rect and offsets,
+ * scaled by the shape's coverage as rmgui_backdrop_tile_shaped scales it.
+ * Clipping never shifts the tile or the shape.
+ *
+ * Paints nothing on rmgui_backdrop_tile's refusals, when shape is NULL, or
+ * when rect is narrower than the shape's left and right bands or shorter
+ * than its top and bottom bands.
+ */
+void rmgui_backdrop_tile_nine(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                              const rmgui_fb_t *tile, int offset_x, int offset_y,
+                              const rmgui_mask_nine_t *shape, rmgui_draw_mode_t mode);
+
 #endif /* RMGUI_BACKDROP_H */

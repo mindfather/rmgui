@@ -25,4 +25,9 @@ rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states, rmgui_rect_t dst);
 
+/* 1 when art is bound for the tuple at rs's scale, else 0. */
+int rmgui__skin_bound(const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part,
+    rmgui_style_states_t states);
+
 #endif

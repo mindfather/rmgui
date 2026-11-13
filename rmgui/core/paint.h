@@ -11,6 +11,7 @@
 #include "font.h"
 #include "geom.h"
 #include "layout.h"
+#include "mask.h"
 #include "style.h"
 #include "draw_target.h"
 
@@ -64,6 +65,29 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
  */
 void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                              const rmgui_style_resolved_t *style);
+
+/*
+ * Replaces *ground (zero-initialized, or filled by an earlier call) with the
+ * background of the box rmgui_paint_box paints for `style`: the shape a
+ * backdrop laid over that box must keep to so that it reaches the border on
+ * every side, follows rounded corners and leaves the border its colours.
+ * - No PANEL/FACE bound: every band is style->border_width wide and holds
+ *   no background.
+ * - A bound nine-patch with an opaque centre: the bands are its insets at
+ *   style's scale. A band pixel's coverage is 255 where the art, painted
+ *   over black and over white alike, shows its centre colour, and falls
+ *   linearly to 0 where the largest premultiplied channel difference from
+ *   it reaches 32. A ring, a bevel, and whatever lies outside
+ *   a rounded corner are therefore excluded; a pixel the border shares
+ *   with the fill is covered in part. An edge is read once, across its
+ *   band, and taken to hold along its length.
+ * - Any other bound art: no bands; the whole box is background.
+ * Allocates the masks and two renders the size of the bands. Returns 0, or
+ * -1 leaving *ground the whole rect when `style` or `ground` is NULL or an
+ * allocation fails.
+ */
+int rmgui_paint_box_ground(const rmgui_style_resolved_t *style,
+                           rmgui_mask_nine_t *ground);
 
 /*
  * Draws the UTF-8 `text[0, length)` with its line box's top-left at (x, y)

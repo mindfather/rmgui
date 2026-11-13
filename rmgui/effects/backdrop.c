@@ -849,3 +849,55 @@ void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect,
     rmgui__backdrop_tile_shaped_clipped(fb, rect, clip, tile, offset_x,
         offset_y, shape, mode);
 }
+
+int rmgui__backdrop_nine_pieces(rmgui_rect_t rect, const rmgui_mask_nine_t *shape,
+    const rmgui_fb_t *tile, int offset_x, int offset_y,
+    rmgui__backdrop_piece_t out[9])
+{
+    int n = 0, i;
+    if (shape == NULL || tile == NULL || tile->width <= 0 || tile->height <= 0 ||
+        shape->left < 0 || shape->top < 0 || shape->right < 0 || shape->bottom < 0 ||
+        (int64_t)shape->left + shape->right > rect.w ||
+        (int64_t)shape->top + shape->bottom > rect.h)
+        return 0;
+    int mid_w = rect.w - shape->left - shape->right;
+    int mid_h = rect.h - shape->top - shape->bottom;
+    int x1 = rect.x + shape->left, x2 = x1 + mid_w;
+    int y1 = rect.y + shape->top, y2 = y1 + mid_h;
+    const rmgui_rect_t rects[9] = {
+        {x1, y1, mid_w, mid_h},
+        {rect.x, rect.y, shape->left, shape->top}, {x2, rect.y, shape->right, shape->top},
+        {rect.x, y2, shape->left, shape->bottom}, {x2, y2, shape->right, shape->bottom},
+        {x1, rect.y, mid_w, shape->top}, {x1, y2, mid_w, shape->bottom},
+        {rect.x, y1, shape->left, mid_h}, {x2, y1, shape->right, mid_h}
+    };
+    for (i = 0; i < 9; ++i) {
+        const rmgui_mask_t *mask = i == 0 ? NULL :
+            i <= 4 ? &shape->corner[i - 1] : &shape->edge[i - 5];
+        if (rects[i].w <= 0 || rects[i].h <= 0 ||
+            (mask != NULL && (mask->coverage == NULL || mask->width <= 0 || mask->height <= 0)))
+            continue;
+        out[n].rect = rects[i];
+        out[n].shape = mask;
+        out[n].offset_x = (int)floor_mod((int64_t)offset_x + rects[i].x - rect.x, tile->width);
+        out[n].offset_y = (int)floor_mod((int64_t)offset_y + rects[i].y - rect.y, tile->height);
+        ++n;
+    }
+    return n;
+}
+
+void rmgui_backdrop_tile_nine(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_fb_t *tile, int offset_x, int offset_y,
+    const rmgui_mask_nine_t *shape, rmgui_draw_mode_t mode)
+{
+    rmgui__backdrop_piece_t pieces[9];
+    int n = rmgui__backdrop_nine_pieces(rect, shape, tile, offset_x, offset_y, pieces), i;
+    for (i = 0; i < n; ++i) {
+        if (pieces[i].shape == NULL)
+            rmgui__backdrop_tile_clipped(fb, pieces[i].rect, clip, tile,
+                pieces[i].offset_x, pieces[i].offset_y, mode);
+        else
+            rmgui__backdrop_tile_shaped_clipped(fb, pieces[i].rect, clip, tile,
+                pieces[i].offset_x, pieces[i].offset_y, pieces[i].shape, mode);
+    }
+}

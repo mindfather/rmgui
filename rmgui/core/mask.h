@@ -114,4 +114,28 @@ int rmgui_mask_from_alpha(rmgui_mask_t *mask, const rmgui_fb_t *src);
 void rmgui_mask_fill(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                      const rmgui_mask_t *shape, rmgui_color_t color);
 
+/*
+ * A nine-slice shape: over any rect at least left + right wide and
+ * top + bottom tall it is whole (coverage 255) inside the rect inset by the
+ * four band widths, and inside the bands it reads its masks at their own
+ * size, never stretched across the rect's size:
+ *   corner[0..3]  the top-left (left x top), top-right (right x top),
+ *                 bottom-left (left x bottom) and bottom-right
+ *                 (right x bottom) corners;
+ *   edge[0..3]    one line across the top band (1 x top), the bottom band
+ *                 (1 x bottom), the left band (left x 1) and the right band
+ *                 (right x 1), repeated along that side between its corners.
+ * An empty mask is coverage 0 over its whole piece. Band widths are in the
+ * pixels of the rect the shape is laid over and are never negative.
+ * Zero-initialized is the whole rect; rmgui_mask_nine_free releases it.
+ */
+typedef struct {
+    int left, top, right, bottom;
+    rmgui_mask_t corner[4];
+    rmgui_mask_t edge[4];
+} rmgui_mask_nine_t;
+
+/* Release every mask and zero the bands. NULL: no-op. */
+void rmgui_mask_nine_free(rmgui_mask_nine_t *nine);
+
 #endif /* RMGUI_MASK_H */

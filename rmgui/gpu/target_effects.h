@@ -39,6 +39,11 @@ void rmgui_backdrop_tile_to(rmgui_target_t *, rmgui_rect_t rect,
 void rmgui_backdrop_tile_shaped_to(rmgui_target_t *, rmgui_rect_t rect,
     const rmgui_fb_t *tile, int offset_x, int offset_y,
     const rmgui_mask_t *shape, rmgui_draw_mode_t);
+/* CPU nine-slice repeating-tile semantics; RECORD pins the tile and the
+ * shape's masks and records one clipped tile command per piece. */
+void rmgui_backdrop_tile_nine_to(rmgui_target_t *, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    const rmgui_mask_nine_t *shape, rmgui_draw_mode_t);
 /* CPU relief semantics; RECORD pins the immutable mask. */
 void rmgui_draw_emboss_to(rmgui_target_t *, rmgui_rect_t rect,
     const rmgui_mask_t *, int depth_px, rmgui_emboss_direction_t,

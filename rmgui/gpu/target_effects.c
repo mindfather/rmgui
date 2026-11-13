@@ -242,6 +242,45 @@ void rmgui_backdrop_tile_shaped_to(rmgui_target_t *t, rmgui_rect_t rect,
     tile_to(t, rect, tile, offset_x, offset_y, shape, 1, mode);
 }
 
+void rmgui_backdrop_tile_nine_to(rmgui_target_t *t, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    const rmgui_mask_nine_t *shape, rmgui_draw_mode_t mode)
+{
+    rmgui__backdrop_piece_t pieces[9];
+    uint32_t resource = UINT32_MAX;
+    int n, i;
+    if (t == NULL)
+        return;
+    if (t->kind == RMGUI_TARGET_CPU) {
+        rmgui_backdrop_tile_nine(t->destination.cpu, rect, clip, tile,
+            offset_x, offset_y, shape, mode);
+        return;
+    }
+    if (!mode_valid(mode)) {
+        invalid(t, "backdrop tile mode");
+        return;
+    }
+    clip = rmgui_rect_intersect(clip, extent(t));
+    n = rmgui__backdrop_nine_pieces(rect, shape, tile, offset_x, offset_y, pieces);
+    for (i = 0; i < n; ++i) {
+        rmgui_rect_t shown = rmgui_rect_intersect(pieces[i].rect, clip);
+        rmgui_target_backdrop_tile_args_t p = {pieces[i].offset_x, pieces[i].offset_y,
+            UINT32_MAX};
+        if (shown.w <= 0 || shown.h <= 0)
+            continue;
+        if (resource == UINT32_MAX &&
+            (resource = rmgui_target_source(t, tile, 0)) == UINT32_MAX)
+            return;
+        if (pieces[i].shape != NULL &&
+            (p.shape_resource = rmgui_target_mask(t, pieces[i].shape)) == UINT32_MAX)
+            return;
+        if (record_value(t, RMGUI_CMD_BACKDROP_TILE, pieces[i].rect, clip, resource,
+                (unsigned)mode, &p, sizeof p,
+                _Alignof(rmgui_target_backdrop_tile_args_t)) != 0)
+            return;
+    }
+}
+
 static int emboss_valid(const rmgui_target_emboss_args_t *p)
 {
     return (unsigned)p->direction <= RMGUI_EMBOSS_LIGHT_NW &&

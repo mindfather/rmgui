@@ -31,6 +31,18 @@ void rmgui_mask_free(rmgui_mask_t *mask)
     *mask = (rmgui_mask_t){0, 0, NULL};
 }
 
+void rmgui_mask_nine_free(rmgui_mask_nine_t *nine)
+{
+    int i;
+    if (!nine)
+        return;
+    for (i = 0; i < 4; ++i) {
+        rmgui_mask_free(&nine->corner[i]);
+        rmgui_mask_free(&nine->edge[i]);
+    }
+    nine->left = nine->top = nine->right = nine->bottom = 0;
+}
+
 uint8_t rmgui_mask_sample(const rmgui_mask_t *mask, rmgui_rect_t rect, int x, int y)
 {
     int64_t dx = (int64_t)x - rect.x, dy = (int64_t)y - rect.y;
