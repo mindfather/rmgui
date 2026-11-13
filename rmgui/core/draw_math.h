@@ -499,6 +499,96 @@ static inline void cover_polygon_spans(cover_spans_t *s,
     }
 }
 
+/*
+ * A line's four half-planes, stepped in sample-row order. Each sloped
+ * edge stores floor(n / d) and its nonnegative remainder; adding the
+ * predivided change in n replaces all divisions after initialization.
+ * Slots 0..1 are lower bounds, 2..3 upper bounds (missing edges keep the
+ * bounding box). Horizontal edges restrict the open sample-y interval.
+ * Storage is fixed, on the caller's stack; no geometry is retained.
+ */
+typedef struct {
+    int64_t value, remainder, divisor, step, step_remainder;
+} cover_edge_step_t;
+
+typedef struct {
+    cover_edge_step_t edges[4];
+    int64_t sy, min_y, max_y;
+} cover_quad_step_t;
+
+static inline void cover_quad_step_begin(cover_quad_step_t *state,
+                                         const cover_polygon_t *p, int64_t y,
+                                         int64_t k0, int64_t k1)
+{
+    state->sy = cover_sample_y(y, 0);
+    state->min_y = INT64_MIN;
+    state->max_y = INT64_MAX;
+    for (int i = 0; i < 4; ++i)
+        state->edges[i] = (cover_edge_step_t){i < 2 ? k0 : k1, 0, 1, 0, 0};
+    int lower = 0, upper = 2;
+    for (int i = 0; i < 4; ++i) {
+        int64_t a[2], b[2];
+        cover_vertex(p, i, a);
+        cover_vertex(p, i + 1, b);
+        int64_t dx = p->orient * (b[0] - a[0]);
+        int64_t coef = -p->orient * (b[1] - a[1]);
+        if (coef == 0) {
+            if (dx > 0 && a[1] > state->min_y)
+                state->min_y = a[1];
+            if (dx < 0 && a[1] < state->max_y)
+                state->max_y = a[1];
+            continue;
+        }
+        int64_t off = dx * (state->sy - a[1]) - coef * a[0];
+        int64_t d = (coef > 0 ? coef : -coef) * COVER_STEP;
+        int64_t n = coef > 0 ? -off - coef * (COVER_STEP / 2) + d
+                             : off - 1 + coef * (COVER_STEP / 2) + d;
+        int64_t delta = (coef > 0 ? -dx : dx) * COVER_STEP;
+        cover_edge_step_t *edge = &state->edges[coef > 0 ? lower++ : upper++];
+        edge->value = floor_div(n, d);
+        edge->remainder = n - edge->value * d;
+        edge->divisor = d;
+        edge->step = floor_div(delta, d);
+        edge->step_remainder = delta - edge->step * d;
+    }
+}
+
+static inline void cover_edge_step_advance(cover_edge_step_t *edge)
+{
+    edge->value += edge->step;
+    edge->remainder += edge->step_remainder;
+    if (edge->remainder >= edge->divisor) {
+        ++edge->value;
+        edge->remainder -= edge->divisor;
+    }
+}
+
+/* Preconditions: p at begin was a nondegenerate line rectangle; calls
+ * consume consecutive pixel rows starting at begin's y. The bounds k0/k1
+ * are the unclipped hull bounds, as for cover_polygon_spans. */
+static inline void cover_quad_step_spans(cover_quad_step_t *state,
+                                         cover_spans_t *s,
+                                         int64_t k0, int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        int64_t lo = state->edges[0].value > state->edges[1].value
+                         ? state->edges[0].value : state->edges[1].value;
+        int64_t hi = state->edges[2].value < state->edges[3].value
+                         ? state->edges[2].value : state->edges[3].value;
+        if (lo < k0)
+            lo = k0;
+        if (hi > k1)
+            hi = k1;
+        cover_edge_step_advance(&state->edges[0]);
+        cover_edge_step_advance(&state->edges[1]);
+        cover_edge_step_advance(&state->edges[2]);
+        cover_edge_step_advance(&state->edges[3]);
+        s->lo[j] = lo;
+        s->hi[j] = state->sy > state->min_y && state->sy < state->max_y ? hi : lo;
+        state->sy += COVER_STEP;
+    }
+}
+
 /* Each sample row of `s` becomes the hull of its span and t's: the union
  * when the two overlap or touch. An empty span adds nothing. */
 static inline void cover_spans_hull(cover_spans_t *s, const cover_spans_t *t)

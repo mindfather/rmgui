@@ -627,7 +627,7 @@ $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 FX_TESTS = motion element_motion motion_store layer particle backdrop field_glyphs
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
-FX_TESTS += draw_aa
+FX_TESTS += draw_aa draw_aa_spans
 FX_TESTS += fb_blit
 FX_TESTS += mask
 FX_TESTS += gradient rounded image_fill

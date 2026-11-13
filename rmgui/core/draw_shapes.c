@@ -503,6 +503,49 @@ static void hull_extend(aa_hull_t *hull, int64_t x, int64_t y)
     hull->bottom = y > hull->bottom ? y : hull->bottom;
 }
 
+/* Line rectangles have only two lower and two upper edges. Prepare their
+ * exact quotient/remainder steps once, including when clipping starts
+ * partway down the line; do not re-solve 64 edge inequalities per row. */
+static void paint_line_hull(rmgui_fb_t *fb, const aa_box_t *box,
+                            const aa_ink_t *ink, const aa_hull_t *hull)
+{
+    int64_t y0 = floor_div(hull->top, COVER_Q8_ONE);
+    int64_t y1 = floor_div(hull->bottom, COVER_Q8_ONE) + 1;
+    if (y0 < box->y0)
+        y0 = box->y0;
+    if (y1 > box->y1)
+        y1 = box->y1;
+    if (y0 >= y1)
+        return;
+    int64_t first = floor_div(hull->left, COVER_STEP);
+    int64_t last = floor_div(hull->right, COVER_STEP) + 1;
+    cover_quad_step_t state;
+    cover_quad_step_begin(&state, &hull->polygon, y0, first, last);
+    for (int64_t y = y0; y < y1; ++y) {
+        cover_row_t row;
+        cover_quad_step_spans(&state, &row.in, first, last);
+        for (int i = 0; i < 2 && hull->radius > 0; ++i) {
+            cover_disc_spans(&row.out, hull->ends[i][0], hull->ends[i][1],
+                             hull->radius, y, first, last);
+            cover_spans_hull(&row.in, &row.out);
+        }
+        cover_spans_clamp(&row.in, box->x0 * COVER_SUB, box->x1 * COVER_SUB);
+        cover_spans_clear(&row.out);
+        aa_paint_row(fb, y, &row, ink);
+    }
+}
+
+/* Axis-aligned BUTT lines are open boxes; their sample columns are
+ * independent of y, so even the stepped sloped-edge work is unnecessary. */
+static void box_hull_spans(const void *shape, int64_t y,
+                           int64_t k0, int64_t k1, cover_row_t *row)
+{
+    const aa_hull_t *hull = shape;
+    cover_box_spans(&row->in, hull->left, hull->right,
+                     hull->top, hull->bottom, y, k0, k1);
+    cover_spans_clear(&row->out);
+}
+
 /* Paints `hull` after bounding its vertices and discs. */
 static void paint_hull(rmgui_fb_t *fb, const aa_box_t *box, const aa_ink_t *ink,
                        aa_hull_t *hull)
@@ -518,7 +561,14 @@ static void paint_hull(rmgui_fb_t *fb, const aa_box_t *box, const aa_ink_t *ink,
         hull_extend(hull, hull->ends[i][0] - hull->radius, hull->ends[i][1] - hull->radius);
         hull_extend(hull, hull->ends[i][0] + hull->radius, hull->ends[i][1] + hull->radius);
     }
-    aa_fill(fb, box, ink, hull->top, hull->bottom, hull_spans, hull);
+    const int64_t (*vertices)[2] = hull->polygon.q8;
+    if (vertices != NULL && hull->radius == 0 &&
+        (vertices[0][0] == vertices[1][0] || vertices[0][1] == vertices[1][1]))
+        aa_fill(fb, box, ink, hull->top, hull->bottom, box_hull_spans, hull);
+    else if (vertices != NULL)
+        paint_line_hull(fb, box, ink, hull);
+    else
+        aa_fill(fb, box, ink, hull->top, hull->bottom, hull_spans, hull);
 }
 
 void rmgui_draw_aa_polygon(rmgui_fb_t *fb, rmgui_rect_t clip,

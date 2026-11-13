@@ -35,6 +35,12 @@ include a caller-owned series ring with per-column downsampling and plot
 painters that write only within the intersection of `clip` and `rect` and
 allocate nothing.
 
+CPU anti-aliased lines step their rectangle's exact integer edge bounds
+between sample rows rather than solving every edge again per pixel row.
+The fixed stack state allocates nothing and preserves the 16x16 strict
+sample coverage, clipping, round-cap hull and blending rules byte-for-byte;
+RECORD commands and native analytic lines are unchanged.
+
 Three cross-module edges to know. `core/image.h` includes `core/layout.h`
 to paint published IMAGE artwork. `core/layout.h` includes
 `effects/layer.h` and embeds its `rmgui_layer_transform_t` /
