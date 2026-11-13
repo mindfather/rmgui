@@ -20,6 +20,18 @@ void rmgui__layout_snapshot_sync(rmgui_layout_t *k)
     for (i = 0; i < k->node_count; ++i)
         if (i >= kept || (k->nodes[i].dirty & RMGUI__LAYOUT_DIRTY_ARRANGE))
             reset_entry(&back->nodes[i], k->nodes[i].id);
+    for (i = 0; i < k->node_count; ++i) {
+        rmgui_layout_entry_t *entry = &k->nodes[i];
+        unsigned bank = 1u - k->front;
+        if (entry->text_flow_valid && entry->text_flow_bank != bank) {
+            memcpy(entry->text_lines[bank],
+                   entry->text_lines[entry->text_flow_bank],
+                   entry->text_line_count * sizeof(rmgui_text_line_t));
+            entry->text_flow_bank = (uint8_t)bank;
+        }
+        if (back->nodes[i].text_lines)
+            back->nodes[i].text_lines = entry->text_lines[bank];
+    }
 }
 
 /* Preorder walk over links, never ascending above `idx`. */

@@ -165,10 +165,21 @@ typedef struct {
     const char *text;
     /* Optional userdata for every text measurement, including wrapped text,
      * ellipsis and scratch prefixes. NULL selects the kernel's userdata.
-     * Borrowed: keep it alive and immutable until replaced or the node is
-     * reset, and until snapshots measured with it are no longer consumed.
-     * Changing the pointer invalidates this node and ancestor measurements. */
+     * Borrowed: keep its storage alive until replaced or the node is reset,
+     * and until snapshots measured with it are no longer consumed. Except
+     * for provider-owned caches it must stay immutable. Changing the pointer
+     * invalidates this node and ancestor measurements. */
     const void *text_measure_userdata;
+    /* Optional retained paragraph breaks. Both arrays have
+     * text_line_capacity elements, are disjoint from each other and every
+     * other node's arrays, and remain borrowed until all snapshots using
+     * them expire. Leave both NULL and capacity 0 for legacy measurement.
+     * With storage, wrapping uses the shared text line breaker and the
+     * installed prefix provider. Exhaustion fails arrangement, never
+     * truncates text. Two arrays preserve the published generation on a
+     * failed arrangement. The host must not modify them while borrowed. */
+    rmgui_text_line_t *text_lines[2];
+    size_t text_line_capacity;
     /* Optional additional hit shape, stretched over the arranged rect.
      * NULL preserves rounded-rect hits. Borrowed, never copied: the mask
      * must remain allocated and unmodified and outlive every snapshot
@@ -231,6 +242,13 @@ typedef struct {
     /* Wrap-mode text leaves: the width the kernel wrapped the text at; 0
      * otherwise. */
     int flow_w;
+    /* Retained lines, or NULL without storage or a positive wrapping width;
+     * valid for this snapshot's lifetime. When non-NULL, text_w/text_h are
+     * the wrapped content extent, excluding padding and independent of
+     * clipping/preferred node size. */
+    const rmgui_text_line_t *text_lines;
+    size_t text_line_count;
+    int text_w, text_h;
     /* Ellipsis text leaves: the fitted UTF-8 prefix length and whether
      * U+2026 follows it. Painters never re-fit. */
     unsigned text_bytes;
@@ -276,6 +294,10 @@ typedef struct {
     const char *text;
     const void *text_measure_userdata;
     const rmgui_mask_t *shape;
+    rmgui_text_line_t *text_lines[2];
+    size_t text_line_capacity, text_line_count;
+    int text_flow_w, text_w, text_h;
+    uint8_t text_flow_valid, text_flow_bank;
     int32_t preferred_w, preferred_h, min_w, min_h, max_w, max_h;
     int32_t image_w, image_h;
     int32_t measure_avail_w, measure_avail_h, measured_w, measured_h;
@@ -313,6 +335,7 @@ typedef struct rmgui_layout {
     size_t focus_node;
     int scale_percent;
     rmgui_text_measure_fn measure_text;
+    rmgui_text_prefix_fn measure_prefix;
     const void *measure_text_ud;
     unsigned front;
     rmgui_layout_snapshot_t snapshots[2];
@@ -341,6 +364,12 @@ int rmgui_layout_set_scale(rmgui_layout_t *k, int scale_percent);
  * NULL `k` is ignored. */
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
                                    const void *ud);
+/* Installs the exact-prefix provider used for retained paragraph breaks.
+ * It must match the installed measure callback and userdata. NULL uses the
+ * allocation-free fallback. Setting the measure callback selects the
+ * built-in font prefix provider automatically for either font callback,
+ * otherwise clears it. Invalidates all text measurements; NULL k ignored. */
+void rmgui_layout_set_text_prefix(rmgui_layout_t *k, rmgui_text_prefix_fn prefix);
 /* Drops every node, grid and overlay declaration and the focus. Scale and
  * scroll states survive; scroll states remain keyed by their state key, and
  * a key not redeclared after reset may be evicted when the table is full.

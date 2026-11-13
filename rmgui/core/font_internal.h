@@ -182,6 +182,7 @@ static inline unsigned rmgui__font_decode(const unsigned char *text,
  * the last unit-to-pixel rounding; units == INT_MIN means none. */
 typedef struct {
     const rmgui_font_face_t *face;
+    rmgui_font_metrics_t *metrics;
     const unsigned char *bytes;
     size_t limit;
     size_t offset;
@@ -206,6 +207,7 @@ static inline void rmgui__font_shaper_init(rmgui_font_shaper_t *shaper,
     size_t limit, float scale)
 {
     shaper->face = face;
+    shaper->metrics = NULL;
     shaper->bytes = (const unsigned char *)text;
     shaper->limit = limit;
     shaper->offset = offset;
@@ -230,8 +232,8 @@ static inline int rmgui__font_shaper_fill(rmgui_font_shaper_t *shaper)
 }
 
 /* Advance of a token followed by `next` (-1: none), in device pixels. */
-static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
-                                             unsigned slot, int next)
+static inline int rmgui__font_shaper_advance_uncached(rmgui_font_shaper_t *shaper,
+                                                      unsigned slot, int next)
 {
     const rmgui_font_face_t *face = shaper->face;
     const rmgui_font_slot_t *slots = face->slots;
@@ -258,6 +260,25 @@ static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
         shaper->px = px > 0 ? px : 1;
     }
     return shaper->px;
+}
+
+static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
+                                             unsigned slot, int next)
+{
+    rmgui_font_metrics_t *metrics = shaper->metrics;
+    if (!metrics)
+        return rmgui__font_shaper_advance_uncached(shaper, slot, next);
+    unsigned index = (slot * 2654435761u ^ (unsigned)(next + 1) * 2246822519u) &
+                     (RMGUI_FONT_METRICS_PAIRS - 1u);
+    if (metrics->pairs[index].valid && metrics->pairs[index].token == slot &&
+        metrics->pairs[index].next == next)
+        return metrics->pairs[index].advance;
+    int advance = rmgui__font_shaper_advance_uncached(shaper, slot, next);
+    metrics->pairs[index].token = slot;
+    metrics->pairs[index].next = next;
+    metrics->pairs[index].advance = advance;
+    metrics->pairs[index].valid = 1;
+    return advance;
 }
 
 /* Consumes the pending codepoint into *step; 0 once offset reaches limit. */

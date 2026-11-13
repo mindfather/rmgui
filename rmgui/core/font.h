@@ -76,6 +76,38 @@ typedef union {
     unsigned char bytes[RMGUI_FONT_BYTES];
 } rmgui_font_t;
 
+/* Slots in the optional caller-owned, direct-mapped advance cache. Hash
+ * collisions replace one slot; eviction affects work, never measurements. */
+#define RMGUI_FONT_METRICS_PAIRS 1024u
+/* Mutable measurement context, owned by one thread at a time. The borrowed
+ * font remains read-only. Initialize before use and again after reinstalling
+ * its face (including reinstalling different bytes at the same address).
+ * Switching font pointers or pixel sizes automatically empties the cache.
+ * A font change must also invalidate any layout that borrows this context
+ * through rmgui_layout_set_text_measure. Members other than `font` are
+ * private. No allocation is performed. */
+typedef struct {
+    const rmgui_font_t *font;
+    const rmgui_font_t *cached_font;
+    const unsigned char *face_data;
+    int font_px;
+    struct { unsigned token; int next, advance; unsigned valid; }
+        pairs[RMGUI_FONT_METRICS_PAIRS];
+} rmgui_font_metrics_t;
+/* Initializes or clears `metrics` for the borrowed `font`; NULL is ignored. */
+void rmgui_font_metrics_init(rmgui_font_metrics_t *metrics,
+                              const rmgui_font_t *font);
+/* rmgui_text_measure_fn with the output and failure contract of
+ * rmgui_font_measure_layout. `metrics` points to a mutable
+ * rmgui_font_metrics_t, not a font; fills its bounded pair cache. */
+int rmgui_font_metrics_measure_layout(const void *metrics, const char *text,
+    int font_px, int max_w, int *out_w, int *out_h);
+/* rmgui_text_prefix_fn with the output and failure contract of
+ * rmgui_font_measure_prefix, filling the mutable metrics context's cache. */
+int rmgui_font_metrics_measure_prefix(const void *metrics, const char *text,
+    size_t length, size_t start, size_t end, int font_px, void *cursor,
+    int *out_w, int *out_h);
+
 /* Installs the face in `ttf[0, length)` into `font`, with an empty glyph
  * cache. The bytes MUST be a trusted, complete font the caller has already
  * validated: the rasterizer is stb_truetype, which is not hardened against

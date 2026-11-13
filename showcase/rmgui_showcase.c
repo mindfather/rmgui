@@ -44,6 +44,11 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_topics.h"
 
+#define PARAGRAPH_LINES 32768u
+static rmgui_text_line_t paragraph_lines[2][PARAGRAPH_LINES];
+static size_t paragraph_line_count;
+static rmgui_font_metrics_t layout_metrics;
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,6 +165,22 @@ rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind)
 int node_append(const rmgui_layout_node_t *node, int parent, size_t *out_index)
 {
     size_t index = 0;
+    rmgui_layout_node_t retained = *node;
+    if (g.kernel.node_count == 0)
+        paragraph_line_count = 0;
+    if (node->text && node->overflow == RMGUI_LAYOUT_OVERFLOW_WRAP &&
+        (node->kind == RMGUI_LAYOUT_NODE_KIND_TEXT ||
+         node->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON ||
+         node->kind == RMGUI_LAYOUT_NODE_KIND_SELECTABLE)) {
+        size_t capacity = strlen(node->text) + 1;
+        if (capacity > PARAGRAPH_LINES - paragraph_line_count)
+            return -1;
+        retained.text_lines[0] = paragraph_lines[0] + paragraph_line_count;
+        retained.text_lines[1] = paragraph_lines[1] + paragraph_line_count;
+        retained.text_line_capacity = capacity;
+        paragraph_line_count += capacity;
+        node = &retained;
+    }
     if ((parent < 0 ? rmgui_layout_add_root(&g.kernel, node, &index)
                     : rmgui_layout_add_child(&g.kernel, (size_t)parent, node,
                                              &index)) != 0)
@@ -710,6 +731,7 @@ static int load_font(size_t font)
                           FONTS[font].file[FONT_VARIANT_REGULAR]);
         return -1;
     }
+    rmgui_font_metrics_init(&layout_metrics, &g.font);
     return 0;
 }
 
@@ -908,7 +930,8 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     g.fb_capacity = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
     paint_pattern();
     rmgui_layout_init(&g.kernel);
-    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, &g.font);
+    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_metrics_measure_layout,
+                                   &layout_metrics);
     /* The declaration the page boots with, which is also what RESET
      * restores. */
     if (install_preset() != 0)

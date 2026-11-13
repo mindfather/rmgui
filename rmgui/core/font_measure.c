@@ -76,16 +76,23 @@ typedef struct {
 _Static_assert(sizeof(font_prefix_t) <= sizeof(rmgui_text_prefix_cursor_t),
                "the prefix cursor outgrew rmgui_text_prefix_cursor_t");
 
-int rmgui_font_measure_prefix(const void *font, const char *text,
-                              size_t length, size_t start, size_t end,
-                              int font_px, void *cursor, int *out_w,
-                              int *out_h)
+static int measure_prefix(rmgui_font_metrics_t *metrics, const void *font,
+    const char *text, size_t length, size_t start, size_t end, int font_px,
+    void *cursor, int *out_w, int *out_h)
 {
     const rmgui_font_face_t *face = shaping_face(font, text, font_px);
     font_prefix_t *state = cursor;
     if (face == NULL || state == NULL || out_w == NULL || out_h == NULL ||
         start > end || end > length)
         return -1;
+    if (metrics && (metrics->cached_font != font ||
+                    metrics->face_data != face->font.data ||
+                    metrics->font_px != font_px)) {
+        memset(metrics->pairs, 0, sizeof metrics->pairs);
+        metrics->cached_font = font;
+        metrics->face_data = face->font.data;
+        metrics->font_px = font_px;
+    }
     if (state->text == NULL) {
         *state = (font_prefix_t){
             .font = font, .text = text, .length = length, .start = start,
@@ -103,6 +110,7 @@ int rmgui_font_measure_prefix(const void *font, const char *text,
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, face, text, state->offset, end,
                             state->scale);
+    shaper.metrics = metrics;
     shaper.slot = state->slot;
     shaper.span = state->span;
     /* Every codepoint with a successor before `end` is final; the last one
@@ -119,6 +127,67 @@ int rmgui_font_measure_prefix(const void *font, const char *text,
     state->span = shaper.span;
     *out_w = width > (uint64_t)INT_MAX ? INT_MAX : (int)width;
     *out_h = rmgui_font_line_height(font_px);
+    return 0;
+}
+
+int rmgui_font_measure_prefix(const void *font, const char *text,
+    size_t length, size_t start, size_t end, int font_px, void *cursor,
+    int *out_w, int *out_h)
+{
+    return measure_prefix(NULL, font, text, length, start, end, font_px,
+                          cursor, out_w, out_h);
+}
+
+void rmgui_font_metrics_init(rmgui_font_metrics_t *metrics,
+                              const rmgui_font_t *font)
+{
+    if (metrics) {
+        memset(metrics, 0, sizeof *metrics);
+        metrics->font = font;
+    }
+}
+
+int rmgui_font_metrics_measure_prefix(const void *ud, const char *text,
+    size_t length, size_t start, size_t end, int font_px, void *cursor,
+    int *out_w, int *out_h)
+{
+    rmgui_font_metrics_t *metrics = (rmgui_font_metrics_t *)ud;
+    if (!metrics)
+        return -1;
+    return measure_prefix(metrics, metrics->font, text, length, start, end,
+                          font_px, cursor, out_w, out_h);
+}
+
+int rmgui_font_metrics_measure_layout(const void *ud, const char *text,
+    int font_px, int max_w, int *out_w, int *out_h)
+{
+    rmgui_font_metrics_t *metrics = (rmgui_font_metrics_t *)ud;
+    if (!metrics || shaping_face(metrics->font, text, font_px) == NULL ||
+        !out_w || !out_h)
+        return -1;
+    size_t length = strlen(text);
+    if (max_w <= 0) {
+        rmgui_text_prefix_cursor_t cursor = {0};
+        return rmgui_font_metrics_measure_prefix(metrics, text, length, 0,
+            length, font_px, cursor.bytes, out_w, out_h);
+    }
+    int widest = 0, height = 0;
+    for (size_t offset = 0;;) {
+        rmgui_text_line_t line;
+        if (rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
+                rmgui_font_metrics_measure_layout,
+                rmgui_font_metrics_measure_prefix, metrics, &line) != 0 ||
+            height > INT_MAX - line.height)
+            return -1;
+        if (line.width > widest)
+            widest = line.width;
+        height += line.height;
+        if (line.next <= offset || line.next >= length)
+            break;
+        offset = line.next;
+    }
+    *out_w = max_w > 0 && widest > max_w ? max_w : widest;
+    *out_h = height;
     return 0;
 }
 

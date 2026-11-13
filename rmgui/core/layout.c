@@ -2,6 +2,7 @@
  * reset. */
 #include "layout_internal.h"
 
+#include "font.h"
 #include <string.h>
 
 void rmgui_layout_init(rmgui_layout_t *k)
@@ -42,10 +43,23 @@ void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn call
         return;
     k->measure_text = callback;
     k->measure_text_ud = ud;
+    k->measure_prefix = callback == rmgui_font_measure_layout ?
+        rmgui_font_measure_prefix :
+        callback == rmgui_font_metrics_measure_layout ?
+        rmgui_font_metrics_measure_prefix : NULL;
     for (i = 0; i < k->node_count; ++i) {
         k->nodes[i].measure_avail_w = RMGUI__LAYOUT_NO_KEY;
+        k->nodes[i].text_flow_valid = 0;
         k->nodes[i].dirty |= RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;
     }
+}
+
+void rmgui_layout_set_text_prefix(rmgui_layout_t *k, rmgui_text_prefix_fn prefix)
+{
+    if (!k)
+        return;
+    rmgui_layout_set_text_measure(k, k->measure_text, k->measure_text_ud);
+    k->measure_prefix = prefix;
 }
 
 void rmgui_layout_reset(rmgui_layout_t *k)

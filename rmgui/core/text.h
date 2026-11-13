@@ -13,8 +13,9 @@
 
 /* Measures NUL-terminated `text` at `font_px`: max_w 0 measures one
  * unwrapped line, max_w > 0 the text wrapped at that width. `ud` is the
- * provider's context (for the built-in font, the rmgui_font_t), which a
- * measurement only reads. Returns 0 with *out_w >= 0 and *out_h >= 0 (the
+ * provider's context (for the built-in font, the rmgui_font_t). Its provider
+ * defines whether measurement only reads it or fills caller-owned caches.
+ * Returns 0 with *out_w >= 0 and *out_h >= 0 (the
  * line breaker additionally requires *out_h >= 1); any other return is a
  * failure the caller propagates. */
 typedef int (*rmgui_text_measure_fn)(const void *ud, const char *text,

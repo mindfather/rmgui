@@ -81,13 +81,14 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
  *   - `text_truncated`: the first `text_bytes` bytes of `text` as one line
  *     at (text_x, text_y), followed, when `text_ellipsis`, by U+2026 at
  *     the prefix's end (the two runs the kernel measured);
- *   - otherwise every line rmgui_text_flow_line_prefix produces at the
- *     published `flow_w` (0: lines end only at newlines), one line height
- *     apart from text_y; rows below the visible area are not flowed.
+ *   - otherwise the retained `text_lines`, when supplied, or the lines
+ *     rmgui_text_flow_line_prefix produces at the published `flow_w`
+ *     (0: lines end only at newlines), one line height apart from text_y.
+ *     Retained lines are never re-measured, including clipped-away rows.
  * `text` must be the node's NUL-terminated text (strlen <
  * RMGUI_TEXT_MEASURE_CAP; longer text paints nothing on the wrapped path)
- * and `font` the font the kernel measured it with. NULL `fb`, `font`,
- * `node` or `text` paints nothing.
+ * and `font` and `font_px` the face and pixel size the kernel measured it
+ * with. NULL `fb`, `font`, `node` or `text` paints nothing.
  */
 void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,

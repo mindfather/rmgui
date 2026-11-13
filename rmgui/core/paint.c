@@ -188,6 +188,7 @@ void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
     int64_t bottom;
     int64_t y;
     int line_height;
+    size_t line_index = 0;
 
     if (fb == NULL || font == NULL || node == NULL || text == NULL)
         return;
@@ -203,12 +204,16 @@ void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
     bottom = (int64_t)visible.y + visible.h;
     y = node->text_y;
     for (offset = 0; offset < length && y < bottom; y += line_height) {
-        if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
-                                        node->flow_w,
-                                        rmgui_font_measure_layout,
-                                        rmgui_font_measure_prefix, font,
-                                        &flow) != 0 ||
-            flow.next <= offset)
+        if (node->text_lines) {
+            if (line_index >= node->text_line_count)
+                return;
+            flow = node->text_lines[line_index++];
+        } else if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
+                node->flow_w, rmgui_font_measure_layout,
+                rmgui_font_measure_prefix, font, &flow) != 0) {
+            return;
+        }
+        if (flow.next <= offset)
             return;
         if (flow.end > offset && y + line_height > visible.y)
             rmgui_paint_text_to(fb, font, node->rect, node->clip, node->text_x,

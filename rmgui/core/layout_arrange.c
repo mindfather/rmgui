@@ -551,6 +551,15 @@ static int publish_text(rmgui_layout_t *k, const rmgui_layout_entry_t *n, rmgui_
         out->flow_w = text_w;
     if (!n->text || !k->measure_text)
         return 0;
+    if (n->text_lines[0] && rmgui__layout_is_text_leaf(n->kind) &&
+        x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP && text_w > 0) {
+        if (rmgui__layout_measure_text_leaf(k, n, text_w, &width, &h) != 0)
+            return -1;
+        out->text_lines = n->text_lines[n->text_flow_bank];
+        out->text_line_count = n->text_line_count;
+        out->text_w = width;
+        out->text_h = h;
+    }
     if (x == RMGUI_LAYOUT_AXIS_OVERFLOW_ELLIPSIS && rmgui__layout_is_text_leaf(n->kind)) {
         if (rmgui__layout_measure_text(k, n, n->text, 0, &width, &h) != 0)
             return -1;
@@ -562,7 +571,7 @@ static int publish_text(rmgui_layout_t *k, const rmgui_layout_entry_t *n, rmgui_
             out->text_truncated = 1;
             out->text_bytes = bytes;
         }
-    } else if (n->text_align != RMGUI_LAYOUT_ALIGN_START &&
+    } else if (!out->text_lines && n->text_align != RMGUI_LAYOUT_ALIGN_START &&
                rmgui__layout_measure_text_leaf(k, n, text_w, &width, &h) != 0) {
         return -1;
     }
@@ -720,7 +729,9 @@ int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, rmgui_rect_t box)
     if (arrange_node(k, root, box, box) == 0 &&
         rmgui__layout_publish(k, root, box) == 0)
         return 0;
-    for (i = 0; i < k->node_count; ++i)
+    for (i = 0; i < k->node_count; ++i) {
         k->nodes[i].dirty = RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;
+        k->nodes[i].text_flow_valid = 0;
+    }
     return -1;
 }

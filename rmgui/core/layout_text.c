@@ -70,6 +70,46 @@ int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t
     return 0;
 }
 
+static int measure_retained(rmgui_layout_t *k, rmgui_layout_entry_t *e,
+                             int max_w, int *out_w, int *out_h)
+{
+    if (e->text_flow_valid && e->text_flow_w == max_w) {
+        *out_w = e->text_w;
+        *out_h = e->text_h;
+        return 0;
+    }
+    const char *text = e->text ? e->text : "";
+    const void *ud = e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
+    size_t length = strlen(text), count = 0;
+    unsigned bank = 1u - k->front;
+    int widest = 0, height = 0;
+    e->text_flow_valid = 0;
+    for (size_t offset = 0;;) {
+        rmgui_text_line_t line;
+        if (count == e->text_line_capacity ||
+            rmgui_text_flow_line_prefix(text, length, offset, e->font_px,
+                max_w, k->measure_text, k->measure_prefix, ud, &line) != 0 ||
+            height > INT_MAX - line.height)
+            return -1;
+        e->text_lines[bank][count++] = line;
+        if (line.width > widest)
+            widest = line.width;
+        height += line.height;
+        if (line.next <= offset || line.next >= length)
+            break;
+        offset = line.next;
+    }
+    e->text_line_count = count;
+    e->text_flow_bank = (uint8_t)bank;
+    e->text_flow_w = max_w;
+    e->text_w = max_w > 0 && widest > max_w ? max_w : widest;
+    e->text_h = height;
+    e->text_flow_valid = 1;
+    *out_w = e->text_w;
+    *out_h = e->text_h;
+    return 0;
+}
+
 int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                     int max_w, int *out_w, int *out_h)
 {
@@ -78,6 +118,9 @@ int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_
     int natural_w = 0, natural_h = 0;
     unsigned bytes;
     uint8_t shown;
+    if (e->text_lines[0] && x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP &&
+        max_w > 0 && max_w != RMGUI__LAYOUT_UNBOUNDED)
+        return measure_retained(k, &k->nodes[e - k->nodes], max_w, out_w, out_h);
     if (x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP && max_w > 0 && max_w != RMGUI__LAYOUT_UNBOUNDED)
         return rmgui__layout_measure_text(k, e, text, max_w, out_w, out_h);
     if (rmgui__layout_measure_text(k, e, text, 0, &natural_w, &natural_h) != 0)

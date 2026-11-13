@@ -602,6 +602,22 @@ $(N)/tests/image_png_alloc.o: tests/image_png_alloc.c tests/image_png.c \
 $(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $< $(N_LINK)
 
+$(N)/tests/text_flow.o $(S)/tests/text_flow.o: private RMGUI_CFLAGS += -isystem vendor/stb
+
+$(N)/test-text_flow: $(N)/tests/text_flow.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern \
+	    -o $@ $< $(N_LINK)
+
+$(S)/test-text_flow: $(S)/tests/text_flow.o $(S)/librmgui.a $(S)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) \
+	    -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern \
+	    -o $@ $< $(S_LINK)
+
+
+check-native: $(N)/test-text_flow
+
+check-native-san: $(S)/test-text_flow
+
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
@@ -765,6 +781,7 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-whole-archive
 	$(N)/test-kernel
 	$(N)/test-faces $(RMGUI_TEST_FONT)
+	$(N)/test-text_flow $(RMGUI_TEST_FONT) assets/fonts/NotoSerif-Regular.ttf
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
 	$(N)/test-stb-image-provider
 	$(N)/test-image_png_alloc
@@ -837,6 +854,8 @@ check-native-san: native-san $(RMGUI_TEST_FONT) $(S)/test-consumer \
                   $(FX_TESTS:%=$(S)/test-%)
 	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 	    $(S)/test-consumer
+	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    $(S)/test-text_flow $(RMGUI_TEST_FONT) assets/fonts/NotoSerif-Regular.ttf
 	$(foreach t,$(FX_TESTS),env ASAN_OPTIONS=halt_on_error=1 \
 	    UBSAN_OPTIONS=halt_on_error=1 $(S)/test-$(t) $(FX_ARGS_$(t)) &&) true
 
