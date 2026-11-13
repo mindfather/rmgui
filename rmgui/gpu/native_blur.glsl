@@ -188,10 +188,21 @@ vec4 surface_fetch(vec2 pixel,bool transparent_edge) {
     if (settings.z>0.0) color.rgb*=color.a;
     return color;
 }
+// For texel centres only: the clamped centre floors to the texel the
+// normalised fetch selects, without the divide, flip arithmetic or filter.
+vec4 surface_texel(vec2 center,bool transparent_edge) {
+    if (transparent_edge && (any(lessThan(center,vec2(0.0))) || any(greaterThanEqual(center,source_rect.zw))))
+        return vec4(0.0);
+    ivec2 texel=ivec2(clamp(center,vec2(0.5),image_extent.zw-vec2(0.5)));
+    if (settings.x>0.0) texel.y=int(image_extent.y)-1-texel.y;
+    vec4 color=texelFetch(sampler2D(surface_image,surface_sampler),texel,0);
+    if (settings.z>0.0) color.rgb*=color.a;
+    return color;
+}
 vec4 surface_bilinear(vec2 pixel,bool transparent_edge) {
     vec2 base=floor(pixel-vec2(0.5))+vec2(0.5),f=fract(pixel-vec2(0.5));
-    return mix(mix(surface_fetch(base,transparent_edge),surface_fetch(base+vec2(1.0,0.0),transparent_edge),f.x),
-        mix(surface_fetch(base+vec2(0.0,1.0),transparent_edge),surface_fetch(base+vec2(1.0),transparent_edge),f.x),f.y);
+    return mix(mix(surface_texel(base,transparent_edge),surface_texel(base+vec2(1.0,0.0),transparent_edge),f.x),
+        mix(surface_texel(base+vec2(0.0,1.0),transparent_edge),surface_texel(base+vec2(1.0),transparent_edge),f.x),f.y);
 }
 void main() {
     uint kind=attributes.x;
@@ -209,7 +220,7 @@ void main() {
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
     vec4 color;
     if (kind==4u || kind==5u) color=vec4(1.0);
-    else if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
+    else if (affine && settings.w<0.0) color=surface_texel(floor(pixel)+vec2(0.5),true);
     else if (affine) color=surface_bilinear(pixel,true);
     else if (settings.z>0.0 && kind!=2u) color=surface_bilinear(pixel,false);
     else color=surface_fetch(pixel,false);
