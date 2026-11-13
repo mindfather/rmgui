@@ -485,7 +485,7 @@ static const role_dependency_t baked_dependencies[] = {
     DEP("lion", TEXT, BUTTON, FACE, 0),
     DEP("lion", TEXT_MUTED, PROGRESS, STRIPES, RMGUI_STYLE_STATE_DISABLED),
     DEP("lion", BORDER, WINDOW, TITLE, 0),
-    DEP("lion", BORDER_STRONG, WINDOW, CLOSE, 0),
+    DEP("lion", BORDER_STRONG, WINDOW, CLOSE, RMGUI_STYLE_STATE_PRESSED),
     DEP("lion", ACCENT, TAB, FACE, RMGUI_STYLE_STATE_SELECTED),
     DEP("lion", FOCUS, LIST_ROW, FACE, RMGUI_STYLE_STATE_SELECTED),
     DEP("remix", BACKGROUND, LIST_ROW, FACE, RMGUI_STYLE_STATE_SELECTED),
@@ -553,8 +553,11 @@ static void source_texel_parity(void)
         &rmgui__skin_flat_hairline, &rmgui__skin_remix
     };
     static const int kinds[] = {SK_EXPERIENCE, SK_LION, SK_FLAT, SK_REMIX};
+    static const int scales[] = {100, 125};
     for (size_t name = 0; name < sizeof names / sizeof names[0]; ++name)
-        for (size_t scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme) {
+        for (size_t scheme = 0; scheme < 2 * sizeof schemes / sizeof schemes[0]; ++scheme) {
+            int scale = scales[scheme % 2];
+            int tiers[SK_TIERS] = {100, scale == 100 ? 150 : scale, 200};
             rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
             rmgui_skin_t *declarations = calloc(RMGUI_SKIN_MAX_ENTRIES, sizeof *declarations);
             rmgui_skin_set_t set;
@@ -564,18 +567,19 @@ static void source_texel_parity(void)
             const rmgui_skin_binding_t *binding;
             int height;
             CHECK(declarations != NULL);
-            CHECK(rmgui_style_scheme_apply(&snapshot, schemes[scheme]) == 0);
+            CHECK(rmgui_style_scheme_apply(&snapshot, schemes[scheme / 2]) == 0);
             context.palette = sk_palette_roles(&snapshot);
             if (kinds[name] == SK_EXPERIENCE) {
                 context.scratch = malloc(192u * 144u * 4u);
                 CHECK(context.scratch != NULL);
             }
             CHECK(sk_global_set(&styles[name]->geometry, names[name], kinds[name],
-                declarations, &set, &height) == 0);
+                tiers, declarations, &set, &height) == 0);
             CHECK(rmgui_fb_alloc(&atlas, SK_GLOBAL_SHEET_W, height) == 0);
             for (size_t i = 0; i < set.count; ++i)
                 CHECK(styles[name]->paint(&context, kinds[name], &atlas, &declarations[i]) == 0);
-            owner = rmgui_skin_builtin_create(names[name], &snapshot, NULL, 0);
+            owner = scale == 100 ? rmgui_skin_builtin_create(names[name], &snapshot, NULL, 0) :
+                rmgui_skin_builtin_create_scaled(names[name], &snapshot, scale, NULL, 0);
             CHECK(owner != NULL);
             binding = rmgui_skin_builtin_binding(owner);
             CHECK(binding->count == set.count);

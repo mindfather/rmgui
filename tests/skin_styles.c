@@ -2064,6 +2064,9 @@ static int coverage(const char *out)
                             }
                         printf("ELEMENT name=%s state=%u rect=%d,%d,%d,%d nontext=%d changed=%d\n",
                                name, q.states, q.rect.x, q.rect.y, q.rect.w, q.rect.h, samples, changed);
+                        if (strcmp(styles[s], "lion") == 0 && q.target == RMGUI_SKIN_TARGET_TAB &&
+                            q.part == RMGUI_SKIN_PART_TRACK)
+                            require(samples == 0, name, "segmented strip exposes its track between segments");
                         if ((changed > 0 || matched > 0) && q.target == RMGUI_SKIN_TARGET_WINDOW) {
                             if (q.part == RMGUI_SKIN_PART_BODY) ++visible_body[s][scheme];
                             if (q.part >= RMGUI_SKIN_PART_CLOSE && q.part <= RMGUI_SKIN_PART_RESTORE)
@@ -2098,7 +2101,7 @@ static int coverage(const char *out)
                 unsigned required = (1u << RMGUI_SKIN_PART_TOOLBAR) | (1u << RMGUI_SKIN_PART_STATUS) |
                     (1u << RMGUI_SKIN_PART_THUMB_HORIZONTAL) | (1u << RMGUI_SKIN_PART_TRACK_HORIZONTAL);
                 if (strcmp(styles[s], "lion") == 0)
-                    required |= (1u << RMGUI_SKIN_PART_TRACK) | (1u << RMGUI_SKIN_PART_FILL) |
+                    required |= (1u << RMGUI_SKIN_PART_FILL) |
                         (1u << RMGUI_SKIN_PART_TAB_SEGMENT_FIRST) | (1u << RMGUI_SKIN_PART_TAB_SEGMENT_LAST);
                 require((exposed[s][scheme] & required) == required, styles[s],
                         "toolbar/status/segments/horizontal art lacked exposed scene evidence");

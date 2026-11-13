@@ -18,11 +18,9 @@
 #define DESKTOP_W 520
 #define DESKTOP_H 240
 #define READOUT_LINES 5
-#define TASKBAR_H 30
 #define CURSOR_W 12
 #define CURSOR_H 19
 #define CAPTION_PAD 6
-#define TRAY_INSET 8
 #define MAX_WINDOWS 5
 #define DESK_WINDOWS (desktop_is_taskbar() && !period_shell() ? 4 : MAX_WINDOWS)
 /* The cursor's place when the pointer is off the desktop, in percent. */
@@ -35,6 +33,8 @@
 enum { HAS_CLOSE = RMGUI_WINDOW_FRAME_CLOSE, HAS_MINIMIZE = RMGUI_WINDOW_FRAME_MINIMIZE };
 static const char *const DEMOS[] = {"LEGACY", "EXPERIENCE", "LION"};
 static rmgui_rect_t demo_cells[3];
+/* The WINDOW page's readout cell that restores every window. */
+static rmgui_rect_t reopen_cell;
 static char maximize_hotspots[MAX_WINDOWS][64];
 static char resize_hotspots[MAX_WINDOWS][64];
 
@@ -408,7 +408,7 @@ int desktop_build(int readout_parent, int desktop_parent)
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, DESKTOP_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
 
-    if (taskbar_mesh_prepare() != 0)
+    if (desktop_is_taskbar() && taskbar_mesh_prepare() != 0)
         return -1;
     node.focusable = 1;
     readout.focusable = 1;
@@ -595,8 +595,9 @@ static int declare(const rmgui_style_resolved_t *window,
                    const rmgui_desktop_style_resolved_t *desktop)
 {
     int line_h = rmgui_font_line_height(body_px());
-    int taskbar_h = dpx(period_shell() ? (showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 22 : 24) :
-                       desktop_is_taskbar() ? taskbar_icon_size() : TASKBAR_H);
+    int taskbar_h = !desktop_is_taskbar() ? 0 :
+        dpx(period_shell() ? (showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 22 : 24) :
+                             taskbar_icon_size());
     size_t n = 0;
     int id;
     showcase_chrome_spec_t spec = desktop_chrome_spec();
@@ -621,9 +622,11 @@ static int declare(const rmgui_style_resolved_t *window,
         decl.metrics.taskbar_buttons_left =
             desktop->start_orb_left + diameter + dpx(4);
         decl.metrics.tray_cell_width = 4 * taskbar_h;
+        decl.metrics.tray_count = 1;
+    } else {
+        decl.metrics.start_orb = (rmgui_rect_t){0, 0, 0, 0};
     }
     decl.metrics.taskbar_top = area.h;
-    decl.metrics.tray_count = desktop_is_taskbar() ? 1 : SHOW(RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
     for (id = 0; id < DESK_WINDOWS; ++id) {
         rmgui_window_frame_window_decl_t *wd = &decl.windows[n];
         int title_w = text_w(title_of(id), window->font_px);
@@ -684,7 +687,7 @@ static int declare(const rmgui_style_resolved_t *window,
         ++n;
     }
     decl.window_count = n;
-    decl.taskbar_count = n;
+    decl.taskbar_count = desktop_is_taskbar() ? n : 0;
     if (g.pointer_inside && rect_contains(desk_rect, g.pointer_x, g.pointer_y)) {
         decl.cursor_x = g.pointer_x;
         decl.cursor_y = g.pointer_y;
@@ -758,13 +761,17 @@ static int arrange(void)
                 catalog.tray.y, catalog.taskbar.h, catalog.taskbar.h};
     }
     memset(demo_cells, 0, sizeof demo_cells);
-    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, READOUT_CELL), &index) == 0 &&
+    reopen_cell = (rmgui_rect_t){0, 0, 0, 0};
+    if (!desktop_is_taskbar() &&
+        rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, READOUT_CELL), &index) == 0 &&
         (node = rmgui_layout_snapshot_node(&g.kernel, index)) != NULL) {
         int line_h = rmgui_font_line_height(body_px());
         int j;
         for (j = 0; j < 3; ++j)
-            demo_cells[j] = (rmgui_rect_t){node->rect.x + j * node->rect.w / 3,
-                node->rect.y + line_h, node->rect.w / 3, line_h};
+            demo_cells[j] = (rmgui_rect_t){node->rect.x + j * node->rect.w / 4,
+                node->rect.y + line_h, node->rect.w / 4, line_h};
+        reopen_cell = (rmgui_rect_t){node->rect.x + 3 * node->rect.w / 4,
+            node->rect.y + line_h, node->rect.w / 4, line_h};
     }
     desk.pointer_x = g.pointer_x;
     desk.pointer_y = g.pointer_y;
@@ -886,13 +893,36 @@ static int cell_at(int x, int y)
     return PRESSED_NONE;
 }
 
+/* The mesh icon the pointer hovers in the Experience shell's taskbar, as the
+ * last arranged frame paints it: 0 the start globe, otherwise a tray or task
+ * icon; -1 none. rect, when given, receives the hovered hit's rectangle. */
+static int shell_taskbar_hover(rmgui_rect_t *rect)
+{
+    size_t i;
+    if (showcase_chrome_active() != SHOWCASE_CHROME_VISTA)
+        return -1;
+    for (i = 0; i < shell_layout.hit_count; ++i) {
+        const desktop_shell_hit_t *hit = &shell_layout.hits[i];
+        int icon = hit->kind == DESKTOP_HIT_START ? 0 :
+            hit->kind == DESKTOP_HIT_TRAY ? hit->item + 1 :
+            hit->kind == DESKTOP_HIT_TASK && hit->window_id != 0 ? hit->window_id + 1 : -1;
+        if (icon < 0 || !(desktop_vista_hit_state(&shell_frame, hit) & RMGUI_STYLE_STATE_HOVER))
+            continue;
+        if (rect != NULL) *rect = hit->rect;
+        return icon;
+    }
+    return -1;
+}
+
 int desktop_taskbar_hover(void)
 {
     int cell;
-    if (!arranged || period_shell())
+    if (!arranged)
         return -1;
+    if (period_shell())
+        return shell_taskbar_hover(NULL);
     if (!desktop_is_taskbar())
-        return g.pointer_inside && start_at(g.pointer_x, g.pointer_y) ? 0 : -1;
+        return -1;
     cell = g.pointer_inside ? cell_at(g.pointer_x, g.pointer_y) : PRESSED_NONE;
     if (cell != PRESSED_NONE)
         return cell == PRESSED_START ? 0 : cell + 1;
@@ -939,6 +969,20 @@ static void reopen_closed(void)
         desk.maximized[id] = 0;
         raise_window(id);
     }
+}
+
+/* The WINDOW page has no taskbar: its REOPEN cell brings back every
+ * minimized window where it was and every closed one at its default place. */
+static void restore_all(void)
+{
+    int id;
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        if (desk.state[id] != WIN_MINIMIZED)
+            continue;
+        desk.state[id] = WIN_OPEN;
+        raise_window(id);
+    }
+    reopen_closed();
 }
 
 /* Ends every pointer interaction: the drag, the control press, the cell. */
@@ -1155,6 +1199,12 @@ static int desktop_event_impl(size_t index, const rmgui_input_t *in)
         if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
             if (desktop_is_taskbar())
                 return 0;
+            if (rect_contains(reopen_cell, in->u.pointer.x, in->u.pointer.y)) {
+                let_go();
+                restore_all();
+                damage_full();
+                return 1;
+            }
             for (i = 0; i < 3; ++i) {
                 if (!rect_contains(demo_cells[i], in->u.pointer.x, in->u.pointer.y))
                     continue;
@@ -1569,12 +1619,17 @@ unsigned desktop_advance(uint16_t dt_ms)
             damage_rect(animation.damage);
         moving |= animation.active;
     }
+    if (period_shell() && dt_ms != 0) {
+        rmgui_rect_t rect;
+        int hover = shell_taskbar_hover(&rect);
+        if (hover == 0 || hover >= 2) damage_rect(rect);
+    }
     if (!period_shell() && dt_ms != 0) {
         int hover = desktop_taskbar_hover();
         if (hover == 0) damage_rect(catalog.start_orb);
         else if (hover >= 2 && hover <= 4) damage_rect(tray_icons[hover - 1]);
     }
-    return moving | (!period_shell() && desktop_taskbar_hover() == 0);
+    return moving | (desktop_taskbar_hover() == 0);
 }
 
 /* ------------------------------------------------------------- hotspots */
@@ -1618,6 +1673,10 @@ int desktop_hotspots(void)
         if (push_hotspot(id == 0 ? "desk-legacy" : id == 1 ? "desk-experience" : "desk-lion",
                          DEMOS[id], g.page, demo_cells[id]) != 0)
             return -1;
+    if (!desktop_is_taskbar() &&
+        push_hotspot("desk-reopen", "reopen closed and minimized windows", g.page,
+                     reopen_cell) != 0)
+        return -1;
     if (period_shell()) {
         size_t i;
         for (i = 0; i < shell_layout.hit_count; ++i) {
@@ -1681,10 +1740,9 @@ int desktop_hotspots(void)
                 return -1;
         }
     }
-    if (period_shell())
+    if (period_shell() || !desktop_is_taskbar())
         return 0;
-    if (desktop_is_taskbar() &&
-        push_hotspot("taskbar-start", "globe: reopen closed windows", g.page,
+    if (push_hotspot("taskbar-start", "globe: reopen closed windows", g.page,
                      catalog.start_orb) != 0)
         return -1;
     return push_hotspot("desk-start", "globe: reopen closed windows", g.page,
@@ -1952,25 +2010,10 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
               desk.state[slot_window[i]] == WIN_MINIMIZED ? window->text_disabled
                                                           : window->text);
     }
-    for (i = 0; i < catalog.tray_count; ++i) {
-        if (desktop_is_taskbar())
-            break;
-        rmgui_rect_t cell = inset(catalog.tray_cells[i], dpx(TRAY_INSET));
-        if (catalog.tray_cells[i].w <= 2 * dpx(TRAY_INSET))
-            continue;
-        if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL,
-                                 RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
-                                 cell, clip) != 1) {
-            fill(target, prepare, cell, clip, palette(desktop->start_orb_palette[1 + i % 5u]));
-            bevel(target, prepare, cell, clip, opaque(window->bevel_dark),
-                  opaque(window->bevel_light));
-        }
-    }
-    if (desktop_is_taskbar())
-        for (i = 0; i < 4; ++i)
-            taskbar_icon_paint(target, prepare, (int)i + 1, tray_icons[i], clip,
-                desk.state[i] == WIN_MINIMIZED, (int)i == active,
-                desktop_taskbar_hover() == (int)i + 1, window, desktop);
+    for (i = 0; i < 4; ++i)
+        taskbar_icon_paint(target, prepare, (int)i + 1, tray_icons[i], clip,
+            desk.state[i] == WIN_MINIMIZED, (int)i == active,
+            desktop_taskbar_hover() == (int)i + 1, window, desktop);
     if (catalog.clock_cell.w > 0) {
         if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
@@ -2321,6 +2364,8 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
                 for (j = 0; j < 3; ++j)
                     label(target, prepare, demo_cells[j], node->clip, DEMOS[j], body_px(),
                           j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
+                label(target, prepare, reopen_cell, node->clip, "REOPEN", body_px(),
+                      g.style.colors.text);
             } else {
                 rmgui_rect_t row_rect = node->rect;
                 const char *name = rmgui_showcase_skin_name(g.skin);
@@ -2333,10 +2378,13 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
         }
         switch (n) {
         case 0:
-            if (arranged)
+            if (arranged && desktop_is_taskbar())
                 (void)snprintf(line, sizeof line,
                     "catalog: %zu windows, %zu taskbar cells, %zu/%zu tray",
                     catalog.window_count, cells_shown, tray_shown, catalog.tray_count);
+            else if (arranged)
+                (void)snprintf(line, sizeof line, "catalog: %zu windows, no taskbar band",
+                               catalog.window_count);
             else
                 (void)snprintf(line, sizeof line, "catalog: the declaration was refused");
             break;
@@ -2363,7 +2411,9 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
             list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
             list_windows(closed, sizeof closed, WIN_CLOSED);
             (void)snprintf(line, sizeof line,
-                "minimized: %s; closed: %s (the globe reopens)", hidden, closed);
+                desktop_is_taskbar() ? "minimized: %s; closed: %s (the globe reopens)"
+                                     : "minimized: %s; closed: %s (REOPEN restores both)",
+                hidden, closed);
             break;
         }
         showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
@@ -2487,14 +2537,12 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
             continue;
         desktop_paint_window(target, prepare, id, clip);
     }
-    if (!desktop_is_taskbar())
-        paint_taskbar(target, prepare, &rs, &shell, clip);
     if (period_shell()) {
         if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
             desktop_tiger_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_FOREGROUND, clip);
         else
             desktop_vista_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_FOREGROUND, clip);
-    } else {
+    } else if (desktop_is_taskbar()) {
         taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0,
                           desk.pressed_cell == PRESSED_START && desktop_taskbar_hover() == 0,
                           desktop_taskbar_hover() == 0, &rs, &shell);

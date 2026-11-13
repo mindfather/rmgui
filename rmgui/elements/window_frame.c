@@ -104,7 +104,7 @@ static int window_metrics_valid(const rmgui_window_frame_metrics_t *m)
 
 static int desktop_metrics_valid(const rmgui_window_frame_metrics_t *m)
 {
-    return m->taskbar_top >= 0 && m->taskbar_height > 0 &&
+    return m->taskbar_top >= 0 && m->taskbar_height >= 0 &&
            m->taskbar_buttons_left >= 0 && m->taskbar_button_gap >= 0 &&
            m->taskbar_button_padding_x >= 0 && m->tray_cell_width >= 0 &&
            m->clock_min_width >= 0 && m->clock_margin_right >= 0 &&
@@ -558,10 +558,12 @@ static int catalog_pass(const rmgui_window_frame_decl_t *d,
                  (int64_t)d->desktop.y + m->taskbar_top + m->start_orb.y,
                  m->start_orb.w, m->start_orb.h) != 0 ||
         put_rect(&cursor, d->cursor_x, d->cursor_y, m->cursor_width,
-                 m->cursor_height) != 0 ||
-        plan_taskbar(d, &plan) != 0 ||
-        place_taskbar(d, &plan, taskbar.y, out) != 0 ||
-        place_tray(d, &plan, taskbar.y, out) != 0)
+                 m->cursor_height) != 0)
+        return -1;
+    if (m->taskbar_height > 0 &&
+        (plan_taskbar(d, &plan) != 0 ||
+         place_taskbar(d, &plan, taskbar.y, out) != 0 ||
+         place_tray(d, &plan, taskbar.y, out) != 0))
         return -1;
     for (i = 0; i < d->window_count; ++i) {
         if (arrange_window(m, &d->windows[i], &window) != 0)

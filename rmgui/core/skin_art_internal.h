@@ -367,8 +367,10 @@ static inline void sk_global_geometry(const sk_global_style_t *s, int skin, rmgu
         *iy = (*h - 1) / 2;
 }
 
-static inline int sk_global_set(const sk_global_style_t *style, const char *name, int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
-                         int *height)
+/* tiers are strictly increasing percentages, one per sheet slot. */
+static inline int sk_global_set(const sk_global_style_t *style, const char *name, int skin,
+                         const int tiers[SK_TIERS], rmgui_skin_t *scratch,
+                         rmgui_skin_set_t *set, int *height)
 {
     static const uint8_t states[] = {0, GH, GP, GF, GD, GS, GA};
     int x = 0, y = 0, row = 0;
@@ -396,7 +398,7 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                     continue;
                 for (t = 0; t < SK_TIERS; ++t) {
                     rmgui_skin_t e = {0};
-                    int w, h, ix, iy, tier = SK_TIER_PERCENT[t];
+                    int w, h, ix, iy, tier = tiers[t];
                     if (count == RMGUI_SKIN_MAX_ENTRIES) {
                         return -1;
                     }
@@ -420,8 +422,8 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                     x += w + 1;
                     if (h > row)
                         row = h;
-                    e.left = e.right = (uint16_t)sk_px(ix, tier);
-                    e.top = e.bottom = (uint16_t)sk_px(iy, tier);
+                    e.left = e.right = (uint16_t)sk_clamp(sk_px(ix, tier), 0, w / 2);
+                    e.top = e.bottom = (uint16_t)sk_clamp(sk_px(iy, tier), 0, h / 2);
                     scratch[count++] = e;
                 }
             }

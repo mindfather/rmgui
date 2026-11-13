@@ -31,20 +31,22 @@ desk_inside() {
 desk_w=1180
 
 # win-idle: five windows, all open, declaration order back to front; the
-# desktop fills the sheet's height down to its bottom edge, the taskbar is
-# its bottom band and the area every window is kept in is the rest of it.
-# Catches a desktop left at a fixed height above empty sheet, a taskbar
-# drawn anywhere but the bottom, and windows placed outside the area.
+# desktop fills the sheet's height down to its bottom edge with no taskbar
+# band, so the area every window is kept in is the whole desktop, and no
+# taskbar or globe target is published. Catches a desktop left at a fixed
+# height above empty sheet, a band still reserved under the windows, and
+# windows placed outside the area.
 f=$out/win-idle.txt
 show win-idle --page 6 --receipt --sheet "$out/win-idle.raw" || fail "win-idle did not run"
 # shellcheck disable=SC2046
 set -- $(desk_rect "$f" 1 desktop desktop) $(desk_rect "$f" 1 desktop taskbar) \
     $(desk_rect "$f" 1 desktop area) $(field_of "$f" LAYOUT 1 sheet | tr ',' ' ')
 [ "$#" = 16 ] || fail "win-idle: no DESK desktop, taskbar or area, or no LAYOUT sheet"
-[ $(($2 + $4)) = $((${14} + ${16})) ] && [ $(($6 + $8)) = $(($2 + $4)) ] &&
-    [ "$5" = "$1" ] && [ "$7" = "$3" ] && [ "$9" = "$1" ] && [ "${10}" = "$2" ] &&
-    [ "${11}" = "$3" ] && [ $((${10} + ${12})) = "$6" ] ||
-    fail "win-idle: desktop $1,$2 ${3}x$4, taskbar $5,$6 ${7}x$8, area $9,${10} ${11}x${12} against sheet bottom $((${14} + ${16}))"
+[ $(($2 + $4)) = $((${14} + ${16})) ] && [ "$8" = 0 ] &&
+    [ "$9" = "$1" ] && [ "${10}" = "$2" ] && [ "${11}" = "$3" ] && [ "${12}" = "$4" ] ||
+    fail "win-idle: desktop $1,$2 ${3}x$4, taskbar height $8, area $9,${10} ${11}x${12} against sheet bottom $((${14} + ${16}))"
+! desk_hot "$f" 1 desk-start && ! desk_hot "$f" 1 desk-task-notes && desk_hot "$f" 1 desk-reopen ||
+    fail "win-idle: the WINDOW page publishes a taskbar or globe target, or no REOPEN cell"
 desk_area="$9 ${10} ${11} ${12}"
 [ "$(desk "$f" 1 desktop z)" = notes,mail,clock,welcome,card ] &&
     [ "$(desk "$f" 1 desktop active)" = card ] && [ "$(desk "$f" 1 desktop drag)" = - ] ||
@@ -125,10 +127,10 @@ set -- $(desk_rect "$out/win-idle.txt" 1 notes frame) $(desk_rect "$f" 1 notes f
     fail "win-drag: the pixel under Notes' old title corner did not change"
 
 # win-clamp: dragged far past each corner, Notes stops at the area's
-# top-left and then its bottom-right, above the taskbar; resized to the
-# minimum surface, every open window is still inside the smaller area.
-# Catches a drag bounded by the surface or the whole desktop (over the
-# taskbar) and dragged frames kept outside an area that shrank.
+# top-left and then its bottom-right; resized to the minimum surface, every
+# open window is still inside the smaller area. Catches a drag bounded by
+# the surface instead of the desktop and dragged frames kept outside an
+# area that shrank.
 f=$out/win-clamp.txt
 show win-clamp --page 6 --drag desk-title-notes @-3000,-3000 --receipt \
     --drag desk-title-notes @5000,5000 --receipt --resize 720x520 --receipt ||
@@ -168,49 +170,42 @@ show win-raise --page 6 --click desk-title-mail --receipt --sheet "$out/win-rais
         "$(pixel "$out/win-raise-b.raw" $desk_w $(($1 + 3)) $(($2 + $4 - 4)))" ] ||
     fail "win-raise: at $ox,$oy the raised Notes does not paint over Mail's title"
 
-# win-taskbar: minimize hides Notes (no title hotspot, the desktop shows
-# through its old title) and keeps its taskbar cell; the cell restores and
-# raises it, a second click minimizes it again; a cell raises a window behind
-# others without minimizing it; the active Welcome window, which has no
-# minimize control, stays open on its cell. Catches a minimized window still
-# painted or hit, a cell that only toggles, and a taskbar that minimizes a
-# window its chrome cannot minimize.
-f=$out/win-taskbar.txt
-show win-taskbar --page 6 --click desk-minimize-notes --receipt --sheet "$out/win-min.raw" \
-    --click desk-task-notes --receipt --click desk-task-notes --receipt \
-    --click desk-task-mail --receipt --click desk-task-welcome --receipt \
-    --click desk-task-welcome --receipt || fail "win-taskbar did not run"
+# win-minimize: minimize hides Notes (no title hotspot, the desktop shows
+# through its old title) without closing it; REOPEN restores it where it was
+# and raises it. Welcome, which has no minimize control, cannot be hidden.
+# Catches a minimized window still painted or hit, and a restore that
+# forgets the frame.
+f=$out/win-minimize.txt
+show win-minimize --page 6 --drag desk-title-notes @30,20 --receipt \
+    --click desk-minimize-notes --receipt --sheet "$out/win-min.raw" \
+    --click desk-reopen --receipt || fail "win-minimize did not run"
 # shellcheck disable=SC2046
-set -- $(desk_rect "$out/win-idle.txt" 1 notes title) $desk_area
-[ "$(desk "$f" 1 notes state)" = minimized ] && [ "$(desk "$f" 1 desktop z)" = mail,clock,welcome,card ] &&
-    ! desk_hot "$f" 1 desk-title-notes && desk_hot "$f" 1 desk-task-notes &&
+set -- $(desk_rect "$f" 1 notes title) $desk_area
+[ "$(desk "$f" 2 notes state)" = minimized ] && [ "$(desk "$f" 2 desktop z)" = mail,clock,welcome,card ] &&
+    ! desk_hot "$f" 2 desk-title-notes &&
     [ "$(pixel "$out/win-min.raw" $desk_w $(($1 + 4)) $(($2 + 4)))" = \
         "$(pixel "$out/win-min.raw" $desk_w $(($5 + 1)) $(($6 + 1)))" ] ||
-    fail "win-taskbar: minimized Notes is $(desk "$f" 1 notes state), still painted or hit, or lost its cell"
-[ "$(desk "$f" 2 notes state)" = open ] && [ "$(desk "$f" 2 desktop active)" = notes ] &&
-    [ "$(desk "$f" 3 notes state)" = minimized ] ||
-    fail "win-taskbar: Notes' cell did not restore and raise it ($(desk "$f" 2 notes state), active $(desk "$f" 2 desktop active)), then minimize it ($(desk "$f" 3 notes state))"
-[ "$(desk "$f" 4 mail state)" = open ] && [ "$(desk "$f" 4 desktop active)" = mail ] &&
-    [ "$(desk "$f" 5 desktop active)" = welcome ] && [ "$(desk "$f" 6 welcome state)" = open ] &&
-    [ "$(desk "$f" 6 desktop active)" = welcome ] ||
-    fail "win-taskbar: a cell did not raise Mail and Welcome, or minimized Welcome, which has no minimize control"
+    fail "win-minimize: minimized Notes is $(desk "$f" 2 notes state), still painted or hit"
+[ "$(desk "$f" 3 notes state)" = open ] && [ "$(desk "$f" 3 desktop active)" = notes ] &&
+    [ "$(desk "$f" 3 notes frame)" = "$(desk "$f" 1 notes frame)" ] &&
+    [ "$(desk "$f" 3 welcome state)" = open ] ||
+    fail "win-minimize: REOPEN left Notes $(desk "$f" 3 notes state) at $(desk "$f" 3 notes frame), active $(desk "$f" 3 desktop active)"
 
-# win-close: close removes Clock and the Card (state, paint order, title and
-# taskbar hotspots); Mail and Welcome offer no close; the start orb reopens
-# both in front, at their default frames. Catches a close that only hides,
-# a closed window keeping its taskbar cell, and closed windows lost for good.
+# win-close: close removes Clock and the Card (state, paint order and title
+# hotspots); Mail and Welcome offer no close; REOPEN returns both in front,
+# at their default frames. Catches a close that only hides and closed
+# windows lost for good.
 f=$out/win-close.txt
 show win-close --page 6 --drag desk-title-clock @-40,30 --click desk-close-clock --receipt \
-    --click desk-close-card --receipt --click desk-start --receipt || fail "win-close did not run"
+    --click desk-close-card --receipt --click desk-reopen --receipt || fail "win-close did not run"
 [ "$(desk "$f" 1 clock state)" = closed ] && [ "$(desk "$f" 2 card state)" = closed ] &&
     [ "$(desk "$f" 2 desktop z)" = notes,mail,welcome ] &&
-    ! desk_hot "$f" 2 desk-title-clock && ! desk_hot "$f" 2 desk-task-clock &&
-    ! desk_hot "$f" 2 desk-task-card && [ "$(desk "$f" 2 clock task)" = 0,0,0,0 ] ||
-    fail "win-close: Clock $(desk "$f" 1 clock state) and Card $(desk "$f" 2 card state), z $(desk "$f" 2 desktop z): not removed with their cells"
+    ! desk_hot "$f" 2 desk-title-clock && ! desk_hot "$f" 2 desk-title-card ||
+    fail "win-close: Clock $(desk "$f" 1 clock state) and Card $(desk "$f" 2 card state), z $(desk "$f" 2 desktop z): not removed"
 [ "$(desk "$f" 3 desktop z)" = notes,mail,welcome,clock,card ] &&
     [ "$(desk "$f" 3 clock frame)" = "$(desk "$out/win-idle.txt" 1 clock frame)" ] &&
-    desk_hot "$f" 3 desk-task-clock && desk_hot "$f" 3 desk-task-card ||
-    fail "win-close: the start orb left z $(desk "$f" 3 desktop z), Clock at $(desk "$f" 3 clock frame)"
+    desk_hot "$f" 3 desk-title-clock && desk_hot "$f" 3 desk-title-card ||
+    fail "win-close: REOPEN left z $(desk "$f" 3 desktop z), Clock at $(desk "$f" 3 clock frame)"
 
 # win-rescaled: a drag at scale 100, then a rescale to 200: every window is
 # where a fresh scale-200 run puts it. Catches dragged frames carried across
@@ -223,4 +218,4 @@ b=$(awk '$2 == "DESK" && $3 ~ /^window=/ { print $3, $5 }' "$out/win-rescaled.tx
 [ -n "$a" ] && [ "$a" = "$b" ] ||
     fail "win-rescaled: rescaled from 100 the frames read '$b'; fresh at 200 they read '$a'"
 rm -f "$out"/win-*.raw
-printf 'windows: desktop drag, clamp, raise, minimize, taskbar, close and reopen, control-less chrome PASS\n'
+printf 'windows: drag, clamp, raise, minimize, close and reopen, control-less chrome PASS\n'

@@ -201,22 +201,29 @@ static int content_paint(const rmgui__skin_build_t *context, rmgui_fb_t *fb, con
     return 0;
 }
 
+/* Bars are whole device pixels centred on the button; the cross is two
+ * anti-aliased strokes of the same weight. */
 static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
-    int x, y;
+    rmgui_color_t ink = sk_grey(255, 255);
+    int weight = sk_px(3, e->tier_percent) / 2, span = r.w * 8 / 14;
     if (!(e->states & (GH | GP | GF)) || (e->states & GD)) return;
-    for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
-        int u = (2 * x + 1) * 14 / (2 * r.w) - 7;
-        int v = (2 * y + 1) * 14 / (2 * r.h) - 7;
-        int au = u < 0 ? -u : u, av = v < 0 ? -v : v;
-        int on;
-        if (e->part == RMGUI_SKIN_PART_CLOSE_GLYPH)
-            on = au <= 3 && av <= 3 && (u == v || u == -v);
-        else if (e->part == RMGUI_SKIN_PART_MINIMIZE_GLYPH) on = au <= 3 && v == 0;
-        else on = (au <= 3 && v == 0) || (av <= 3 && u == 0);
-        if (on) sk_put(fb, r.x + x, r.y + y, sk_grey(255, 255));
+    weight += (r.h - weight) & 1;
+    span += (r.w - span) & 1;
+    if (e->part == RMGUI_SKIN_PART_CLOSE_GLYPH) {
+        int32_t width = (int32_t)weight * 45875;
+        rmgui_draw_aa_line(fb, r, sk_point(r, 20, 20), sk_point(r, 44, 44), width,
+                           RMGUI_DRAW_CAP_BUTT, ink, RMGUI_DRAW_MODE_OVER);
+        rmgui_draw_aa_line(fb, r, sk_point(r, 44, 20), sk_point(r, 20, 44), width,
+                           RMGUI_DRAW_CAP_BUTT, ink, RMGUI_DRAW_MODE_OVER);
+        return;
     }
+    rmgui_draw_fill_rect(fb, (rmgui_rect_t){r.x + (r.w - span) / 2,
+        r.y + (r.h - weight) / 2, span, weight}, ink);
+    if (e->part != RMGUI_SKIN_PART_MINIMIZE_GLYPH)
+        rmgui_draw_fill_rect(fb, (rmgui_rect_t){r.x + (r.w - weight) / 2,
+            r.y + (r.h - span) / 2, weight, span}, ink);
 }
 
 static void choice_mark(rmgui_fb_t *fb, const rmgui_skin_t *e,
@@ -268,7 +275,7 @@ static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
                 (size_t)fb->width + (size_t)(r.x + (x ? x : 1))) * 4;
             pixel[0] = sample[0]; pixel[1] = sample[1]; pixel[2] = sample[2];
         }
-        if ((title && y == bw) || (!title && y == r.h - 1)) {
+        if ((title && y == bw) || (e->part == RMGUI_SKIN_PART_TOOLBAR && y == r.h - 1)) {
             rmgui_color_t c = blend(p->background, palette.base, 64);
             pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b;
         }
@@ -377,9 +384,9 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     if (sk_global_caption(e->part)) {
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
             e->part == RMGUI_SKIN_PART_MINIMIZE ? 54 : 90);
-        if (!(e->states & GD))
-            p.border = blend(p.foreground, p.shadow, e->states & GI ? 48 : 32);
+        p.border = blend(e->states & GD ? p.surface : p.accent, sk_grey(0, 255), 64);
         if (e->states & GF) p.border = blend(p.border, p.focus, 32);
+        s.border_px = e->tier_percent < 200 ? 1 : e->tier_percent / 100;
         s.radius_px = r.h / 2;
         s.states |= GS;
         s.states &= ~(GI | GF | GA);

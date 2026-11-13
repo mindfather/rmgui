@@ -36,20 +36,6 @@ static int add_control(rmgui_layout_node_t *node, int parent, unsigned tag_index
     return 0;
 }
 
-static const char *field_caption(const rmgui_style_field_t *row)
-{
-    const char *name = rmgui_style_field_name(row);
-    if ((rmgui_style_section_t)row->section == RMGUI_STYLE_SECTION_DESKTOP &&
-        strncmp(name, "start-orb-palette-", sizeof "start-orb-palette-" - 1u) == 0) {
-        static const char *const captions[] = {
-            "tray-fallback-palette-1", "tray-fallback-palette-2", "tray-fallback-palette-3"};
-        size_t digit = sizeof "start-orb-palette-" - 1u;
-        if (name[digit] >= '1' && name[digit] <= '3')
-            return captions[name[digit] - '1'];
-    }
-    return name;
-}
-
 /*
  * One schema row, one control row. The row's shape comes from the field's
  * kind: a metric gets a track plus single-unit steps, a colour gets one track
@@ -79,7 +65,7 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     int channel;
     int box;
     const char *name = SHOW(rmgui_style_field_name)(row);
-    const char *caption = field_caption(row);
+    const char *caption = name;
 
     memset(var, 0, sizeof *var);
     var->kind = var_kind_of(row);
@@ -250,7 +236,7 @@ static int inspector_min_w(rmgui_layout_node_t *node, size_t column_index)
 static int row_min_w(const rmgui_style_field_t *row)
 {
     char label[RMGUI_SHOWCASE_LINE_CAP];
-    (void)snprintf(label, sizeof label, "* %s", field_caption(row));
+    (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
     return rmgui_font_measure(&g.font, label, strlen(label), body_px()) + dpx(VAR_GAP) +
            dpx(VAR_CONTROLS_W);
 }

@@ -1220,6 +1220,9 @@ void skins_shutdown(void);
 /* The frame's bounded skin cache scope; restore the returned scope afterward. */
 rmgui_skin_cache_t *skins_cache_begin(void);
 void skins_cache_clear(void);
+/* Regenerate the selected provider skin's artwork for g.scale_percent. On
+ * refusal the previous artwork stays installed and a diagnostic is noted. */
+void skins_rescale(void);
 /* 1 when `text` decodes, with the active palette, as a complete schema-2 or
  * schema-3 declaration (role references and skins included); nothing is
  * installed or changed. The paste path asks it before routing text to a

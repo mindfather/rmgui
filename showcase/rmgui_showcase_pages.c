@@ -78,7 +78,7 @@ static int add_bank_strip(int parent, int height, int *used,
     int bank;
 
     node_init(&strip, node_id(TAG_STRIP, 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    strip.gap = dpx(g.style.tab.gap);
+    strip.gap = tab_rs->gap;
     strip.preferred_h = height;
     if (node_append(&strip, parent, &strip_index) != 0)
         return -1;
@@ -114,6 +114,7 @@ static int add_top_bar(int parent)
     int first_page = bank_first(bank_of(g.page));
     int count = bank_size(bank_of(g.page));
     int height = dpx(TAB_H);
+    int tab_gap;
     int bank_w = 0;
     int settings_w;
     int step_w;
@@ -136,6 +137,7 @@ static int add_top_bar(int parent)
         if (size.h > height)
             height = size.h;
     }
+    tab_gap = rs.gap;
 
     bar.gap = dpx(MARGIN);
     bar.preferred_h = height;
@@ -151,7 +153,7 @@ static int add_top_bar(int parent)
         &g.tabs, strip_capacity(widths, count,
                                 g.fb.width - 2 * dpx(MARGIN) - bank_w - dpx(MARGIN) -
                                     settings_w - dpx(MARGIN),
-                                dpx(g.style.tab.gap), step_w));
+                                tab_gap, step_w));
     paged = g.tabs.visible_count < g.tabs.count;
     if (paged) {
         if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 0), "<",
@@ -160,7 +162,7 @@ static int add_top_bar(int parent)
         g.roles[index].role = ROLE_STRIP_STEP;
         g.roles[index].channel = -1;
     }
-    strip.gap = dpx(g.style.tab.gap);
+    strip.gap = tab_gap;
     strip.preferred_h = height;
     strip.flex = 1;
     strip.min_w = 0;

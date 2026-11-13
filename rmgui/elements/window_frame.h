@@ -71,7 +71,8 @@ typedef struct {
     int resize_edge_width;         /* edge resize band, > 0 */
     int title_label_top;           /* label top offset, >= 0 */
     int font_height;               /* label line height, > 0 */
-    int taskbar_top, taskbar_height; /* band offset (>= 0) and height (> 0) */
+    int taskbar_top, taskbar_height; /* band offset and height, >= 0; height 0 declares
+                                      * no band: its cells, tray and clock stay empty */
     int taskbar_buttons_left;      /* first taskbar cell offset, >= 0 */
     int taskbar_button_gap;        /* gap after each taskbar cell, >= 0 */
     int taskbar_button_padding_x;  /* taskbar and clock label inset, >= 0 */

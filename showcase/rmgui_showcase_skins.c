@@ -23,6 +23,7 @@ static rmgui_fb_t local_sheets[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_builtin_t *providers[SK_GLOBAL_COUNT - 1];
 static sk_art_context_t contexts[SK_GLOBAL_COUNT - 1];
 static rmgui_style_colors_t provider_colors[SK_GLOBAL_COUNT - 1];
+static int provider_scales[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_cache_t *sprite_cache;
 static struct {
     int active, palette;
@@ -129,6 +130,24 @@ static int referenced(const rmgui_skin_set_t *set, int skin)
     return 0;
 }
 
+/* The scale a provider is created at: scale itself when the provider
+ * generates a native tier for it, else 100 for the plain 100/150/200 tiers. */
+static int provider_scale(int scale)
+{
+    return scale < 100 || scale > 200 || scale == 150 || scale == 200 ? 100 : scale;
+}
+
+/* The provider scale whose artwork matches set's declarations of skin. */
+static int declared_scale(const rmgui_skin_set_t *set, int skin)
+{
+    size_t i;
+    for (i = 0; i < set->count; ++i)
+        if (provider_scale(set->entries[i].tier_percent) != 100 &&
+            skin_index(set->entries[i].sheet) == skin)
+            return set->entries[i].tier_percent;
+    return 100;
+}
+
 static int provider_images(const rmgui_skin_builtin_t *owner,
     rmgui_skin_image_t *images, size_t *count)
 {
@@ -168,7 +187,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
     unsigned half = g.assets.bound_half ^ 1u;
     unsigned stage = g.assets.declaration_half ^ 1u;
     size_t count = 0, i;
-    int skin, complete = 1;
+    int skin, complete = 1, scales[SK_GLOBAL_COUNT - 1] = {0};
     if (error && error_cap) error[0] = '\0';
     if (material_palette(candidate, decorative, &palette) != 0) goto fail;
     for (i = 0; i < g.assets.image_count; ++i)
@@ -188,7 +207,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
                     scratch = malloc(RMGUI_SKIN_MAX_ENTRIES * sizeof *scratch);
                     if (!scratch) goto fail;
                 }
-                if (sk_global_set(local, SHOWCASE_SKINS[skin].name, skin,
+                if (sk_global_set(local, SHOWCASE_SKINS[skin].name, skin, SK_TIER_PERCENT,
                     selection >= 0 ? g.assets.declarations[stage] : scratch, &built, &height) != 0)
                     goto fail;
                 if (selection >= 0) *set = built;
@@ -203,11 +222,13 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
             images[count++] = (rmgui_skin_image_t){SHOWCASE_SKINS[skin].name,
                 sheets[index].pixels ? &sheets[index] : &local_sheets[index]};
         } else {
+            scales[index] = selection >= 0 ? provider_scale(g.scale_percent) :
+                declared_scale(set, skin);
             chosen[index] = providers[index];
-            if (!chosen[index] || memcmp(&provider_colors[index],
-                &candidate->colors, sizeof candidate->colors)) {
-                pending[index] = SHOW(rmgui_skin_builtin_create)(provider_name(skin),
-                    candidate, error, error_cap);
+            if (!chosen[index] || provider_scales[index] != scales[index] ||
+                memcmp(&provider_colors[index], &candidate->colors, sizeof candidate->colors)) {
+                pending[index] = SHOW(rmgui_skin_builtin_create_scaled)(provider_name(skin),
+                    candidate, scales[index], error, error_cap);
                 if (!pending[index]) goto fail;
                 chosen[index] = pending[index];
             }
@@ -232,7 +253,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
     if (remix.active) {
         if (remix.palette) preview_colors.accent = remix.palette == 1 ?
             candidate->colors.focus : candidate->colors.text_muted;
-        if (!remix.palette && chosen[SK_REMIX - 1]) {
+        if (!remix.palette && chosen[SK_REMIX - 1] && scales[SK_REMIX - 1] == 100) {
             preview_source = chosen[SK_REMIX - 1];
         } else if (remix.owner && !memcmp(&remix.colors,
             &preview_colors, sizeof preview_colors)) {
@@ -283,6 +304,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
             contexts[index].skin = skin;
             contexts[index].palette = palette;
             provider_colors[index] = candidate->colors;
+            provider_scales[index] = scales[index];
         }
     }
     for (i = 0; i < count; ++i) {
@@ -419,6 +441,11 @@ int rmgui_showcase_select_skin(const char *name)
         if (!strcmp(name, SHOWCASE_SKINS[skin].name)) break;
     if (settings_select_skin(skin) != 0) return -1;
     return rmgui_showcase_frame();
+}
+
+void skins_rescale(void)
+{
+    if (g.skin && provider_name(g.skin)) (void)install_skin(g.skin);
 }
 
 int skins_import_candidate(const rmgui_style_snapshot_t *candidate,

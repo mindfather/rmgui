@@ -225,7 +225,8 @@ static void refusals(void)
     declarations[0].source.x = 12; REFUSE("source OOB"); declarations[0].source.x = 0;
     declarations[0].left = 4; REFUSE("inset OOB"); declarations[0].left = 0;
     declarations[0].mode = 2; REFUSE("invalid mode"); declarations[0].mode = 0;
-    declarations[0].tier_percent = 125; REFUSE("invalid tier"); declarations[0].tier_percent = 100;
+    declarations[0].tier_percent = 49; REFUSE("tier below 50"); declarations[0].tier_percent = 100;
+    declarations[0].tier_percent = 401; REFUSE("tier above 400"); declarations[0].tier_percent = 100;
     declarations[0].states = RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_FOCUSED;
     REFUSE("unnormalized declaration state"); declarations[0].states = 0;
     declarations[0].left = 3; declarations[0].tile_center = 1;

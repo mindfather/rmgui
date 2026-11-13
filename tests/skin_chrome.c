@@ -721,6 +721,60 @@ static void aqua_reference_surfaces(void)
     settings_report_checkpoint(1);
 }
 
+/* The host's frame border and the skin's frame ring are one logical length
+ * rounded on both sides; between the ring and the title or content no pixel
+ * may stay unpainted at any scale, fractional ones included. */
+static void frame_ring_meets_content(void)
+{
+    static const struct { const char *skin; showcase_chrome_kind_t kind; } cases[] = {
+        {"experience", SHOWCASE_CHROME_VISTA}, {"lion", SHOWCASE_CHROME_TIGER}
+    };
+    static const int scales[] = {100, 110, 125, 130, 150, 175, 180, 200, 250};
+    static const rmgui_color_t marker = {1, 2, 3, 255};
+    size_t c, s;
+    for (c = 0; c < sizeof cases / sizeof cases[0]; ++c)
+        for (s = 0; s < sizeof scales / sizeof scales[0]; ++s) {
+            int scale = scales[s], x, y, holes = 0;
+            rmgui_fb_t surface = {0};
+            rmgui_style_resolved_t rs;
+            rmgui_window_frame_window_t w;
+            showcase_chrome_spec_t spec = {cases[c].kind, scale, 0, 0, 0};
+            rmgui_rect_t bounds = {0, 0, 400 * scale / 100, 200 * scale / 100};
+            rmgui_target_t target;
+            if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
+                rmgui_showcase_select_skin(cases[c].skin) != 0 ||
+                rmgui_fb_alloc(&surface, bounds.w, bounds.h) != 0 ||
+                resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) != 0 ||
+                showcase_chrome_arrange(&rs, &spec, bounds, 0, 0, 0, &w, NULL) != 0) {
+                fprintf(stderr, "skin-chrome: frame ring setup failed %s scale=%d: %s\n",
+                    cases[c].skin, scale, rmgui_showcase_diagnostic());
+                ++failures;
+                rmgui_fb_free(&surface);
+                rmgui_showcase_shutdown();
+                continue;
+            }
+            target = rmgui_target_cpu(&surface);
+            rmgui_fb_clear(&surface, marker);
+            showcase_rmgui_window_frame_paint(&target, 0, NULL, &rs, &w, bounds, NULL, NULL);
+            x = bounds.w / 3;
+            for (y = 0; y < w.content.y; ++y)
+                holes += memcmp(surface.pixels + ((size_t)y * (size_t)surface.width +
+                    (size_t)x) * 4, &marker, 4) == 0;
+            y = w.content.y + w.content.h / 2;
+            for (x = 0; x < bounds.w; ++x)
+                if (x < w.content.x || x >= w.content.x + w.content.w)
+                    holes += memcmp(surface.pixels + ((size_t)y * (size_t)surface.width +
+                        (size_t)x) * 4, &marker, 4) == 0;
+            if (holes) {
+                fprintf(stderr, "skin-chrome: %s frame leaves %d unpainted pixel(s) beside its "
+                    "title or content at scale=%d\n", cases[c].skin, holes, scale);
+                ++failures;
+            }
+            rmgui_fb_free(&surface);
+            rmgui_showcase_shutdown();
+        }
+}
+
 int main(int argc, char **argv)
 {
     static const int pages[] = {0, 1, 5, 6, 9, 11, 14, 15, 23};
@@ -731,10 +785,15 @@ int main(int argc, char **argv)
         aqua_reference_surfaces();
         return failures ? 1 : 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--frame-ring") == 0) {
+        frame_ring_meets_content();
+        return failures ? 1 : 0;
+    }
     painted_label_ink();
     tiger_chrome();
     tiger_segment_dividers();
     aqua_reference_surfaces();
+    frame_ring_meets_content();
     wallpaper_cache();
     custom_wallpaper_palette();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)

@@ -12,8 +12,8 @@ wp() {
 f=$out/windowparts-cycle.txt
 show windowparts-cycle --page 6 --click desk-experience --receipt \
     --click desk-maximize-notes --receipt --click desk-minimize-notes --receipt \
-    --click desk-task-notes --receipt --click desk-restore-notes --receipt ||
-    fail 'windowparts: maximize/minimize/taskbar/restore did not run'
+    --click desk-reopen --receipt --click desk-restore-notes --receipt ||
+    fail 'windowparts: maximize/minimize/reopen/restore did not run'
 [ "$(wp "$f" 1 desktop demo)" = EXPERIENCE ] &&
     [ "$(wp "$f" 2 notes maximized)" = 1 ] &&
     [ "$(wp "$f" 2 notes frame)" = "$(wp "$f" 2 desktop area)" ] &&
@@ -57,7 +57,7 @@ show windowparts-disabled --page 6 --click desk-experience --pointer desk-maximi
 
 f=$out/windowparts-reopen.txt
 show windowparts-reopen --page 6 --click desk-experience --click desk-maximize-notes \
-    --click desk-close-notes --receipt --click desk-start --receipt ||
+    --click desk-close-notes --receipt --click desk-reopen --receipt ||
     fail 'windowparts: maximized close/reopen did not run'
 [ "$(wp "$f" 1 notes state)" = closed ] &&
     [ "$(wp "$f" 2 notes state)" = open ] &&

@@ -896,10 +896,12 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                                        "rmgui_window_frame_arrange and "
                                        "rmgui_window_frame_paint: minimize "
                                        "collapses it to its title bar. "
-                                       "Below, a desktop: drag a title, a "
-                                       "press raises, the taskbar restores "
-                                       "and minimizes, the globe reopens "
-                                       "closed windows."),
+                                       "Below, window frames by kind and "
+                                       "control set: drag a title or an "
+                                       "edge, a press raises, LEGACY, "
+                                       "EXPERIENCE and LION pick the control "
+                                       "layout, REOPEN restores closed and "
+                                       "minimized windows."),
                              -1, 1, 0, 0);
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:

@@ -1436,6 +1436,19 @@ static void test_chrome_catalog(void) {
     assert(c.taskbar_cells[2].x + c.taskbar_cells[2].w +
                d.metrics.taskbar_button_gap == c.clock_cell.x);
 
+    /* No band: a desktop of windows alone arranges, with every taskbar
+     * rect empty and the windows where they were declared. */
+    chrome_fixture(&d);
+    d.metrics.taskbar_height = 0;
+    d.metrics.start_orb = (rmgui_rect_t){0, 0, 0, 0};
+    d.taskbar_count = 0;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(c.window_count == 2 && c.taskbar_count == 0);
+    assert(c.taskbar.h == 0 && c.clock_cell.h == 0 && c.clock_label.h == 0 &&
+           c.start_orb.w == 0 && c.start_orb.h == 0);
+    assert(rect_is(c.windows[0].frame, 8, 16, 964, 761));
+    chrome_fixture(&d);
+
     /* Failed declarations are transactional: no partial catalog escapes. */
     memset(&c, 0xA5, sizeof(c));
     before = c;

@@ -10,6 +10,7 @@ struct rmgui_skin_builtin {
     rmgui_skin_binding_t binding;
     rmgui_fb_t storage;
     rmgui_fb_t sheets[SK_TIERS];
+    int tiers[SK_TIERS];
 };
 
 static const struct {
@@ -52,7 +53,7 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
         rmgui_skin_t *entry = &owner->declarations[i];
         int w = entry->source.w, h = entry->source.h, length;
         for (t = 0; t < SK_TIERS; ++t)
-            if (entry->tier_percent == SK_TIER_PERCENT[t]) break;
+            if (entry->tier_percent == owner->tiers[t]) break;
         if (t == SK_TIERS || w <= 0 || w > SK_GLOBAL_SHEET_W || h <= 0)
             return -1;
         if (cursors[t].x > SK_GLOBAL_SHEET_W - w) {
@@ -87,8 +88,23 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
     return 0;
 }
 
+static int tier_slot(const rmgui_skin_builtin_t *owner, int tier_percent)
+{
+    int t = 0;
+    while (t < SK_TIERS - 1 && owner->tiers[t] != tier_percent) ++t;
+    return t;
+}
+
 rmgui_skin_builtin_t *rmgui_skin_builtin_create(const char *name,
     const rmgui_style_snapshot_t *snapshot, char *error, size_t error_cap)
+{
+    return rmgui_skin_builtin_create_scaled(name, snapshot, SK_TIER_PERCENT[0],
+        error, error_cap);
+}
+
+rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
+    const rmgui_style_snapshot_t *snapshot, int scale_percent,
+    char *error, size_t error_cap)
 {
     rmgui_skin_builtin_t *owner = NULL;
     rmgui__skin_build_t context = {0};
@@ -110,15 +126,18 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create(const char *name,
     context.palette = sk_palette_roles(snapshot);
     owner = calloc(1, sizeof *owner);
     if (!owner) goto fail;
+    memcpy(owner->tiers, SK_TIER_PERCENT, sizeof owner->tiers);
+    if (scale_percent >= SK_TIER_PERCENT[0] && scale_percent <= SK_TIER_PERCENT[SK_TIERS - 1])
+        owner->tiers[scale_percent < 125 ? 0 : scale_percent < 175 ? 1 : 2] = scale_percent;
     if (sk_global_set(&builtin[index].style->geometry, builtin[index].name,
-        builtin[index].kind, owner->declarations, &owner->set, &height) != 0 ||
+        builtin[index].kind, owner->tiers, owner->declarations, &owner->set, &height) != 0 ||
         prepare_sheets(owner, builtin[index].name, images) != 0) goto fail;
     if (builtin[index].kind == SK_EXPERIENCE) {
         context.scratch = malloc(192u * 144u * 4u);
         if (!context.scratch) goto fail;
     }
     for (i = 0; i < owner->set.count; ++i) {
-        int t = (owner->declarations[i].tier_percent - 100) / 50;
+        int t = tier_slot(owner, owner->declarations[i].tier_percent);
         if (builtin[index].style->paint(&context, builtin[index].kind,
             &owner->sheets[t], &owner->declarations[i]) != 0) goto fail;
     }

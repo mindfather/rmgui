@@ -23,6 +23,15 @@ const char *rmgui_skin_builtin_name(size_t index);
 rmgui_skin_builtin_t *rmgui_skin_builtin_create(
     const char *name, const rmgui_style_snapshot_t *snapshot,
     char *error, size_t error_cap);
+/** As rmgui_skin_builtin_create, except that for scale_percent in 100..200 the
+ * tier nearest it (below 125 the first, below 175 the second, otherwise the
+ * third) is generated natively at exactly scale_percent, so resolving at that
+ * scale resamples no artwork. Sheet names keep identifying the three tier
+ * slots, not their percentages. Other scale_percent values give the
+ * 100/150/200 tiers. */
+rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(
+    const char *name, const rmgui_style_snapshot_t *snapshot, int scale_percent,
+    char *error, size_t error_cap);
 /** Borrow the immutable declarations until destruction; NULL owner gives NULL.
  * This getter performs no generation, allocation, or copying. */
 const rmgui_skin_set_t *rmgui_skin_builtin_declarations(

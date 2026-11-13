@@ -65,7 +65,7 @@ int rmgui__skin_valid(const rmgui_skin_t *s)
         (s->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL &&
          (s->tint.r >= RMGUI_STYLE_ROLE_COUNT || s->tint.g >= RMGUI_STYLE_ROLE_COUNT ||
           s->tint.b || s->tint.a != 255)) ||
-        (s->tier_percent != 100 && s->tier_percent != 150 && s->tier_percent != 200) ||
+        s->tier_percent < 50 || s->tier_percent > 400 ||
         s->source.x < 0 || s->source.x > 4096 || s->source.y < 0 || s->source.y > 4096 ||
         s->source.w < 1 || s->source.w > 4096 || s->source.h < 1 || s->source.h > 4096 ||
         (unsigned)s->left + s->right > (unsigned)s->source.w ||

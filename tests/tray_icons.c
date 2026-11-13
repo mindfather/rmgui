@@ -573,9 +573,8 @@ static int globe_state(void)
     if (idle_frames(5) != 0)
         return -1;
     if (rmgui_showcase_select_page(6) != 0 || rmgui_showcase_frame() != 0 ||
-        rmgui_showcase_mesh_item_count() != 1 || rmgui_showcase_mesh_item(0, &item) != 0 ||
-        item.icon != 0 || item.instance->model->triangle_count != 48612)
-        return globe_failure("WINDOW desktop globe insertion");
+        rmgui_showcase_mesh_item_count() != 0)
+        return globe_failure("WINDOW page retains a Desktop Environment mesh insertion");
     rmgui_showcase_shutdown();
     return 0;
 }

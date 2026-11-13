@@ -2924,8 +2924,8 @@ f=$out/x-taskbar-actions.txt
     desk_hot "$f" 5 desk-title-volume && desk_hot "$f" 5 taskbar-volume ||
     fail "x-taskbar: window state and taskbar targets disagreed"
 # The WINDOW page must retain its own five-window state after a Desktop Environment visit.
-show x-taskbar-independent --page 6 --click desk-task-notes \
-    --click desk-task-notes --page "$taskbar_page" --click desk-task-volume \
+show x-taskbar-independent --page 6 --click desk-minimize-notes \
+    --page "$taskbar_page" --click desk-task-volume \
     --click desk-task-volume --page 6 --receipt --page "$taskbar_page" --receipt ||
     fail "x-taskbar: independent desktops failed"
 f=$out/x-taskbar-independent.txt
@@ -3144,35 +3144,6 @@ for field in desktop.taskbar-button-padding-x desktop.taskbar-text-shadow; do
 done
 if grep -Eq 'VAR .*field=desktop.start-orb-palette-' "$out/x-taskbar-vars-2.txt"; then
     fail "x-taskbar: globe exposes unused palette controls"
-fi
-show x-window-tray-palette --page 6 --click settings --click group-tab:2 --receipt ||
-    fail "x-window: tray fallback palette controls could not be read"
-for entry in 1 2 3; do
-    receipt_has "$out/x-window-tray-palette.txt" 1 \
-        "VAR .*field=desktop.start-orb-palette-$entry painted=tray-fallback-palette-$entry .* live=1 " ||
-        fail "x-window: tray fallback palette $entry has stale metadata"
-    index=$(awk -v field="desktop.start-orb-palette-$entry" '
-        $2 == "VAR" {
-            idx = ""; found = 0
-            for (i = 3; i <= NF; ++i) {
-                if ($i ~ /^index=/) idx = substr($i, 7)
-                if ($i == "field=" field) found = 1
-            }
-            if (found) { print idx; exit }
-        }' "$out/x-window-tray-palette.txt")
-    [ -n "$index" ] || fail "x-window: missing tray fallback palette index"
-    show "x-window-tray-palette-$entry" --page 6 --click settings \
-        --click group-tab:2 --click settings-close --leave --advance 2000 \
-        --sheet "$out/window-tray-before.raw" \
-        --click settings --click group-tab:2 \
-        --var "$index,0,241" --var "$index,1,17" --var "$index,2,193" --var "$index,3,255" \
-        --click settings-close --leave --advance 2000 --sheet "$out/window-tray-after.raw" ||
-        fail "x-window: tray fallback palette $entry edit failed"
-    ! cmp -s "$out/window-tray-before.raw" "$out/window-tray-after.raw" ||
-        fail "x-window: tray fallback palette $entry has no visible consumer"
-done
-if grep -Eq 'VAR .*field=desktop.start-orb-palette-(0|4|5) ' "$out/x-window-tray-palette.txt"; then
-    fail "x-window: unused palette entries remain editable controls"
 fi
 for field in desktop.background desktop.taskbar-highlight desktop.taskbar-top \
     desktop.taskbar-middle desktop.taskbar-bottom \

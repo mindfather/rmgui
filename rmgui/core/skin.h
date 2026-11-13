@@ -62,9 +62,13 @@ typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
 typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
                RMGUI_SKIN_TINT_ROLE, RMGUI_SKIN_TINT_ROLE_RAMP,
                RMGUI_SKIN_TINT_ROLE_BEVEL } rmgui_skin_tint_kind_t;
-/* Immutable declaration. Source/insets are physical tier pixels (tier is
- * 100, 150 or 200). States contain one interaction bit plus optional INACTIVE.
- * Tile rejects insets and patch flags; STRIPES requires tile. */
+/* Immutable declaration. Source/insets are physical tier pixels (tier is a
+ * percentage in 50..400). States contain one interaction bit plus optional
+ * INACTIVE. Tile rejects insets and patch flags; STRIPES requires tile.
+ * Painting at a scale other than the tier resamples the art, so a feature
+ * inside it (a frame ring, a rule) lands within one device pixel of where a
+ * layout that rounds the same logical length puts it, not exactly on it.
+ * Art that must meet layout edges needs a tier at the painted scale. */
 typedef struct {
     char sheet[RMGUI_SKIN_NAME_CAP];
     rmgui_rect_t source;

@@ -1105,7 +1105,12 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
     if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, 0, &rs) == 0)
         showcase_rmgui_scroll_paint_styled(target, prepare, &tiger.files, clip, &rs);
     (void)snprintf(status, sizeof status, "%d items, 4.61 GB available", visible_files());
-    centred(target, prepare, f, l->status[0], clip, status, chrome(f, DESKTOP_CHROME_INK));
+    {
+        /* The status band and the frame edge under it read as one bar. */
+        rmgui_rect_t bar = l->status[0];
+        bar.h = w->chrome.frame.y + w->chrome.frame.h - bar.y;
+        centred(target, prepare, f, bar, clip, status, chrome(f, DESKTOP_CHROME_INK));
+    }
     paint_focus(target, prepare, f, l, 0, clip);
 }
 

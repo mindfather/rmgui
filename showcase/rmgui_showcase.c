@@ -1022,6 +1022,7 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
         if (PAGES[g.page].hooks->leave != NULL)
             PAGES[g.page].hooks->leave();
         g.scale_percent = scale_percent;
+        skins_rescale();
         g.frame_chrome_valid = 0;
     }
     settings_clamp(w, h);
