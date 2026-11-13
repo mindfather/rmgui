@@ -5,7 +5,7 @@
  * fonts and PNG images, text flow, the style schema and KDL codec, scrolling,
  * the layout kernel, focus and the shared painters), the elements (button,
  * image button, choice, slider, list row, dropdown, tab, field, context menu,
- * window frame, docking and chart painters) and the effects (motion, element
+ * section, window frame, docking and chart painters) and the effects (motion, element
  * motion, layer, particle, backdrop, patterns and emboss), plus bounded GLB
  * scenes, animation and the optional CPU cel mesh painter.
  * Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
@@ -75,6 +75,7 @@
 #include "context_menu.h"
 #include "window_frame.h"
 #include "progress.h"
+#include "section.h"
 #include "dock.h"
 #include "motion.h"
 #include "layer.h"

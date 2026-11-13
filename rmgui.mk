@@ -53,7 +53,7 @@ RMGUI_SRCS = \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c rmgui/elements/dock.c \
-    rmgui/elements/progress.c \
+    rmgui/elements/progress.c rmgui/elements/section.c \
     rmgui/elements/chart_series.c rmgui/elements/chart_axis.c \
     rmgui/elements/chart_candles.c \
     rmgui/elements/chart_plot.c rmgui/elements/chart_spark.c \
@@ -115,7 +115,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h rmgui/elements/dock.h \
-    rmgui/elements/progress.h \
+    rmgui/elements/progress.h rmgui/elements/section.h \
     rmgui/elements/chart_series.h rmgui/elements/chart_axis.h \
     rmgui/elements/chart_candles.h \
     rmgui/effects/motion.h \

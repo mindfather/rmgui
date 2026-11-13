@@ -652,7 +652,7 @@ FX_TESTS += pattern
 FX_TESTS += emboss
 FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
-FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin
+FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin section
 FX_TESTS += skin_builtin
 $(N)/test-skin_builtin $(W)/test-skin_builtin.js \
 $(E)/test-skin_builtin.js $(S)/test-skin_builtin: private FX_LDFLAGS = \
@@ -661,6 +661,7 @@ FX_TESTS += mesh
 $(N)/tests/mesh.o $(W)/tests/mesh.o $(E)/tests/mesh.o $(S)/tests/mesh.o: tests/mesh_large_cases.h
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
 FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
+FX_ARGS_section = $(RMGUI_TEST_FONT)
 FX_ARGS_skin = $(RMGUI_TEST_FONT)
 FX_TESTS += skin_fidelity
 FX_ARGS_skin_fidelity = $(RMGUI_TEST_FONT)
