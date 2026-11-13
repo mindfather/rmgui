@@ -110,6 +110,18 @@ out vec4 frag_color;
 
 @fs native_image_nearest_fs
 @include_block native_image_fragment
+/* Quotients below are of integer-valued operands; float division and mod() are
+ * not correctly rounded on every GPU (radeonsi), which moves a texel whenever
+ * the exact quotient is a whole number. Integer division is exact, and the
+ * operands are kept non-negative because % is undefined for negatives. */
+float scaled(float i,float numerator,float denominator) {
+    return float((int(i)*int(numerator))/max(int(denominator),1));
+}
+float wrapped(float i,float period) {
+    int p=max(int(period),1),v=int(i);
+    if (v<0) v+=((-v)/p+1)*p;
+    return float(v%p);
+}
 float stretch(float i,float source_count,float destination_count) {
     if (destination_count<=1.0) return 0.0;
     return floor(i*(source_count-1.0)/(destination_count-1.0)+0.5);
@@ -131,16 +143,17 @@ void main() {
         if (x.y<=0.0 || y.y<=0.0 || (center_x && center_y && options.z>0.0)) discard;
         bool tiled=center_x && center_y ? options.y>=2.0 : mod(options.y,2.0)>0.0;
         vec2 period=max(vec2(1.0),floor(vec2(x.y,y.y)*options.x/100.0+vec2(0.5)));
-        float sx=center_x && tiled ? floor(mod(x.x,period.x)*x.y/period.x) : stretch(x.x,x.y,x.z);
-        float sy=center_y && tiled ? floor(mod(y.x,period.y)*y.y/period.y) : stretch(y.x,y.y,y.z);
+        float sx=center_x && tiled ? scaled(wrapped(x.x,period.x),x.y,period.x) : stretch(x.x,x.y,x.z);
+        float sy=center_y && tiled ? scaled(wrapped(y.x,period.y),y.y,period.y) : stretch(y.x,y.y,y.z);
         if (local.x>=destination_borders.x) sx+=center_x ? borders.x : source_rect.z-borders.z;
         if (local.y>=destination_borders.y) sy+=center_y ? borders.y : source_rect.w-borders.w;
         pixel+=vec2(sx,sy)+vec2(0.5);
     } else if (control.x==4.0) {
-        pixel+=floor(mod(floor(device_position)-tile.xy,tile.zw)*source_rect.zw/tile.zw)+vec2(0.5);
+        pixel+=vec2(scaled(wrapped(floor(device_position.x)-tile.x,tile.z),source_rect.z,tile.z),
+            scaled(wrapped(floor(device_position.y)-tile.y,tile.w),source_rect.w,tile.w))+vec2(0.5);
     } else if (control.x==1.0) {
         pixel+=vec2(stretch(local.x,source_rect.z,shape.z),stretch(local.y,source_rect.w,shape.w))+vec2(0.5);
-    } else pixel+=floor(local*source_rect.zw/shape.zw)+vec2(0.5);
+    } else pixel+=vec2(scaled(local.x,source_rect.z,shape.z),scaled(local.y,source_rect.w,shape.w))+vec2(0.5);
     vec4 color;
     vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
     if (settings.z>0.0) uv.y=1.0-uv.y;
