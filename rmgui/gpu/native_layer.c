@@ -85,10 +85,9 @@ rmgui_native_result_t rmgui__native_effect_target(rmgui__native_context_t *c,
     }
     rmgui_draw_resource_t resource={.kind=RMGUI_RESOURCE_SUBSTREAM,
         .width=width,.height=height};
-    rmgui_native_result_t result=rmgui__gpu_store_bind(c->store,c->stream,&resource,out);
-    if (result==RMGUI_NATIVE_OK)
-        for (size_t i=c->store->surface_first;i<c->store->slot_count;++i)
-            if (c->store->slots[i].claim==*out) state(c->native)->surface_class[i]=4;
+    size_t index=SIZE_MAX;
+    rmgui_native_result_t result=rmgui__gpu_store_bind(c->store,c->stream,&resource,out,&index);
+    if (result==RMGUI_NATIVE_OK) state(c->native)->surface_class[index]=4;
     return result;
 }
 
@@ -96,11 +95,7 @@ void rmgui__native_effect_target_release(rmgui__native_context_t *c,
     rmgui__gpu_slot_id target)
 {
     if (c->writer->counting || target>=c->store->texture_count) return;
-    for (size_t i=c->store->surface_first;i<c->store->slot_count;++i)
-        if (c->store->slots[i].claim==target) {
-            c->store->slots[i].claim=0;
-            return;
-        }
+    rmgui__gpu_store_unclaim(c->store,target);
 }
 
 void rmgui__native_scope_enter(rmgui_native_t *g, rmgui__gpu_slot_id target,
@@ -299,7 +294,8 @@ void rmgui__native_effects_resource_stats(rmgui_native_t *g)
         const rmgui__gpu_pool_slot_t *slot=&g->store->slots[i];
         g->pending_stats.pool_slots_used+=slot->used==g->store->serial;
         if (i<g->store->surface_first) continue;
-        unsigned role=s->surface_class[i] ? s->surface_class[i] : 5;
+        unsigned role=s->surface_class[i] ? s->surface_class[i] :
+            slot->retained && slot->retained_key.word[0]==2 ? 4 : 5;
         const rmgui__gpu_texture_t *t=&slot->texture;
         g->pending_stats.gpu_bytes[role]+=(size_t)t->allocated_width*(size_t)t->allocated_height*4;
     }

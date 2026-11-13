@@ -863,6 +863,8 @@ static void nf_blur_scissors(const rmgui_native_desc_t *desc)
         cases,reduced,controls);
 }
 
+#include "native_surfaces.c"
+
 int main(void)
 {
     CHECK(context_open());
@@ -890,6 +892,7 @@ int main(void)
     nf_carrier_pairs(native);
     nf_blur_scissors(&desc);
     rmgui_native_release(native);
+    nf_surface_reuse(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",
         nf_metric_failures ? "FAIL" : "PASS",nf_frames,nf_total_instances,nf_total_draws,nf_frames,nf_pipeline_creates,nf_metric_failures);

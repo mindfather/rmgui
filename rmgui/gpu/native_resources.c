@@ -3,6 +3,16 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+static void surface_forget(rmgui__gpu_store_t *, size_t);
+
+static void surface_push(rmgui__gpu_store_t *g, size_t i)
+{
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    size_t first=g->surface_tiers[v->tier].free;
+    v->free_prev=SIZE_MAX; v->free_next=first;
+    if (first!=SIZE_MAX) g->slots[first].free_prev=i;
+    g->surface_tiers[v->tier].free=i;
+}
 
 static int outside(void)
 {
@@ -54,6 +64,13 @@ void rmgui__gpu_store_cancel(rmgui__gpu_store_t *g)
         g->slots[i].claim=0;
         g->slots[i].pending=NULL;
     }
+    for (size_t t=0;t<g->surface_tier_count;++t) g->surface_tiers[t].free=SIZE_MAX;
+    for (size_t i=g->surface_first;i<g->slot_count;++i)
+        if (g->slots[i].retained==2) surface_forget(g,i);
+    /* Retained free slots follow clean ones, in least-recently-used order. */
+    for (size_t i=g->lru_last;i!=SIZE_MAX;i=g->slots[i].lru_prev) surface_push(g,i);
+    for (size_t i=g->slot_count;i>g->surface_first;)
+        if (!g->slots[--i].retained) surface_push(g,i);
     g->begun=0;
 }
 
@@ -78,6 +95,8 @@ void rmgui__gpu_store_release(rmgui__gpu_store_t *g)
     free(g->textures); free(g->glyphs); free(g->resident_glyphs);
     free(g->upload); free(g->rollback); free(g->atlas_pixels);
     free(g->uploads); free(g->slots); free(g->shadow); free(g->representations);
+    free(g->surface_tiers); free(g->texture_slots);
+    free(g->surface_cache);
     free(g);
 }
 
@@ -193,6 +212,7 @@ rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rm
     size_t slots[3]={0,0,0}, texels[3]={0,0,0};
     for (int c=0;c<3;++c)
         if (class_size(&classes[c],&slots[c],&texels[c])!=RMGUI_NATIVE_OK) return RMGUI_NATIVE_ARGS;
+    if (d->retained_surface_slots>slots[2]) return RMGUI_NATIVE_ARGS;
     int root_width=d->root_width ? d->root_width : d->resource_width;
     int root_height=d->root_height ? d->root_height : d->resource_height;
     if (!outside()) return RMGUI_NATIVE_STATE;
@@ -209,6 +229,16 @@ rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rm
     g->desc.image_pool_count = g->desc.mask_pool_count = g->desc.surface_pool_count = 0;
     g->desc.image_resources=images;
     g->textures = calloc(images + 2, sizeof *g->textures);
+    g->texture_slots=calloc(images+2,sizeof *g->texture_slots);
+    g->surface_tier_count=class_tiers(&classes[2]);
+    g->surface_tiers=calloc(g->surface_tier_count,sizeof *g->surface_tiers);
+    g->lru_first=g->lru_last=SIZE_MAX;
+    if (d->retained_surface_slots) {
+        g->surface_cache_count=d->retained_surface_slots*2+1;
+        g->surface_cache=malloc(g->surface_cache_count*sizeof *g->surface_cache);
+        if (g->surface_cache)
+            for (size_t i=0;i<g->surface_cache_count;++i) g->surface_cache[i]=SIZE_MAX;
+    }
     size_t slot_count=slots[0]+slots[1]+slots[2], shadow_bytes=4*texels[0]+texels[1];
     g->slots=calloc(slot_count ? slot_count : 1,sizeof *g->slots);
     g->shadow=shadow_bytes ? malloc(shadow_bytes) : NULL;
@@ -225,7 +255,8 @@ rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rm
     if (!g->textures || !g->glyphs || !g->upload || !g->uploads ||
         !g->resident_glyphs || !g->atlas_index || !g->slots ||
         (shadow_bytes && !g->shadow) || !g->atlas_pixels || !g->rollback ||
-        !g->representations) goto fail;
+        !g->representations || !g->surface_tiers || !g->texture_slots ||
+        (d->retained_surface_slots && !g->surface_cache)) goto fail;
     g->representations[1]=RMGUI_NATIVE_R8;
     g->texture_count = 2;
     g->white = (rmgui__gpu_texture_t){ .width = 1, .height = 1, .channels = 4 };
@@ -238,6 +269,31 @@ rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rm
     if (class_create(g,&classes[0],&at,4,0,&shadow) != RMGUI_NATIVE_OK ||
         class_create(g,&classes[1],&at,1,0,&shadow) != RMGUI_NATIVE_OK ||
         class_create(g,&classes[2],&at,4,1,&shadow) != RMGUI_NATIVE_OK) goto fail;
+    at=g->surface_first;
+    for (size_t t=0;t<g->surface_tier_count;++t) {
+        const rmgui_native_pool_t *p=class_tier(&classes[2],t);
+        g->surface_tiers[t]=(rmgui__gpu_surface_tier_t){p->width,p->height,at,p->count,SIZE_MAX};
+        at+=p->count;
+    }
+    /* Stable area order preserves the least-area rule and caller tier ties. */
+    for (size_t t=1;t<g->surface_tier_count;++t) {
+        rmgui__gpu_surface_tier_t v=g->surface_tiers[t];
+        size_t j=t;
+        while (j && (uint64_t)g->surface_tiers[j-1].width*(uint64_t)g->surface_tiers[j-1].height>
+            (uint64_t)v.width*(uint64_t)v.height) {
+            g->surface_tiers[j]=g->surface_tiers[j-1]; --j;
+        }
+        g->surface_tiers[j]=v;
+    }
+    for (size_t t=0;t<g->surface_tier_count;++t) {
+        rmgui__gpu_surface_tier_t *p=&g->surface_tiers[t];
+        p->free=p->count ? p->first : SIZE_MAX;
+        for (size_t i=p->first;i<p->first+p->count;++i) {
+            g->slots[i].tier=t;
+            g->slots[i].free_prev=i==p->first ? SIZE_MAX : i-1;
+            g->slots[i].free_next=i+1==p->first+p->count ? SIZE_MAX : i+1;
+        }
+    }
     g->staging = sg_make_buffer(&(sg_buffer_desc){ .size = d->upload_bytes,
         .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true } });
     g->rollback_staging = sg_make_buffer(&(sg_buffer_desc){ .size = d->upload_bytes,
@@ -302,14 +358,35 @@ static uint64_t least_area(const rmgui__gpu_store_t *g, size_t first, size_t end
     return least;
 }
 
-/* First free least-area slot in [first,end) holding width x height, or NULL. */
-static rmgui__gpu_pool_slot_t *least_fit(rmgui__gpu_store_t *g, size_t first, size_t end,
-    int width, int height)
+/* Surface free lists are rebuilt once per frame, never scanned per claim. */
+static void surface_remove(rmgui__gpu_store_t *g, size_t i)
 {
-    uint64_t least=least_area(g,first,end,width,height);
-    for (size_t i=first;i<end;++i)
-        if (slot_free_fit(&g->slots[i],width,height) && slot_area(&g->slots[i])==least)
-            return &g->slots[i];
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    if (v->free_prev==SIZE_MAX) g->surface_tiers[v->tier].free=v->free_next;
+    else g->slots[v->free_prev].free_next=v->free_next;
+    if (v->free_next!=SIZE_MAX) g->slots[v->free_next].free_prev=v->free_prev;
+    v->free_prev=v->free_next=SIZE_MAX;
+}
+
+void rmgui__gpu_store_unclaim(rmgui__gpu_store_t *g, rmgui__gpu_slot_id id)
+{
+    if (!g || id<2 || id>=g->texture_count) return;
+    size_t i=g->texture_slots[id];
+    if (i<g->surface_first || i>=g->slot_count || g->slots[i].claim!=id) return;
+    g->slots[i].claim=0;
+    surface_push(g,i);
+}
+
+static rmgui__gpu_pool_slot_t *surface_fit(rmgui__gpu_store_t *g, int width, int height)
+{
+    for (size_t t=0;t<g->surface_tier_count;++t) {
+        rmgui__gpu_surface_tier_t *p=&g->surface_tiers[t];
+        if (p->width<width || p->height<height || p->free==SIZE_MAX) continue;
+        size_t i=p->free;
+        surface_remove(g,i);
+        surface_forget(g,i);
+        return &g->slots[i];
+    }
     return NULL;
 }
 
@@ -466,7 +543,7 @@ void rmgui__gpu_store_commit(rmgui__gpu_store_t *g)
 
 rmgui_native_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *g,
     const rmgui_draw_stream_t *s, const rmgui_draw_resource_t *r,
-    rmgui__gpu_slot_id *out)
+    rmgui__gpu_slot_id *out, size_t *pool_index)
 {
     if (!g || !s || !r || !out) return RMGUI_NATIVE_ARGS;
     if (r->kind==RMGUI_RESOURCE_GLYPH) return RMGUI_NATIVE_ARGS;
@@ -480,11 +557,14 @@ rmgui_native_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *g,
         return RMGUI_NATIVE_INVALID;
     if (g->texture_count==g->desc.image_resources+2)
         return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_IMAGES,RMGUI_NATIVE_STORAGE_EXHAUSTED);
-    rmgui__gpu_pool_slot_t *slot=least_fit(g,g->surface_first,g->slot_count,r->width,r->height);
+    rmgui__gpu_pool_slot_t *slot=surface_fit(g,r->width,r->height);
     if (!slot)
         return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_IMAGES,RMGUI_NATIVE_STORAGE_EXHAUSTED);
     unsigned id=(unsigned)g->texture_count++;
     slot->claim=id;
+    size_t index=(size_t)(slot-g->slots);
+    g->texture_slots[id]=index;
+    if (pool_index) *pool_index=index;
     slot->used=g->serial;
     rmgui__gpu_texture_t *tex=&g->textures[id];
     *tex=slot->texture;
@@ -493,6 +573,89 @@ rmgui_native_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *g,
     g->representations[id]=RMGUI_NATIVE_PREMULTIPLIED_RGBA;
     *out=id;
     return RMGUI_NATIVE_OK;
+}
+
+static size_t surface_bucket(const rmgui__gpu_store_t *g, const rmgui__gpu_surface_key_t *key)
+{
+    uint64_t h=UINT64_C(14695981039346656037);
+    for (size_t i=0;i<8;++i) { h^=key->word[i]; h*=UINT64_C(1099511628211); h^=h>>32; }
+    return (size_t)(h%g->surface_cache_count);
+}
+
+static void surface_unlink(rmgui__gpu_store_t *g, size_t i)
+{
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    if (v->lru_prev==SIZE_MAX) g->lru_first=v->lru_next;
+    else g->slots[v->lru_prev].lru_next=v->lru_next;
+    if (v->lru_next==SIZE_MAX) g->lru_last=v->lru_prev;
+    else g->slots[v->lru_next].lru_prev=v->lru_prev;
+}
+
+static void surface_touch(rmgui__gpu_store_t *g, size_t i)
+{
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    v->lru_prev=g->lru_last; v->lru_next=SIZE_MAX; v->used=g->serial;
+    if (g->lru_last==SIZE_MAX) g->lru_first=i;
+    else g->slots[g->lru_last].lru_next=i;
+    g->lru_last=i;
+}
+
+static void surface_forget(rmgui__gpu_store_t *g, size_t i)
+{
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    if (!v->retained) return;
+    size_t *link=&g->surface_cache[surface_bucket(g,&v->retained_key)];
+    while (*link!=i) link=&g->slots[*link].cache_next;
+    *link=v->cache_next;
+    surface_unlink(g,i);
+    v->retained=0; --g->retained_count;
+}
+
+int rmgui__gpu_store_cached(rmgui__gpu_store_t *g, const rmgui__gpu_surface_key_t *key,
+    rmgui__gpu_slot_id *out)
+{
+    if (!g->surface_cache_count) return 0;
+    size_t i=g->surface_cache[surface_bucket(g,key)];
+    for (;i!=SIZE_MAX;i=g->slots[i].cache_next) {
+        rmgui__gpu_pool_slot_t *v=&g->slots[i];
+        size_t k=0;
+        while (k<8 && v->retained_key.word[k]==key->word[k]) ++k;
+        if (k!=8) continue;
+        if (!v->claim) {
+            if (g->texture_count==g->desc.image_resources+2) return 0;
+            surface_remove(g,i);
+            unsigned id=(unsigned)g->texture_count++;
+            v->claim=id; g->texture_slots[id]=i;
+            g->textures[id]=v->texture;
+            g->textures[id].width=(int)key->word[1];
+            g->textures[id].height=(int)key->word[2];
+            g->textures[id].v_up=!sg_query_features().origin_top_left;
+            g->representations[id]=RMGUI_NATIVE_PREMULTIPLIED_RGBA;
+        }
+        surface_unlink(g,i); surface_touch(g,i);
+        *out=v->claim;
+        return 1;
+    }
+    return 0;
+}
+
+void rmgui__gpu_store_retain(rmgui__gpu_store_t *g, rmgui__gpu_slot_id id,
+    const rmgui__gpu_surface_key_t *key)
+{
+    if (!g->desc.retained_surface_slots) return;
+    size_t i=g->texture_slots[id];
+    surface_forget(g,i);
+    if (g->retained_count==g->desc.retained_surface_slots) surface_forget(g,g->lru_first);
+    rmgui__gpu_pool_slot_t *v=&g->slots[i];
+    size_t bucket=surface_bucket(g,key);
+    v->retained_key=*key; v->retained=2;
+    v->cache_next=g->surface_cache[bucket]; g->surface_cache[bucket]=i;
+    ++g->retained_count; surface_touch(g,i);
+}
+
+void rmgui__gpu_store_publish(rmgui__gpu_store_t *g)
+{
+    for (size_t i=g->lru_first;i!=SIZE_MAX;i=g->slots[i].lru_next) g->slots[i].retained=1;
 }
 
 rmgui_native_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *g,

@@ -75,6 +75,11 @@ typedef struct {
     const rmgui_native_pool_t *surface_pools;
     size_t surface_pool_count;
     int root_width, root_height;
+    /* Maximum retained child/shadow surfaces, zero disables reuse. Entries use
+     * existing surface-pool slots and are evicted least-recently-used first.
+     * Scratch claims may evict retained contents; retention never adds capacity.
+     * Must not exceed the number of declared surface slots. */
+    size_t retained_surface_slots;
 } rmgui_native_storage_desc_t;
 /* Borrowed sampled RGBA8 image replacing CPU upload for one pinned framebuffer
  * identity. Extents must match source and image; view must sample that image's
@@ -169,6 +174,8 @@ typedef struct {
     size_t gpu_bytes[RMGUI_NATIVE_MEMORY_CLASSES];
     size_t peak_gpu_bytes[RMGUI_NATIVE_MEMORY_CLASSES];
     size_t pool_slots, pool_slots_used, allocations, recreations;
+    /* layers_reused counts each skipped child render or analytic layer-shadow
+     * task, including identical-content sharing within the current prepare. */
     size_t root_copies, capture_copies, copied_pixels, layers_rendered, layers_reused;
     size_t blur_chains, blur_levels, blur_taps, blur_working_pixels;
     size_t damage_pixels, dependency_pixels, readbacks, readback_bytes;

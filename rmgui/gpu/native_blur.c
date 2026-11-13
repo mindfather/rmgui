@@ -327,8 +327,15 @@ rmgui_native_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *c
     if (width>INT_MAX || height>INT_MAX || (int64_t)rect.x-margin<INT_MIN ||
         (int64_t)rect.y-margin<INT_MIN) return RMGUI_NATIVE_REFUSED;
     *bounds=(rmgui_rect_t){rect.x-margin,rect.y-margin,(int)width,(int)height};
+    rmgui__gpu_surface_key_t key={{2,(uint64_t)width,(uint64_t)height,
+        (uint64_t)radius,(uint64_t)blur,(uint64_t)!!hollow,0,0}};
+    if (!c->writer->counting && rmgui__gpu_store_cached(c->store,&key,output)) {
+        ++c->native->pending_stats.layers_reused;
+        return RMGUI_NATIVE_OK;
+    }
     rmgui_native_result_t result=rmgui__native_effect_target(c,(int)width,(int)height,output);
     if (result!=RMGUI_NATIVE_OK) return result;
+    if (!c->writer->counting) rmgui__gpu_store_retain(c->store,*output,&key);
     float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
     blur_rect(rows[0],(rmgui_rect_t){0,0,(int)width,(int)height});
     memcpy(rows[1],rows[0],sizeof rows[0]);

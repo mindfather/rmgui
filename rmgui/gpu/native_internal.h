@@ -175,6 +175,7 @@ typedef struct {
     uint64_t commands, payload, resources;
     size_t map_first, subtree_end;
     int capture_dependent, encoded;
+    int surface_reused;
 } rmgui__native_stream_guard_t;
 typedef struct {
     uint64_t commands, payload, resources, bindings;

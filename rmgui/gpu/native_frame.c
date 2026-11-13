@@ -106,14 +106,54 @@ rmgui_native_result_t rmgui__native_solid_encode(rmgui__native_context_t *c)
     return solid(c);
 }
 
-static rmgui_native_result_t bind_resources(rmgui_native_t *g,
-    const rmgui_draw_stream_t *stream, size_t *offset)
+/* Guards already fingerprint each immutable stream. Keep their integer fields
+ * distinct in the key; fold descendants in painter/resource order. Captures
+ * and externally supplied sources are deliberately never retained. */
+static int child_key(rmgui_native_t *g, size_t index, rmgui__gpu_surface_key_t *key)
 {
-    size_t first=*offset;
-    *offset+=stream->resource_count;
+    rmgui__native_stream_guard_t *guard=&g->stream_guards[index];
+    if (!g->store->desc.retained_surface_slots || guard->capture_dependent ||
+        g->frame.external_resource_count || g->frame.gpu_only_capture_count) return 0;
+    *key=(rmgui__gpu_surface_key_t){{1,(uint64_t)guard->header.width,
+        (uint64_t)guard->header.height,guard->commands,guard->payload,guard->resources,0,0}};
+    uint64_t descendants=UINT64_C(14695981039346656037);
+    for (size_t i=index;i<guard->subtree_end;++i) {
+        const rmgui__native_stream_guard_t *v=&g->stream_guards[i];
+        for (size_t r=0;r<v->header.resource_count;++r)
+            if (v->source->resources[r].kind==RMGUI_RESOURCE_CAPTURE_RGBA) return 0;
+        if (i==index) continue;
+        uint64_t words[5]={v->commands,v->payload,v->resources,
+            (uint64_t)v->header.width,(uint64_t)v->header.height};
+        for (size_t k=0;k<5;++k) { descendants^=words[k]; descendants*=UINT64_C(1099511628211); }
+    }
+    key->word[6]=descendants; key->word[7]=guard->subtree_end-index;
+    return 1;
+}
+
+static rmgui_native_result_t bind_resources(rmgui_native_t *g,
+    size_t scope_index)
+{
+    rmgui__native_stream_guard_t *guard=&g->stream_guards[scope_index];
+    const rmgui_draw_stream_t *stream=guard->source;
+    size_t first=guard->map_first,child_index=scope_index+1;
     for (size_t i=0;i<stream->resource_count;++i) {
         const rmgui_draw_resource_t *r=&stream->resources[i];
         rmgui__gpu_slot_id *slot=&g->resource_map[first+i];
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM) {
+            rmgui__native_stream_guard_t *child=&g->stream_guards[child_index];
+            rmgui__gpu_surface_key_t key;
+            int retain=child_key(g,child_index,&key);
+            if (retain && rmgui__gpu_store_cached(g->store,&key,slot)) {
+                child->surface_reused=1;
+                ++g->pending_stats.layers_reused;
+            } else {
+                rmgui_native_result_t result=rmgui__gpu_store_bind(g->store,stream,r,slot,NULL);
+                if (result!=RMGUI_NATIVE_OK) return result;
+                if (retain) rmgui__gpu_store_retain(g->store,*slot,&key);
+            }
+            child_index=child->subtree_end;
+            continue;
+        }
         if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset==SIZE_MAX) {
             int found=0;
             for (size_t j=0;j<g->stream_guard_count;++j) {
@@ -144,13 +184,18 @@ static rmgui_native_result_t bind_resources(rmgui_native_t *g,
             unsigned placement;
             result=rmgui__gpu_store_glyph(g->store,stream,r,&placement);
             if (result==RMGUI_NATIVE_OK) *slot=placement;
-        } else if (!external) result=rmgui__gpu_store_bind(g->store,stream,r,slot);
+        } else if (!external) result=rmgui__gpu_store_bind(g->store,stream,r,slot,NULL);
         if (result!=RMGUI_NATIVE_OK) return result;
     }
+    child_index=scope_index+1;
     for (size_t i=0;i<stream->resource_count;++i) {
         if (stream->resources[i].kind!=RMGUI_RESOURCE_SUBSTREAM) continue;
-        rmgui_native_result_t result=bind_resources(g,stream->resources[i].borrowed,offset);
-        if (result!=RMGUI_NATIVE_OK) return result;
+        rmgui__native_stream_guard_t *child=&g->stream_guards[child_index];
+        if (!child->surface_reused) {
+            rmgui_native_result_t result=bind_resources(g,child_index);
+            if (result!=RMGUI_NATIVE_OK) return result;
+        }
+        child_index=child->subtree_end;
     }
     return RMGUI_NATIVE_OK;
 }
@@ -159,6 +204,7 @@ static rmgui_native_result_t encode_scope(rmgui_native_t *g,
     size_t scope_index, rmgui__gpu_slot_id target)
 {
     rmgui__native_stream_guard_t *guard=&g->stream_guards[scope_index];
+    if (guard->surface_reused) { guard->encoded=1; return RMGUI_NATIVE_OK; }
     const rmgui_draw_stream_t *stream=guard->source;
     rmgui__native_writer_t *w=&g->writer;
     size_t map_first=guard->map_first;
@@ -287,9 +333,8 @@ rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
     w->instance_count=w->vertex_count=w->index_count=w->parameter_count=0;
     w->run_count=w->pass_count=w->dependency_count=0; w->counting=0;
     w->run_boundary=0;
-    size_t offset=0;
     rmgui__gpu_store_pin(g->store,g->stream);
-    rmgui_native_result_t result=bind_resources(g,g->stream,&offset);
+    rmgui_native_result_t result=bind_resources(g,0);
     if (result!=RMGUI_NATIVE_OK) return result;
     result=rmgui__native_root_plan(g);
     if (result!=RMGUI_NATIVE_OK) return result;
@@ -376,6 +421,7 @@ upload:
     }
     result=rmgui__native_effects_readbacks(g);
     if (result!=RMGUI_NATIVE_OK) return result;
+    rmgui__gpu_store_publish(g->store);
     g->pending_stats.instances=w->instance_count;
     g->pending_stats.runs=w->run_count;
     return RMGUI_NATIVE_OK;

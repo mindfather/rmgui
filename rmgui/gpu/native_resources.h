@@ -33,12 +33,22 @@ void rmgui__gpu_store_cancel(rmgui__gpu_store_t *store);
 void rmgui__gpu_store_commit(rmgui__gpu_store_t *store);
 /* Bind one validated source or surface, deduplicating equal immutable sources.
  * GLYPH uses glyph() instead; SUBSTREAM reserves a surface for the scheduler.
- * External binding never transfers ownership or writes host texture bytes. */
+ * pool_index optionally receives the surface's create-time index. Surface
+ * assignment walks caller tiers, not slots; releases return to that tier's
+ * free stack. External binding never transfers ownership or writes bytes. */
 rmgui_native_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream, const rmgui_draw_resource_t *resource,
-    rmgui__gpu_slot_id *slot);
+    rmgui__gpu_slot_id *slot, size_t *pool_index);
 rmgui_native_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *store,
     const rmgui_native_external_t *external, rmgui__gpu_slot_id *slot);
+void rmgui__gpu_store_unclaim(rmgui__gpu_store_t *store, rmgui__gpu_slot_id slot);
+/* Exact integer cache keys: child guard fingerprints or shadow geometry. */
+typedef struct { uint64_t word[8]; } rmgui__gpu_surface_key_t;
+int rmgui__gpu_store_cached(rmgui__gpu_store_t *, const rmgui__gpu_surface_key_t *,
+    rmgui__gpu_slot_id *);
+void rmgui__gpu_store_retain(rmgui__gpu_store_t *, rmgui__gpu_slot_id,
+    const rmgui__gpu_surface_key_t *);
+void rmgui__gpu_store_publish(rmgui__gpu_store_t *);
 /* Pin the whole validated tree before glyph placement, preserving all glyphs
  * needed this frame. glyph returns an opaque placement token, not a binding ID;
  * glyph_rect returns its atlas texels. Empty coverage returns INVALID.
@@ -94,7 +104,15 @@ typedef struct {
     const unsigned char *pending;
     uint64_t used, content_version;
     unsigned claim;
+    size_t tier, free_next, free_prev;
+    rmgui__gpu_surface_key_t retained_key;
+    size_t cache_next, lru_prev, lru_next;
+    int retained;
 } rmgui__gpu_pool_slot_t;
+typedef struct {
+    int width, height;
+    size_t first, count, free;
+} rmgui__gpu_surface_tier_t;
 /* Persistent variable atlas rectangles include one transparent texel per edge. */
 typedef struct {
     uint64_t identity, hash, age;
@@ -115,6 +133,10 @@ struct rmgui__gpu_store {
     unsigned char *upload, *rollback, *atlas_pixels, *shadow;
     rmgui__gpu_upload_t *uploads;
     rmgui__gpu_pool_slot_t *slots;
+    rmgui__gpu_surface_tier_t *surface_tiers;
+    size_t surface_tier_count;
+    size_t *texture_slots;
+    size_t *surface_cache, surface_cache_count, retained_count, lru_first, lru_last;
     sg_buffer staging, rollback_staging;
     size_t texture_count, upload_used, upload_count, glyph_upload_bytes;
     size_t mask_first, surface_first, slot_count;

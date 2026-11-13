@@ -1444,7 +1444,7 @@ check-source-generation: $(N)/test-native-source-generation
 	env LIBGL_ALWAYS_SOFTWARE=1 build/native-ndebug/test-native-source-generation
 
 $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
-        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        tests/native_fixtures.c tests/native_surfaces.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
         $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC \
@@ -1452,7 +1452,7 @@ $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
 	    -o $@ tests/native_frame.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
 
 $(N)/test-native-frame-gles3: tests/native_frame.c tests/gpu_harness.c \
-        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        tests/native_fixtures.c tests/native_surfaces.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
         $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 \
