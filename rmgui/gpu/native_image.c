@@ -87,6 +87,30 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
         rmgui_native_result_t r=rmgui__native_sprites_parameters(c,&a,p);
         if (r!=RMGUI_NATIVE_OK) return r;
     } else if (filtered) p[0][0]=2;
+    /* A plain stretched nine-patch is nine stretch cells: the nine shader's
+     * per-pixel cell search and tiling arithmetic run for no pixel that a
+     * constant-extent stretch does not already produce with the same
+     * mapping, at roughly half the per-pixel cost on the Intel UHD P630. */
+    struct { rmgui_rect_t dst,src; } cells[9];
+    size_t cell_count=1;
+    int split=0;
+    if (op==RMGUI_CMD_NINE && p[6][1]==0.0f && p[6][2]==0.0f) {
+        split=1; cell_count=0;
+        int64_t dx[4]={dst.x,dst.x+(int)p[4][0],(int64_t)dst.x+dst.w-(int)p[4][2],(int64_t)dst.x+dst.w};
+        int64_t dy[4]={dst.y,dst.y+(int)p[4][1],(int64_t)dst.y+dst.h-(int)p[4][3],(int64_t)dst.y+dst.h};
+        int sw[3]={(int)p[3][0],a.src.w-(int)p[3][0]-(int)p[3][2],(int)p[3][2]};
+        int sh[3]={(int)p[3][1],a.src.h-(int)p[3][1]-(int)p[3][3],(int)p[3][3]};
+        int sx[3]={a.src.x,a.src.x+(int)p[3][0],a.src.x+a.src.w-(int)p[3][2]};
+        int sy[3]={a.src.y,a.src.y+(int)p[3][1],a.src.y+a.src.h-(int)p[3][3]};
+        for (int j=0;j<3;++j) for (int i=0;i<3;++i) {
+            if (dx[i+1]<=dx[i] || dy[j+1]<=dy[j] || sw[i]<=0 || sh[j]<=0) continue;
+            cells[cell_count].dst=(rmgui_rect_t){(int)dx[i],(int)dy[j],
+                (int)(dx[i+1]-dx[i]),(int)(dy[j+1]-dy[j])};
+            cells[cell_count++].src=(rmgui_rect_t){sx[i],sy[j],sw[i],sh[j]};
+        }
+        p[0][0]=1;
+    }
+    if (cell_count==0) return RMGUI_NATIVE_OK;
     rect(p[1],rounded); rect(p[2],shape);
     float limit=(float)(rounded.w<rounded.h ? rounded.w : rounded.h)*0.5f;
     p[0][1]=radius>0 ? ((float)radius<limit ? (float)radius : limit) : 0;
@@ -110,7 +134,9 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
     }
     rmgui__native_writer_t *w=c->writer;
     size_t base=w->parameter_count,first=w->instance_count;
-    size_t parameter_rows=op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE ?
+    size_t parameter_rows=split ?
+        RMGUI_NATIVE_BLIT_ROWS :
+        op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE ?
         RMGUI_NATIVE_IMAGE_ROWS : op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ?
         RMGUI_NATIVE_SPRITE_ROWS : RMGUI_NATIVE_BLIT_ROWS;
     float (*rows)[4]=NULL;
@@ -118,7 +144,7 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
     if (r!=RMGUI_NATIVE_OK) return r;
     if (rows) memcpy(rows,p,parameter_rows*sizeof *rows);
     rmgui__native_instance_t *v=NULL;
-    r=rmgui__native_write_instances(w,1,&v);
+    r=rmgui__native_write_instances(w,cell_count,&v);
     if (r!=RMGUI_NATIVE_OK) return r;
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_PAINT,
         .blend=copy ? RMGUI_NATIVE_BLEND_REPLACE : RMGUI_NATIVE_BLEND_OVER,
@@ -133,12 +159,14 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
         key.alpha=scope_source && reduced==RMGUI_GPU_SLOT_INVALID ?
             RMGUI_NATIVE_STRAIGHT_RGBA : view.representation;
     }
-    if (v) {
-        memset(v,0,sizeof *v); rect(v->rect,dst); rect(v->uv,a.src); rect(v->clip,clip);
-        v->clip[2]+=v->clip[0]; v->clip[3]+=v->clip[1];
-        v->tint=packed(tint); v->p0[0]=(float)base;
+    for (size_t k=0;v && k<cell_count;++k) {
+        memset(&v[k],0,sizeof v[k]);
+        rect(v[k].rect,split ? cells[k].dst : dst); rect(v[k].uv,split ? cells[k].src : a.src);
+        rect(v[k].clip,clip);
+        v[k].clip[2]+=v[k].clip[0]; v[k].clip[3]+=v[k].clip[1];
+        v[k].tint=packed(tint); v[k].p0[0]=(float)base;
     }
-    return rmgui__native_batch_append(c,&key,first,1,1u<<1);
+    return rmgui__native_batch_append(c,&key,first,cell_count,1u<<1);
 }
 rmgui_native_result_t rmgui__native_image_preflight(rmgui__native_context_t *c) { return image(c); }
 rmgui_native_result_t rmgui__native_image_encode(rmgui__native_context_t *c) { return image(c); }
