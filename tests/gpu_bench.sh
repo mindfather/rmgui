@@ -1,6 +1,13 @@
 #!/bin/sh
 # make check-gpu-bench: CPU raster + upload versus native GPU frame times on
 # the EGL surfaceless GLES3 device, for the TestLab rmgui-gpu-replay workload.
+# The 102 scenes retain the original 95 in order, then append guibench/:
+# anim-400, effects-24, effects-96, panes-24, chart-4096, images-200, anim-4000
+# (1280x800 at 1x). Animation uses square-cornered children to exclude the
+# CPU/native rounded-corner coverage difference. Layer/shadow scenes retain
+# exactly their child and shadow target count. Images use eight prepared
+# 64x64 snapshots of generated 256x256 RGBA sources. Mixed-command checks
+# derive aggregate_only from the ordinary census, without scene exemptions.
 #
 # usage: gpu_bench.sh BINARY
 # usage: gpu_bench.sh --native-accept OUTDIR

@@ -940,6 +940,192 @@ static void fill_paint(rmgui_target_t *t, int index)
     }
 }
 
+enum { GUI_ANIM_400 = 10, GUI_EFFECTS_24, GUI_EFFECTS_96,
+    GUI_PANES, GUI_CHART, GUI_IMAGES, GUI_ANIM_4000 };
+/* anim-4000 is last: its 4001 per-draw records alone fill the gpu-batches.jsonl
+ * budget, so any scene after it would lose its diagnostic batches. */
+static const char *const GUI_NAMES[] = {"anim-400", "effects-24",
+    "effects-96", "panes-24", "chart-4096", "images-200", "anim-4000"};
+typedef struct {
+    rmgui_draw_stream_t stream;
+    rmgui_draw_command_t commands[2];
+    rmgui_draw_resource_t resources[1];
+    union { max_align_t align; unsigned char bytes[64]; } payload;
+} gui_anim_recording_t;
+static gui_anim_recording_t gui_anim_children[4000];
+static small_recording_t gui_card_children[96];
+typedef struct {
+    rmgui_draw_stream_t stream;
+    rmgui_draw_command_t commands[512];
+    rmgui_draw_resource_t resources[96];
+    union { max_align_t align; unsigned char bytes[131072]; } payload;
+} gui_pane_recording_t;
+static gui_pane_recording_t gui_pane_children[24];
+static unsigned char gui_child_pixels[320 * 220 * 4];
+static rmgui_chart_sample_t gui_samples[4][4096];
+static rmgui_chart_series_t gui_series[4];
+static unsigned char gui_image_pixels[8][64 * 64 * 4];
+static rmgui_fb_t gui_images[8];
+
+static void gui_fixtures(void)
+{
+    for (int j = 0; j < 4; ++j) {
+        rmgui_chart_series_init(&gui_series[j], gui_samples[j], 4096);
+        for (int i = 0; i < 4096; ++i) {
+            int value = 500 + (int)(280 * sin(i * 0.009 + j) +
+                120 * cos(i * 0.023 + j * 2));
+            FATAL(rmgui_chart_series_push(&gui_series[j], (uint32_t)i, value) == 0);
+        }
+    }
+    static unsigned char source_pixels[256 * 256 * 4];
+    rmgui_fb_t image = {256, 256, source_pixels};
+    for (int j = 0; j < 8; ++j) {
+        for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) {
+            size_t p = ((size_t)y * 256 + x) * 4;
+            source_pixels[p] = (uint8_t)(x + j * 29);
+            source_pixels[p + 1] = (uint8_t)(y + j * 47);
+            source_pixels[p + 2] = (uint8_t)((x ^ y) + j * 61);
+            source_pixels[p + 3] = (uint8_t)(128 + (x + y + j * 13) % 128);
+        }
+        FATAL(rmgui_image_prepare(&gui_images[j], &image, (rmgui_rect_t){0, 0, 256, 256},
+            64, 64, 0, gui_image_pixels[j], sizeof gui_image_pixels[j]) == 0);
+    }
+}
+
+static rmgui_target_t gui_child_target(rmgui_target_t *parent, int i, int effects)
+{
+    int width = effects == 2 ? 320 : effects ? 192 : 24;
+    int height = effects == 2 ? 220 : effects ? 112 : 24;
+    if (parent->kind == RMGUI_TARGET_CPU) {
+        static rmgui_fb_t fb;
+        fb = (rmgui_fb_t){width, height, gui_child_pixels};
+        memset(gui_child_pixels, 0, (size_t)width * height * 4);
+        return rmgui_target_cpu(&fb);
+    }
+    rmgui_draw_stream_t *stream;
+    if (effects == 2) {
+        gui_pane_recording_t *r = &gui_pane_children[i];
+        stream = &r->stream;
+        *stream = (rmgui_draw_stream_t){.commands = r->commands, .command_capacity = 512,
+            .resources = r->resources, .resource_capacity = 96,
+            .payload = r->payload.bytes, .payload_capacity = sizeof r->payload.bytes};
+    } else if (effects) {
+        small_recording_t *r = &gui_card_children[i];
+        stream = &r->stream;
+        *stream = (rmgui_draw_stream_t){.commands = r->commands, .command_capacity = 256,
+            .resources = r->resources, .resource_capacity = 64,
+            .payload = r->payload.bytes, .payload_capacity = sizeof r->payload.bytes};
+    } else {
+        gui_anim_recording_t *r = &gui_anim_children[i];
+        stream = &r->stream;
+        *stream = (rmgui_draw_stream_t){.commands = r->commands, .command_capacity = 2,
+            .resources = r->resources, .resource_capacity = 1,
+            .payload = r->payload.bytes, .payload_capacity = sizeof r->payload.bytes};
+    }
+    return rmgui_target_record(stream, width, height);
+}
+
+/* Animation uses square corners: CPU binary rounded corners and native
+ * antialiased rounded corners must not change the layer sampling oracle. */
+static void gui_layers_paint(rmgui_target_t *t, int count, int effects)
+{
+    rmgui_rect_t clip = {0, 0, t->width, t->height};
+    for (int i = 0; i < count; ++i) {
+        rmgui_target_t child = gui_child_target(t, i, effects);
+        rmgui_rect_t rect = {0, 0, child.width, child.height};
+        if (effects) {
+            if (child.kind == RMGUI_TARGET_RECORD)
+                FATAL(rmgui_font_prepare_to(&font, &child, "GPU card", 8, 14) == 0);
+            rmgui_color_t top = {79, 139, 211, 255}, bottom = {31, 61, 113, 255};
+            rmgui_draw_fill_rounded_to(&child, rect, 12, top);
+            rmgui_draw_fill_rounded_to(&child, (rmgui_rect_t){0, 56, 192, 56}, 12, bottom);
+            rmgui_gradient_stop_t stops[] = {{0, top}, {65535, bottom}};
+            FATAL(rmgui_gradient_linear_to(&child, rect, (rmgui_rect_t){0, 12, 192, 88},
+                (rmgui_draw_point_t){0, 12 * 65536}, (rmgui_draw_point_t){0, 99 * 65536},
+                stops, 2, RMGUI_DRAW_MODE_OVER) == 0);
+            rmgui_font_draw_to(&font, &child, rect, 12, 16, "GPU card", 8, 14,
+                (rmgui_color_t){255, 255, 255, 255});
+        } else {
+            unsigned color = (unsigned)i + 1;
+            rmgui_draw_fill_rect_to(&child, rect,
+                (rmgui_color_t){color & 255, (color >> 8) & 255, (color >> 16) & 255, 255});
+        }
+        rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+        transform.opacity = effects ? (uint8_t)(180 + i % 40) : 204;
+        transform.offset_x_q16 = 16384 + (i % 8) * 4096;
+        transform.offset_y_q16 = 8192 + (i % 6) * 4096;
+        rmgui_layer_shadow_t shadow = {0, 4, 12, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
+        rect.x = (i % 40) * 28; rect.y = (i / 40 % 28) * 28;
+        FATAL(rmgui_layer_composite_to(t, &child, rect, clip, &transform,
+            effects ? &shadow : NULL) == 0);
+    }
+}
+
+static void gui_panes_paint(rmgui_target_t *t)
+{
+    rmgui_rect_t clip = {0, 0, t->width, t->height};
+    for (int i = 0; i < 24; ++i) {
+        rmgui_target_t child = gui_child_target(t, i, 2);
+        rmgui_rect_t local = {0, 0, 320, 220};
+        if (child.kind == RMGUI_TARGET_RECORD)
+            FATAL(rmgui_font_prepare_to(&font, &child, ascii, 95, 14) == 0);
+        rmgui_draw_fill_rect_to(&child, local, (rmgui_color_t){71, 79, 97, 255});
+        rmgui_draw_fill_rect_to(&child, (rmgui_rect_t){1, 1, 318, 218},
+            (rmgui_color_t){246, 248, 252, 255});
+        rmgui_draw_fill_rect_to(&child, (rmgui_rect_t){1, 1, 318, 28},
+            (rmgui_color_t){53, 91, 151, 255});
+        rmgui_font_draw_to(&font, &child, local, 9, 6, "Overlapping pane", 16,
+            14, (rmgui_color_t){255, 255, 255, 255});
+        for (int row = 0; row < 8; ++row)
+            rmgui_font_draw_to(&font, &child, (rmgui_rect_t){1, 30, 318, 189},
+                9, 35 + row * 21, LOREM + (i * 11 + row * 29) % 200, 42, 14,
+                (rmgui_color_t){31, 35, 41, 255});
+        rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+        transform.opacity = (uint8_t)(180 + i % 40);
+        transform.offset_x_q16 = 16384 + (i % 8) * 4096;
+        transform.offset_y_q16 = 8192 + (i % 6) * 4096;
+        rmgui_layer_shadow_t shadow = {0, 4, 6, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
+        FATAL(rmgui_layer_composite_to(t, &child, (rmgui_rect_t){
+            16 + (i % 6) * 164 + (i / 6) * 13,
+            16 + (i / 6) * 160 + (i % 6) * 9, 320, 220},
+            clip, &transform, &shadow) == 0);
+    }
+}
+
+static void gui_paint(rmgui_target_t *t, int index)
+{
+    rmgui_fb_clear_to(t, (rmgui_color_t){236, 239, 244, 255});
+    switch (index) {
+    case GUI_ANIM_400: case GUI_ANIM_4000:
+        gui_layers_paint(t, index == GUI_ANIM_400 ? 400 : 4000, 0);
+        break;
+    case GUI_EFFECTS_24: case GUI_EFFECTS_96:
+        gui_layers_paint(t, index == GUI_EFFECTS_24 ? 24 : 96, 1);
+        break;
+    case GUI_PANES: gui_panes_paint(t); break;
+    case GUI_CHART: {
+        rmgui_rect_t area = {40, 50, 1200, 700};
+        rmgui_chart_view_t view = {0, 1000, 0, 4095};
+        rmgui_style_resolved_t rs = style(RMGUI_STYLE_CLASS_CHART, 14);
+        for (int i = 0; i < 4; ++i)
+            rmgui_chart_plot_samples_to(t, area, area, &view, &rs, &gui_series[i], i,
+                RMGUI_CHART_PLOT_LINE);
+        break;
+    }
+    case GUI_IMAGES:
+        for (int i = 0; i < 200; ++i) {
+            rmgui_layout_snapshot_node_t node = {0};
+            node.visible = 1;
+            node.rect = node.clip = node.image_rect = node.image_clip =
+                (rmgui_rect_t){8 + (i % 16) * 76, 8 + (i / 16) * 60, 64, 64};
+            rmgui_image_paint_to(t, &gui_images[i % 8], &node, node.rect,
+                (rmgui_color_t){255, 255, 255, 255});
+        }
+        break;
+    default: FATAL(0);
+    }
+}
+
 /* Painter oracle: prepare glyphs as the oracle does, then clear + paint. */
 static unsigned char painter_pixels[256 * 192 * 4];
 
@@ -970,6 +1156,7 @@ static const rmgui_fb_t *cpu_paint(const bench_scene_t *s)
         fb = (rmgui_fb_t){s->width, s->height, frame_pixels};
         rmgui_target_t t = rmgui_target_cpu(&fb);
         if (s->kind == KIND_MIXED) mx_paint(&t, &mx_captures[0]);
+        else if (s->index >= GUI_ANIM_400) gui_paint(&t, s->index);
         else if (s->index) {
             memset(frame_pixels, 0, (size_t)s->width * s->height * 4);
             fill_paint(&t, s->index);
@@ -1005,7 +1192,8 @@ static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **re
     }
     case KIND_SYNTHETIC: {
         rmgui_target_t t = big_target(s->width, s->height);
-        if (s->index) fill_paint(&t, s->index);
+        if (s->index >= GUI_ANIM_400) gui_paint(&t, s->index);
+        else if (s->index) fill_paint(&t, s->index);
         else synthetic_paint(&t, s->scale);
         break;
     }
@@ -1870,6 +2058,10 @@ static rmgui_native_result_t native_pool_storage(const bench_scene_t *scene,
         *storage = result.desc;
         storage->instances = INSTANCE_BUDGET;
         showcase_pools_describe(&budget.pools, storage);
+        if (scene->kind == KIND_SYNTHETIC && scene->index >= GUI_ANIM_400 &&
+            (scene->index <= GUI_PANES || scene->index == GUI_ANIM_4000))
+            storage->retained_surface_slots = result.info.ops[RMGUI_CMD_LAYER] +
+                2 * result.info.ops[RMGUI_CMD_LAYER_SHADOW];
         run->verdict_valid = 0;
         run->stage = "create";
     }
@@ -1892,10 +2084,13 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         storage.glyphs += 128;
     }
     if (r == RMGUI_NATIVE_OK) r = gpu_open(&gpu, s->width, s->height, &storage);
+    size_t layer_passes = result.info.ops[RMGUI_CMD_LAYER] +
+        result.info.ops[RMGUI_CMD_LAYER_SHADOW] + 1;
     rmgui_native_desc_t desc = {.storage = storage,
         .vertices = INSTANCE_BUDGET, .indices = 3 * INSTANCE_BUDGET,
         .parameters = INSTANCE_BUDGET, .runs = INSTANCE_BUDGET,
-        .passes = 1024, .dependencies = 1024};
+        .passes = layer_passes > 1024 ? layer_passes : 1024,
+        .dependencies = layer_passes > 1024 ? layer_passes : 1024};
     desc.storage.readback = bench_readback;
     if (r == RMGUI_NATIVE_OK) r = rmgui_native_create(&native, &desc);
     if (retained_profile_only) {
@@ -3528,6 +3723,13 @@ static void run_scenes(int frames, int warmup)
     }
     rmgui_showcase_shutdown();
     run_glass_scenes(frames, warmup);
+    gui_fixtures();
+    for (size_t i = 0; i < sizeof GUI_NAMES / sizeof *GUI_NAMES; ++i) {
+        bench_scene_t s = {KIND_SYNTHETIC, GUI_ANIM_400 + (int)i, 1, 1280, 800, ""};
+        snprintf(s.name, sizeof s.name, "guibench/%s@1x", GUI_NAMES[i]);
+        run_scene(&s, frames, warmup);
+        FATAL(rmgui_font_dropped_glyphs(&font) == 0);
+    }
 }
 
 int main(int argc, char **argv)

@@ -41,6 +41,24 @@ if [ "$self_test" = 1 ]; then
         fail 'missing mesh fixture failed for an unrelated reason'
     }
     echo 'CONTRACT_CONTROL PASS rejected=missing_mesh'
+    for corruption in missing_scene reordered_scene cpu_fallback missing_retention flat_panes; do
+        jq -c --arg corruption "$corruption" '
+          if $corruption=="missing_scene" then .scenes |= .[:-1]
+          elif $corruption=="reordered_scene" then
+            .scenes[-1] as $last | .scenes[-1]=.scenes[-2] | .scenes[-2]=$last
+          elif $corruption=="missing_retention" then .scenes[-7].native.counters_steady.layers_reused=0
+          elif $corruption=="flat_panes" then .scenes[-4].stream.ops.LAYER_SHADOW=0
+          else .scenes[-1].native.cpu_fallbacks_observed=1 end
+        ' "$dir/bench.json" > "$work/out/bench.json"
+        if sh "$0" $option "$work/out" "$log" > "$work/control.log" 2>&1; then
+            fail "accepted guibench $corruption"
+        fi
+        grep -Fq 'native benchmark record contract' "$work/control.log" || {
+            cat "$work/control.log" >&2
+            fail "guibench $corruption failed for an unrelated reason"
+        }
+        echo "CONTRACT_CONTROL PASS rejected=guibench_$corruption"
+    done
     exit
 fi
 [ -d "$dir" ] && [ ! -L "$dir" ] || fail "$dir is not a directory"
@@ -86,6 +104,20 @@ jq -e '
     has("check") and (.check==null or .check=="PASS" or .check=="FAIL") and
     (.first_frame|type)=="object" and
     all(.first_frame.mesh_draws,.first_frame.conversions,.first_frame.uploads; counter);
+  (["anim-400","effects-24","effects-96","panes-24","chart-4096","images-200","anim-4000"] |
+    map("guibench/\(.)@1x")) as $guibench |
+  .summary.scenes==102 and (.scenes|length)==102 and
+  [.scenes[-7:][].name]==$guibench and
+  all(.scenes[-7:][];
+    .kind=="synthetic" and .width==1280 and .height==800 and .dpr==1 and
+    .status=="PASS" and .native.status=="PASS" and
+    .native.output_fingerprint.algorithm=="fnv1a64" and
+    (.native.output_fingerprint.value|test("^[0-9a-f]{16}$")) and
+    .native.output_fingerprint.region==[0,0,1280,800]) and
+  all(.scenes[-7:][] | select((.stream.ops.LAYER // 0)+(.stream.ops.LAYER_SHADOW // 0)>0);
+    .native.counters_steady.layers_rendered==0 and
+    .native.counters_steady.layers_reused==((.stream.ops.LAYER // 0)+2*(.stream.ops.LAYER_SHADOW // 0))) and
+  .scenes[-4].stream.ops.LAYER_SHADOW==24 and
   (.scenes|type)=="array" and (.scenes|length)>0 and
   all(.scenes[];
     (has("replay")|not) and
