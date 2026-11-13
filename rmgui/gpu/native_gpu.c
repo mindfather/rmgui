@@ -255,6 +255,8 @@ static void guard_stream(rmgui_native_t *g, const rmgui_draw_stream_t *s)
 static int resource_unchanged(rmgui_native_t *g, const rmgui_draw_resource_t *r)
 {
     const void *bytes=NULL;
+    if (r->stamp && (r->stamp->identity!=r->source_identity ||
+        r->stamp->generation!=r->generation)) return 0;
     if (r->kind==RMGUI_RESOURCE_PINNED_RGBA || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
         const rmgui_fb_t *fb=r->borrowed;
         if (fb->width!=r->width || fb->height!=r->height ||
@@ -266,7 +268,7 @@ static int resource_unchanged(rmgui_native_t *g, const rmgui_draw_resource_t *r)
             (uint64_t)(uintptr_t)mask->coverage!=r->identity) return 0;
         bytes=mask->coverage;
     }
-#ifndef NDEBUG
+#if RMGUI_VERIFY_PINNED_SOURCES
     if (bytes) rmgui__gpu_count_bytes(&g->store->hashed_bytes,r->bytes);
 #else
     (void)g;

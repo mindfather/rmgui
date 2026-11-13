@@ -1427,6 +1427,22 @@ $(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_harness.c $(N_HEADE
 check-native-skeleton: native $(N)/test-native-skeleton
 	$(N)/test-native-skeleton
 
+$(N)/test-native-source-generation: tests/native_source_generation.c tests/gpu_harness.c \
+        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include \
+	    -isystem vendor/sokol $< $(N_LINK) -lEGL -lGL -ldl -o $@
+$(S)/test-native-source-generation: tests/native_source_generation.c tests/gpu_harness.c \
+        $(S_HEADERS) $(S)/librmgui.a $(S)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(RMGUI_CPPFLAGS) \
+	    -I$(S)/include -isystem vendor/sokol $< $(S_LINK) $(RMGUI_SAN_LDFLAGS) \
+	    -lEGL -lGL -ldl -o $@
+.PHONY: check-source-generation
+check-source-generation: $(N)/test-native-source-generation
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-source-generation
+	$(MAKE) N=build/native-ndebug NATIVE_CC='$(NATIVE_CC) -DNDEBUG' \
+	    build/native-ndebug/test-native-source-generation
+	env LIBGL_ALWAYS_SOFTWARE=1 build/native-ndebug/test-native-source-generation
+
 $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
         $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile

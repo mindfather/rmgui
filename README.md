@@ -103,6 +103,32 @@ submit/discard. Captured glyph coverage and value payloads belong to the
 stream; sealed child streams and their storage remain alive and immutable
 through parent submit/discard.
 
+Retained image and mask owners can declare an explicit nonzero identity and
+generation before the first `_to` painter uses each source in a stream:
+`rmgui_target_source_stamped(&target, &image, &stamp)` or
+`rmgui_target_mask_stamped(&target, &mask, &stamp)`, where `stamp` is a
+caller-owned `rmgui_source_stamp_t`. Every existing image, composite, blit and
+mask painter reuses that pin. Keep the stamp alive through submit/discard and
+increment its generation before recording changed bytes; never reuse a pair
+for different contents. Native storage retains stamps in its bounded image/mask
+slots, so eviction explicitly causes a later rehash/upload, not stale output.
+No new storage allocation or implicit registry is introduced.
+
+`RMGUI_VERIFY_PINNED_SOURCES` defaults to 1 without `NDEBUG`, retaining full
+per-frame mutation checks, and to 0 with `NDEBUG`. With verification disabled,
+native stamped sources hash pixels only on a residency miss or generation
+change, and compare stamps and headers otherwise. Mutation without a generation
+bump is a caller contract violation and is deliberately undetected. This
+header-only behavior of `rmgui__target_pinned_hash` is part of the release
+contract. Compatibility pins retain their existing behavior. The current
+package workflow does **not** define `NDEBUG`, so packages retain verification;
+this change does not silently change that policy. A clean package build can
+opt out using `make NATIVE_CC='cc -DRMGUI_VERIFY_PINNED_SOURCES=0' native`
+(use the corresponding compiler variable for other targets), or by adding
+`-DRMGUI_VERIFY_PINNED_SOURCES=0` to `RMGUI_CFLAGS` in `rmgui.mk`. Rebuild the
+library, not just the consumer. `make check-source-generation` exercises both
+default and `NDEBUG` native configurations on software GL.
+
 `rmgui_target_finish` seals the stream and reports its first failure.
 `rmgui_target_submit` validates the whole stream before writing pixels,
 replays once into a CPU framebuffer and consumes the stream. Supply separate

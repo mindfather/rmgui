@@ -11,6 +11,15 @@
 #include "emboss.h"
 #include "particle.h"
 
+/* Override explicitly for packaged builds; default preserves debug diagnostics. */
+#ifndef RMGUI_VERIFY_PINNED_SOURCES
+#ifdef NDEBUG
+#define RMGUI_VERIFY_PINNED_SOURCES 0
+#else
+#define RMGUI_VERIFY_PINNED_SOURCES 1
+#endif
+#endif
+
 /* First failure wins; finish reports it once, then returns STATE until discard. */
 typedef enum {
     RMGUI_TARGET_OK, RMGUI_TARGET_CAPACITY, RMGUI_TARGET_REFUSED,
@@ -66,9 +75,11 @@ typedef struct {
  * Glyph identity is (monotonic face generation, glyph index, pixel size),
  * captured once; a reused font address never aliases an earlier face.
  * SUBSTREAM and its caller-owned storage remain alive through parent submit.
- * Debug hashes detect content mutation, not deallocation; release builds check
- * headers only. Freed pinned storage violates the contract; ASan diagnoses
- * invalid access, but the recorder cannot safely probe deallocated bytes.
+ * Debug builds (without NDEBUG) hash pinned pixels to detect mutation. In
+ * release builds rmgui__target_pinned_hash checks no pixels: this is a public
+ * release contract, not merely an optimization. Freed storage is never valid.
+ * Generation-stamped sources promise unchanged bytes for an unchanged stamp;
+ * mutation without a generation bump is deliberately undetected in release.
  */
 typedef enum {
     RMGUI_RESOURCE_PINNED_RGBA, RMGUI_RESOURCE_PINNED_MASK,
@@ -76,6 +87,16 @@ typedef enum {
     RMGUI_RESOURCE_SUBSTREAM,
     RMGUI_RESOURCE_CAPTURE_RGBA
 } rmgui_resource_kind_t;
+
+/* Caller-owned stable source identity and revision. Both values must be nonzero.
+ * Never reuse an identity/generation pair for different bytes or dimensions,
+ * even after storage is freed. Advance generation before recording changed
+ * pixels; use a fresh identity if generation would wrap. Keep the stamp and
+ * source header immutable and alive through submit/discard.
+ */
+typedef struct {
+    uint64_t identity, generation;
+} rmgui_source_stamp_t;
 
 struct rmgui_draw_stream;
 /* Caller-owned resource entry; release clears every pointer on success/error.
@@ -93,6 +114,8 @@ typedef struct {
     uint64_t hash;
     int width, height, stride;
     int glyph, pixel_size, xoff, yoff;
+    const rmgui_source_stamp_t *stamp;
+    uint64_t source_identity, generation;
 } rmgui_draw_resource_t;
 
 /* Caller supplies all storage before painting. No allocation or growth occurs.
@@ -150,6 +173,20 @@ size_t rmgui_target_payload(rmgui_target_t *target, const void *bytes,
     size_t size, size_t alignment);
 /* Pin a caller source, or snapshot transient RGBA bytes; UINT32_MAX on error. */
 uint32_t rmgui_target_source(rmgui_target_t *target, const rmgui_fb_t *source, int snapshot);
+/* Declare a generation-stamped pin before any painter first uses this source.
+ * Existing *_to painters (including image/composite/mask/effects) reuse this
+ * resource. Registration consumes one ordinary resource slot; no allocation.
+ * NULL/zero stamps, conflicting re-registration, or registration after an
+ * unstamped first use latch INVALID. Equal registration is idempotent.
+ * Native residency retains the stamp only in the caller-configured bounded
+ * image/mask slots; eviction causes one rehash/upload when next encountered.
+ * NDEBUG native frames compare stamps without reading unchanged source bytes.
+ * Debug frames retain full content checks, including unannounced mutations.
+ */
+uint32_t rmgui_target_source_stamped(rmgui_target_t *, const rmgui_fb_t *,
+    const rmgui_source_stamp_t *);
+uint32_t rmgui_target_mask_stamped(rmgui_target_t *, const rmgui_mask_t *,
+    const rmgui_source_stamp_t *);
 /* Capture unique strided A8 coverage immediately; no cache pointer is retained. */
 uint32_t rmgui_target_glyph(rmgui_target_t *target, uint64_t face_generation, int glyph,
     int pixel_size, const unsigned char *coverage, int width, int height,

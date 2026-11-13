@@ -93,7 +93,7 @@ uint64_t rmgui__target_content_hash(const void *bytes, size_t count)
 /* Debug content hash of pinned sources; release builds check headers only. */
 uint64_t rmgui__target_pinned_hash(const void *bytes, size_t count)
 {
-#ifndef NDEBUG
+#if RMGUI_VERIFY_PINNED_SOURCES
     return rmgui__target_content_hash(bytes, count);
 #else
     (void)bytes;
@@ -403,6 +403,51 @@ uint32_t rmgui_target_mask(rmgui_target_t *t, const rmgui_mask_t *mask)
     return resource(t, r);
 }
 
+static uint32_t stamped(rmgui_target_t *t, const void *source,
+    const rmgui_source_stamp_t *stamp, int mask)
+{
+    rmgui_draw_stream_t *s = active(t);
+    if (!s) return UINT32_MAX;
+    if (!stamp || !stamp->identity || !stamp->generation) {
+        fail(s, RMGUI_TARGET_INVALID, "source stamp");
+        return UINT32_MAX;
+    }
+    for (size_t i = 0; i < s->resource_count; ++i) {
+        const rmgui_draw_resource_t *r = &s->resources[i];
+        if (r->borrowed != source ||
+            r->kind != (mask ? RMGUI_RESOURCE_PINNED_MASK : RMGUI_RESOURCE_PINNED_RGBA))
+            continue;
+        if (r->stamp == stamp && r->source_identity == stamp->identity &&
+            r->generation == stamp->generation)
+            return (uint32_t)i;
+        fail(s, RMGUI_TARGET_INVALID, "source stamp conflict");
+        return UINT32_MAX;
+    }
+    uint32_t id = mask ? rmgui_target_mask(t, source) : rmgui_target_source(t, source, 0);
+    if (id == UINT32_MAX) return id;
+    rmgui_draw_resource_t *r = &s->resources[id];
+    if (r->kind != (mask ? RMGUI_RESOURCE_PINNED_MASK : RMGUI_RESOURCE_PINNED_RGBA)) {
+        fail(s, RMGUI_TARGET_INVALID, "source stamp kind");
+        return UINT32_MAX;
+    }
+    r->stamp = stamp;
+    r->source_identity = stamp->identity;
+    r->generation = stamp->generation;
+    return id;
+}
+
+uint32_t rmgui_target_source_stamped(rmgui_target_t *t, const rmgui_fb_t *source,
+    const rmgui_source_stamp_t *stamp)
+{
+    return stamped(t, source, stamp, 0);
+}
+
+uint32_t rmgui_target_mask_stamped(rmgui_target_t *t, const rmgui_mask_t *mask,
+    const rmgui_source_stamp_t *stamp)
+{
+    return stamped(t, mask, stamp, 1);
+}
+
 static int glyph_matches(const rmgui_draw_resource_t *r, uint64_t face, int glyph, int size)
 {
     return r->kind == RMGUI_RESOURCE_GLYPH && r->identity == face &&
@@ -525,7 +570,7 @@ rmgui_target_status_t rmgui_target_finish(rmgui_draw_stream_t *s)
 static uint64_t validate_pinned_hash(const void *bytes, size_t count,
     size_t *hashed_bytes)
 {
-#ifndef NDEBUG
+#if RMGUI_VERIFY_PINNED_SOURCES
     if (hashed_bytes)
         *hashed_bytes=count>SIZE_MAX-*hashed_bytes ? SIZE_MAX : *hashed_bytes+count;
 #else
@@ -583,6 +628,10 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
         const rmgui_draw_resource_t *r = &s->resources[i];
         if ((unsigned)r->kind > RMGUI_RESOURCE_CAPTURE_RGBA)
             return RMGUI_TARGET_INVALID;
+        if (r->stamp && (!r->source_identity || !r->generation ||
+            r->stamp->identity != r->source_identity ||
+            r->stamp->generation != r->generation))
+            return RMGUI_TARGET_RESOURCE_CHANGED;
         if (r->kind != RMGUI_RESOURCE_SUBSTREAM) {
             size_t bytes;
             size_t channels = r->kind == RMGUI_RESOURCE_PINNED_MASK ||

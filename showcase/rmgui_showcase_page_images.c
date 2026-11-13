@@ -125,6 +125,27 @@ static struct {
     unsigned serial;
 } im = {.cell_size = DEFAULT_CELL_SIZE};
 
+/* Embedded artwork is deterministic and never edited after load_artwork.
+ * Reloading after images_release recreates the identical revision. */
+static const rmgui_source_stamp_t artwork_stamps[6] = {
+    {UINT64_C(0x524d494d0001),1}, {UINT64_C(0x524d494d0002),1},
+    {UINT64_C(0x524d494d0003),1}, {UINT64_C(0x524d494d0004),1},
+    {UINT64_C(0x524d494d0005),1}, {UINT64_C(0x524d494d0006),1}};
+
+static void pin_artwork(rmgui_target_t *target, int prepare,
+    const rmgui_fb_t *image, const rmgui_mask_t *shape)
+{
+    if (prepare || target->kind != RMGUI_TARGET_RECORD) return;
+    const rmgui_fb_t *images[4] = {&im.photo,&im.icon,&im.sheet,&im.thumb};
+    for (unsigned i=0;i<4;++i)
+        if (image == images[i])
+            (void)rmgui_target_source_stamped(target,image,&artwork_stamps[i]);
+    if (shape == &im.round_mask)
+        (void)rmgui_target_mask_stamped(target,shape,&artwork_stamps[4]);
+    if (shape == &im.button_mask)
+        (void)rmgui_target_mask_stamped(target,shape,&artwork_stamps[5]);
+}
+
 static unsigned image_tag(void)
 {
     return im.mode == IMAGE_MODE_BUTTON ? TAG_TOPIC_IMAGE_BUTTON : TAG_EXHIBIT;
@@ -640,6 +661,7 @@ static void paint_picture(rmgui_target_t *target, int prepare, const rmgui_layou
         paint_checker(target, prepare, node->rect, node->clip);
     else if (!skinned)
         fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.background);
+    pin_artwork(target, prepare, source, node->shape);
     ((void)SHOW(rmgui_image_paint), showcase_rmgui_image_paint)(target, prepare, source, node, node->clip, tint);
     if (!skinned)
         outline(target, prepare, node->rect, node->clip, g.style.colors.border);
@@ -821,6 +843,7 @@ static void paint_button_cell(rmgui_target_t *target, int prepare, const rmgui_l
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) != 0)
         return;
+    if (cell == CELL_IBUTTON) pin_artwork(target, prepare, &im.sheet, NULL);
     if (cell == CELL_IBUTTON)
         ((void)SHOW(rmgui_image_button_paint), showcase_rmgui_image_button_paint)(target, prepare, &im.sheet, FRAMES, &rs, node->rect, node->clip, states);
     else
@@ -840,6 +863,7 @@ static void paint_frames(rmgui_target_t *target, int prepare, const rmgui_layout
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
+    pin_artwork(target, prepare, &im.sheet, NULL);
     for (i = 0; i < FRAMES; ++i) {
         rmgui_rect_t r = {node->rect.x + (int)i * (dpx(MINI_FRAME) + dpx(4)), node->rect.y,
                           dpx(MINI_FRAME), dpx(MINI_FRAME)};
@@ -857,6 +881,7 @@ static void paint_mask(rmgui_target_t *target, int prepare, const rmgui_layout_s
                                        node->rect, node->clip) == 1;
     if (!skinned)
         fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.background);
+    pin_artwork(target, prepare, NULL, &im.button_mask);
     ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, node->rect, node->clip, &im.button_mask, g.style.colors.text);
     if (!skinned)
         outline(target, prepare, node->rect, node->clip, g.style.colors.border);

@@ -81,6 +81,7 @@ typedef struct {
 typedef struct {
     uint64_t hash;
     int width, height, channels;
+    uint64_t source_identity, generation;
 } rmgui__gpu_content_t;
 /* Create-time pool slot. texture's allocated_* extent is fixed. Source slots
  * mirror committed GPU content in shadow; pending borrows the source staged

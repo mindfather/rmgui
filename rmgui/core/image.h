@@ -117,6 +117,8 @@ void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
 
 /* Explicit destination image paint with identical sampling and masks.
  * RECORD pins image and shape through submit/discard; no allocation.
+ * Declare retained revisions first with rmgui_target_source_stamped and
+ * rmgui_target_mask_stamped; the painter reuses those resource entries.
  * Resource/capacity failures latch on the stream. */
 void rmgui_image_paint_to(rmgui_target_t *, const rmgui_fb_t *,
                           const rmgui_layout_snapshot_node_t *,

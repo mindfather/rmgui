@@ -20,6 +20,8 @@ typedef struct {
 /* Explicit destination counterpart of fb_internal.h's combined composite.
  * All coordinates/sampling/tint/no-op rules are unchanged. Sources and the
  * optional shape are pinned until submit/discard. Recording never allocates.
+ * Predeclare retained revisions using rmgui_target_source_stamped and
+ * rmgui_target_mask_stamped; this painter reuses the declared pins.
  */
 void rmgui_fb_composite_to(rmgui_target_t *target, const rmgui_fb_t *source,
     rmgui_rect_t source_rect, rmgui_rect_t rect, rmgui_rect_t clip,
