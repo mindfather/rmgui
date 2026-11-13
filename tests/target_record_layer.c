@@ -407,7 +407,8 @@ static void cached_shadow_layers(void)
     CHECK(rmgui_layer_alloc(&layer, 192, 112, 100) == 0);
     CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
         rect, clip, &transform, &shadow) == 0);
-    unsigned char scratch[320 * 220 * 4 + 64 * 64 * 4];
+    /* Static: 298 KB exceeds the wasm harness's 256 KiB STACK_SIZE. */
+    static unsigned char scratch[320 * 220 * 4 + 64 * 64 * 4];
     CHECK(rmgui_target_submit(&parent_storage.stream, &replay, scratch,
         sizeof scratch) == RMGUI_TARGET_OK);
     CHECK(memcmp(actual.pixels, replay.pixels, (size_t)420 * 340 * 4) == 0);
