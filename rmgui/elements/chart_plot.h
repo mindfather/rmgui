@@ -39,10 +39,17 @@ enum { RMGUI_CHART_PLOT_LINE = 1, RMGUI_CHART_PLOT_AREA = 2, RMGUI_CHART_PLOT_BA
  * the roles of `rs->series[series_index]`: LINE the 1 px polyline, AREA the
  * fill under it plus the line, BAND for every pixel column holding at
  * least one sample the rows from that column's max value to its min
- * (columns without samples paint nothing). NULL `fb`, `view`, `rs` or
- * `series`, an empty `rect`, an empty or inverted `view` (t1 <= t0 or
- * v1 <= v0), `series_index` outside 0..5, an empty series or unknown flag
- * bits paint nothing.
+ * (columns without samples paint nothing). The polyline's cost is bounded
+ * by the rect's pixel width, not the sample count: the samples that map to
+ * one pixel column are drawn as one vertical segment over that column's
+ * value extent, so the per-column minimum and maximum are always painted;
+ * columns holding one or two samples paint exactly the per-sample polyline.
+ * In a denser column the connector from the previous column lands on the
+ * extent end nearer the column's first sample and the connector to the next
+ * column leaves from the other end, not from the column's last sample. NULL
+ * `fb`, `view`, `rs` or `series`, an empty `rect`, an empty or inverted `view`
+ * (t1 <= t0 or v1 <= v0), `series_index` outside 0..5, an empty series or
+ * unknown flag bits paint nothing.
  */
 void rmgui_chart_plot_samples(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                               const rmgui_chart_view_t *view,

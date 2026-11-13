@@ -250,6 +250,74 @@ static void check_clamp(void)
     rmgui_fb_free(&fb);
 }
 
+/* line-dense: 4000 samples over 40 pixel columns, a hundred per column.
+ * Every column's value extent [min, max] is painted end to end (interior
+ * rows opaque, both extreme rows at least half covered), and a RECORD
+ * target receives at most one connector and one vertical segment per
+ * column rather than one segment per sample. A painter that walks every
+ * sample records 3999 segments; one that drops the interior extremes
+ * leaves rows of a column unpainted and fails the envelope. */
+static void check_line_dense(void)
+{
+    enum { N = 4000, COLS = 40 };
+    static rmgui_chart_sample_t slots[N];
+    static int32_t vals[N];
+    static rmgui_draw_command_t commands[4 * N];
+    static unsigned char payload[1 << 16];
+    static rmgui_draw_resource_t resources[4];
+    const rmgui_chart_view_t view = {0, 100, 0, N - 1};
+    rmgui_chart_series_t s;
+    rmgui_chart_series_init(&s, slots, N);
+    for (int i = 0; i < N; ++i) {
+        vals[i] = (i * 37 + (i / 7) * 53) % 101;
+        if (rmgui_chart_series_push(&s, (uint32_t)i, vals[i]) != 0) {
+            printf("FAIL fixture push %d refused\n", i);
+            exit(1);
+        }
+    }
+    int lo[COLS], hi[COLS];
+    for (int c = 0; c < COLS; ++c) {
+        lo[c] = 1 << 20;
+        hi[c] = -1;
+    }
+    for (int i = 0; i < N; ++i) {
+        int c = (int)((int64_t)i * COLS / (N - 1));
+        if (c > COLS - 1)
+            c = COLS - 1; /* the suite mapping clamps the last column */
+        int y = 8 + (100 - vals[i]) * 30 / 100;
+        if (y > 37)
+            y = 37; /* v == v0 sits on the rect's last row */
+        if (y < lo[c])
+            lo[c] = y;
+        if (y > hi[c])
+            hi[c] = y;
+    }
+    rmgui_fb_t fb = {0};
+    alloc_fb(&fb, 56, 40);
+    clear_fb(&fb);
+    rmgui_chart_plot_samples(&fb, RECT, RECT, &view, chart_rs(), &s, 0,
+                             RMGUI_CHART_PLOT_LINE);
+    for (int c = 0; c < COLS; ++c) {
+        for (int y = lo[c] + 1; y < hi[c]; ++y)
+            expect(alpha_at(&fb, 10 + c, y) == 255, "line-dense",
+                   "interior of a column's extent opaque");
+        expect(alpha_at(&fb, 10 + c, lo[c]) >= 128 && alpha_at(&fb, 10 + c, hi[c]) >= 128,
+               "line-dense", "both extreme rows of a column painted");
+    }
+    rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 4 * N,
+        .resources = resources, .resource_capacity = 4,
+        .payload = payload, .payload_capacity = sizeof payload};
+    rmgui_target_t target = rmgui_target_record(&stream, 56, 40);
+    rmgui_chart_plot_samples_to(&target, RECT, RECT, &view, chart_rs(), &s, 0,
+                                RMGUI_CHART_PLOT_LINE);
+    size_t segments = 0;
+    for (size_t i = 0; i < stream.command_count; ++i)
+        segments += commands[i].op == RMGUI_CMD_AA_LINE;
+    expect(segments > 0 && segments <= 2 * COLS, "line-dense",
+           "segments bounded by the plot's pixel columns");
+    rmgui_fb_free(&fb);
+}
+
 /* area: the fill under the line runs to the rect's bottom row on every
  * column between the first and last sample's x, interpolated, and nothing
  * paints above the line. A fill drawn to v0's row instead of the rect
@@ -721,6 +789,7 @@ int main(int argc, char **argv)
     check_line_vertical();
     check_line_horizontal();
     check_clamp();
+    check_line_dense();
     check_area();
     check_band_columns();
     check_band_samples();

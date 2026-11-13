@@ -133,23 +133,48 @@ static void fill_extent(plot_t p, int x0, int x1, int top, int bottom)
                              p.color);
 }
 
-/* The polyline through every sample's mapped pixel, 1 px BUTT segments. */
+/* The polyline through the samples' mapped pixels, 1 px BUTT segments, with
+ * the work bounded by the plot's pixel width: consecutive samples that map
+ * to one pixel column are a run, painted as at most one vertical segment
+ * over the run's value extent. The run's entry-side extreme (the one nearer
+ * the first sample) is where the connector from the previous column lands,
+ * the other extreme is where the connector to the next column leaves from.
+ * A run of one or two samples paints exactly the per-sample polyline. */
 static void paint_polyline(plot_t p, const rmgui_chart_series_t *series)
 {
     size_t count = rmgui_chart_series_count(series);
-    int px = 0, py = 0;
-    for (size_t i = 0; i < count; ++i) {
+    int px = 0, py = 0, have = 0;
+    size_t i = 0;
+    while (i < count) {
         uint32_t t;
         int32_t v;
         if (rmgui_chart_series_at(series, i, &t, &v) != 0)
             return;
         int x = view_x(p.view, p.rect, t);
-        int y = view_y(p.view, p.rect, v);
-        if (i > 0)
-            rmgui_draw_aa_line_to(p.fb, p.frame, qpx(px, py), qpx(x, y), CHART_ONE_Q16,
+        int entry = view_y(p.view, p.rect, v);
+        int lo = entry, hi = entry;
+        for (++i; i < count; ++i) {
+            if (rmgui_chart_series_at(series, i, &t, &v) != 0)
+                return;
+            if (view_x(p.view, p.rect, t) != x)
+                break;
+            int y = view_y(p.view, p.rect, v);
+            if (y < lo)
+                lo = y;
+            if (y > hi)
+                hi = y;
+        }
+        int first = entry - lo <= hi - entry ? lo : hi;
+        int last = first == lo ? hi : lo;
+        if (have)
+            rmgui_draw_aa_line_to(p.fb, p.frame, qpx(px, py), qpx(x, first), CHART_ONE_Q16,
+                               RMGUI_DRAW_CAP_BUTT, p.color, RMGUI_DRAW_MODE_OVER);
+        if (first != last)
+            rmgui_draw_aa_line_to(p.fb, p.frame, qpx(x, first), qpx(x, last), CHART_ONE_Q16,
                                RMGUI_DRAW_CAP_BUTT, p.color, RMGUI_DRAW_MODE_OVER);
         px = x;
-        py = y;
+        py = last;
+        have = 1;
     }
 }
 
