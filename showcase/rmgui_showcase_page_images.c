@@ -139,11 +139,11 @@ static void pin_artwork(rmgui_target_t *target, int prepare,
     const rmgui_fb_t *images[4] = {&im.photo,&im.icon,&im.sheet,&im.thumb};
     for (unsigned i=0;i<4;++i)
         if (image == images[i])
-            (void)rmgui_target_source_stamped(target,image,&artwork_stamps[i]);
+            (void)SHOW(rmgui_target_source_stamped)(target,image,&artwork_stamps[i]);
     if (shape == &im.round_mask)
-        (void)rmgui_target_mask_stamped(target,shape,&artwork_stamps[4]);
+        (void)SHOW(rmgui_target_mask_stamped)(target,shape,&artwork_stamps[4]);
     if (shape == &im.button_mask)
-        (void)rmgui_target_mask_stamped(target,shape,&artwork_stamps[5]);
+        (void)SHOW(rmgui_target_mask_stamped)(target,shape,&artwork_stamps[5]);
 }
 
 static unsigned image_tag(void)

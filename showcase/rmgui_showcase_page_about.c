@@ -70,12 +70,61 @@ static const named_t DRAW_VALUES[] = {
     NAMED(RMGUI_COMPOSITE_IMAGE), NAMED(RMGUI_COMPOSITE_SUBSTREAM)
 };
 
+/* The shaping cache, prepared snapshots and retained-mask layer path each
+ * agree exactly with the call they refine. */
+static int metrics_prepare_probe(void)
+{
+    static unsigned char ink_px[16 * 16 * 4], cached_px[16 * 16 * 4],
+        target_px[16 * 16 * 4], plain_px[16 * 16 * 4], layer_px[16 * 16 * 4],
+        prepared_px[4 * 4 * 4];
+    rmgui_fb_t ink = {16, 16, ink_px}, cached = {16, 16, cached_px},
+        via_target = {16, 16, target_px}, plain = {16, 16, plain_px},
+        layered = {16, 16, layer_px}, prepared = {0};
+    static rmgui_font_metrics_t metrics;
+    rmgui_rect_t whole = {0, 0, 16, 16};
+    rmgui_color_t paper = {20, 30, 50, 255}, pen = {230, 200, 40, 255};
+    rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+    rmgui_layer_t layer = {0};
+    rmgui_fb_clear(&ink, paper);
+    rmgui_fb_clear(&cached, paper);
+    rmgui_fb_clear(&via_target, paper);
+    rmgui_fb_clear(&plain, paper);
+    rmgui_fb_clear(&layered, paper);
+    SHOW(rmgui_font_metrics_init)(&metrics, &g.font);
+    rmgui_font_draw(&g.font, &ink, whole, 1, 1, "Ag", 2, 12, pen);
+    SHOW(rmgui_font_draw_with_metrics)(&g.font, &metrics, &cached, whole,
+        1, 1, "Ag", 2, 12, pen);
+    rmgui_target_t cpu_target = rmgui_target_cpu(&via_target);
+    SHOW(rmgui_font_draw_with_metrics_to)(&g.font, &metrics, &cpu_target, whole,
+        1, 1, "Ag", 2, 12, pen);
+    int equal = memcmp(ink_px, cached_px, sizeof ink_px) == 0 &&
+        memcmp(ink_px, target_px, sizeof ink_px) == 0 &&
+        sizeof metrics.pairs / sizeof metrics.pairs[0] == RMGUI_FONT_METRICS_PAIRS &&
+        sizeof metrics.tokens / sizeof metrics.tokens[0] == RMGUI_FONT_METRICS_TOKENS;
+    int width = 0, height = 0, prefix_width = 0, prefix_height = 0;
+    rmgui_text_prefix_cursor_t cursor = {0};
+    equal &= SHOW(rmgui_font_metrics_measure_layout)(&metrics, "Ag", 12, 0,
+        &width, &height) == 0 &&
+        SHOW(rmgui_font_metrics_measure_prefix)(&metrics, "Ag", 2, 0, 2, 12,
+        &cursor, &prefix_width, &prefix_height) == 0 &&
+        width == prefix_width && height == prefix_height;
+    equal &= SHOW(rmgui_image_prepare)(&prepared, &ink, whole, 4, 4, 1,
+        prepared_px, sizeof prepared_px) == 0 && prepared.width == 4;
+    rmgui_target_t parent = rmgui_target_cpu(&layered), plain_parent = rmgui_target_cpu(&plain);
+    rmgui_target_t child = rmgui_target_cpu(&ink);
+    equal &= SHOW(rmgui_layer_composite_cached_to)(&layer, &parent, &child, whole,
+        whole, &transform, NULL) == 0 &&
+        rmgui_layer_composite_to(&plain_parent, &child, whole, whole, &transform, NULL) == 0 &&
+        memcmp(layer_px, plain_px, sizeof layer_px) == 0;
+    return equal;
+}
+
 static int draw_contract_probe(void)
 {
     static struct {
         rmgui_draw_command_t commands[16];
         unsigned char payload[4096];
-        rmgui_draw_resource_t resources[8];
+        rmgui_draw_resource_t resources[12];
         rmgui_draw_command_t child_commands[2];
         unsigned char child_payload[64];
         rmgui_draw_resource_t child_resources[1];
@@ -85,7 +134,7 @@ static int draw_contract_probe(void)
     rmgui_draw_stream_t stream = {
         .commands = storage.commands, .command_capacity = 16,
         .payload = storage.payload, .payload_capacity = sizeof storage.payload,
-        .resources = storage.resources, .resource_capacity = 8
+        .resources = storage.resources, .resource_capacity = 12
     };
     rmgui_draw_stream_t child_stream = {
         .commands = storage.child_commands, .command_capacity = 2,
@@ -96,7 +145,8 @@ static int draw_contract_probe(void)
     rmgui_fb_t output = {2, 2, storage.output_pixels};
     rmgui_fb_t expected = {2, 2, storage.expected_pixels};
     rmgui_fb_t captured = {1, 1, storage.captured_pixels};
-    rmgui_mask_t mask = {0};
+    rmgui_mask_t mask = {0}, stamped_mask = {0};
+    rmgui_source_stamp_t source_stamp = {1, 1}, mask_stamp = {2, 1};
     rmgui_rect_t whole = {0, 0, 2, 2};
     rmgui_target_t cpu = SHOW(rmgui_target_cpu)(&expected);
     rmgui_target_t target = SHOW(rmgui_target_record)(&stream, 2, 2);
@@ -107,9 +157,10 @@ static int draw_contract_probe(void)
     uint32_t identity = 1;
     int equal = 0;
     storage.coverage = 255;
-    if (rmgui_mask_alloc(&mask, 1, 1) != 0)
+    if (rmgui_mask_alloc(&mask, 1, 1) != 0 || rmgui_mask_alloc(&stamped_mask, 1, 1) != 0)
         goto done;
     mask.coverage[0] = 255;
+    stamped_mask.coverage[0] = 255;
     rmgui_fb_clear(&source, (rmgui_color_t){32, 64, 96, 255});
     if (SHOW(rmgui_font_prepare_to)(&g.font, &target, "A", 1, 14) != 0)
         goto done;
@@ -122,6 +173,8 @@ static int draw_contract_probe(void)
     if (SHOW(rmgui_target_payload)(&target, &identity, sizeof identity, _Alignof(uint32_t)) == SIZE_MAX ||
         SHOW(rmgui_target_source)(&target, &source, 1) == UINT32_MAX ||
         SHOW(rmgui_target_mask)(&target, &mask) == UINT32_MAX ||
+        SHOW(rmgui_target_source_stamped)(&target, &source, &source_stamp) == UINT32_MAX ||
+        SHOW(rmgui_target_mask_stamped)(&target, &stamped_mask, &mask_stamp) == UINT32_MAX ||
         SHOW(rmgui_target_glyph)(&target, 1, 1, 1, &storage.coverage, 1, 1, 1, 0, 0) == UINT32_MAX ||
         SHOW(rmgui_target_find_glyph)(&target, 1, 1, 1) == UINT32_MAX)
         goto done;
@@ -165,6 +218,7 @@ done:
     SHOW(rmgui_target_discard)(&stream);
     rmgui_target_discard(&child_stream);
     rmgui_mask_free(&mask);
+    rmgui_mask_free(&stamped_mask);
     target = rmgui_target_record(&stream, 2, 2);
     SHOW(rmgui_target_refuse)(&target, "ABOUT intentional unsupported-operation diagnostic");
     equal &= rmgui_target_finish(&stream) == RMGUI_TARGET_REFUSED;
@@ -431,7 +485,11 @@ static int build_about(int parent)
     size_t panels[3];
     size_t census[RMGUI_STYLE_SECTION_COUNT] = {0};
 
-    int record_equal = draw_contract_probe();
+    int record_equal = draw_contract_probe() & metrics_prepare_probe();
+    (void)exhibit("RMGUI_FONT_METRICS_PAIRS");
+    (void)exhibit("RMGUI_FONT_METRICS_PROBES");
+    (void)exhibit("RMGUI_FONT_METRICS_TOKENS");
+    (void)exhibit("RMGUI_VERIFY_PINNED_SOURCES");
     for (size_t i = 0; i < NAMES_COUNT(DRAW_VALUES); ++i)
         (void)exhibit(DRAW_VALUES[i].name);
     (void)exhibit("RMGUI_TARGET_LAYER_DEPTH_MAX");

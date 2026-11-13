@@ -185,6 +185,7 @@ static int run_probe(rmgui_layout_node_t *node)
     SHOW(rmgui_layout_init)(page.probe);
     SHOW(rmgui_layout_set_text_measure)(page.probe, rmgui_font_measure_layout,
                                         &g.font);
+    SHOW(rmgui_layout_set_text_prefix)(page.probe, rmgui_font_measure_prefix);
     /* STRETCH hands the sentence the root's width, which is what it must
      * fit; at its intrinsic width it would fit any box. */
     node_init(node, 1u, RMGUI_LAYOUT_NODE_KIND_VBOX);
