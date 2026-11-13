@@ -27,6 +27,7 @@ typedef struct {
     size_t count[SHOWCASE_POOL_CLASSES];
     int root_width, root_height;
     size_t staging;
+    size_t ramp_rows;
 } showcase_pools_t;
 /* Bytes of one tight staged upload, including aligned rows and offsets. */
 static inline size_t showcase_pool_upload(int width, int height, int channels)
@@ -61,6 +62,17 @@ static inline int showcase_pools_walk(showcase_pools_t *p, showcase_pool_scan_t 
     size_t external_count, unsigned depth)
 {
     if (!s || depth == 32) return 0;
+    /* One row per field command is a conservative bound even when duplicate
+     * ramps share rows or vertical gradients use the analytic fast path. */
+    for (size_t i = 0; i < s->command_count; ++i) {
+        unsigned op = s->commands[i].op;
+        if (op == RMGUI_CMD_VGRAD || op == RMGUI_CMD_GRADIENT_LINEAR ||
+            op == RMGUI_CMD_GRADIENT_RADIAL || op == RMGUI_CMD_BACKDROP_RADIAL ||
+            op == RMGUI_CMD_BACKDROP_NOISE) {
+            if (p->ramp_rows == SIZE_MAX) return 0;
+            ++p->ramp_rows;
+        }
+    }
     for (size_t i = 0; i < s->resource_count; ++i) {
         const rmgui_draw_resource_t *r = &s->resources[i];
         int c = SHOWCASE_POOL_SURFACE;
@@ -105,7 +117,7 @@ static inline int showcase_pools_require(showcase_pools_t *p, const rmgui_draw_s
 static inline int showcase_native_pools_cover(const showcase_pools_t *have, const showcase_pools_t *need)
 {
     if (have->root_width < need->root_width || have->root_height < need->root_height ||
-        have->staging < need->staging) return 0;
+        have->staging < need->staging || have->ramp_rows < need->ramp_rows) return 0;
     for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
         for (size_t i = 0; i < need->count[c]; ++i) {
             const rmgui_native_pool_t *n = &need->tiers[c][i];
@@ -122,6 +134,7 @@ static inline int showcase_pools_union(showcase_pools_t *into, const showcase_po
     if (add->root_width > into->root_width) into->root_width = add->root_width;
     if (add->root_height > into->root_height) into->root_height = add->root_height;
     if (add->staging > into->staging) into->staging = add->staging;
+    if (add->ramp_rows > into->ramp_rows) into->ramp_rows = add->ramp_rows;
     for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
         for (size_t i = 0; i < add->count[c]; ++i) {
             const rmgui_native_pool_t *a = &add->tiers[c][i];
@@ -163,6 +176,7 @@ static inline void showcase_pools_describe(const showcase_pools_t *p, rmgui_nati
     d->surface_pools = tiers[SHOWCASE_POOL_SURFACE];
     d->surface_pool_count = counts[SHOWCASE_POOL_SURFACE];
     d->root_width = p->root_width; d->root_height = p->root_height;
+    d->gradient_ramp_rows = p->ramp_rows ? p->ramp_rows : 1;
 }
 /* The presenter's native storage descriptor; p must outlive create. */
 static inline rmgui_native_storage_desc_t showcase_pools_desc(const showcase_pools_t *p)

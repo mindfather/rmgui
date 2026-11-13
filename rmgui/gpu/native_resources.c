@@ -186,9 +186,10 @@ static rmgui_native_result_t class_create(rmgui__gpu_store_t *g, const pool_clas
     return RMGUI_NATIVE_OK;
 }
 
-rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rmgui_native_storage_desc_t *d)
+rmgui_native_result_t rmgui__gpu_store_layout(const rmgui_native_storage_desc_t *d,
+    size_t limit, rmgui__gpu_store_layout_t *out)
 {
-    if (!out || !d) return RMGUI_NATIVE_ARGS;
+    if (!d || !out || !limit || limit>(size_t)INT_MAX) return RMGUI_NATIVE_ARGS;
     int extent_default=!d->image_pool_count || !d->surface_pool_count || !d->root_width;
     if (!d->instances || !d->resources || !d->upload_bytes ||
         !d->glyphs || d->atlas_width < 3 || d->atlas_height < 3 ||
@@ -215,13 +216,43 @@ rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rm
     if (d->retained_surface_slots>slots[2]) return RMGUI_NATIVE_ARGS;
     int root_width=d->root_width ? d->root_width : d->resource_width;
     int root_height=d->root_height ? d->root_height : d->resource_height;
-    if (!outside()) return RMGUI_NATIVE_STATE;
-    int limit=sg_query_limits().max_image_size_2d;
-    if (d->atlas_width > limit || d->atlas_height > limit ||
-        root_width > limit || root_height > limit ||
-        !class_fits(&classes[0],limit) || !class_fits(&classes[1],limit) ||
-        !class_fits(&classes[2],limit))
+    if ((size_t)d->atlas_width > limit || (size_t)d->atlas_height > limit ||
+        (size_t)root_width > limit || (size_t)root_height > limit ||
+        !class_fits(&classes[0],(int)limit) || !class_fits(&classes[1],(int)limit) ||
+        !class_fits(&classes[2],(int)limit))
         return RMGUI_NATIVE_STORAGE_EXHAUSTED;
+    size_t staging=0;
+    for (size_t i=0;i<class_tiers(&classes[0]);++i) {
+        const rmgui_native_pool_t *t=class_tier(&classes[0],i);
+        if (!t->count) continue;
+        if ((size_t)t->width>(SIZE_MAX-255)/8) return RMGUI_NATIVE_ARGS;
+        size_t pitch=((size_t)t->width*8+255)&~(size_t)255;
+        if ((size_t)t->height>SIZE_MAX/pitch) return RMGUI_NATIVE_ARGS;
+        size_t bytes=pitch*(size_t)t->height;
+        if (t->count>(SIZE_MAX-staging)/bytes) return RMGUI_NATIVE_ARGS;
+        staging+=bytes*t->count;
+    }
+    *out=(rmgui__gpu_store_layout_t){.images=images,
+        .slots={slots[0],slots[1],slots[2]},.texels={texels[0],texels[1],texels[2]},
+        .image_staging_bytes=staging ? staging : 256,
+        .root_width=root_width,.root_height=root_height};
+    return RMGUI_NATIVE_OK;
+}
+
+rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out, const rmgui_native_storage_desc_t *d)
+{
+    if (!out || !d) return RMGUI_NATIVE_ARGS;
+    if (!outside()) return RMGUI_NATIVE_STATE;
+    rmgui__gpu_store_layout_t layout;
+    rmgui_native_result_t result=rmgui__gpu_store_layout(d,
+        (size_t)sg_query_limits().max_image_size_2d,&layout);
+    if (result!=RMGUI_NATIVE_OK) return result;
+    size_t images=layout.images;
+    const size_t *slots=layout.slots, *texels=layout.texels;
+    const pool_class_t classes[3]={
+        {d->image_pools,d->image_pool_count,{d->resource_width,d->resource_height,images}},
+        {d->mask_pools,d->mask_pool_count,{0,0,0}},
+        {d->surface_pools,d->surface_pool_count,{d->resource_width,d->resource_height,images}}};
     rmgui__gpu_store_t *g = calloc(1, sizeof *g);
     if (!g) return RMGUI_NATIVE_BACKEND;
     g->desc = *d;

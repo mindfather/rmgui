@@ -6,7 +6,7 @@
 #include "native_programs_glsl410_300es.h"
 #include "native_programs_glsl330.h"
 
-#define FIELD_WIDTH 1024u
+#define FIELD_WIDTH ((unsigned)RMGUI_NATIVE_RAMP_WIDTH)
 #define FIELD_KEY_BYTES 1024u
 #define FIELD_STATE 2
 
@@ -240,7 +240,8 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         }
         int row=field_ramp(c->store,program,key,key_size,(const float (*)[4])stops,count,palette);
         if (row<0) {
-            c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
+            c->native->status.capacity=c->native->desc.storage.gradient_ramp_rows ?
+                RMGUI_NATIVE_CAPACITY_GRADIENT_RAMPS : RMGUI_NATIVE_CAPACITY_INSTANCES;
             return RMGUI_NATIVE_STORAGE_EXHAUSTED;
         }
         v->p1[3]=(float)row;
@@ -285,20 +286,15 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     field_program_t *p=calloc(1,sizeof *p);
     if (!p) return RMGUI_NATIVE_BACKEND;
     g->family_state[FIELD_STATE]=p;
-    size_t limit=(size_t)sg_query_limits().max_image_size_2d;
-    p->rows=g->desc.parameters/2+1;
-    if (p->rows>limit) p->rows=limit;
-    p->parameter_rows=(g->desc.parameters+255)/256;
-    if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<9)
-        return RMGUI_NATIVE_BACKEND;
+    p->rows=g->storage_layout.ramp_rows;
+    p->parameter_rows=g->storage_layout.parameter_rows;
+    if (sg_query_limits().max_vertex_attrs<9) return RMGUI_NATIVE_BACKEND;
     p->cache=calloc(p->rows,sizeof *p->cache);
-    p->ramp_data=calloc(p->rows,FIELD_WIDTH*4);
-    p->ramp_upload=calloc(p->rows,FIELD_WIDTH*4);
-    p->parameter_data=calloc(p->parameter_rows*256,sizeof *p->parameter_data);
-    p->retained_width=g->desc.storage.root_width ? g->desc.storage.root_width :
-        g->desc.storage.resource_width ? g->desc.storage.resource_width : 1;
-    p->retained_height=g->desc.storage.root_height ? g->desc.storage.root_height :
-        g->desc.storage.resource_height ? g->desc.storage.resource_height : 1;
+    p->ramp_data=calloc(1,g->storage_layout.ramp_bytes);
+    p->ramp_upload=calloc(1,g->storage_layout.ramp_bytes);
+    p->parameter_data=calloc(1,g->storage_layout.parameter_bytes);
+    p->retained_width=g->storage_layout.root_width;
+    p->retained_height=g->storage_layout.root_height;
     p->retained_run=SIZE_MAX;
     p->retained_image=sg_make_image(&(sg_image_desc){
         .width=p->retained_width,.height=p->retained_height,
@@ -325,11 +321,11 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     p->parameter_staging=sg_make_buffer(&(sg_buffer_desc){
-        .size=p->parameter_rows*256*sizeof *p->parameter_data,
+        .size=g->storage_layout.parameter_bytes,
         .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
-    p->ramp_staging=sg_make_buffer(&(sg_buffer_desc){.size=p->rows*FIELD_WIDTH*4,
+    p->ramp_staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.ramp_bytes,
         .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
-    p->parameters=sg_make_image(&(sg_image_desc){.width=256,.height=(int)p->parameter_rows,
+    p->parameters=sg_make_image(&(sg_image_desc){.width=RMGUI_NATIVE_PARAMETER_WIDTH,.height=(int)p->parameter_rows,
         .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     p->ramps=sg_make_image(&(sg_image_desc){.width=FIELD_WIDTH,.height=(int)p->rows,
         .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.copy_dst=true});
@@ -513,9 +509,6 @@ rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
     field_program_t *p=g->family_state[FIELD_STATE];
     p->retained_run=SIZE_MAX;
     int used=0;
-    g->pending_stats.gpu_bytes[7]+=12*sizeof(float)+sizeof(rmgui__native_instance_t)+
-        (size_t)p->retained_width*(size_t)p->retained_height*4+
-        2*(p->parameter_rows*256*sizeof *p->parameter_data+p->rows*FIELD_WIDTH*4);
     for (size_t i=0;i<g->writer.run_count;++i)
         if (g->writer.runs[i].key.program==RMGUI_NATIVE_PROGRAM_FIELD) used=1;
     if (!used) return RMGUI_NATIVE_OK;

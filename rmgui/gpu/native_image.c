@@ -162,7 +162,7 @@ typedef struct {
     unsigned char *bytes;
     float (*parameter_shadow)[4];
     size_t parameter_count;
-    size_t bytes_capacity,image_bytes,geometry_bytes;
+    size_t bytes_capacity;
     int parameter_width;
 } paint_program;
 
@@ -213,21 +213,17 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     b->linear=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,.mag_filter=SG_FILTER_LINEAR,
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
-    int limit=sg_query_limits().max_image_size_2d;
-    b->parameter_width=limit<256 ? limit : 256;
-    size_t height=(g->writer.parameter_capacity+(size_t)b->parameter_width-1)/(size_t)b->parameter_width;
-    if (height>(size_t)limit) return RMGUI_NATIVE_STORAGE_EXHAUSTED;
+    b->parameter_width=RMGUI_NATIVE_PARAMETER_WIDTH;
+    size_t height=g->storage_layout.parameter_rows;
     b->parameters=sg_make_image(&(sg_image_desc){.width=b->parameter_width,.height=(int)height,
         .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     b->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=b->parameters});
-    b->geometry_bytes=(size_t)b->parameter_width*height*16+sizeof corners;
     size_t staging_bytes=0;
     for (size_t i=0;i<g->store->mask_first;++i) {
         rmgui__gpu_texture_t *t=&g->store->slots[i].texture;
         int w=t->allocated_width,h=t->allocated_height;
         size_t pitch=((size_t)w*8+255)&~(size_t)255;
         size_t bytes=pitch*(size_t)h;
-        b->image_bytes+=(size_t)w*(size_t)h*8;
         if (bytes>b->bytes_capacity) b->bytes_capacity=bytes;
         b->sources[i].staging_offset=staging_bytes;
         staging_bytes+=bytes;
@@ -238,9 +234,8 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     }
     if (!b->bytes_capacity) b->bytes_capacity=256;
     b->bytes=malloc(b->bytes_capacity);
-    b->staging=sg_make_buffer(&(sg_buffer_desc){.size=staging_bytes ? staging_bytes : b->bytes_capacity,
+    b->staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.image_staging_bytes,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
-    b->geometry_bytes+=staging_bytes ? staging_bytes : b->bytes_capacity;
     for (unsigned filtered=0;filtered<2;++filtered) for (unsigned i=0;i<5;++i) {
         sg_pipeline_desc p=paint_pipeline(b->shaders[filtered],i);
         b->pipelines[filtered][i]=sg_make_pipeline(&p);
@@ -363,8 +358,6 @@ rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
     }
     for (size_t i=0;i<g->store->mask_first;++i)
         if (b->sources[i].upload_size) copy_source(g,i);
-    g->pending_stats.gpu_bytes[1]+=b->image_bytes;
-    g->pending_stats.gpu_bytes[7]+=b->geometry_bytes;
     return RMGUI_NATIVE_OK;
 }
 

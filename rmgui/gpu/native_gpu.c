@@ -131,6 +131,75 @@ static int capacities_valid(const rmgui_native_desc_t *d)
         (uint64_t)d->indices*sizeof(uint32_t)+(uint64_t)d->parameters*4*sizeof(float)+
         2*(uint64_t)d->storage.upload_bytes<=SIZE_MAX;
 }
+static int add_bytes(size_t *sum, size_t count, size_t stride)
+{
+    if (count && stride>(SIZE_MAX-*sum)/count) return 0;
+    *sum+=count*stride;
+    return 1;
+}
+
+static rmgui_native_result_t storage_layout(const rmgui_native_desc_t *d,
+    size_t limit, rmgui__native_storage_layout_t *out)
+{
+    if (!d || !out || !capacities_valid(d)) return RMGUI_NATIVE_ARGS;
+    rmgui__gpu_store_layout_t pools;
+    rmgui_native_result_t result=rmgui__gpu_store_layout(&d->storage,limit,&pools);
+    if (result!=RMGUI_NATIVE_OK) return result;
+    rmgui__native_storage_layout_t l={0};
+    l.parameter_rows=(d->parameters+RMGUI_NATIVE_PARAMETER_WIDTH-1)/RMGUI_NATIVE_PARAMETER_WIDTH;
+    if (limit<RMGUI_NATIVE_RAMP_WIDTH || l.parameter_rows>limit)
+        return RMGUI_NATIVE_STORAGE_EXHAUSTED;
+    l.ramp_rows=d->parameters/2+1;
+    if (l.ramp_rows>limit) l.ramp_rows=limit;
+    if (d->storage.gradient_ramp_rows && l.ramp_rows>d->storage.gradient_ramp_rows)
+        l.ramp_rows=d->storage.gradient_ramp_rows;
+    l.root_width=pools.root_width; l.root_height=pools.root_height;
+    l.instance_bytes=d->storage.instances*sizeof(rmgui__native_instance_t);
+    l.vertex_bytes=d->vertices*sizeof(rmgui__native_vertex_t);
+    l.index_bytes=d->indices*sizeof(uint32_t);
+    l.parameter_buffer_bytes=d->parameters*4*sizeof(float);
+    l.image_staging_bytes=pools.image_staging_bytes;
+    if (!add_bytes(&l.parameter_bytes,l.parameter_rows,RMGUI_NATIVE_PARAMETER_WIDTH*4*sizeof(float)) ||
+        !add_bytes(&l.ramp_bytes,l.ramp_rows,RMGUI_NATIVE_RAMP_WIDTH*4))
+        return RMGUI_NATIVE_ARGS;
+    l.gpu_bytes[1]=4;
+    size_t *geometry=&l.gpu_bytes[7];
+    size_t root_bytes=0;
+    if (!add_bytes(&root_bytes,(size_t)l.root_width,(size_t)l.root_height) ||
+        root_bytes>SIZE_MAX/4) return RMGUI_NATIVE_ARGS;
+    root_bytes*=4;
+    if (!add_bytes(&l.gpu_bytes[0],(size_t)d->storage.atlas_width,(size_t)d->storage.atlas_height) ||
+        !add_bytes(&l.gpu_bytes[1],pools.texels[0],12) ||
+        !add_bytes(&l.gpu_bytes[2],pools.texels[1],1) ||
+        !add_bytes(&l.gpu_bytes[5],pools.texels[2],4) ||
+        !add_bytes(geometry,l.instance_bytes,2) ||
+        !add_bytes(geometry,l.vertex_bytes,1) ||
+        !add_bytes(geometry,l.index_bytes,1) ||
+        !add_bytes(geometry,l.parameter_buffer_bytes,1) ||
+        !add_bytes(geometry,d->storage.upload_bytes,2) ||
+        !add_bytes(geometry,l.image_staging_bytes,1) ||
+        !add_bytes(geometry,l.parameter_bytes,3) ||
+        !add_bytes(geometry,l.ramp_bytes,2) ||
+        !add_bytes(geometry,root_bytes,1) ||
+        !add_bytes(geometry,1,sizeof(rmgui__native_instance_t)) ||
+        !add_bytes(geometry,RMGUI_NATIVE_CORNER_BUFFERS,RMGUI_NATIVE_CORNER_BYTES))
+        return RMGUI_NATIVE_ARGS;
+    size_t total=0;
+    for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
+        if (!add_bytes(&total,l.gpu_bytes[i],1)) return RMGUI_NATIVE_ARGS;
+    *out=l;
+    return RMGUI_NATIVE_OK;
+}
+
+rmgui_native_result_t rmgui_native_storage_bytes(const rmgui_native_desc_t *desc,
+    size_t max_image_size_2d, size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES])
+{
+    if (!out_bytes) return RMGUI_NATIVE_ARGS;
+    rmgui__native_storage_layout_t layout;
+    rmgui_native_result_t result=storage_layout(desc,max_image_size_2d,&layout);
+    if (result==RMGUI_NATIVE_OK) memcpy(out_bytes,layout.gpu_bytes,sizeof layout.gpu_bytes);
+    return result;
+}
 
 static rmgui_native_result_t allocate_arrays(rmgui_native_t *g)
 {
@@ -156,22 +225,22 @@ static rmgui_native_result_t allocate_arrays(rmgui_native_t *g)
 
 static rmgui_native_result_t create_buffers(rmgui_native_t *g)
 {
-    const rmgui__native_writer_t *w=&g->writer;
+    const rmgui__native_storage_layout_t *l=&g->storage_layout;
     g->instance_retained=sg_make_buffer(&(sg_buffer_desc){
-        .size=w->instance_capacity*sizeof *w->instances,
+        .size=l->instance_bytes,
         .usage={.vertex_buffer=true,.copy_dst=true}});
     g->instance_transient=sg_make_buffer(&(sg_buffer_desc){
-        .size=w->instance_capacity*sizeof *w->instances,
+        .size=l->instance_bytes,
         .usage={.vertex_buffer=true,.write_transient=true,.copy_src=true}});
     g->instance_buffer=g->instance_transient;
     g->vertex_buffer=sg_make_buffer(&(sg_buffer_desc){
-        .size=w->vertex_capacity*sizeof *w->vertices,
+        .size=l->vertex_bytes,
         .usage={.vertex_buffer=true,.write_transient=true}});
     g->index_buffer=sg_make_buffer(&(sg_buffer_desc){
-        .size=w->index_capacity*sizeof *w->indices,
+        .size=l->index_bytes,
         .usage={.index_buffer=true,.write_transient=true}});
     g->parameter_buffer=sg_make_buffer(&(sg_buffer_desc){
-        .size=w->parameter_capacity*sizeof *w->parameters,
+        .size=l->parameter_buffer_bytes,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
     return sg_query_buffer_state(g->instance_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->instance_retained)==SG_RESOURCESTATE_VALID &&
@@ -186,11 +255,16 @@ rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
 {
     if (!out || !desc || !capacities_valid(desc)) return RMGUI_NATIVE_ARGS;
     if (!outside()) return RMGUI_NATIVE_STATE;
+    rmgui__native_storage_layout_t layout;
+    rmgui_native_result_t result=storage_layout(desc,
+        (size_t)sg_query_limits().max_image_size_2d,&layout);
+    if (result!=RMGUI_NATIVE_OK) return result;
     rmgui_native_t *g=calloc(1,sizeof *g);
     if (!g) return RMGUI_NATIVE_BACKEND;
     g->desc=*desc;
+    g->storage_layout=layout;
     g->status=initial_status();
-    rmgui_native_result_t result=rmgui__gpu_store_create(&g->store,&desc->storage);
+    result=rmgui__gpu_store_create(&g->store,&desc->storage);
     if (result==RMGUI_NATIVE_OK) result=allocate_arrays(g);
     if (result==RMGUI_NATIVE_OK) result=create_buffers(g);
     if (result==RMGUI_NATIVE_OK) result=rmgui__native_backend_create(g);
@@ -480,12 +554,7 @@ static void resource_stats(rmgui_native_t *g)
     s->staging_upload_bytes+=store.upload_bytes;
     s->pool_slots=store.image_slots+store.mask_slots+store.surface_slots;
     s->pool_slots_used=store.used_slots;
-    s->gpu_bytes[0]=store.atlas_bytes; s->gpu_bytes[1]+=store.image_bytes;
-    s->gpu_bytes[2]=store.mask_bytes; s->gpu_bytes[5]=store.surface_bytes;
-    s->gpu_bytes[7]+=store.staging_bytes+
-        2*g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
-        g->desc.vertices*sizeof(rmgui__native_vertex_t)+
-        g->desc.indices*sizeof(uint32_t)+(g->desc.parameters*4+12)*sizeof(float);
+    memcpy(s->gpu_bytes,g->storage_layout.gpu_bytes,sizeof s->gpu_bytes);
     rmgui__native_effects_resource_stats(g);
     for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
         s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?

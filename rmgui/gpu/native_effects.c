@@ -337,12 +337,6 @@ void rmgui__native_effects_program_release(rmgui_native_t *g)
     free(p); *state=NULL;
 }
 
-/* No parameter upload: all effects metadata fits the common instance attributes. */
-rmgui_native_result_t rmgui__native_effects_program_upload(rmgui_native_t *g)
-{
-    g->pending_stats.gpu_bytes[7]+=12*sizeof(float);
-    return RMGUI_NATIVE_OK;
-}
 
 /* Submit a scheduled effects run; source and mask never sample the attachment. */
 void rmgui__native_effects_program_draw(rmgui_native_t *g,

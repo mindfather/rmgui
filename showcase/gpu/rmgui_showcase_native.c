@@ -137,6 +137,7 @@ int showcase_native_pools_require(showcase_pools_t *p, const rmgui_draw_stream_t
     rounded_pools.root_width = (p->root_width + 255) / 256 * 256;
     rounded_pools.root_height = (p->root_height + 255) / 256 * 256;
     rounded_pools.staging = p->staging;
+    rounded_pools.ramp_rows = p->ramp_rows;
     for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
         for (size_t i = 0; i < p->count[c]; ++i) {
             const rmgui_native_pool_t *source = &p->tiers[c][i];

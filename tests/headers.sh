@@ -43,7 +43,7 @@ done < "$work/declared"
 
 printf '#include <sokol_gfx.h>\n#include <rmgui/rmgui.h>\n' > "$work/probe.c"
 if [ "${RMGUI_NATIVE_GPU:-1}" -eq 1 ]; then
-    printf 'rmgui_native_t *rmgui_native_header_probe;\n' >> "$work/probe.c"
+    printf 'rmgui_native_t *rmgui_native_header_probe;\nstatic rmgui_native_result_t (*const rmgui_native_size_probe)(const rmgui_native_desc_t *, size_t, size_t *) = rmgui_native_storage_bytes;\nint rmgui_native_size_header_probe(void) { return rmgui_native_size_probe != 0; }\n' >> "$work/probe.c"
 fi
 # shellcheck disable=SC2086
 $cc $cflags -DRMGUI_NATIVE_GPU="${RMGUI_NATIVE_GPU:-1}" -isystem vendor/sokol \

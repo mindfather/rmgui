@@ -1,6 +1,7 @@
 #include "gpu_harness.c"
 #include "native_internal.h"
 #include "native_image.h"
+#include "../showcase/gpu/rmgui_showcase_gpu_pools.h"
 
 _Static_assert(sizeof(rmgui__native_instance_t)==96,"native instance stride");
 _Static_assert(_Alignof(rmgui__native_instance_t)==_Alignof(float),"native instance alignment");
@@ -872,8 +873,184 @@ static void resource_capacity_and_release(const rmgui_native_desc_t *desc)
     result("native-capacity-failure-preserves-output-pointer-and-release-releases-input",1);
 }
 
+static void storage_showcase_ramps(void)
+{
+    rmgui_target_t target=reset(&native_record,W,H);
+    rmgui_gradient_stop_t stops[]={{0,{7,19,61,255}},{65535,{231,71,29,255}}};
+    CHECK(rmgui_gradient_linear_to(&target,(rmgui_rect_t){0,0,W,H},
+        (rmgui_rect_t){1,1,20,17},(rmgui_draw_point_t){0,0},
+        (rmgui_draw_point_t){20*65536,0},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    static showcase_pools_t need,have;
+    CHECK(showcase_pools_require(&need,&native_record.stream,NULL,0,W,H));
+    CHECK(need.ramp_rows==1);
+    have=need;
+    need.ramp_rows=7;
+    CHECK(!showcase_native_pools_cover(&have,&need));
+    CHECK(showcase_pools_union(&have,&need));
+    CHECK(have.ramp_rows==7 && showcase_native_pools_cover(&have,&need));
+    rmgui_native_storage_desc_t storage=showcase_pools_desc(&have);
+    CHECK(storage.gradient_ramp_rows==7);
+    have.ramp_rows=0;
+    storage=showcase_pools_desc(&have);
+    CHECK(storage.gradient_ramp_rows==1);
+    (void)reset(&native_record,W,H);
+    result("native-storage-showcase-declares-stream-ramp-upper-bound-and-union",1);
+}
+
+/* Independent handle-descriptor tally catches omissions as well as agreement
+ * between the public query and the committed counters. */
+static size_t storage_texture_bytes,storage_buffer_bytes;
+static void storage_trace_buffer(const sg_buffer_desc *desc,sg_buffer handle,void *userdata)
+{
+    (void)desc; (void)userdata;
+    storage_buffer_bytes+=sg_query_buffer_desc(handle).size;
+}
+static void storage_trace_image(const sg_image_desc *desc,sg_image handle,void *userdata)
+{
+    (void)desc; (void)userdata;
+    sg_image_desc d=sg_query_image_desc(handle);
+    size_t stride=d.pixel_format==SG_PIXELFORMAT_R8 ? 1 :
+        d.pixel_format==SG_PIXELFORMAT_RGBA8 ? 4 :
+        d.pixel_format==SG_PIXELFORMAT_RGBA16F ? 8 :
+        d.pixel_format==SG_PIXELFORMAT_RGBA32F ? 16 : 0;
+    CHECK(stride && d.sample_count==1 && d.num_mipmaps==1 && d.num_slices==1);
+    storage_texture_bytes+=(size_t)d.width*(size_t)d.height*stride;
+}
+static size_t storage_sum(const size_t bytes[RMGUI_NATIVE_MEMORY_CLASSES])
+{
+    size_t total=0;
+    for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i) total+=bytes[i];
+    return total;
+}
+static rmgui_native_desc_t storage_scenario(size_t instances,size_t bound)
+{
+    static const rmgui_native_pool_t images={256,256,8};
+    /* The issue does not give its small-pool extents; these are explicit test
+     * extents, not a claim to reconstruct the hardware host's declaration. */
+    static const rmgui_native_pool_t surfaces[]={
+        {1280,800,2},{256,256,1},{192,192,1},{128,128,1},{64,64,1}};
+    return (rmgui_native_desc_t){.storage={.instances=instances,.resources=512,
+        .image_resources=32,.upload_bytes=4*1024*1024,
+        .atlas_width=512,.atlas_height=512,.glyphs=512,
+        .resource_width=1280,.resource_height=800,.root_width=1280,.root_height=800,
+        .image_pools=&images,.image_pool_count=1,
+        .surface_pools=surfaces,.surface_pool_count=sizeof surfaces/sizeof *surfaces,
+        .gradient_ramp_rows=bound},
+        .vertices=2*instances,.indices=6*instances,.parameters=2*instances,
+        .runs=instances,.passes=128,.dependencies=128};
+}
+static void storage_query_errors(const rmgui_native_desc_t *desc)
+{
+    size_t bytes[RMGUI_NATIVE_MEMORY_CLASSES],saved[RMGUI_NATIVE_MEMORY_CLASSES];
+    for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i) bytes[i]=saved[i]=i+17;
+    CHECK(rmgui_native_storage_bytes(NULL,16384,bytes)==RMGUI_NATIVE_ARGS);
+    CHECK(rmgui_native_storage_bytes(desc,16384,NULL)==RMGUI_NATIVE_ARGS);
+    CHECK(rmgui_native_storage_bytes(desc,0,bytes)==RMGUI_NATIVE_ARGS);
+    CHECK(rmgui_native_storage_bytes(desc,SIZE_MAX,bytes)==RMGUI_NATIVE_ARGS);
+    CHECK(rmgui_native_storage_bytes(desc,512,bytes)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
+    rmgui_native_desc_t invalid=*desc;
+    invalid.parameters=SIZE_MAX;
+    CHECK(rmgui_native_storage_bytes(&invalid,16384,bytes)==RMGUI_NATIVE_ARGS);
+    invalid=*desc; invalid.storage.glyphs=0;
+    CHECK(rmgui_native_storage_bytes(&invalid,16384,bytes)==RMGUI_NATIVE_ARGS);
+    invalid=*desc; invalid.storage.image_pool_count=1; invalid.storage.image_pools=NULL;
+    CHECK(rmgui_native_storage_bytes(&invalid,16384,bytes)==RMGUI_NATIVE_ARGS);
+    CHECK(!memcmp(bytes,saved,sizeof bytes));
+}
+static void storage_properties(const rmgui_native_desc_t *base)
+{
+    const size_t budgets[]={1024,16384,132096};
+    for (unsigned c=0;c<9;++c) {
+        rmgui_native_desc_t desc=c<6 ? storage_scenario(budgets[c/2],c%2 ? 64 : 0) : *base;
+        static const rmgui_native_pool_t empty={1,1,0},mask_tiers[]={{17,11,3},{23,7,1}};
+        if (c==6) desc.parameters=257;
+        if (c>=7) {
+            desc.storage.image_pools=&empty; desc.storage.image_pool_count=1;
+            desc.storage.mask_pools=mask_tiers; desc.storage.mask_pool_count=2;
+            desc.storage.gradient_ramp_rows=c==7 ? 1 : SIZE_MAX;
+        }
+        size_t bytes[RMGUI_NATIVE_MEMORY_CLASSES];
+        CHECK(rmgui_native_storage_bytes(&desc,(size_t)sg_query_limits().max_image_size_2d,bytes)==RMGUI_NATIVE_OK);
+        sg_trace_hooks saved=sg_install_trace_hooks(&(sg_trace_hooks){
+            .make_buffer=storage_trace_buffer,.make_image=storage_trace_image});
+        storage_texture_bytes=storage_buffer_bytes=0;
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+        (void)sg_install_trace_hooks(&saved);
+        CHECK(storage_sum(bytes)==storage_texture_bytes+storage_buffer_bytes);
+        rmgui_target_t target=reset(&native_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,2,9,11},color);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_prepare_desc_t frame={.width=W,.height=H,.transparent_initial=1};
+        guard(1);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        sg_begin_pass(&(sg_pass){.attachments.colors[0]=output_attachment,
+            .action.colors[0].load_action=SG_LOADACTION_CLEAR});
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+        guard(0);
+        sg_end_pass(); sg_commit();
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        CHECK(storage_sum(stats.gpu_bytes)==storage_sum(bytes));
+        CHECK(!memcmp(stats.gpu_bytes,bytes,sizeof bytes));
+        CHECK(!memcmp(stats.peak_gpu_bytes,bytes,sizeof bytes));
+        CHECK(!stats.allocations && !stats.recreations && !stats.cpu_fallbacks);
+        printf("STORAGE instances=%zu bound=%zu query/stats/peak=",desc.storage.instances,desc.storage.gradient_ramp_rows);
+        for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
+            printf("%s%zu",i ? "," : "",bytes[i]);
+        printf(" textures=%zu buffers=%zu draws=%zu runs=%zu pipeline=%zu bindings=%zu layers=%zu/%zu hashed=%zu compared=%zu\n",
+            storage_texture_bytes,storage_buffer_bytes,stats.draws,stats.runs,
+            stats.pipeline_changes,stats.binding_changes,stats.layers_rendered,stats.layers_reused,
+            stats.hashed_bytes,stats.compared_bytes);
+        rmgui_native_release(native);
+    }
+    result("native-storage-pure-query-handle-tally-and-consumed-class-property",1);
+}
+static void storage_ramp_bound(const rmgui_native_desc_t *base)
+{
+    rmgui_native_desc_t desc=*base;
+    desc.storage.gradient_ramp_rows=1;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+    for (unsigned iteration=0;iteration<3;++iteration) {
+        rmgui_target_t target=reset(&native_record,W,H);
+        for (unsigned j=0;j<2;++j) {
+            rmgui_gradient_stop_t stops[]={{0,{7,19,61,255}},{65535,{231,71,29,255}}};
+            if (iteration==0 || iteration==2) stops[0].color.r+=(uint8_t)j;
+            CHECK(rmgui_gradient_linear_to(&target,(rmgui_rect_t){0,0,W,H},
+                (rmgui_rect_t){1,(int)j*20,20,17},(rmgui_draw_point_t){0,0},
+                (rmgui_draw_point_t){20*65536,0},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+        }
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_prepare_desc_t frame={.width=W,.height=H,.transparent_initial=1};
+        size_t draws=traced_draws,copies=traced_upload_copies,pass_count=traced_passes;
+        guard(1);
+        rmgui_native_result_t got=rmgui_native_prepare(native,&native_record.stream,&frame);
+        guard(0);
+        if (iteration==1) {
+            CHECK(got==RMGUI_NATIVE_OK);
+            sg_begin_pass(&(sg_pass){.attachments.colors[0]=output_attachment,
+                .action.colors[0].load_action=SG_LOADACTION_CLEAR});
+            CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+            sg_end_pass();
+        } else {
+            CHECK(got==RMGUI_NATIVE_STORAGE_EXHAUSTED);
+            CHECK(rmgui_native_status(native).capacity==RMGUI_NATIVE_CAPACITY_GRADIENT_RAMPS);
+            CHECK(traced_draws==draws && traced_upload_copies==copies && traced_passes==pass_count);
+            CHECK(native_record.stream.phase==2 && !native->ready);
+        }
+        sg_commit();
+    }
+    rmgui_native_release(native);
+    result("native-storage-ramp-capacity-distinct-exhaustion-duplicate-sharing-and-recovery",1);
+}
+
 int main(void)
 {
+    rmgui_native_desc_t pure=storage_scenario(16384,64);
+    storage_query_errors(&pure);
+    size_t pure_bytes[RMGUI_NATIVE_MEMORY_CLASSES];
+    CHECK(rmgui_native_storage_bytes(&pure,16384,pure_bytes)==RMGUI_NATIVE_OK);
     initialize_pixels();
     CHECK(context_open());
     sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
@@ -917,6 +1094,9 @@ int main(void)
     byte_stats_transactions(&desc);
     byte_stats_resources(&desc);
     byte_stats_external(&desc);
+    storage_properties(&desc);
+    storage_ramp_bound(&desc);
+    storage_showcase_ramps();
     rmgui_native_release(NULL);
     sg_destroy_view(output_attachment); sg_destroy_image(output_image);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);

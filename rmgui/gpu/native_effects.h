@@ -27,7 +27,6 @@ void rmgui__native_effects_resource_stats(rmgui_native_t *);
 void rmgui__native_effects_publish(rmgui_native_t *);
 rmgui_native_result_t rmgui__native_effects_program_create(rmgui_native_t *);
 void rmgui__native_effects_program_release(rmgui_native_t *);
-rmgui_native_result_t rmgui__native_effects_program_upload(rmgui_native_t *);
 void rmgui__native_effects_program_draw(rmgui_native_t *, const rmgui__native_pass_t *,
     const rmgui__native_run_t *);
 

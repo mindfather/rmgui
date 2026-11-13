@@ -103,7 +103,6 @@ void rmgui__native_backend_release(rmgui_native_t *g)
 rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *g)
 {
     rmgui_native_result_t result=rmgui__native_field_program_upload(g); if (result!=RMGUI_NATIVE_OK) return result;
-    result=rmgui__native_effects_program_upload(g); if (result!=RMGUI_NATIVE_OK) return result;
     size_t vertex_bytes=g->writer.vertex_count*sizeof *g->writer.vertices;
     size_t index_bytes=g->writer.index_count*sizeof *g->writer.indices;
     if (vertex_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.vertices,vertex_bytes},.dst.buffer=g->vertex_buffer});

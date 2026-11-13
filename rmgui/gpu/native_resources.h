@@ -24,6 +24,14 @@ typedef struct {
     int width, height, allocated_width, allocated_height, v_up;
     rmgui_native_alpha_t representation;
 } rmgui__gpu_store_view_t;
+/* Pure shared validation/size computation for create-time resource pools. */
+typedef struct {
+    size_t images, slots[3], texels[3], image_staging_bytes;
+    int root_width, root_height;
+} rmgui__gpu_store_layout_t;
+rmgui_native_result_t rmgui__gpu_store_layout(
+    const rmgui_native_storage_desc_t *desc, size_t max_image_size_2d,
+    rmgui__gpu_store_layout_t *out);
 /* Create consumes tier lists only during this call; failure leaves *out unchanged. */
 rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out,
     const rmgui_native_storage_desc_t *desc);

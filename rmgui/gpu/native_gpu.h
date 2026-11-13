@@ -21,7 +21,7 @@ typedef enum {
     RMGUI_NATIVE_CAPACITY_NONE, RMGUI_NATIVE_CAPACITY_INSTANCES,
     RMGUI_NATIVE_CAPACITY_RESOURCES, RMGUI_NATIVE_CAPACITY_UPLOAD,
     RMGUI_NATIVE_CAPACITY_IMAGES, RMGUI_NATIVE_CAPACITY_ATLAS,
-    RMGUI_NATIVE_CAPACITY_STAGING
+    RMGUI_NATIVE_CAPACITY_STAGING, RMGUI_NATIVE_CAPACITY_GRADIENT_RAMPS
 } rmgui_native_capacity_t;
 /* Last prepare result and used attempt counters, retained through cancel/consume
  * until the next prepare. opcode/command_index identify a stream-local command,
@@ -80,6 +80,10 @@ typedef struct {
      * Scratch claims may evict retained contents; retention never adds capacity.
      * Must not exceed the number of declared surface slots. */
     size_t retained_surface_slots;
+    /* Physical 1024-texel gradient ramp rows; 0 keeps the parameter-derived
+     * legacy bound. Positive values cap that bound, not parameter capacity.
+     * Too many distinct ramps in one frame return STORAGE_EXHAUSTED. */
+    size_t gradient_ramp_rows;
 } rmgui_native_storage_desc_t;
 /* Borrowed sampled RGBA8 image replacing CPU upload for one pinned framebuffer
  * identity. Extents must match source and image; view must sample that image's
@@ -126,6 +130,22 @@ typedef struct {
  * and backdrop blur use the bounded Gaussian chain. EMBOSS refuses coordinate
  * or extent magnitudes above 8388607 and nearest-map products above INT32_MAX
  * to retain exact pixel-neighbor ownership. */
+/* GPU payload reservation (no driver alignment, metadata, handle pools, host
+ * targets, external images or CPU arrays):
+ * - atlas: atlas_width*atlas_height R8 bytes;
+ * - image: 4-byte white texel plus 12*w*h per image slot (RGBA8 + RGBA16F);
+ * - mask: w*h per mask slot; layer: 4*w*h per surface slot;
+ * - geometry: 192*instances + 16*vertices + 4*indices + 16*parameters,
+ *   two upload_bytes staging buffers, image-copy staging (256-byte aligned
+ *   8*w rows, or 256 bytes for an empty image pool), three parameter payloads
+ *   of 4096*ceil(parameters/256), 8192*ramp_rows, a retained RGBA8 root
+ *   (4*root_width*root_height), one 96-byte retained instance and six 48-byte
+ *   corner buffers. resources/glyphs/runs/passes/dependencies add CPU storage
+ *   only. Pool lists/defaults and root defaults are described above.
+ * ramp_rows=min(parameters/2+1,max_image_size_2d,gradient_ramp_rows), omitting
+ * the final bound when zero. All are eager: lazily creating ramps, retained
+ * root, filtered image copies, parameter textures or surface targets would
+ * require changing the allocation-free prepare contract. No such growth occurs. */
 typedef struct {
     rmgui_native_storage_desc_t storage;
     size_t vertices, indices, parameters, runs, passes, dependencies;
@@ -185,6 +205,14 @@ typedef struct {
  * overflow-safe capacities required. Failure leaves *out unchanged. */
 rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
     const rmgui_native_desc_t *desc);
+/* Pure, allocation-free GPU payload sizing; does not require sg_setup.
+ * max_image_size_2d is the backend limit (at least 1024). Uses the same validated
+ * layout as create and committed gpu_bytes. Failure leaves out_bytes unchanged.
+ * Classes match stats; unused surfaces are layer, retained field root is geometry.
+ * Consume may reclassify surface bytes as root/blur without changing the sum.
+ * Staging is included: this is not resident VRAM or a promise about driver usage. */
+rmgui_native_result_t rmgui_native_storage_bytes(const rmgui_native_desc_t *desc,
+    size_t max_image_size_2d, size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES]);
 /* Release owned handles/storage outside passes; NULL is a no-op. */
 void rmgui_native_release(rmgui_native_t *native);
 /* Validate the complete sealed tree and all native capabilities before GPU

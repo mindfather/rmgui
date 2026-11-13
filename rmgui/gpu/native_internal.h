@@ -183,12 +183,24 @@ typedef struct {
     int width, height, transparent_initial;
 } rmgui__native_plan_key_t;
 
+/* One create-time layout, also used by the public pure query and stats. */
+enum { RMGUI_NATIVE_RAMP_WIDTH = 1024, RMGUI_NATIVE_PARAMETER_WIDTH = 256,
+    RMGUI_NATIVE_CORNER_BYTES = 12*sizeof(float), RMGUI_NATIVE_CORNER_BUFFERS = 6 };
+typedef struct {
+    size_t gpu_bytes[RMGUI_NATIVE_MEMORY_CLASSES];
+    size_t ramp_rows, ramp_bytes, parameter_rows, parameter_bytes;
+    size_t image_staging_bytes;
+    size_t instance_bytes, vertex_bytes, index_bytes, parameter_buffer_bytes;
+    int root_width, root_height;
+} rmgui__native_storage_layout_t;
+
 
 /* Only core allocates this object's fixed arrays. Backend/families may keep
  * create-time handles in backend_state/family_state; core never interprets
  * them. Ownership must be released by backend before store/core destruction. */
 struct rmgui_native {
     rmgui_native_desc_t desc;
+    rmgui__native_storage_layout_t storage_layout;
     rmgui_native_prepare_desc_t frame;
     rmgui__gpu_store_t *store;
     rmgui__native_writer_t writer;

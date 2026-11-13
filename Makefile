@@ -1417,7 +1417,8 @@ check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
 # ---------------------------------------------------------- Native GPU
 
 ifeq ($(RMGUI_NATIVE_GPU),1)
-$(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_harness.c $(N_HEADERS) \
+$(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_harness.c \
+                         showcase/gpu/rmgui_showcase_gpu_pools.h $(N_HEADERS) \
                          $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include \
 	    -isystem vendor/sokol -DGPU_WRAP_ALLOC \
