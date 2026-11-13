@@ -57,6 +57,20 @@ size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
     return fitted;
 }
 
+unsigned rmgui__font_metrics_token(rmgui_font_metrics_t *metrics,
+    const rmgui_font_face_t *face, unsigned codepoint)
+{
+    if (!metrics)
+        return rmgui__font_face_token(face, codepoint);
+    unsigned index = (codepoint ^ (codepoint >> 8)) &
+                     (RMGUI_FONT_METRICS_TOKENS - 1u);
+    if (metrics->tokens[index].codepoint != codepoint) {
+        metrics->tokens[index].token = rmgui__font_face_token(face, codepoint);
+        metrics->tokens[index].codepoint = codepoint;
+    }
+    return metrics->tokens[index].token;
+}
+
 /* The cursor behind rmgui_font_measure_prefix: the shaper position over
  * text[start, end) plus the width of every codepoint before the pending
  * one. A zeroed cursor (text == NULL) is unused. */

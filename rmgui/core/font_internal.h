@@ -96,6 +96,13 @@ int rmgui__font_face_render(const rmgui_font_face_t *face,
 /* Unkerned advance of the tofu box at `font_px`, device pixels. */
 int rmgui__font_tofu_advance(const rmgui_font_face_t *face, int font_px);
 
+/* Face token of non-ASCII `codepoint` through the optional bounded cache. Out
+ * of line: inlined into the shaper's fill it costs the ASCII fast path its
+ * register allocation. */
+unsigned rmgui__font_metrics_token(rmgui_font_metrics_t *metrics,
+                                   const rmgui_font_face_t *face,
+                                   unsigned codepoint);
+
 /* Bind the optional cache identically for measurement and drawing. */
 static inline void rmgui__font_metrics_bind(rmgui_font_metrics_t *metrics,
     const rmgui_font_t *font, const rmgui_font_face_t *face, int font_px)
@@ -241,21 +248,9 @@ static inline int rmgui__font_shaper_fill(rmgui_font_shaper_t *shaper)
         unsigned token = rmgui__font_decode(
             shaper->bytes + shaper->offset, shaper->limit - shaper->offset,
             &shaper->span);
-        if (token >= RMGUI_FONT_SLOTS && token != RMGUI_FONT_ZERO_TOKEN) {
-            rmgui_font_metrics_t *metrics = shaper->metrics;
-            unsigned index = (token ^ (token >> 8)) &
-                             (RMGUI_FONT_METRICS_TOKENS - 1u);
-            if (metrics && metrics->tokens[index].codepoint == token) {
-                token = metrics->tokens[index].token;
-            } else {
-                unsigned codepoint = token;
-                token = rmgui__font_face_token(shaper->face, codepoint);
-                if (metrics) {
-                    metrics->tokens[index].codepoint = codepoint;
-                    metrics->tokens[index].token = token;
-                }
-            }
-        }
+        if (token >= RMGUI_FONT_SLOTS && token != RMGUI_FONT_ZERO_TOKEN)
+            token = rmgui__font_metrics_token(shaper->metrics, shaper->face,
+                                              token);
         shaper->slot = token;
     }
     return shaper->span != 0;
