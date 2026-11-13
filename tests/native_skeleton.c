@@ -98,7 +98,7 @@ static void guard(int on)
 
 static void capability_matrix(rmgui_native_t *native)
 {
-    const rmgui_fb_t *gpu_capture=&capture_fb;
+    const rmgui_fb_t *gpu_capture[2]={&capture_fb,&capture_fb};
     rmgui_native_prepare_desc_t frame={.width=W,.height=H,.transparent_initial=1};
     for (unsigned op=0;op<40;++op) {
         skeleton_fixture(op);
@@ -122,7 +122,7 @@ static void capability_matrix(rmgui_native_t *native)
             for (size_t i=0;i<sizeof capture_pixels;++i) CHECK(capture_pixels[i]==0xA7);
             skeleton_fixture(op);
             CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
-            frame.gpu_only_captures=&gpu_capture; frame.gpu_only_capture_count=1;
+            frame.gpu_only_captures=gpu_capture; frame.gpu_only_capture_count=2;
             result("native-cpu-capture-explicitly-refuses-before-GPU-work",1);
         }
         guard(1);

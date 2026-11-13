@@ -607,6 +607,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
                 status.images, IMAGE_RESOURCES, status.upload_bytes,
                 showcase_pools_upload_bytes(&host.pools),
                 host.source_width, host.source_height);
+            /* The refusal released the recording; the next frame records the whole sheet. */
+            rmgui_showcase_record_presenter(&host.stream);
             sg_commit(); return fail(message);
         }
         sg_pass pass = {.action.colors[0] = {.load_action = SG_LOADACTION_LOAD,
@@ -620,6 +622,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         host.consume_ms = emscripten_get_now() - start; sg_end_pass();
         if (result != RMGUI_NATIVE_OK) {
             rmgui_native_cancel(host.native);
+            rmgui_showcase_record_presenter(&host.stream);
             sg_commit(); return fail("GPU consume refused recorded frame");
         }
         host.output_valid = retained; host.refused = 0;

@@ -479,8 +479,6 @@ static rmgui_native_result_t validate_bindings(const rmgui_native_t *g)
         const rmgui_fb_t *output=f->gpu_only_captures[i];
         if (!output || !resource_matches(g->stream,RMGUI_RESOURCE_CAPTURE_RGBA,output))
             return RMGUI_NATIVE_INVALID;
-        for (size_t j=0;j<i;++j)
-            if (f->gpu_only_captures[j]==output) return RMGUI_NATIVE_INVALID;
     }
     if (f->initial.id || f->initial_view.id) {
         if (!sampled_image_valid(f->initial,f->initial_view,f->width,f->height,

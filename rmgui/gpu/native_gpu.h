@@ -153,8 +153,10 @@ typedef struct {
 /* Device-pixel frame inputs, borrowed through consume/cancel. damage NULL means
  * full extent. Initial image/view is same-size single-sample encoded RGBA8;
  * transparent_initial explicitly permits an absent image for ordered reads.
- * GPU-only captures suppress CPU publication. External representations are
- * mandatory. There is no integer/exact blend or CPU fallback mode. */
+ * GPU-only captures suppress CPU publication; the list is a set of recorded
+ * capture outputs, so an output a child stream imports may be listed once per
+ * resource entry. External representations are mandatory. There is no
+ * integer/exact blend or CPU fallback mode. */
 typedef struct {
     int width, height;
     const rmgui_rect_t *damage;

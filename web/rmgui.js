@@ -14,8 +14,15 @@
   var presentationWarning = '';
   var REPORT_PREFIX = 'report=RMGui diagnostics and performance\n';
 
-  function report(state, text) {
+  /* The console receives one line per distinct key (the text unless given):
+   * a failure repeating every frame differs only in its counters. */
+  var loggedKey = '';
+  function report(state, text, key) {
     if (state !== 'failed' && state !== 'refused') return;
+    if ((key || text) !== loggedKey) {
+      loggedKey = key || text;
+      console.error('RMGui showcase ' + state + ': ' + text);
+    }
     errorBox.textContent = presentationWarning && text !== presentationWarning
         ? presentationWarning + '\n' + text : text;
     errorBox.hidden = false;
@@ -75,10 +82,11 @@
      * runtime presentation refusal (the renderer stays GPU). */
     var gpuError = '';
     var frameError = '';
+    var frameDiagnostic = '';
     var frameFailures = 0;
     function warn() {
       presentationWarning = [gpuError, frameError].filter(Boolean).join('\n');
-      report('failed', presentationWarning);
+      report('failed', presentationWarning, gpuError + '\n' + frameDiagnostic);
     }
     var canvasListeners = [];
     function onCanvas(name, handler, options) {
@@ -324,10 +332,10 @@
          * present puts the whole sheet. */
         presentWhole = true;
         ++frameFailures;
+        frameDiagnostic = module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()) ||
+            'the GPU host reported no diagnostic';
         frameError = 'GPU frame ' + (presented + 1) + ' failed (' + frameFailures +
-            ' failed so far): ' +
-            (module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()) ||
-             'the GPU host reported no diagnostic');
+            ' failed so far): ' + frameDiagnostic;
         warn();
         return;
       }
