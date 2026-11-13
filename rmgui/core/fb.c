@@ -279,6 +279,9 @@ void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
 #define FILTER_ONE 65536
 #define FILTER_MAX_PIXELS ((uint64_t)1 << 47)
 
+/* Fixed stack storage; wider paints visit consecutive column windows. */
+#define FILTER_COLUMNS 64
+
 /*
  * The taps of one destination position on one source axis (fb.h's
  * rmgui_fb_blit_filtered): `count` source positions from `relative`
@@ -424,17 +427,23 @@ void rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
             memcpy(out, in, bytes);
         return;
     }
-    for (int row = r0; row < r1; ++row) {
-        filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
-                                      (int64_t)row - rect.y);
-        uint8_t *px = dst->pixels + (size_t)row * stride +
-                      (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
-        for (int col = c0; col < c1; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
-            filter_axis_t x = filter_axis(src_rect.x, src_rect.w, rect.w,
-                                          (int64_t)col - rect.x);
-            uint32_t sample = filter_sample(src, &x, &y);
-            memcpy(px, &sample, sizeof sample);
+    filter_axis_t columns[FILTER_COLUMNS];
+    for (int left = c0; left < c1;) {
+        int right = c1 - left > FILTER_COLUMNS ? left + FILTER_COLUMNS : c1;
+        for (int col = left; col < right; ++col)
+            columns[col - left] = filter_axis(src_rect.x, src_rect.w, rect.w,
+                                               (int64_t)col - rect.x);
+        for (int row = r0; row < r1; ++row) {
+            filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
+                                          (int64_t)row - rect.y);
+            uint8_t *px = dst->pixels + (size_t)row * stride +
+                          (size_t)left * RMGUI_FB_BYTES_PER_PIXEL;
+            for (int col = left; col < right; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
+                uint32_t sample = filter_sample(src, &columns[col - left], &y);
+                memcpy(px, &sample, sizeof sample);
+            }
         }
+        left = right;
     }
 }
 
@@ -507,6 +516,24 @@ static void tinted_blend(uint8_t *px, uint32_t sample, rmgui_color_t tint,
                divide_255((unsigned)s[2] * tint.b), (uint8_t)alpha);
 }
 
+static void composite_unscaled(rmgui_fb_t *dst, const rmgui_fb_t *src,
+    rmgui_rect_t source, rmgui_rect_t rect, int c0, int c1, int r0, int r1)
+{
+    for (int y = r0; y < r1; ++y) {
+        const uint8_t *in = src->pixels +
+            ((size_t)((int64_t)source.y + y - rect.y) * (size_t)src->width +
+             (size_t)((int64_t)source.x + c0 - rect.x)) * RMGUI_FB_BYTES_PER_PIXEL;
+        uint8_t *out = dst->pixels +
+            ((size_t)y * (size_t)dst->width + (size_t)c0) * RMGUI_FB_BYTES_PER_PIXEL;
+        for (int x = c0; x < c1; ++x, in += 4, out += 4) {
+            if (in[3] == 255)
+                memcpy(out, in, 4);
+            else if (in[3] != 0)
+                blend_over(out, in[0], in[1], in[2], in[3]);
+        }
+    }
+}
+
 void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
                          rmgui_rect_t src_rect, rmgui_rect_t rect,
                          rmgui_rect_t clip, rmgui_rect_t mask, int radius,
@@ -523,6 +550,12 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
         !clip_overlap(c0, c1 - c0, mask.x, mask.w, dst->width, &c0, &c1) ||
         !clip_overlap(r0, r1 - r0, mask.y, mask.h, dst->height, &r0, &r1))
         return;
+    int unscaled = src_rect.w == rect.w && src_rect.h == rect.h;
+    if (unscaled && radius <= 0 && shape_mask == NULL &&
+        tint.r == 255 && tint.g == 255 && tint.b == 255 && tint.a == 255) {
+        composite_unscaled(dst, src, src_rect, rect, c0, c1, r0, r1);
+        return;
+    }
     int64_t r = radius > 0 ? (int64_t)radius * COVER_Q8_ONE : 0;
     int64_t half = (int64_t)(mask.w < mask.h ? mask.w : mask.h) *
                    (COVER_Q8_ONE / 2);
@@ -533,53 +566,60 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
         ((int64_t)mask.x + mask.w) * COVER_Q8_ONE,
         ((int64_t)mask.y + mask.h) * COVER_Q8_ONE, r};
     size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
-    int unscaled = src_rect.w == rect.w && src_rect.h == rect.h;
-    for (int row = r0; row < r1; ++row) {
-        cover_row_t cover;
-        mask_spans(&shape, row, (int64_t)c0 * COVER_SUB,
-                   (int64_t)c1 * COVER_SUB, &cover);
-        if (!cover_row_prepare(&cover))
-            continue;
-        filter_axis_t y = {0};
-        const uint8_t *source_row = NULL;
-        if (nearest || unscaled) {
-            int sy = src_rect.y + (int)(unscaled ? (int64_t)row - rect.y :
-                ((int64_t)row - rect.y) * src_rect.h / rect.h);
-            source_row = src->pixels + (size_t)sy * (size_t)src->width *
-                                        RMGUI_FB_BYTES_PER_PIXEL;
-        } else {
-            y = filter_axis(src_rect.y, src_rect.h, rect.h, (int64_t)row - rect.y);
-        }
-        uint8_t *line = dst->pixels + (size_t)row * stride;
-        for (int64_t col = cover.first; col < cover.end;) {
-            int coverage;
-            int64_t end = cover_run(&cover, col, &coverage);
-            for (; coverage != 0 && col < end; ++col) {
-                unsigned shaped = shape_mask != NULL
-                    ? rmgui_mask_sample(shape_mask, shape_rect, (int)col, row) : 255;
-                uint32_t sample;
-                unsigned alpha;
-                if (shaped == 0)
-                    continue;
-                if (nearest || unscaled) {
-                    int sx = src_rect.x + (int)(unscaled ? col - rect.x :
-                        (col - rect.x) * src_rect.w / rect.w);
-                    memcpy(&sample, source_row + (size_t)sx * RMGUI_FB_BYTES_PER_PIXEL,
-                           sizeof sample);
-                } else {
-                    filter_axis_t x = filter_axis(src_rect.x, src_rect.w, rect.w,
-                                                  col - rect.x);
-                    sample = filter_sample(src, &x, &y);
-                }
-                alpha = (tinted_alpha(sample, tint) * (unsigned)coverage +
-                         COVER_FULL / 2) / COVER_FULL;
-                if (shape_mask != NULL)
-                    alpha = divide_255(alpha * shaped);
-                tinted_blend(line + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL,
-                             sample, tint, alpha);
+    filter_axis_t columns[FILTER_COLUMNS];
+    for (int left = c0; left < c1;) {
+        int right = !nearest && !unscaled && c1 - left > FILTER_COLUMNS
+            ? left + FILTER_COLUMNS : c1;
+        if (!nearest && !unscaled)
+            for (int col = left; col < right; ++col)
+                columns[col - left] = filter_axis(src_rect.x, src_rect.w, rect.w,
+                                                   (int64_t)col - rect.x);
+        for (int row = r0; row < r1; ++row) {
+            cover_row_t cover;
+            mask_spans(&shape, row, (int64_t)left * COVER_SUB,
+                       (int64_t)right * COVER_SUB, &cover);
+            if (!cover_row_prepare(&cover))
+                continue;
+            filter_axis_t y = {0};
+            const uint8_t *source_row = NULL;
+            if (nearest || unscaled) {
+                int sy = src_rect.y + (int)(unscaled ? (int64_t)row - rect.y :
+                    ((int64_t)row - rect.y) * src_rect.h / rect.h);
+                source_row = src->pixels + (size_t)sy * (size_t)src->width *
+                                            RMGUI_FB_BYTES_PER_PIXEL;
+            } else {
+                y = filter_axis(src_rect.y, src_rect.h, rect.h, (int64_t)row - rect.y);
             }
-            col = end;
+            uint8_t *line = dst->pixels + (size_t)row * stride;
+            for (int64_t col = cover.first; col < cover.end;) {
+                int coverage;
+                int64_t end = cover_run(&cover, col, &coverage);
+                for (; coverage != 0 && col < end; ++col) {
+                    unsigned shaped = shape_mask != NULL
+                        ? rmgui_mask_sample(shape_mask, shape_rect, (int)col, row) : 255;
+                    uint32_t sample;
+                    unsigned alpha;
+                    if (shaped == 0)
+                        continue;
+                    if (nearest || unscaled) {
+                        int sx = src_rect.x + (int)(unscaled ? col - rect.x :
+                            (col - rect.x) * src_rect.w / rect.w);
+                        memcpy(&sample, source_row + (size_t)sx * RMGUI_FB_BYTES_PER_PIXEL,
+                               sizeof sample);
+                    } else {
+                        sample = filter_sample(src, &columns[col - left], &y);
+                    }
+                    alpha = (tinted_alpha(sample, tint) * (unsigned)coverage +
+                             COVER_FULL / 2) / COVER_FULL;
+                    if (shape_mask != NULL)
+                        alpha = divide_255(alpha * shaped);
+                    tinted_blend(line + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL,
+                                 sample, tint, alpha);
+                }
+                col = end;
+            }
         }
+        left = right;
     }
 }
 

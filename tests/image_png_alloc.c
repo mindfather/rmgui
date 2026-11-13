@@ -65,6 +65,7 @@ static void fault_free(void *pointer)
 #define rmgui_image_decode_png rmgui_fault_decode_png
 #define rmgui_image_paint rmgui_fault_image_paint
 #define rmgui_image_paint_to rmgui_fault_image_paint_to
+#define rmgui_image_prepare rmgui_fault_image_prepare
 #ifndef PNG_DECODER_SOURCE
 #define PNG_DECODER_SOURCE "../rmgui/core/image.c"
 #endif
@@ -72,6 +73,7 @@ static void fault_free(void *pointer)
 #undef rmgui_image_decode_png
 #undef rmgui_image_paint
 #undef rmgui_image_paint_to
+#undef rmgui_image_prepare
 #undef malloc
 #undef realloc
 #undef free

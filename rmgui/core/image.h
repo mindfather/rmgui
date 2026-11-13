@@ -63,6 +63,28 @@ int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes,
                            size_t length);
 
 /*
+ * Prepare an immutable-size RGBA8 snapshot of source_rect from source at
+ * width x height. nearest != 0 selects corner-anchored nearest-neighbour;
+ * otherwise sampling is exactly rmgui_fb_blit_filtered. Writes into the
+ * caller's pixels[0, capacity), requiring width * height * 4 bytes. Source
+ * and output dimensions obey RMGUI_IMAGE_MAX_DIMENSION / RMGUI_IMAGE_MAX_PIXELS.
+ * No allocation, eviction, source reference or implicit refresh. Reprepare
+ * explicitly when source pixels, source_rect, size or filter change.
+ *
+ * Returns 0 and sets *out to a framebuffer borrowing pixels. Returns -1
+ * without changing *out or pixels for invalid geometry, insufficient
+ * capacity, NULL arguments or overlapping source and output storage.
+ * out must not alias source. The caller owns pixels; do not fb_free/resize
+ * this borrowed framebuffer. Paint it using rmgui_image_paint_to with an
+ * image_rect of exactly width x height: filtering is then bypassed while
+ * tint, rounded corners and shape coverage still apply. RECORD pins this
+ * framebuffer and its pixels until submit/discard, as for any image.
+ */
+int rmgui_image_prepare(rmgui_fb_t *out, const rmgui_fb_t *source,
+    rmgui_rect_t source_rect, int width, int height, int nearest,
+    void *pixels, size_t capacity);
+
+/*
  * Paint `image`, a straight-alpha RGBA8 framebuffer, into fb as the layout
  * kernel placed it on `node`, a published IMAGE or GRAPHIC snapshot node: the
  * whole image is scaled into node->image_rect and shown only inside

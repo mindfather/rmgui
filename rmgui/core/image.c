@@ -108,6 +108,43 @@ static int valid_fb(const rmgui_fb_t *fb)
     return fb != NULL && fb->pixels != NULL && fb->width > 0 && fb->height > 0;
 }
 
+int rmgui_image_prepare(rmgui_fb_t *out, const rmgui_fb_t *source,
+    rmgui_rect_t source_rect, int width, int height, int nearest,
+    void *pixels, size_t capacity)
+{
+    if (out == NULL || out == source || !valid_fb(source) || pixels == NULL ||
+        !dimensions_accepted(source->width, source->height) ||
+        !dimensions_accepted(width, height) ||
+        source_rect.x < 0 || source_rect.y < 0 ||
+        source_rect.w <= 0 || source_rect.h <= 0 ||
+        (int64_t)source_rect.x + source_rect.w > source->width ||
+        (int64_t)source_rect.y + source_rect.h > source->height)
+        return -1;
+    size_t bytes = (size_t)width * (size_t)height * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t source_bytes = (size_t)source->width * (size_t)source->height *
+                          RMGUI_FB_BYTES_PER_PIXEL;
+    uintptr_t a = (uintptr_t)pixels, b = (uintptr_t)source->pixels;
+    if (capacity < bytes || (a >= b ? a - b < source_bytes : b - a < bytes))
+        return -1;
+    rmgui_fb_t prepared = {width, height, pixels};
+    rmgui_rect_t rect = {0, 0, width, height};
+    if (!nearest) {
+        rmgui_fb_blit_filtered(&prepared, source, source_rect, rect, rect);
+    } else {
+        for (int y = 0; y < height; ++y) {
+            int sy = source_rect.y + (int)((int64_t)y * source_rect.h / height);
+            for (int x = 0; x < width; ++x) {
+                int sx = source_rect.x + (int)((int64_t)x * source_rect.w / width);
+                memcpy(prepared.pixels + ((size_t)y * (size_t)width + (size_t)x) * 4,
+                       source->pixels + ((size_t)sy * (size_t)source->width +
+                                         (size_t)sx) * 4, 4);
+            }
+        }
+    }
+    *out = prepared;
+    return 0;
+}
+
 void rmgui_image_paint_to(rmgui_target_t *fb, const rmgui_fb_t *image,
                        const rmgui_layout_snapshot_node_t *node,
                        rmgui_rect_t clip, rmgui_color_t tint)

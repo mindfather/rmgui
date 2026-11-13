@@ -637,6 +637,106 @@ static void digest(void)
     printf("digest=%08x\n", hash);
 }
 
+static void test_prepared(void)
+{
+    rmgui_fb_t source, other, actual, expected;
+    make_image(&source, 83, 71, 0);
+    make_image(&other, 83, 71, 1);
+    assert(rmgui_fb_alloc(&actual, FB_W, FB_H) == 0);
+    assert(rmgui_fb_alloc(&expected, FB_W, FB_H) == 0);
+    uint8_t storage[130 * 97 * 4 + 2], coverage[FB_W * FB_H];
+    for (size_t i = 0; i < sizeof coverage; ++i)
+        coverage[i] = (uint8_t)(i * 37);
+    rmgui_mask_t shape = {FB_W, FB_H, coverage};
+    const int sizes[][2] = {{13, 11}, {130, 90}, {1, 1}, {29, 97}};
+    for (int identity = 0; identity < 2; ++identity) {
+        const rmgui_fb_t *image = identity ? &other : &source;
+        for (int nearest = 0; nearest < 2; ++nearest)
+            for (size_t size = 0; size < sizeof sizes / sizeof sizes[0]; ++size)
+                for (int crop = 0; crop < 2; ++crop) {
+                    rmgui_rect_t sr = crop ? (rmgui_rect_t){3, 7, 67, 53} :
+                        (rmgui_rect_t){0, 0, image->width, image->height};
+                    int w = sizes[size][0], h = sizes[size][1];
+                    size_t bytes = (size_t)w * (size_t)h * 4;
+                    memset(storage, 0xa7, sizeof storage);
+                    rmgui_fb_t prepared = {0}, oracle;
+                    assert(rmgui_image_prepare(&prepared, image, sr, w, h,
+                        nearest, storage + 1, bytes) == 0);
+                    assert(storage[0] == 0xa7 && storage[bytes + 1] == 0xa7);
+                    assert(rmgui_fb_alloc(&oracle, w, h) == 0);
+                    if (!nearest)
+                        rmgui_fb_blit_filtered(&oracle, image, sr,
+                            (rmgui_rect_t){0, 0, w, h}, EVERYWHERE);
+                    else
+                        for (int y = 0; y < h; ++y)
+                            for (int x = 0; x < w; ++x)
+                                memcpy(pixel(&oracle, x, y),
+                                    pixel((rmgui_fb_t *)image, sr.x + x * sr.w / w,
+                                        sr.y + y * sr.h / h), 4);
+                    same(&prepared, &oracle);
+                    for (int masked = 0; masked < 4; ++masked) {
+                        rmgui_layout_snapshot_node_t node =
+                            make_node((rmgui_rect_t){-2, 3, w, h}, nearest);
+                        node.rect = (rmgui_rect_t){1, 1, 19, 17};
+                        node.corner_radius = masked & 1 ? 6 : 0;
+                        node.shape = masked & 2 ? &shape : NULL;
+                        rmgui_color_t tint = {177, 91, 237, 163};
+                        rmgui_rect_t clip = {2, 2, 19, 16};
+                        reset(&actual);
+                        reset(&expected);
+                        rmgui_image_paint(&actual, &prepared, &node, clip, tint);
+                        rmgui_target_t target = rmgui_target_cpu(&expected);
+                        rmgui_rect_t visible = rmgui_rect_intersect(clip,
+                            rmgui_rect_intersect(node.clip, node.image_clip));
+                        rmgui_fb_composite_to(&target, image, sr, node.image_rect,
+                            visible, node.rect, node.corner_radius, node.shape,
+                            node.rect, nearest, tint);
+                        same(&actual, &expected);
+                    }
+                    rmgui_fb_free(&oracle);
+                }
+    }
+    rmgui_rect_t sr = {0, 0, 83, 71};
+    rmgui_fb_t prepared = {0};
+    assert(rmgui_image_prepare(&prepared, &source, sr, 13, 11, 0,
+        storage + 1, sizeof storage - 2) == 0);
+    uint8_t saved[13 * 11 * 4];
+    memcpy(saved, prepared.pixels, sizeof saved);
+    rmgui_fb_clear(&source, (rmgui_color_t){17, 29, 41, 255});
+    rmgui_layout_snapshot_node_t node = make_node((rmgui_rect_t){2, 3, 13, 11}, 0);
+    reset(&expected);
+    rmgui_image_paint(&expected, &prepared, &node, EVERYWHERE, WHITE);
+    rmgui_fb_free(&source);
+    for (int frame = 0; frame < 3; ++frame) {
+        reset(&actual);
+        rmgui_image_paint(&actual, &prepared, &node, EVERYWHERE, WHITE);
+        same(&actual, &expected);
+        assert(memcmp(saved, prepared.pixels, sizeof saved) == 0);
+    }
+    assert(rmgui_image_prepare(&prepared, &other, sr, 13, 11, 1,
+        storage + 1, sizeof storage - 2) == 0);
+    assert(memcmp(saved, prepared.pixels, sizeof saved) != 0);
+    rmgui_fb_t before = prepared;
+    memcpy(saved, prepared.pixels, sizeof saved);
+    for (int invalid = 0; invalid < 10; ++invalid) {
+        rmgui_rect_t crop = invalid == 3 ? (rmgui_rect_t){-1, 0, 2, 2} :
+            invalid == 4 ? (rmgui_rect_t){0, 0, 84, 71} : sr;
+        assert(rmgui_image_prepare(invalid == 8 ? NULL : &prepared,
+            invalid == 9 ? NULL : &other, crop,
+            invalid == 1 ? 0 : invalid == 2 ? RMGUI_IMAGE_MAX_DIMENSION + 1 : 13,
+            11, 0, invalid == 5 ? NULL : invalid == 6 ? other.pixels + 1 :
+            invalid == 7 ? other.pixels : storage + 1,
+            invalid == 0 ? sizeof saved - 1 : sizeof storage - 2) == -1);
+        assert(memcmp(&before, &prepared, sizeof before) == 0);
+        assert(memcmp(saved, prepared.pixels, sizeof saved) == 0);
+    }
+    assert(rmgui_image_prepare(&other, &other, sr, 13, 11, 0,
+        storage + 1, sizeof storage - 2) == -1);
+    rmgui_fb_free(&other);
+    rmgui_fb_free(&actual);
+    rmgui_fb_free(&expected);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--digest") == 0) {
@@ -653,6 +753,7 @@ int main(int argc, char **argv)
     test_refusals();
     test_kernel_fits();
     test_kernel_hidden_roots();
+    test_prepared();
     puts("image_paint: all tests passed");
     return 0;
 }
