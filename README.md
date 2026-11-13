@@ -19,7 +19,7 @@ plus the per-target flags in `rmgui.target`.
     rmgui/effects    motion, element motion (+keyed store), layers,
                      particles, backdrops, patterns, emboss — built on core
     rmgui/elements   widget painters (button, image button, choice, slider, progress,
-                     dropdown, list row, field, tab, context menu,
+                     dropdown, list row, field, tab, context menu, section,
                      window frame (+caption controls, shadow), charts)
                      and the dock tree — built on core
     rmgui/gpu        explicit CPU/record targets and target-aware painting;
@@ -398,6 +398,17 @@ scheme-tinted artwork; Experience's close/progress identities and Lion's
 traffic-light captions retain their semantic colours.
 Changing a scheme retains the skin; changing a skin retains edited colours
 and layout metrics. RESET restores the loaded style with skin `none`.
+Every Settings tab lists its rows in titled sections painted by
+`rmgui_section_paint`: a schema tab groups Metrics, Colours and Motion, each
+a two-column grid whose label column fits its widest name, and section
+titles follow `window.title-alignment`. Each section face carries a faint
+one-ink `rmgui_pattern_zellige` over its whole background, its title painted
+over it by `rmgui_section_paint_title`. A backdrop over a box belongs to the
+box's background, not its content box: `rmgui_paint_box_ground` gives that
+background as a nine-slice shape (up to the border on every side, inside
+rounded corners, clear of the border art) and `rmgui_backdrop_tile_nine` lays
+a tile through it. SCROLLBAR's `grip-length`,
+`grip-gap` and `grip` rows are disabled while `grip-count` is 0.
 On WINDOW and Desktop Environment, the LEGACY arrangement follows an Experience or Lion
 skin's caption arrangement; an explicit non-LEGACY demo selector overrides
 that pairing without changing the exported layout declaration.

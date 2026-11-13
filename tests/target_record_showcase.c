@@ -377,6 +377,41 @@ int main(void)
         goto free_pixels;
     }
     {
+        rmgui_rect_t open = {0};
+        active_skin = "lion";
+        active_view = "settings";
+        rmgui_showcase_reset();
+        if (rmgui_showcase_select_skin(active_skin) != 0 ||
+            rmgui_showcase_select_scheme("default") != 0 ||
+            rmgui_showcase_select_page(0) != 0 || rmgui_showcase_frame() != 0)
+            goto free_pixels;
+        for (int i = 0; i < g.hotspot_count; ++i)
+            if (strcmp(g.hotspots[i].kind, "settings") == 0)
+                open = g.hotspots[i].rect;
+        if (open.w <= 0) goto free_pixels;
+        rmgui_showcase_pointer_move(open.x + open.w / 2, open.y + open.h / 2);
+        rmgui_showcase_pointer_button(open.x + open.w / 2, open.y + open.h / 2, 1);
+        rmgui_showcase_pointer_button(open.x + open.w / 2, open.y + open.h / 2, 0);
+        rmgui_showcase_pointer_move(0, 0);
+        if (rmgui_showcase_frame() != 0 || rmgui_showcase_repaint() != 0 ||
+            strstr(rmgui_showcase_settings_line(), "open=1") == NULL)
+            goto free_pixels;
+        memcpy(reference, fb->pixels, bytes);
+        memset(fb->pixels, 0xa5, bytes);
+        target = rmgui_target_record(&stream, fb->width, fb->height);
+        if (rmgui_showcase_target_prepare(&target) != 0 ||
+            paint_record(&target, &capture) != 0 || recording_allocations != 0 ||
+            memcmp(reference, fb->pixels, bytes) != 0) {
+            disagreement(0, "settings", reference, before, fb, bytes,
+                         rmgui_showcase_paint_generation(), rmgui_showcase_paint_generation(), &capture);
+            (void)fail("Settings sections differ from CPU record replay or allocate while recording", 0);
+            goto free_pixels;
+        }
+        printf("PAGE label=%s skin=lion view=settings verdict=PASS differential=byte-equal\n",
+               rmgui_showcase_page_label(0));
+        rmgui_target_discard(&stream);
+    }
+    {
         rmgui_rect_t bell = {0}, title = {0};
         const char *bar;
         int bx, by, bw, bh;

@@ -971,6 +971,8 @@ void rmgui_showcase_shutdown(void)
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);
+    rmgui_fb_free(&g.section_tile);
+    rmgui_mask_nine_free(&g.section_ground);
     anim_reset();
     memset(&g, 0, sizeof g);
 }

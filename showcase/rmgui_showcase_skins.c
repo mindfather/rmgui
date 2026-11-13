@@ -320,6 +320,8 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
     g.assets.binding = binding;
     g.assets.bound_half = half;
     g.assets.bound = binding.count != 0;
+    SHOW(rmgui_mask_nine_free)(&g.section_ground);
+    g.section_ground_scale = 0;
     for (i = 0; i < set->count; ++i)
         (void)named(SKIN_TINT_NAMES, 5, set->entries[i].tint_kind);
     free(scratch);

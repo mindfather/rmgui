@@ -55,7 +55,7 @@ int settings_select_skin(int skin)
 }
 
 /* The first-open size; the measured minimum and the surface win over it. */
-#define SETTINGS_DEFAULT_W 480
+#define SETTINGS_DEFAULT_W 496
 #define SETTINGS_DEFAULT_H 628
 
 /* What the status line drops from the shared name tables' spellings. */
@@ -79,7 +79,6 @@ static struct {
     int built;                    /* the current tree holds the window */
     size_t node;                  /* ... at this index */
     int choice_built[CHOICE_COUNT]; /* ... and each choice row */
-    size_t choice_row[CHOICE_COUNT];  /* ... its row */
     size_t choice_node[CHOICE_COUNT]; /* ... its dropdown's node */
     uint64_t revealed;            /* the focus settings_reveal_focus last saw */
     char list_label[48];          /* the settings-list hotspot's label */
@@ -369,6 +368,7 @@ int settings_build(int root_layer)
     g.inspector_scroll = 0;
     g.inspector_scroll_node = 0;
     g.inspector_rows = 0;
+    g.section_count = 0;
     if (!s.open)
         return 0;
     if (chrome_rs(&rs) != 0)
@@ -607,8 +607,8 @@ int settings_choice_h(void)
     return h;
 }
 
-/* The widest choice caption: every caption takes this width, so the
- * dropdowns line up in one column. */
+/* The widest choice caption: every caption cell takes this width, so the
+ * dropdowns of the tab's sections start at one x. */
 static int caption_w(void)
 {
     int widest = 0;
@@ -623,7 +623,7 @@ static int caption_w(void)
 }
 
 /* The widest closed dropdown: every choice's control takes this width, so
- * the right-aligned dropdowns share both edges. */
+ * the dropdowns of every section share both edges. */
 static int choice_control_w(void)
 {
     int widest = 0;
@@ -638,30 +638,23 @@ static int choice_control_w(void)
 
 int settings_choices_w(void)
 {
-    return caption_w() + dpx(VAR_GAP) + choice_control_w();
+    return caption_w() + dpx(VAR_COLUMN_GAP) + choice_control_w() +
+           inspector_section_chrome_w();
 }
 
-/* The row of `choice` under the column `column`: its caption at the left
- * and its closed dropdown at the right, spaced apart as the variable rows
- * are. 0, or -1 refused. */
-static int choice_build(settings_choice_t choice, int column)
+/* The row of `choice` in the section grid `section`: its caption cell, then
+ * its closed dropdown. 0, or -1 refused. */
+static int choice_build(settings_choice_t choice, int section)
 {
-    rmgui_layout_node_t row = node_new(node_id(TAG_SETTINGS, CHOICE_ID(choice)),
-                                       RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t control = node_new(node_id(TAG_SETTINGS,
                                                    CHOICE_ID(choice) + 1u),
                                            RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
     rmgui_layout_node_t caption;
     rmgui_size_t size = choice_size(choice);
-    size_t row_index = 0;
     size_t caption_index = 0;
     size_t index = 0;
 
-    row.gap = dpx(VAR_GAP);
-    row.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    row.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
-    if (node_append(&row, column, &row_index) != 0 ||
-        add_label((int)row_index, CHOICES[choice].label, -1, 0, size.h,
+    if (add_label(section, CHOICES[choice].label, -1, 0, size.h,
                   &caption_index) != 0)
         return -1;
     caption = node_declared(caption_index);
@@ -671,24 +664,39 @@ static int choice_build(settings_choice_t choice, int column)
     control.min_w = control.preferred_w = choice_control_w();
     control.preferred_h = size.h;
     control.focusable = 1;
-    if (node_append(&control, (int)row_index, &index) != 0)
+    if (node_append(&control, section, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_CHOICE;
     g.roles[index].cell = (int)choice;
-    s.choice_row[choice] = row_index;
     s.choice_node[choice] = index;
     s.choice_built[choice] = 1;
+    ++g.sections[g.section_count - 1].row_count;
     return 0;
 }
 
 int settings_choices_build(int column)
 {
+    /* The first choice of each section, in settings_choice_t order. */
+    static const struct {
+        settings_choice_t first;
+        const char *title;
+    } sections[] = {{CHOICE_SCHEME, "Appearance"},
+                    {CHOICE_INTERFACE_FONT, "Fonts"}};
+    size_t section = 0;
+    size_t next = 0;
+    int row = 0;
     int choice;
     for (choice = 0; choice < CHOICE_COUNT; ++choice) {
         if (choice == CHOICE_RENDERER && !g.renderer_offered)
             continue;
-        if (choice_build((settings_choice_t)choice, column) != 0)
+        if (next < sizeof sections / sizeof sections[0] &&
+            sections[next].first == (settings_choice_t)choice &&
+            inspector_section_add(column, sections[next++].title, SECTION_GRID_FIT,
+                                  row, &section) != 0)
             return -1;
+        if (choice_build((settings_choice_t)choice, (int)section) != 0)
+            return -1;
+        ++row;
     }
     return 0;
 }
@@ -948,10 +956,16 @@ static int tab_rows(void)
         ? CHOICE_COUNT - !g.renderer_offered : g.variable_count;
 }
 
-/* The node of row `row` (0 <= row < tab_rows()). */
+/* The choice row `row` of the INTERFACE tab lists. */
+static settings_choice_t row_choice(int row)
+{
+    return (settings_choice_t)(row + (!g.renderer_offered && row >= CHOICE_RENDERER));
+}
+
+/* The node of row `row` (0 <= row < tab_rows()): its controls cell. */
 static size_t row_node(int row)
 {
-    return g.group == interface_group(g.page) ? s.choice_row[row]
+    return g.group == interface_group(g.page) ? s.choice_node[row_choice(row)]
                                               : g.variable_nodes[row];
 }
 
@@ -963,7 +977,7 @@ static int row_of(size_t index)
     int row;
     for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
         int parent = rmgui_layout_links(&g.kernel, (size_t)node).parent;
-        if (parent >= 0 && (size_t)parent == g.inspector_rows)
+        if (parent >= 0 && g.roles[parent].role == ROLE_SECTION)
             break;
         node = parent;
     }
@@ -1023,16 +1037,28 @@ static int list_pointer(const rmgui_input_t *in)
     return 1;
 }
 
+/* The nearest row from `row` towards `step` (-1 or 1) whose controls take
+ * the focus; `row` itself when there is none. */
+static int focus_neighbour(int row, int step)
+{
+    int r;
+    for (r = row + step; r >= 0 && r < tab_rows(); r += step)
+        if (g.group == interface_group(g.page) || g.variables[r].enabled)
+            return r;
+    return row;
+}
+
 int settings_reveal_focus(void)
 {
     rmgui_scroll_t *scroll = inspector_scroll_state();
-    const rmgui_layout_snapshot_node_t *row_rect;
+    const rmgui_layout_snapshot_node_t *at, *above, *below;
     rmgui_rect_t view;
     uint64_t id;
     int focus = focused_node();
     int row;
     int margin;
-    int offset;
+    int view_bottom;
+    int shift = 0;
 
     if (scroll == NULL || focus < 0)
         return 0;
@@ -1043,18 +1069,25 @@ int settings_reveal_focus(void)
     row = row_of((size_t)focus);
     if (row < 0)
         return 0;
-    row_rect = rmgui_layout_snapshot_node(&g.kernel, row_node(row));
+    at = rmgui_layout_snapshot_node(&g.kernel, row_node(row));
+    above = rmgui_layout_snapshot_node(&g.kernel, row_node(focus_neighbour(row, -1)));
+    below = rmgui_layout_snapshot_node(&g.kernel, row_node(focus_neighbour(row, 1)));
     view = node_rect(g.inspector_scroll_node);
-    if (row_rect == NULL)
+    if (at == NULL || above == NULL || below == NULL)
         return 0;
-    margin = row_rect->rect.h + dpx(VAR_GAP);
-    offset = scroll->offset_y;
-    if (row_rect->rect.y + row_rect->rect.h + margin > view.y + scroll->viewport_h)
-        offset += row_rect->rect.y + row_rect->rect.h + margin -
-                  (view.y + scroll->viewport_h);
-    if (row_rect->rect.y - margin < view.y)
-        offset -= view.y - (row_rect->rect.y - margin);
-    return rmgui_scroll_set_offset(scroll, RMGUI_SCROLL_AXES_Y, offset);
+    /* A section's title above the span stays in view with it. */
+    margin = dpx(VAR_GAP) + inspector_section_chrome_h();
+    view_bottom = view.y + scroll->viewport_h;
+    if (below->rect.y + below->rect.h + margin > view_bottom)
+        shift = below->rect.y + below->rect.h + margin - view_bottom;
+    if (above->rect.y - margin - shift < view.y)
+        shift = above->rect.y - margin - view.y;
+    /* The focused row outranks a span taller than the viewport. */
+    if (at->rect.y + at->rect.h - shift > view_bottom)
+        shift = at->rect.y + at->rect.h - view_bottom;
+    if (at->rect.y - shift < view.y)
+        shift = at->rect.y - view.y;
+    return rmgui_scroll_set_offset(scroll, RMGUI_SCROLL_AXES_Y, scroll->offset_y + shift);
 }
 
 int settings_prepare_traversal(void)

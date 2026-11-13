@@ -966,9 +966,50 @@ const char *rmgui_showcase_variable_line(int index)
         const rmgui_style_field_t *ref =
             SHOW(rmgui_style_field_reference)(&g.style, g.variable_rows[index]);
         (void)snprintf(g.line + used, sizeof g.line - (size_t)used,
-                       " reference=%s live=%d consumer=\"%s\"",
+                       " reference=%s live=%d consumer=\"%s\" section=%d "
+                       "controls_rect=%d,%d,%d,%d enabled=%d",
                        ref != NULL ? rmgui_style_field_name(ref) : "-",
-                       var->live, var->consumer);
+                       var->live, var->consumer, var->section,
+                       var->controls_rect.x, var->controls_rect.y,
+                       var->controls_rect.w, var->controls_rect.h, var->enabled);
     }
+    return g.line;
+}
+
+int rmgui_showcase_section_count(void)
+{
+    return g.ready ? g.section_count : 0;
+}
+
+const char *rmgui_showcase_section_line(int index)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_section_parts_t parts;
+    rmgui_section_title_t align = inspector_section_align();
+    rmgui_rect_t rect;
+    const char *title;
+    char rows[32];
+
+    g.line[0] = '\0';
+    if (!g.ready || index < 0 || index >= g.section_count ||
+        inspector_section_style(&rs) != 0)
+        return g.line;
+    rect = node_rect(g.sections[index].node);
+    title = g.roles[g.sections[index].node].title;
+    if (SHOW(rmgui_section_arrange)(&g.font, &rs, rect, title, align, &parts) != 0)
+        return g.line;
+    if (g.sections[index].row_count > 0)
+        (void)snprintf(rows, sizeof rows, "%d-%d", g.sections[index].first_row,
+                       g.sections[index].first_row + g.sections[index].row_count - 1);
+    else
+        (void)snprintf(rows, sizeof rows, "-");
+    (void)snprintf(g.line, sizeof g.line,
+                   "index=%d rows=%s rect=%d,%d,%d,%d title_rect=%d,%d,%d,%d "
+                   "content=%d,%d,%d,%d align=%s titled=%d title=\"%s\"",
+                   index, rows, rect.x, rect.y, rect.w, rect.h, parts.title.x,
+                   parts.title.y, parts.title.w, parts.title.h, parts.content.x,
+                   parts.content.y, parts.content.w, parts.content.h,
+                   align == RMGUI_SECTION_TITLE_START ? "start" : "center",
+                   title != NULL, title != NULL ? title : "");
     return g.line;
 }

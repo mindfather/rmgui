@@ -474,7 +474,8 @@ static rmgui_style_states_t host_states(size_t index)
     return (rmgui_style_states_t)(
         (g.press_node == (int)index ? RMGUI_STYLE_STATE_PRESSED : 0u) |
         (g.hover_node == (int)index ? RMGUI_STYLE_STATE_HOVER : 0u) |
-        (focused_node() == (int)index ? RMGUI_STYLE_STATE_FOCUSED : 0u));
+        (focused_node() == (int)index ? RMGUI_STYLE_STATE_FOCUSED : 0u) |
+        (g.roles[index].disabled ? RMGUI_STYLE_STATE_DISABLED : 0u));
 }
 
 static rmgui_rect_t joined_strip(const rmgui_layout_snapshot_t *snapshot,
@@ -617,6 +618,32 @@ static void paint_backdrop(rmgui_target_t *target, int prepare,
         (void)showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_BACKDROP,
             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL, sheet, damage,
             rs.skin_origin_x, rs.skin_origin_y);
+}
+
+/* A section's face, the zellige over the face's whole background, then its
+ * title. Kept out of line: inlined into paint_nodes it takes the frame past
+ * the 4096-byte wasm limit. */
+__attribute__((noinline))
+static void paint_section(rmgui_target_t *target, int prepare,
+                          const rmgui_layout_snapshot_node_t *node,
+                          const node_role_t *role, rmgui_style_resolved_t *rs)
+{
+    const rmgui_fb_t *tile;
+    const rmgui_mask_nine_t *ground;
+    if (inspector_section_style(rs) != 0)
+        return;
+    ((void)SHOW(rmgui_section_paint), showcase_rmgui_section_paint)(
+        target, prepare, NULL, rs, node->rect, node->clip, NULL,
+        inspector_section_align());
+    tile = inspector_section_tile(rs);
+    ground = inspector_section_ground(rs);
+    if (tile != NULL && ground != NULL)
+        ((void)SHOW(rmgui_backdrop_tile_nine), showcase_rmgui_backdrop_tile_nine)(
+            target, prepare, node->rect, node->clip, tile, 0, 0, ground,
+            RMGUI_DRAW_MODE_OVER);
+    ((void)SHOW(rmgui_section_paint_title), showcase_rmgui_section_paint_title)(
+        target, prepare, &g.font, rs, node->rect, node->clip, role->title,
+        inspector_section_align());
 }
 
 /*
@@ -884,9 +911,14 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
                              node->rect.y +
                                  (node->rect.h -
                                   rmgui_font_line_height(body_px())) / 2,
-                             text, strlen(text), body_px(), style->colors.text);
+                             text, strlen(text), body_px(),
+                             role->disabled ? style->colors.text_muted
+                                            : style->colors.text);
             break;
         }
+        case ROLE_SECTION:
+            paint_section(target, prepare, node, role, &rs);
+            break;
         case ROLE_STATUS:
             paint_status(target, prepare, node, style);
             break;

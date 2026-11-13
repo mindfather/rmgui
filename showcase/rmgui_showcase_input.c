@@ -74,7 +74,7 @@ int interactive_at(int x, int y)
             interactive = 0;
             break;
         }
-        if (interactive &&
+        if (interactive && !g.roles[index].disabled &&
             rmgui_layout_contains(&snapshot->nodes[index], x, y))
             return (int)index;
     }

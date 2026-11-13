@@ -635,8 +635,10 @@ typedef struct {
     int minimum, maximum;     /* the range rmgui_style_validate enforces */
     int value;                /* INT, TEXT_STYLE and SPRING rows */
     unsigned char rgba[4];    /* COLOR rows */
-    rmgui_rect_t rect;           /* the arranged row */
-    rmgui_rect_t label_rect;     /* the arranged label */
+    rmgui_rect_t rect;           /* the arranged row: both cells together */
+    rmgui_rect_t label_rect;     /* the arranged label cell */
+    rmgui_rect_t controls_rect;  /* the arranged controls cell */
+    int section;                 /* the titled section listing the row */
     /*
      * The kernel's verdict on that label: a name must never
      * truncate, so the label node is intrinsic and single-line, and this is
@@ -663,6 +665,9 @@ typedef struct {
      */
     int live;
     const char *consumer;
+    /* 0 for a dependent row while the row controlling it is 0: its controls
+     * are DISABLED and take neither pointer nor focus. */
+    int enabled;
 } rmgui_variable_t;
 
 int rmgui_showcase_group_count(void);
@@ -674,6 +679,14 @@ int rmgui_showcase_group_field_count(void);
 int rmgui_showcase_variable_count(void);
 int rmgui_showcase_variable(int index, rmgui_variable_t *out);
 const char *rmgui_showcase_variable_line(int index);
+/* The titled sections of the open Settings tab, in list order. */
+int rmgui_showcase_section_count(void);
+/*
+ * One section: its title, the rows it lists (`rows=FIRST-LAST`, `-` for
+ * none), its arranged rect, and the title and content boxes
+ * rmgui_section_arrange gives that rect. "" for an index out of range.
+ */
+const char *rmgui_showcase_section_line(int index);
 /*
  * Set one channel of one visible control: the scripted equivalent of
  * dragging its track, and the same code path (copy the host's snapshot,

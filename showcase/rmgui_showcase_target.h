@@ -777,6 +777,23 @@ static inline void showcase_rmgui_backdrop_tile(rmgui_target_t *target, int prep
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
+static inline void showcase_rmgui_backdrop_tile_nine(rmgui_target_t *target, int prepare,
+    rmgui_rect_t rect,
+    rmgui_rect_t clip,
+    const rmgui_fb_t *tile,
+    int offset_x,
+    int offset_y,
+    const rmgui_mask_nine_t *shape,
+    rmgui_draw_mode_t mode)
+{
+    if (prepare) {
+        return;
+    }
+    exhibit("rmgui_backdrop_tile_nine_to");
+    rmgui_backdrop_tile_nine_to(target, show_local_rect(target, rect), show_scope_clip(target, clip), tile, offset_x, offset_y, shape, mode);
+}
+
+/* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_draw_emboss(rmgui_target_t *target, int prepare,
     rmgui_rect_t rect,
     const rmgui_mask_t *mask,
@@ -1054,6 +1071,40 @@ static inline void showcase_rmgui_tab_paint_shelf(rmgui_target_t *target, int pr
     }
     exhibit("rmgui_tab_paint_shelf_to");
     rmgui_tab_paint_shelf_to(target, rs, show_local_rect(target, strip), show_scope_clip(target, clip), show_local_rect(target, selected));
+}
+
+/* Explicit destination; preparation captures glyphs without painting. */
+static inline void showcase_rmgui_section_paint(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font,
+    const rmgui_style_resolved_t *rs,
+    rmgui_rect_t rect,
+    rmgui_rect_t clip,
+    const char *title,
+    rmgui_section_title_t align)
+{
+    if (prepare) {
+        if (title != NULL && rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0) return;
+        return;
+    }
+    exhibit("rmgui_section_paint_to");
+    rmgui_section_paint_to(target, font, rs, show_local_rect(target, rect), show_scope_clip(target, clip), title, align);
+}
+
+/* Explicit destination; preparation captures glyphs without painting. */
+static inline void showcase_rmgui_section_paint_title(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font,
+    const rmgui_style_resolved_t *rs,
+    rmgui_rect_t rect,
+    rmgui_rect_t clip,
+    const char *title,
+    rmgui_section_title_t align)
+{
+    if (prepare) {
+        if (title != NULL && rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0) return;
+        return;
+    }
+    exhibit("rmgui_section_paint_title_to");
+    rmgui_section_paint_title_to(target, font, rs, show_local_rect(target, rect), show_scope_clip(target, clip), title, align);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */

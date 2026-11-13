@@ -44,7 +44,87 @@ static size_t group_sections(int page, int group, rmgui_style_section_t out[3])
     return 1;
 }
 
-/* The group's schema rows, in table order, bounded by `cap`. */
+/* The eleven motion rows every class template declares. */
+static int is_motion_row(const rmgui_style_field_t *row)
+{
+    static const char *const names[] = {
+        "press-shake-amplitude", "press-shake-duration-ms",
+        "refusal-shake-amplitude", "refusal-shake-duration-ms",
+        "press-pop-scale-pct", "hover-glow-blur", "lift-scale-pct",
+        "lift-shadow-blur", "spring-preset", "hover-glow", "lift-shadow"};
+    const char *name = rmgui_style_field_name(row);
+    size_t i;
+    for (i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (strcmp(name, names[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* Where a row's section sits among the sections of its schema section:
+ * a token group is one section; a template is metrics, colours, motion. */
+static int section_rank(const rmgui_style_field_t *row)
+{
+    switch ((rmgui_style_section_t)row->section) {
+    case RMGUI_STYLE_SECTION_SPACING:
+    case RMGUI_STYLE_SECTION_COLORS:
+    case RMGUI_STYLE_SECTION_FONT_SIZE_DELTA:
+        return 0;
+    default:
+        break;
+    }
+    if (is_motion_row(row))
+        return 2;
+    return (rmgui_style_field_kind_t)row->kind == RMGUI_STYLE_FIELD_KIND_COLOR ? 1 : 0;
+}
+
+const char *field_section_title(const rmgui_style_field_t *row)
+{
+    static const char *const ranks[] = {"Metrics", "Colours", "Motion"};
+    switch ((rmgui_style_section_t)row->section) {
+    case RMGUI_STYLE_SECTION_SPACING:
+        return "Spacing";
+    case RMGUI_STYLE_SECTION_COLORS:
+        return "Named colours";
+    case RMGUI_STYLE_SECTION_FONT_SIZE_DELTA:
+        return "Font size deltas";
+    default:
+        return ranks[section_rank(row)];
+    }
+}
+
+/* A dependent row and the integer row of its schema section whose 0 leaves
+ * it nothing to change. */
+static const struct {
+    rmgui_style_section_t section;
+    const char *controller, *dependent;
+} DEPENDENTS[] = {
+    {RMGUI_STYLE_SECTION_SCROLLBAR, "grip-count", "grip-length"},
+    {RMGUI_STYLE_SECTION_SCROLLBAR, "grip-count", "grip-gap"},
+    {RMGUI_STYLE_SECTION_SCROLLBAR, "grip-count", "grip"},
+};
+
+int field_is_enabled(const rmgui_style_snapshot_t *style,
+                     const rmgui_style_field_t *row)
+{
+    const char *name = rmgui_style_field_name(row);
+    size_t i;
+    for (i = 0; i < sizeof DEPENDENTS / sizeof DEPENDENTS[0]; ++i) {
+        size_t count = 0;
+        const rmgui_style_field_t *rows;
+        size_t j;
+        if (DEPENDENTS[i].section != (rmgui_style_section_t)row->section ||
+            strcmp(DEPENDENTS[i].dependent, name) != 0)
+            continue;
+        rows = rmgui_style_schema_section_fields(DEPENDENTS[i].section, &count);
+        for (j = 0; j < count; ++j)
+            if (strcmp(rmgui_style_field_name(&rows[j]), DEPENDENTS[i].controller) == 0)
+                return rmgui_style_field_int(style, &rows[j]) != 0;
+    }
+    return 1;
+}
+
+/* The group's schema rows, bounded by `cap`: each schema section's rows
+ * gathered by titled section (field_section_title), table order within. */
 size_t group_fields(int page, int group,
                     const rmgui_style_field_t **out, size_t cap)
 {
@@ -52,20 +132,25 @@ size_t group_fields(int page, int group,
     size_t section_count = group_sections(page, group, sections);
     size_t total = 0;
     size_t i;
+    int rank;
     for (i = 0; i < section_count; ++i) {
         size_t count = 0;
         const rmgui_style_field_t *rows =
             SHOW(rmgui_style_schema_section_fields)(sections[i], &count);
         size_t j;
-        for (j = 0; j < count; ++j) {
-            /* No page paints the start-orb palette: the globe is a mesh. */
-            if (sections[i] == RMGUI_STYLE_SECTION_DESKTOP &&
-                strncmp(rmgui_style_field_name(&rows[j]), "start-orb-palette-",
-                        sizeof "start-orb-palette-" - 1u) == 0)
-                continue;
-            if (out != NULL && total < cap)
-                out[total] = &rows[j];
-            ++total;
+        for (rank = 0; rank < 3; ++rank) {
+            for (j = 0; j < count; ++j) {
+                if (section_rank(&rows[j]) != rank)
+                    continue;
+                /* No page paints the start-orb palette: the globe is a mesh. */
+                if (sections[i] == RMGUI_STYLE_SECTION_DESKTOP &&
+                    strncmp(rmgui_style_field_name(&rows[j]), "start-orb-palette-",
+                            sizeof "start-orb-palette-" - 1u) == 0)
+                    continue;
+                if (out != NULL && total < cap)
+                    out[total] = &rows[j];
+                ++total;
+            }
         }
     }
     return total;

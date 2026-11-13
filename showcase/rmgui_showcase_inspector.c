@@ -8,14 +8,152 @@
 #include <stdio.h>
 #include <string.h>
 
+int inspector_section_style(rmgui_style_resolved_t *rs)
+{
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
+        return -1;
+    /* The record is the authority for the section's insets: the kernel is
+     * handed rmgui_section_insets of this same record as the node's padding. */
+    if (rs->padding_x < dpx(SECTION_PAD_X))
+        rs->padding_x = dpx(SECTION_PAD_X);
+    if (rs->padding_y < dpx(SECTION_PAD_Y))
+        rs->padding_y = dpx(SECTION_PAD_Y);
+    return 0;
+}
+
+rmgui_section_title_t inspector_section_align(void)
+{
+    rmgui_style_resolved_t window;
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &window) == 0 &&
+        window.title_alignment != 0)
+        return SHOW(RMGUI_SECTION_TITLE_START);
+    return SHOW(RMGUI_SECTION_TITLE_CENTER);
+}
+
+/* Logical cell and grout of the section zellige, and the alpha (of 255) each
+ * piece takes of the one ink; the grout stays the bare face. */
+#define SECTION_TILE_CELL 24
+#define SECTION_TILE_GROUT 1
+#define SECTION_TILE_STAR_ALPHA 9
+#define SECTION_TILE_CROSS_ALPHA 4
+#define SECTION_TILE_FIELD_ALPHA 13
+
+const rmgui_fb_t *inspector_section_tile(const rmgui_style_resolved_t *rs)
+{
+    int cell_px = dpx(SECTION_TILE_CELL);
+    rmgui_color_t ink = rs->text;
+    rmgui_pattern_zellige_colors_t colors;
+
+    if (g.section_tile_cell_px == cell_px &&
+        memcmp(&g.section_tile_ink, &ink, sizeof ink) == 0)
+        return &g.section_tile;
+    g.section_tile_cell_px = 0;
+    colors.grout = colors.star = colors.cross = colors.field = ink;
+    colors.grout.a = 0;
+    colors.star.a = SECTION_TILE_STAR_ALPHA;
+    colors.cross.a = SECTION_TILE_CROSS_ALPHA;
+    colors.field.a = SECTION_TILE_FIELD_ALPHA;
+    if (rmgui_fb_resize(&g.section_tile, cell_px, cell_px) != 0 ||
+        SHOW(rmgui_pattern_zellige)(&g.section_tile, cell_px,
+                                    dpx(SECTION_TILE_GROUT), &colors) != 0)
+        return NULL;
+    g.section_tile_cell_px = cell_px;
+    g.section_tile_ink = ink;
+    return &g.section_tile;
+}
+
+const rmgui_mask_nine_t *inspector_section_ground(const rmgui_style_resolved_t *rs)
+{
+    if (g.section_ground_scale == g.scale_percent &&
+        g.section_ground_generation == g.style_generation &&
+        g.section_ground_skin == g.skin && g.section_ground_binding == rs->skin)
+        return &g.section_ground;
+    g.section_ground_scale = 0;
+    if (SHOW(rmgui_paint_box_ground)(rs, &g.section_ground) != 0)
+        return NULL;
+    g.section_ground_scale = g.scale_percent;
+    g.section_ground_generation = g.style_generation;
+    g.section_ground_skin = g.skin;
+    g.section_ground_binding = rs->skin;
+    return &g.section_ground;
+}
+
+static rmgui_section_insets_t section_insets(const char *title)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_section_insets_t none = {0, 0, 0, 0};
+    if (inspector_section_style(&rs) != 0)
+        return none;
+    return SHOW(rmgui_section_insets)(&rs, title);
+}
+
+int inspector_section_chrome_w(void)
+{
+    rmgui_section_insets_t in = section_insets(NULL);
+    return in.left + in.right;
+}
+
+int inspector_section_chrome_h(void)
+{
+    rmgui_section_insets_t in = section_insets("Metrics");
+    return in.top + in.bottom + dpx(INSPECTOR_SECTION_GAP);
+}
+
+int inspector_section_add(int parent, const char *title, section_kind_t kind,
+                          int first_row, size_t *out_index)
+{
+    rmgui_layout_node_t node;
+    rmgui_section_insets_t in = section_insets(title);
+    uint16_t handle = 0;
+
+    if (g.section_count >= INSPECTOR_MAX_SECTIONS)
+        return -1;
+    node_init(&node, node_id(TAG_VAR_ROW, (unsigned)g.section_count),
+              kind == SECTION_STACK ? RMGUI_LAYOUT_NODE_KIND_VBOX
+                                    : RMGUI_LAYOUT_NODE_KIND_GRID);
+    if (kind == SECTION_STACK) {
+        node.gap = dpx(VAR_GAP);
+    } else {
+        rmgui_layout_grid_t grid;
+        memset(&grid, 0, sizeof grid);
+        grid.columns[0].kind = SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC);
+        grid.columns[1].kind = kind == SECTION_GRID_FILL
+                                   ? SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE)
+                                   : RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
+        grid.columns[1].value = kind == SECTION_GRID_FILL ? 1 : 0;
+        grid.column_count = 2;
+        grid.column_gap = dpx(VAR_COLUMN_GAP);
+        grid.row_gap = dpx(VAR_ROW_GAP);
+        if (SHOW(rmgui_layout_grid_declare)(&g.kernel, &grid, &handle) != 0)
+            return -1;
+        node.grid = handle;
+        node.align = RMGUI_LAYOUT_ALIGN_CENTER;
+    }
+    node.pad_l = in.left;
+    node.pad_t = in.top;
+    node.pad_r = in.right;
+    node.pad_b = in.bottom;
+    if (node_append(&node, parent, out_index) != 0)
+        return -1;
+    g.roles[*out_index].role = ROLE_SECTION;
+    g.roles[*out_index].title = title;
+    g.sections[g.section_count].node = *out_index;
+    g.sections[g.section_count].first_row = first_row;
+    g.sections[g.section_count].row_count = 0;
+    ++g.section_count;
+    return 0;
+}
+
 /* One control node of a variable row. `kind` decides the painter; the role
  * decides what the pointer does with it. A track and a named value's cycle
- * are `elastic`: they fill what the fixed controls of their row leave. */
+ * are `elastic`: they fill what the fixed controls of their row leave. A
+ * control of a row that is not `enabled` takes neither pointer nor focus. */
 static int add_control(rmgui_layout_node_t *node, int parent, unsigned tag_index,
                        rmgui_layout_node_kind_t kind, int width, int elastic,
                        role_kind_t role, int variable, int channel, size_t *out_index)
 {
     size_t index = 0;
+    int enabled = g.variables[variable].enabled;
     node_init(node, node_id(TAG_VAR_CONTROL, tag_index), kind);
     node->preferred_w = width;
     node->preferred_h = dpx(VAR_ROW_H);
@@ -23,40 +161,39 @@ static int add_control(rmgui_layout_node_t *node, int parent, unsigned tag_index
         node->flex = 1;
         node->min_w = width;
     }
-    node->focusable = role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
-                              role == ROLE_VAR_VALUE
+    node->focusable = enabled && (role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
+                                  role == ROLE_VAR_VALUE)
                           ? 1u : 0u;
     if (node_append(node, parent, &index) != 0)
         return -1;
     g.roles[index].role = role;
     g.roles[index].variable = variable;
     g.roles[index].channel = channel;
+    g.roles[index].disabled = !enabled;
     if (out_index != NULL)
         *out_index = index;
     return 0;
 }
 
 /*
- * One schema row, one control row. The row's shape comes from the field's
- * kind: a metric gets a track plus single-unit steps, a colour gets one track
- * per RGBA channel, and text styles and spring presets cycle their three names.
+ * One schema row, two cells of its section's grid: the label, then the
+ * controls. The controls' shape comes from the field's kind: a metric gets a
+ * track plus single-unit steps, a colour gets one track per RGBA channel, and
+ * text styles and spring presets cycle their three names.
  *
- * The row spaces its two children apart (RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN):
- * the label at the left, the controls at the right in a box VAR_CONTROLS_W
- * wide on every row, so every row's controls line up in one column.
- *
- * The label is the FIELD alone: the group header already names the
- * section, and the node is intrinsic so a long name widens the column instead
- * of being cut off. A row whose field moves nothing this page resolves is
- * painted dim and labelled `* name`: the control still edits the declaration
- * (and the export carries it), but the page refuses to imply otherwise.
+ * The label is the FIELD alone: the group tab already names the schema
+ * section, and the node is intrinsic so a long name widens the section's
+ * label column instead of being cut off. A row whose field moves nothing
+ * this page resolves is painted dim and labelled `* name`: the control still
+ * edits the declaration (and the export carries it), but the page refuses to
+ * imply otherwise. A dependent row whose controlling field is 0
+ * (field_is_enabled) is dim and its controls are DISABLED.
  */
-static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
+static int add_variable_row(rmgui_layout_node_t *node, int section, int slot,
                             const rmgui_style_field_t *row,
                             const rmgui_style_snapshot_t *style)
 {
     rmgui_variable_t *var = &g.variables[slot];
-    size_t line_index = 0;
     size_t label_index = 0;
     size_t controls_index = 0;
     size_t value_index = 0;
@@ -65,7 +202,6 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     int channel;
     int box;
     const char *name = SHOW(rmgui_style_field_name)(row);
-    const char *caption = name;
 
     memset(var, 0, sizeof *var);
     var->kind = var_kind_of(row);
@@ -76,27 +212,20 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
                        (rmgui_style_section_t)row->section),
                    name);
     var->live = style == NULL ? 1 : field_moves_a_pixel(style, row);
+    var->enabled = style == NULL ? 1 : field_is_enabled(style, row);
+    var->section = g.section_count - 1;
     var->consumer = var->live ? "" : consumer_of(row);
     (void)snprintf(var->field, sizeof var->field, "%s%s",
-                   var->live ? "" : "* ", caption);
+                   var->live ? "" : "* ", name);
     g.variable_rows[slot] = row;
 
-    node_init(node, node_id(TAG_VAR_ROW, (unsigned)slot), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    node->gap = dpx(VAR_GAP);
-    node->preferred_h = dpx(VAR_ROW_H);
-    node->align = RMGUI_LAYOUT_ALIGN_CENTER;
-    node->main_align = SHOW(RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN);
-    if (node_append(node, parent, &line_index) != 0)
-        return -1;
-    g.variable_nodes[slot] = line_index;
-
     if (var->live) {
-        if (add_label((int)line_index, caption, -1, 0, dpx(VAR_ROW_H),
+        if (add_label(section, name, -1, !var->enabled, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
     } else {
-        const char *text = text_slot(&label_slot, "* %s", caption);
-        if (add_label((int)line_index, text, label_slot, 1, dpx(VAR_ROW_H),
+        const char *text = text_slot(&label_slot, "* %s", name);
+        if (add_label(section, text, label_slot, 1, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
     }
@@ -105,11 +234,12 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     node_init(node, node_id(TAG_VAR_CONTROLS, (unsigned)slot),
               RMGUI_LAYOUT_NODE_KIND_HBOX);
     node->gap = dpx(VAR_GAP);
-    node->preferred_w = node->min_w = dpx(VAR_CONTROLS_W);
+    node->min_w = dpx(VAR_CONTROLS_W);
     node->preferred_h = dpx(VAR_ROW_H);
     node->align = RMGUI_LAYOUT_ALIGN_CENTER;
-    if (node_append(node, (int)line_index, &controls_index) != 0)
+    if (node_append(node, section, &controls_index) != 0)
         return -1;
+    g.variable_nodes[slot] = controls_index;
     box = (int)controls_index;
 
     switch (var->kind) {
@@ -153,6 +283,32 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
         return -1;
     g.variable_values[slot] = value_index;
+    ++g.sections[g.section_count - 1].row_count;
+    return 0;
+}
+
+/* The tab's rows under the list column `rows`: a section per run of rows
+ * sharing a title, split where a run outgrows one grid. */
+static int add_variable_sections(rmgui_layout_node_t *node, int rows,
+                                 const rmgui_style_field_t *const *fields,
+                                 size_t total)
+{
+    const char *title = NULL;
+    size_t section = 0;
+    size_t i;
+    for (i = 0; i < total; ++i) {
+        const char *next = field_section_title(fields[i]);
+        if (title == NULL || strcmp(title, next) != 0 ||
+            g.sections[g.section_count - 1].row_count == SECTION_MAX_ROWS) {
+            title = next;
+            if (inspector_section_add(rows, title, SECTION_GRID_FILL, (int)i,
+                                      &section) != 0)
+                return -1;
+        }
+        if (add_variable_row(node, (int)section, (int)i, fields[i], &g.style) != 0)
+            return -1;
+        g.variable_count = (int)i + 1;
+    }
     return 0;
 }
 
@@ -165,9 +321,7 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
  *
  * `min_w` and `preferred_w` are OUTER widths, the same box the kernel
  * clamps and arranges; only a measured label is CONTENT, so only that answer
- * gets the node's padding added to it. Adding the padding to all three was a
- * double count that made this minimum — and with it the inspector column —
- * two pads too wide per control.
+ * gets the node's padding added to it.
  */
 static int child_min_w(const rmgui_layout_node_t *child)
 {
@@ -185,40 +339,61 @@ static int child_min_w(const rmgui_layout_node_t *child)
     return minimum + child->mar_l + child->mar_r;
 }
 
+/* child_min_w of node `index`, and for a row of children the sum of theirs
+ * with its gaps and padding where that is wider. */
+static int cell_min_w(rmgui_layout_node_t *node, size_t index)
+{
+    int child = rmgui_layout_links(&g.kernel, index).first_child;
+    int own, total, gap, children = 0;
+    if (rmgui_layout_node_get(&g.kernel, index, node) != 0)
+        return 0;
+    own = child_min_w(node);
+    if (node->kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
+        return own;
+    total = node->pad_l + node->pad_r + node->mar_l + node->mar_r;
+    gap = node->gap;
+    for (; child >= 0; child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
+        if (rmgui_layout_node_get(&g.kernel, (size_t)child, node) != 0)
+            continue;
+        total += child_min_w(node);
+        ++children;
+    }
+    if (children > 1)
+        total += (children - 1) * gap;
+    return total > own ? total : own;
+}
+
 /*
- * The narrowest the inspector can be arranged and still have every control
- * inside it: the widest of its rows, each measured as the sum of what its own
- * children cannot give up plus the gaps between them. A column narrower than
+ * The narrowest the list can be arranged and still have every control
+ * inside it: the widest of its sections, each its padding plus what its
+ * cells cannot give up — per grid column the widest cell, with the column
+ * gap between; in a stacked section the widest child. A list narrower than
  * this does not shrink a row — it spills the row's tail (the value readout)
  * past its own edge, where `clipped` makes it unfocusable and unclickable.
  *
  * Reading the arranged declaration keeps this honest: add a control to a row,
- * or a row to the column, and the minimum follows it with nothing to update.
+ * or a row to a section, and the minimum follows it with nothing to update.
  */
-static int inspector_min_w(rmgui_layout_node_t *node, size_t column_index)
+static int inspector_min_w(rmgui_layout_node_t *node)
 {
-    int row = rmgui_layout_links(&g.kernel, column_index).first_child;
     int widest = 0;
-    for (; row >= 0; row = rmgui_layout_links(&g.kernel, (size_t)row).next_sibling) {
-        int child = rmgui_layout_links(&g.kernel, (size_t)row).first_child;
-        int total;
-        int gap;
-        int children = 0;
-        if (rmgui_layout_node_get(&g.kernel, (size_t)row, node) != 0)
-            memset(node, 0, sizeof *node);
-        if (node->kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
+    int s;
+    for (s = 0; s < g.section_count; ++s) {
+        size_t section = g.sections[s].node;
+        int cell = rmgui_layout_links(&g.kernel, section).first_child;
+        int columns[2] = {0, 0};
+        int grid, total, i;
+        if (rmgui_layout_node_get(&g.kernel, section, node) != 0)
             continue;
+        grid = node->kind == RMGUI_LAYOUT_NODE_KIND_GRID;
         total = node->pad_l + node->pad_r;
-        gap = node->gap;
-        for (; child >= 0;
-             child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
-            if (rmgui_layout_node_get(&g.kernel, (size_t)child, node) != 0)
-                memset(node, 0, sizeof *node);
-            total += child_min_w(node);
-            ++children;
+        for (i = 0; cell >= 0;
+             cell = rmgui_layout_links(&g.kernel, (size_t)cell).next_sibling, ++i) {
+            int w = cell_min_w(node, (size_t)cell);
+            if (w > columns[grid ? i % 2 : 0])
+                columns[grid ? i % 2 : 0] = w;
         }
-        if (children > 1)
-            total += (children - 1) * gap;
+        total += columns[0] + (grid ? dpx(VAR_COLUMN_GAP) + columns[1] : 0);
         if (total > widest)
             widest = total;
     }
@@ -228,31 +403,39 @@ static int inspector_min_w(rmgui_layout_node_t *node, size_t column_index)
 /*
  * The same minimum for a field whether or not its tab is open, at its
  * widest spelling (`* `-prefixed, as a row that moves nothing here is
- * labelled): the label, a gap and the controls box add_variable_row gives
- * every row. The rows built from those nodes are still measured directly
- * (inspector_min_w), and the wider of the two wins, so a drift here costs
- * stability, never containment.
+ * labelled): a section around the label, the column gap and the narrowest
+ * controls cell add_variable_row gives every row. The sections built from
+ * those nodes are still measured directly (inspector_min_w), and the wider
+ * of the two wins, so a drift here costs stability, never containment.
  */
-static int row_min_w(const rmgui_style_field_t *row)
+static int row_min_w(const rmgui_style_resolved_t *section,
+                     const rmgui_style_field_t *row)
 {
     char label[RMGUI_SHOWCASE_LINE_CAP];
+    rmgui_size_t content;
     (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
-    return rmgui_font_measure(&g.font, label, strlen(label), body_px()) + dpx(VAR_GAP) +
-           dpx(VAR_CONTROLS_W);
+    content.w = rmgui_font_measure(&g.font, label, strlen(label), body_px()) +
+                dpx(VAR_COLUMN_GAP) + dpx(VAR_CONTROLS_W);
+    content.h = 0;
+    return SHOW(rmgui_section_measure)(&g.font, section, field_section_title(row),
+                                       content).w;
 }
 
 /* The widest schema row any tab of any page can show. */
 static int fields_min_w(void)
 {
+    rmgui_style_resolved_t rs;
     int widest = 0;
     int section;
+    if (inspector_section_style(&rs) != 0)
+        return 0;
     for (section = 0; section < (int)RMGUI_STYLE_SECTION_COUNT; ++section) {
         size_t count = 0;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
             (rmgui_style_section_t)section, &count);
         size_t i;
         for (i = 0; i < count; ++i) {
-            int w = row_min_w(&rows[i]);
+            int w = row_min_w(&rs, &rows[i]);
             if (w > widest)
                 widest = w;
         }
@@ -301,9 +484,6 @@ static int window_min_w(const rmgui_style_resolved_t *tab_rs)
     "font-size deltas; WINDOW and DESKTOP declare separate chrome. "          \
     "Type a token name to link a row; drag, step or type a literal to unlink. " \
     "* marks fields this page does not paint."
-#define INTERFACE_PROSE                                                       \
-    "INTERFACE: the named colour scheme, the class the interface uses, and "  \
-    "the font each class is assigned. CanvasImport and surface size are below."
 
 /* Height of `text` wrapped at `width`; one line when it cannot be measured. */
 static int wrapped_h(const char *text, int width)
@@ -316,16 +496,16 @@ static int wrapped_h(const char *text, int width)
 }
 
 /*
- * The tallest a tab's prose wraps to in a list `width` wide: the INTERFACE
- * line, and the group line under every group label with the whole schema's
- * count, which no group's own count is wider than.
+ * The tallest a schema tab's prose wraps to in a list `width` wide: the
+ * group line under every group label with the whole schema's count, which
+ * no group's own count is wider than.
  */
 static int prose_max_h(int width)
 {
     char text[RMGUI_SHOWCASE_LINE_CAP];
     size_t fields = rmgui_style_schema_field_count();
     int w = width < dpx(INSPECTOR_TEXT_W) ? width : dpx(INSPECTOR_TEXT_W);
-    int tallest = wrapped_h(INTERFACE_PROSE, w);
+    int tallest = 0;
     int i;
     for (i = -2; i < (int)RMGUI_STYLE_CLASS_COUNT; ++i) {
         int h;
@@ -342,9 +522,10 @@ static int prose_max_h(int width)
 
 /*
  * The lowest column `width` wide: the group strip, a list viewport holding
- * the tallest prose and INSPECTOR_MIN_ROWS rows of the tallest kind under
- * it, and the action row. At the top of any tab the first row then shows
- * whole, so keyboard traversal enters the list, and a window at this height
+ * the tallest prose and INSPECTOR_MIN_ROWS rows of the tallest kind with a
+ * section boundary on each side of the middle one, and the action row. At
+ * the top of any tab the first row then shows whole under its section's
+ * title, so keyboard traversal enters the list, and a window at this height
  * scrolls every row of every tab through that viewport.
  */
 static int window_min_h(int width)
@@ -352,8 +533,8 @@ static int window_min_h(int width)
     int row_h = settings_choice_h() > dpx(VAR_ROW_H) ? settings_choice_h()
                                                      : dpx(VAR_ROW_H);
     return dpx(GROUP_TAB_H) + prose_max_h(width - RMGUI_SCROLL_BAR_WIDTH) +
-           INSPECTOR_MIN_ROWS * (row_h + dpx(VAR_GAP)) + dpx(ACTION_H) +
-           2 * dpx(VAR_GAP);
+           INSPECTOR_MIN_ROWS * (row_h + dpx(VAR_GAP)) +
+           2 * inspector_section_chrome_h() + dpx(ACTION_H) + 2 * dpx(VAR_GAP);
 }
 
 /* The group strip: one tab per group of the live page, each at its
@@ -429,10 +610,11 @@ static int add_list(rmgui_layout_node_t *node, int column, const char *prose,
     node->gap = dpx(VAR_GAP);
     node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(node, (int)list_index, &content_index) != 0 ||
-        add_paragraph((int)content_index, prose, -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0)
+        (prose != NULL &&
+         add_paragraph((int)content_index, prose, -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0))
         return -1;
     node_init(node, node_id(TAG_INSPECTOR, 3u), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    node->gap = dpx(VAR_GAP);
+    node->gap = dpx(INSPECTOR_SECTION_GAP);
     node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(node, (int)content_index, rows) != 0)
         return -1;
@@ -442,10 +624,13 @@ static int add_list(rmgui_layout_node_t *node, int column, const char *prose,
     return 0;
 }
 
-/* An import request is an in-canvas action; the size is the host's current
- * device framebuffer and UI scale, recalculated when the tree rebuilds. */
-static int add_interface_import(rmgui_layout_node_t *node, int rows)
+/* The untitled last section of the INTERFACE tab: the in-canvas import
+ * request and the report copy, over the host's current device framebuffer
+ * and UI scale, recalculated when the tree rebuilds. */
+static int add_interface_surface(rmgui_layout_node_t *node, int rows)
 {
+    size_t section = 0;
+    size_t actions = 0;
     size_t index = 0;
     int slot = -1;
     const char *size = text_slot(&slot,
@@ -454,23 +639,28 @@ static int add_interface_import(rmgui_layout_node_t *node, int rows)
                                  (int)((int64_t)g.fb.width * 100 / g.scale_percent),
                                  (int)((int64_t)g.fb.height * 100 / g.scale_percent),
                                  g.scale_percent);
+    if (inspector_section_add(rows, NULL, SECTION_STACK, 0, &section) != 0)
+        return -1;
+    node_init(node, node_id(TAG_ROW, 98u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(VAR_GAP);
+    node->preferred_h = dpx(ACTION_H);
+    if (node_append(node, (int)section, &actions) != 0)
+        return -1;
     node_init(node, node_id(TAG_ACTION, 4u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     node->preferred_w = dpx(ACTION_W);
     node->preferred_h = dpx(ACTION_H);
     node->focusable = 1;
-    if (node_append(node, rows, &index) != 0)
+    if (node_append(node, (int)actions, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_IMPORT;
-    if (add_label(rows, size, slot, 1, dpx(ACTION_H), NULL) != 0)
-        return -1;
     node_init(node, node_id(TAG_ACTION, 5u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     node->preferred_w = dpx(ACTION_W);
     node->preferred_h = dpx(ACTION_H);
     node->focusable = 1;
-    if (node_append(node, rows, &index) != 0)
+    if (node_append(node, (int)actions, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_REPORT;
-    return 0;
+    return add_label((int)section, size, slot, 1, dpx(VAR_ROW_H), NULL);
 }
 
 /* RESET reinstalls the loaded declaration; EXPORT writes the live one as
@@ -529,7 +719,6 @@ int add_inspector(int parent)
     size_t total = group_fields(g.page, g.group, NULL, 0);
     int interface = g.group == interface_group(g.page);
     int minimum;
-    size_t i;
 
     if (total > RMGUI_SHOWCASE_MAX_VARIABLES) {
         (void)snprintf(storage.message, sizeof storage.message,
@@ -555,27 +744,24 @@ int add_inspector(int parent)
     g.inspector_node = column_index;
     if (add_group_strip(&node, (int)column_index, &tab_rs) != 0 ||
         add_list(&node, (int)column_index,
-                 interface ? INTERFACE_PROSE
+                 interface ? NULL
                            : text_slot(NULL, GROUP_PROSE_FMT,
                                        group_label_of(g.group), total,
                                        SHOW(rmgui_style_schema_field_count)()),
                  &rows) != 0)
         return -1;
+    g.section_count = 0;
     if (interface) {
         if (settings_choices_build((int)rows) != 0 ||
-            add_interface_import(&node, (int)rows) != 0)
+            add_interface_surface(&node, (int)rows) != 0)
             return -1;
-    } else {
-        for (i = 0; i < total; ++i) {
-            if (add_variable_row(&node, (int)rows, (int)i, storage.fields[i], &g.style) != 0)
-                return -1;
-            g.variable_count = (int)i + 1;
-        }
+    } else if (add_variable_sections(&node, (int)rows, storage.fields, total) != 0) {
+        return -1;
     }
     if (add_actions(&node, (int)column_index) != 0)
         return -1;
 
-    minimum = inspector_min_w(&node, rows) + RMGUI_SCROLL_BAR_WIDTH;
+    minimum = inspector_min_w(&node) + RMGUI_SCROLL_BAR_WIDTH;
     if (rmgui_layout_node_get(&g.kernel, column_index, &node) != 0)
         return -1;
     node.min_w = window_min_w(&tab_rs);

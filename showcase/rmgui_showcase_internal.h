@@ -91,20 +91,32 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define DEMO_CHILD_PAD_X 4
 #define DEMO_CHILD_PAD_Y 1
 
-/* The inspector column. Only the controls are fixed-width: the label and
- * the group tabs are intrinsic and the column is as wide as its widest row,
- * never a hand-tuned constant. */
+/* The inspector column. Each titled section is a two-column grid: the label
+ * column is as wide as the section's widest name and the controls column
+ * takes the rest, so every control of a section starts at one x. */
 #define GROUP_TAB_H 26
-#define VAR_ROW_H 24
+#define VAR_ROW_H 20
 /* Narrowest a track may shrink to and still be draggable. */
 #define VAR_TRACK_MIN_W 24
-#define VAR_STEP_W 22
+#define VAR_STEP_W 20
 #define VAR_VALUE_W 104
-/* Every row's controls, right-aligned in one column: four 36 px colour
- * channels, their gaps and the value readout; a metric's track and a named
- * value's cycle take what the other controls of their row leave. */
+/* The narrowest controls cell: four 36 px colour channels, their gaps and
+ * the value readout; a metric's track and a named value's cycle take what
+ * the other controls of their row leave. */
 #define VAR_CONTROLS_W (4 * 36 + 4 * VAR_GAP + VAR_VALUE_W)
 #define VAR_GAP 4
+/* Between the rows of a section, and between its label and controls columns. */
+#define VAR_ROW_GAP 2
+#define VAR_COLUMN_GAP 8
+/* Rows one section grid holds: two cells each. A longer run of rows
+ * continues in a second section under the same title. */
+#define SECTION_MAX_ROWS (RMGUI_LAYOUT_MAX_CHILDREN / 2)
+/* Between two sections of the list, the sections one tab may hold, and the
+ * least padding between a section's border and its content. */
+#define INSPECTOR_SECTION_GAP 6
+#define INSPECTOR_MAX_SECTIONS 8
+#define SECTION_PAD_X 6
+#define SECTION_PAD_Y 3
 #define ACTION_W 132
 #define ACTION_H 26
 /* Three host-painted rows at least: generation and export verdict (wrapped,
@@ -181,7 +193,8 @@ typedef enum {
     ROLE_CHOICE,      /* a Settings choice row's dropdown; `cell` is the choice */
     ROLE_CHOICE_OPTION, /* a row of its open popup; `cell` is the choice,
                         * `page` the popup row */
-    ROLE_REPORT
+    ROLE_REPORT,
+    ROLE_SECTION      /* a titled section grid of the inspector list */
 } role_kind_t;
 
 typedef struct {
@@ -196,6 +209,9 @@ typedef struct {
                     * +-1 */
     int cell;      /* ROLE_EXHIBIT: the page-local cell id its hooks key on;
                     * ROLE_CHOICE*: the settings_choice_t */
+    const char *title; /* ROLE_SECTION: its title (static storage) or NULL */
+    int disabled;  /* ROLE_VAR_*: a dependent control its controlling field
+                    * switches off: unfocusable, unhit, painted DISABLED */
 } node_role_t;
 
 typedef struct {
@@ -377,15 +393,16 @@ typedef enum {
     FONT_VARIANT_COUNT
 } font_variant_t;
 
-/* Settings choice rows; font assignments occupy one contiguous range. */
+/* Settings choice rows in list order; font assignments occupy one
+ * contiguous range. The renderer row exists only while the host offers it. */
 typedef enum {
     CHOICE_SCHEME,
     CHOICE_SKIN,
+    CHOICE_RENDERER,
     CHOICE_INTERFACE_FONT,
     CHOICE_SANS_SERIF_FONT,
     CHOICE_SERIF_FONT,
     CHOICE_MONO_FONT,
-    CHOICE_RENDERER,
     CHOICE_COUNT
 } settings_choice_t;
 
@@ -459,6 +476,17 @@ struct showcase_state {
                         * the interface class's regular variant, initialized
                         * in place */
     rmgui_fb_t pattern; /* the procedural image test pattern */
+    /* One cell of the zellige laid over every Settings section's face, and
+     * the cell size and ink it was rendered for (cell 0: not rendered). */
+    rmgui_fb_t section_tile;
+    int section_tile_cell_px;
+    rmgui_color_t section_tile_ink;
+    /* The background of the section record's box, and what it was taken
+     * from (scale 0: not taken). */
+    rmgui_mask_nine_t section_ground;
+    uint64_t section_ground_generation;
+    int section_ground_skin, section_ground_scale;
+    const rmgui_skin_binding_t *section_ground_binding;
     rmgui_layout_t kernel;
     /* The declaration every cell resolves from, owned by this host, and the
      * count of installs that produced it (1 = the declaration it booted
@@ -632,6 +660,13 @@ struct showcase_state {
     size_t variable_tracks[RMGUI_SHOWCASE_MAX_VARIABLES]
                           [RMGUI_SHOWCASE_MAX_CHANNELS];
     int variable_count;
+    /* The open tab's titled sections, in list order: each one's container
+     * node and the rows it holds. */
+    struct {
+        size_t node;
+        int first_row, row_count;
+    } sections[INSPECTOR_MAX_SECTIONS];
+    int section_count;
     int group_field_count;
     size_t inspector_node;
     /* The open tab's scrolled list, as add_inspector last built it: the
@@ -730,9 +765,10 @@ static inline int body_px(void)
 #define TAG_BODY 13u
 #define TAG_INSPECTOR 14u
 #define TAG_GROUP_TAB 15u
+/* One per section of the open tab: its titled grid. */
 #define TAG_VAR_ROW 16u
 #define TAG_VAR_CONTROL 17u
-/* One per row: the box right-aligning that row's controls. */
+/* One per row: the cell holding that row's controls. */
 #define TAG_VAR_CONTROLS 10u
 #define TAG_ACTION 18u
 #define TAG_STATUS 19u
@@ -898,9 +934,9 @@ int push_hotspot(const char *kind, const char *label, int page, rmgui_rect_t rec
  *   settings_hotspots  publishes the window's named targets (push_hotspot);
  *   settings_reveal_focus  after an arrangement: when the focus moved onto
  *                      a row of the inspector's list since the last call,
- *                      scrolls that row and one row on each side into the
- *                      viewport; 1 when the offset changed (the caller
- *                      arranges again), else 0;
+ *                      scrolls that row and the nearest row on each side
+ *                      that takes the focus into the viewport; 1 when the
+ *                      offset changed (the caller arranges again), else 0;
  *   settings_prepare_traversal  before Tab: reveals the focused list row
  *                      and its neighbours if a wheel hid them, then arranges
  *                      so focus_traverse sees the next stop; 0, or -1 on
@@ -1149,6 +1185,12 @@ rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row);
 const char *text_style_name_of(int value);
 int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
                         const rmgui_style_field_t *row);
+/* The title of the section a schema row is listed under; static storage.
+ * Rows of one title are contiguous in group_fields order. */
+const char *field_section_title(const rmgui_style_field_t *row);
+/* 0 for a dependent row while the row controlling it is 0 in `style`. */
+int field_is_enabled(const rmgui_style_snapshot_t *style,
+                     const rmgui_style_field_t *row);
 const char *consumer_of(const rmgui_style_field_t *row);
 void format_variable_value(const rmgui_variable_t *var, char *out,
                            size_t cap);
@@ -1295,6 +1337,31 @@ int add_inspector(int parent);
 /* The live scroll state of the inspector's list; NULL while it is not in
  * the tree. */
 rmgui_scroll_t *inspector_scroll_state(void);
+/* How a section lays its children out: label and controls cells in two
+ * grid columns, the controls column taking the leftover width (FILL) or its
+ * widest cell's (FIT), or one stacked column. */
+typedef enum { SECTION_GRID_FILL, SECTION_GRID_FIT, SECTION_STACK } section_kind_t;
+/* Appends a section holding rows first_row.. under the list column `parent`
+ * and records it in g.sections; *out_index is its container. 0, or -1
+ * refused. `title` has static storage; NULL makes the section untitled. */
+int inspector_section_add(int parent, const char *title, section_kind_t kind,
+                          int first_row, size_t *out_index);
+/* The record the list's sections are measured and painted from, and the
+ * title placement the installed WINDOW template asks of its own titles. */
+int inspector_section_style(rmgui_style_resolved_t *rs);
+rmgui_section_title_t inspector_section_align(void);
+/* The section zellige for record `rs`: one cell in the record's text ink at
+ * a few percent alpha, so it reads as a texture of the face under every
+ * scheme. NULL when it could not be rendered. */
+const rmgui_fb_t *inspector_section_tile(const rmgui_style_resolved_t *rs);
+/* The background of the box `rs` paints: the shape the section zellige is
+ * laid through, so it reaches the border and follows rounded corners. NULL
+ * when it could not be taken. */
+const rmgui_mask_nine_t *inspector_section_ground(const rmgui_style_resolved_t *rs);
+/* What a section adds around its content: both side insets; and the title,
+ * both edge insets and the gap to the next section. */
+int inspector_section_chrome_w(void);
+int inspector_section_chrome_h(void);
 
 /* rmgui_showcase_kernel.c */
 int add_kernel_body(int sheet);

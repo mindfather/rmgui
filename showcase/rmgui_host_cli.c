@@ -654,6 +654,11 @@ static void receipt(void)
                        rmgui_showcase_variable_line(i));
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_section_count(); ++i) {
+        (void)snprintf(line, sizeof line, "SECTION %s",
+                       rmgui_showcase_section_line(i));
+        emit(line);
+    }
     (void)snprintf(line, sizeof line, "EXPORT %s",
                    rmgui_showcase_export_line());
     emit(line);

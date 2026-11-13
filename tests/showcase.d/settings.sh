@@ -9,6 +9,8 @@
 #   choice controls are published on INTERFACE and on no other tab. Catches: a tab
 #   that pages or truncates its rows, the choice rows left on (or copied to)
 #   a schema tab, a tab past the node cap.
+# - Sections, title alignment and the dependent block: see settings_sections
+#   and the scenarios after it.
 # - At the window's minimum frame (the RB grip dragged far past it), on every
 #   tab of every page (and page 6 again at scale 200): Tab alone walks the
 #   focus through every row, each receipt showing the focused row wholly
@@ -243,6 +245,7 @@ settings_walk() {
             for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) return substr($i, length(key) + 2)
             return ""
         }
+        $2 == "VAR" && value("enabled") == "0" { off[value("index") + 0] = 1 }
         $2 != "SETTINGS" { next }
         ++n == 1 {
             split(value("frame"), f, ","); split(value("min"), m, ",")
@@ -259,10 +262,13 @@ settings_walk() {
             seen[row] = 1
         }
         END {
-            for (i = 0; i < rows; ++i) if (!(i in seen)) { print "row " i " never focused"; bad = 1 }
+            for (i = 0; i < rows; ++i) {
+                if (!(i in off) && !(i in seen)) { print "row " i " never focused"; bad = 1 }
+                if ((i in off) && (i in seen)) { print "disabled row " i " took the focus"; bad = 1 }
+            }
             exit bad ? 1 : 0
         }' "$out/settings-$walk-tab.txt" ||
-        fail "settings: $walk: Tab at the minimum frame does not walk every row into view"
+        fail "settings: $walk: Tab at the minimum frame does not walk every enabled row, and no disabled one, into view"
     max=$(awk '$2 == "SETTINGS" { for (i = 3; i <= NF; ++i) if ($i ~ /^scroll=/) { split(substr($i, 8), v, ","); m = v[2] } }
         END { print m + 0 }' "$out/settings-$walk-tab.txt")
     # shellcheck disable=SC2086
@@ -386,6 +392,243 @@ while [ "$n" -le 5 ]; do
         fail "x-settings-scroll: receipt $n holds $(field_of "$f" SETTINGS "$n" rows) rows, not $rows (the window size pages the tab)"
     n=$((n + 1))
 done
+
+# - Sections: every tab lists its rows in sections. In every receipt each
+#   row belongs to exactly one section and lies in its content box; the rows
+#   of a section share one label x (the content box's left edge), one
+#   controls x and one controls right edge (the content box's), and no label
+#   reaches its controls; a titled section's title lies in it above the
+#   content box, an untitled one has no title box, every section holding
+#   rows is titled, and sections follow one another without overlap. Catches
+#   rows left outside a panel, per-row control placement (a ragged controls
+#   edge), a label column narrower than its widest name, and a title painted
+#   over a row.
+settings_sections() {
+    awk '
+        function value(key,    i) {
+            for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) return substr($i, length(key) + 2)
+            return ""
+        }
+        function say(text) { print "receipt " r ": " text; bad = 1 }
+        function verdict(    s, v, a, b, listed) {
+            if (r == 0) return
+            if (sections == 0) say("no section")
+            listed = 0
+            for (s = 0; s < sections; ++s) {
+                split(rect[s], R, ","); split(title[s], T, ","); split(content[s], C, ",")
+                if (C[1] < R[1] || C[2] < R[2] || C[1] + C[3] > R[1] + R[3] || C[2] + C[4] > R[2] + R[4])
+                    say("section " s " content " content[s] " leaves " rect[s])
+                if (titled[s] && (T[3] <= 0 || T[4] <= 0 || T[2] < R[2] || T[2] + T[4] > C[2] || T[1] < C[1] || T[1] + T[3] > C[1] + C[3]))
+                    say("section " s " title " title[s] " is not above content " content[s])
+                if (!titled[s] && (T[3] != 0 || T[4] != 0 || span[s] != "-"))
+                    say("untitled section " s " has a title box or rows")
+                if (s > 0 && R[2] < floor) say("section " s " overlaps the one above")
+                floor = R[2] + R[4]
+                if (span[s] == "-") continue
+                split(span[s], ab, "-"); a = ab[1] + 0; b = ab[2] + 0
+                listed += b - a + 1
+                if (vars == 0) continue
+                for (v = a; v <= b; ++v) {
+                    if (of[v] != s) { say("row " v " names section " of[v] ", not " s); continue }
+                    split(row[v], W, ","); split(label[v], L, ","); split(controls[v], K, ",")
+                    if (W[1] < C[1] || W[2] < C[2] || W[1] + W[3] > C[1] + C[3] || W[2] + W[4] > C[2] + C[4])
+                        say("row " v " " row[v] " leaves content " content[s])
+                    if (L[1] != C[1]) say("row " v " label starts at " L[1] ", not " C[1])
+                    if (K[1] + K[3] != C[1] + C[3]) say("row " v " controls end at " K[1] + K[3])
+                    if (L[1] + L[3] > K[1]) say("row " v " label reaches its controls")
+                    if (v > a && K[1] != edge) say("row " v " controls start at " K[1] ", not " edge)
+                    edge = K[1]
+                }
+            }
+            if (vars > 0 && listed != vars) say(listed " rows listed for " vars " controls")
+        }
+        /^rmgui-showcase: target=/ { verdict(); ++r; sections = 0; vars = 0 }
+        $2 == "VAR" {
+            v = value("index") + 0; ++vars; of[v] = value("section") + 0; row[v] = value("rect")
+            label[v] = value("label_rect"); controls[v] = value("controls_rect")
+        }
+        $2 == "SECTION" {
+            s = value("index") + 0; ++sections; span[s] = value("rows"); rect[s] = value("rect")
+            title[s] = value("title_rect"); content[s] = value("content"); titled[s] = value("titled") + 0
+        }
+        END { verdict(); exit bad ? 1 : 0 }' "$1"
+}
+page=0
+while [ "$page" -lt "$pages" ]; do
+    settings_sections "$out/settings-census-$page.txt" ||
+        fail "settings: page $page has a tab whose rows are not aligned in titled sections"
+    page=$((page + 1))
+done
+set -- --size 2360x1520 --scale 200 --page 6 --click settings
+group=0
+while [ "$group" -lt "$(field_of "$out/settings-census-6.txt" PLAY 1 groups)" ]; do
+    set -- "$@" --group "$group" --receipt
+    group=$((group + 1))
+done
+show settings-sections-200 "$@" || fail "settings: page 6 did not open every tab at scale 200"
+settings_sections "$out/settings-sections-200.txt" ||
+    fail "settings: at scale 200 a tab's rows are not aligned in titled sections"
+
+# settings_var <receipts> <field>: the index of the row editing <field>
+settings_var() {
+    awk -v field="$2" '$2 == "VAR" && $4 == "field=" field { print substr($3, 7); exit }' "$1"
+}
+# A section title follows the installed WINDOW template's title alignment:
+# centred in the content box, or at its left edge. Catches sections that
+# ignore the template.
+census=$out/settings-census-$(page_of WINDOW).txt
+var=$(settings_var "$census" window.title-alignment)
+[ -n "$var" ] || fail "settings: no window.title-alignment row"
+f=$out/settings-section-title.txt
+show settings-section-title --page "$(page_of WINDOW)" --click settings --group 1 --receipt \
+    --var "$var,0,1" --receipt || fail "settings: the title alignment scenario did not run"
+awk '
+    function value(key,    i) {
+        for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) return substr($i, length(key) + 2)
+        return ""
+    }
+    /^rmgui-showcase: target=/ { ++r }
+    $2 == "SECTION" {
+        ++seen[r]; split(value("title_rect"), T, ","); split(value("content"), C, ",")
+        slack = 2 * T[1] + T[3] - 2 * C[1] - C[3]
+        if (r == 1 && (value("align") != "center" || slack < -1 || slack > 1 || T[1] == C[1])) bad = 1
+        if (r == 2 && (value("align") != "start" || T[1] != C[1])) bad = 1
+    }
+    END { exit bad || seen[1] < 1 || seen[2] != seen[1] ? 1 : 0 }' "$f" ||
+    fail "settings: section titles do not follow window.title-alignment (centred, then at the content edge)"
+
+# A section's face carries a faint zellige over its whole background. The
+# strip of the first INTERFACE section's title band left of its centred
+# title holds neither text nor a control, so every colour there is the face
+# or the pattern: it must hold more than one colour, and no channel may span
+# more than 16 of 255. The row two px under the section's top edge, clear of
+# both corners, lies above the padding and must hold more than one colour
+# too. Under the plain treatment, a skinned light face and a light scheme.
+# Under Lion, whose face has rounded corners, the section's corner pixel
+# lies outside the corner and must equal the pixel beside it. Catches a
+# face left flat (the tile not rendered or not laid), a pattern laid at
+# strength or in a second hue, a pattern that stops at the padding short of
+# the border, and one laid square over a rounded face.
+# section_texture <receipts> <raw> <width>: "<colours> <widest channel span>"
+# of that strip
+section_texture() {
+    set -- "$2" "$3" $(awk '
+        function value(key,    i) {
+            for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) return substr($i, length(key) + 2)
+            return ""
+        }
+        $2 == "SECTION" && value("index") == 0 && value("align") == "center" {
+            split(value("title_rect"), T, ","); split(value("content"), C, ",")
+            print C[1], T[2], T[1] - C[1] - 2, T[4]; exit
+        }' "$1")
+    [ "$#" = 6 ] && [ "$5" -gt 0 ] && [ "$6" -gt 0 ] || return 1
+    od -An -tu1 -v -j $(($4 * $2 * 4)) -N $(($6 * $2 * 4)) "$1" |
+        awk -v w="$2" -v x0="$3" -v x1="$(($3 + $5))" '
+            { for (i = 1; i <= NF; ++i) b[n++] = $i }
+            END {
+                for (c = 0; c < 3; ++c) { lo[c] = 255; hi[c] = 0 }
+                for (p = 0; 4 * p < n; ++p) {
+                    if (p % w < x0 || p % w >= x1) continue
+                    key = b[4 * p] "," b[4 * p + 1] "," b[4 * p + 2]
+                    if (!(key in seen)) { seen[key] = 1; ++colours }
+                    for (c = 0; c < 3; ++c) {
+                        v = b[4 * p + c]
+                        if (v < lo[c]) lo[c] = v
+                        if (v > hi[c]) hi[c] = v
+                    }
+                }
+                for (c = 0; c < 3; ++c) if (hi[c] - lo[c] > span) span = hi[c] - lo[c]
+                print colours + 0, span + 0
+            }'
+}
+# section_edge <receipts> <raw> <width>: "<colours of the row two px under
+# the first section's top edge> <1 when its corner pixel equals the pixel
+# left of it, else 0>"
+section_edge() {
+    set -- "$2" "$3" $(sed -n \
+        's/^rmgui-showcase: SECTION index=0 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),[0-9]* .*/\1 \2 \3/p' \
+        "$1" | sed -n 1p)
+    [ "$#" = 5 ] && [ "$3" -gt 0 ] && [ "$5" -gt 32 ] || return 1
+    set -- "$@" "$(od -An -tu1 -v -j $((($4 + 2) * $2 * 4 + ($3 + 16) * 4)) -N $((($5 - 32) * 4)) "$1" |
+        awk '{ for (i = 1; i <= NF; ++i) b[n++] = $i }
+            END {
+                for (p = 0; 4 * p < n; ++p) {
+                    key = b[4 * p] "," b[4 * p + 1] "," b[4 * p + 2]
+                    if (!(key in seen)) { seen[key] = 1; ++colours }
+                }
+                print colours + 0
+            }')"
+    if [ "$(pixel "$1" "$2" "$3" "$4")" = "$(pixel "$1" "$2" "$(($3 - 1))" "$4")" ]; then
+        echo "$6 1"
+    else
+        echo "$6 0"
+    fi
+}
+n=0
+for treatment in '--skin none' '--skin lion' '--scheme gruvbox-light'; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086
+    show settings-section-texture-$n --size 1180x760 --page 0 $treatment --click settings \
+        --click interface-tab --receipt --sheet "$out/settings-section-texture-$n.raw" ||
+        fail "settings: the section texture scenario did not run under $treatment"
+    texture=$(section_texture "$out/settings-section-texture-$n.txt" \
+        "$out/settings-section-texture-$n.raw" 1180) ||
+        fail "settings: no centred first section to sample under $treatment"
+    edge=$(section_edge "$out/settings-section-texture-$n.txt" \
+        "$out/settings-section-texture-$n.raw" 1180) ||
+        fail "settings: no first section edge to sample under $treatment"
+    rm -f "$out/settings-section-texture-$n.raw"
+    [ "${texture% *}" -gt 1 ] && [ "${texture#* }" -ge 1 ] && [ "${texture#* }" -le 16 ] ||
+        fail "settings: under $treatment the section face is not a faint zellige (colours and widest channel span: $texture)"
+    [ "${edge% *}" -gt 1 ] ||
+        fail "settings: under $treatment the zellige stops short of the section's border (${edge% *} colour under its top edge)"
+    [ "$treatment" != '--skin lion' ] || [ "${edge#* }" = 1 ] ||
+        fail "settings: under $treatment the zellige is laid over the section's rounded corner"
+done
+
+# A dependent block: the SCROLLBAR grip's length, gap and colour change
+# nothing while grip-count is 0, so those rows are DISABLED (and no other
+# row is); a click on a disabled track edits nothing; raising grip-count
+# enables them and the same click edits. Catches a block that is only
+# painted dim, one that stays off, and rows disabled without a controller.
+scroll_page=$(page_of SCROLL)
+census=$out/settings-census-$scroll_page.txt
+off=$(awk '$2 == "VAR" && / enabled=0$/ { sub(/^field=scrollbar\./, "", $4); printf "%s ", $4 }' "$census")
+[ "$off" = "grip-length grip-gap grip " ] ||
+    fail "settings: the SCROLLBAR tab disables '$off', not the grip block under grip-count 0"
+page=0
+while [ "$page" -lt "$pages" ]; do
+    [ "$page" = "$scroll_page" ] ||
+        ! grep -q '^rmgui-showcase: VAR .* enabled=0$' "$out/settings-census-$page.txt" ||
+        fail "settings: page $page disables a row with no controlling field"
+    page=$((page + 1))
+done
+# settings_field <receipts> <n> <field> <key>: <key> of the row editing
+# <field> in receipt <n>
+settings_field() {
+    awk -v n="$2" -v field="$3" -v key="$4" '
+        /^rmgui-showcase: target=/ { ++r }
+        r == n && $2 == "VAR" && $4 == "field=" field {
+            for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) print substr($i, length(key) + 2)
+        }' "$1"
+}
+count=$(settings_var "$census" scrollbar.grip-count)
+at=$(settings_field "$census" 2 scrollbar.grip-length center0)
+rest=$(settings_field "$census" 2 scrollbar.grip-length value)
+[ -n "$count" ] && [ -n "$at" ] && [ -n "$rest" ] || fail "settings: no grip-count or grip-length row"
+f=$out/settings-dependent.txt
+show settings-dependent --page "$scroll_page" --click settings --group 1 --click "$at" --receipt \
+    --var "$count,0,2" --receipt --click "$at" --receipt ||
+    fail "settings: the dependent block scenario did not run"
+[ "$(settings_field "$f" 1 scrollbar.grip-length enabled)" = 0 ] &&
+    [ "$(settings_field "$f" 1 scrollbar.grip-length value)" = "$rest" ] &&
+    [ "$(field_of "$f" PLAY 1 edits)" = 0 ] ||
+    fail "settings: a click on the disabled grip-length track edited it"
+[ "$(settings_field "$f" 2 scrollbar.grip-length enabled)" = 1 ] &&
+    [ "$(settings_field "$f" 2 scrollbar.grip-length value)" = "$rest" ] &&
+    [ "$(settings_field "$f" 3 scrollbar.grip-length enabled)" = 1 ] &&
+    [ "$(settings_field "$f" 3 scrollbar.grip-length value)" != "$rest" ] ||
+    fail "settings: grip-count 2 did not enable grip-length, or its track does not edit"
 printf 'settings: busiest tab %s of RMGUI_LAYOUT_MAX_NODES=%s nodes; every tab row reached by wheel and Tab at the minimum frame\n' \
     "$settings_busiest" "$NODE_CAP"
 

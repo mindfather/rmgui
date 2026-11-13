@@ -454,12 +454,15 @@ void refresh_variable_geometry(void)
             rmgui_layout_snapshot_node(&g.kernel, g.variable_labels[i]);
         const rmgui_layout_snapshot_node_t *value =
             rmgui_layout_snapshot_node(&g.kernel, g.variable_values[i]);
-        if (node != NULL)
-            var->rect = node->rect;
         if (label != NULL) {
             var->label_rect = label->rect;
             var->truncated = label->text_truncated ? 1 : 0;
         }
+        if (node != NULL)
+            var->controls_rect = node->rect;
+        if (node != NULL && label != NULL)
+            var->rect = (rmgui_rect_t){label->rect.x, node->rect.y,
+                node->rect.x + node->rect.w - label->rect.x, node->rect.h};
         if (value != NULL)
             var->value_rect = value->rect;
         for (channel = 0; channel < var->track_count; ++channel) {
