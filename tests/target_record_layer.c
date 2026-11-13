@@ -318,6 +318,107 @@ static void shadow_layers(void)
     puts("empty/nonempty layer shadows/glows OVER/ADD x nearest/bilinear cached-mask oracle byte_exact PASS");
 }
 
+static void cached_shadow_layers(void)
+{
+    rmgui_fb_t surface = {0}, actual = {0}, expected = {0}, replay = {0};
+    CHECK(rmgui_fb_alloc(&surface, 320, 220) == 0);
+    CHECK(rmgui_fb_alloc(&actual, 420, 340) == 0);
+    CHECK(rmgui_fb_alloc(&expected, 420, 340) == 0);
+    CHECK(rmgui_fb_alloc(&replay, 420, 340) == 0);
+    rmgui_target_t child = rmgui_target_cpu(&surface);
+    paint_child(&child);
+    rmgui_target_t parent = rmgui_target_cpu(&actual);
+    rmgui_target_t oracle = rmgui_target_cpu(&expected);
+    rmgui_rect_t clip = {7, 9, 403, 319};
+    for (int size = 0; size < 2; ++size)
+        for (int filter = 0; filter < 2; ++filter)
+            for (int mode = 0; mode < 2; ++mode) {
+                int w = size ? 320 : 192, h = size ? 220 : 112;
+                rmgui_layer_t layer = {0};
+                CHECK(rmgui_layer_alloc(&layer, w, h, 100) == 0);
+                rmgui_rect_t rect = {48, 51, w, h};
+                rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+                transform.filter = (rmgui_layer_filter_t)filter;
+                rmgui_layer_shadow_t shadow =
+                    {3, 5, 12, 12, {31, 47, 71, 173}, (rmgui_draw_mode_t)mode};
+                for (int change = 0; change < 8; ++change) {
+                    if (change == 1) {
+                        rect.x += 2;
+                        transform.offset_y_q16 = 17319;
+                        transform.opacity = 193;
+                        shadow.offset_x += 1;
+                        shadow.color.r += 19;
+                    }
+                    if (change == 2) --rect.w;
+                    if (change == 3) --rect.h;
+                    if (change == 4) ++shadow.corner_radius;
+                    if (change == 5) --shadow.blur_px;
+                    if (change == 6)
+                        shadow.mode = shadow.mode == RMGUI_DRAW_MODE_ADD ?
+                            RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD;
+                    if (change == 7) {
+                        transform.rotation_turns_q16 = 1739;
+                        transform.scale_x_q16 += 1731;
+                    }
+                    initial(actual.pixels, (size_t)420 * 340 * 4);
+                    memcpy(expected.pixels, actual.pixels, (size_t)420 * 340 * 4);
+                    /* A zero-alpha RGB marker detects rebuilds without affecting coverage. */
+                    if (change != 0)
+                        layer.mask.pixels[0] = 123;
+                    CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
+                        rect, clip, &transform, &shadow) == 0);
+                    CHECK(layer.mask_w == rect.w && layer.mask_h == rect.h);
+                    CHECK(layer.mask_radius == shadow.corner_radius);
+                    CHECK(layer.mask_blur == (shadow.mode == RMGUI_DRAW_MODE_ADD ?
+                        ~shadow.blur_px : shadow.blur_px));
+                    CHECK(layer.mask.pixels[0] == (change == 1 || change == 7 ? 123 : 0));
+                    CHECK(rmgui_layer_composite_to(&oracle, &child, rect, clip,
+                        &transform, &shadow) == 0);
+                    CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
+                }
+                rmgui_layer_free(&layer);
+            }
+    rmgui_layer_t small = {0};
+    CHECK(rmgui_layer_alloc(&small, 1, 1, 100) == 0);
+    initial(actual.pixels, (size_t)420 * 340 * 4);
+    memcpy(expected.pixels, actual.pixels, (size_t)420 * 340 * 4);
+    rmgui_rect_t rect = {48, 51, 192, 112};
+    rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+    rmgui_layer_shadow_t shadow = {3, 5, 12, 12, {31, 47, 71, 173}, RMGUI_DRAW_MODE_OVER};
+    CHECK(rmgui_layer_composite_cached_to(&small, &parent, &child,
+        rect, clip, &transform, &shadow) == -1);
+    CHECK(small.mask_w == 0);
+    CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
+    CHECK(rmgui_layer_composite_cached_to(NULL, &parent, &child,
+        rect, clip, &transform, &shadow) == -1);
+    CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
+    CHECK(rmgui_layer_composite_cached_to(&small, &parent, &child,
+        rect, clip, &transform, NULL) == 0);
+    rmgui_layer_free(&small);
+    struct storage parent_storage, child_storage;
+    rmgui_target_t recorded_parent = record(&parent_storage, 420, 340);
+    rmgui_target_t recorded_child = record(&child_storage, 320, 220);
+    paint_child(&recorded_child);
+    CHECK(rmgui_layer_composite_cached_to(NULL, &recorded_parent, &recorded_child,
+        rect, clip, &transform, &shadow) == 0);
+    memcpy(actual.pixels, expected.pixels, (size_t)420 * 340 * 4);
+    memcpy(replay.pixels, expected.pixels, (size_t)420 * 340 * 4);
+    rmgui_layer_t layer = {0};
+    CHECK(rmgui_layer_alloc(&layer, 192, 112, 100) == 0);
+    CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
+        rect, clip, &transform, &shadow) == 0);
+    unsigned char scratch[320 * 220 * 4 + 64 * 64 * 4];
+    CHECK(rmgui_target_submit(&parent_storage.stream, &replay, scratch,
+        sizeof scratch) == RMGUI_TARGET_OK);
+    CHECK(memcmp(actual.pixels, replay.pixels, (size_t)420 * 340 * 4) == 0);
+    rmgui_layer_free(&layer);
+    rmgui_fb_free(&surface);
+    rmgui_fb_free(&actual);
+    rmgui_fb_free(&expected);
+    rmgui_fb_free(&replay);
+    puts("retained target shadows: cache hits, all key invalidations, tile parity, atomic capacity and record parity PASS");
+}
+
 int main(void)
 {
     transformed_layers();
@@ -327,6 +428,7 @@ int main(void)
     capacities();
     cycles_and_depth();
     shadow_layers();
+    cached_shadow_layers();
     puts("target_record_layer: transformed parity, recursive scratch, lifetime, refusals, capacities, cycles/depth PASS");
     return 0;
 }

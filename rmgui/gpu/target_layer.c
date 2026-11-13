@@ -77,6 +77,28 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
     return 0;
 }
 
+int rmgui_layer_composite_cached_to(rmgui_layer_t *layer,
+    rmgui_target_t *parent, rmgui_target_t *child,
+    rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+{
+    if (parent == NULL || child == NULL || parent->kind != child->kind)
+        return refuse(parent, "layer target kind");
+    if (parent->kind != RMGUI_TARGET_CPU)
+        return rmgui_layer_composite_to(parent, child, rect, clip, transform, shadow);
+    if (layer == NULL)
+        return -1;
+    if (shadow != NULL && shadow->color.a != 0) {
+        int64_t grow = 6 * (int64_t)shadow->blur_px;
+        if (layer->mask.pixels == NULL ||
+            (int64_t)rect.w + grow > layer->mask.width ||
+            (int64_t)rect.h + grow > layer->mask.height)
+            return -1;
+    }
+    return rmgui_layer_composite(layer, parent->destination.cpu,
+        child->destination.cpu, rect, clip, transform, shadow);
+}
+
 void rmgui_draw_frame_shadow_to(rmgui_target_t *target, rmgui_rect_t rect,
     rmgui_rect_t clip, int radius, int blur, rmgui_color_t color)
 {
