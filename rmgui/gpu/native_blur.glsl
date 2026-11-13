@@ -201,6 +201,17 @@ vec4 surface_texel(vec2 center,bool transparent_edge) {
 }
 vec4 surface_bilinear(vec2 pixel,bool transparent_edge) {
     vec2 base=floor(pixel-vec2(0.5))+vec2(0.5),f=fract(pixel-vec2(0.5));
+    // Interior: all four taps are inside both the source rect and the image,
+    // so no tap is clamped or transparent and the filter result is the same
+    // weighted sum of premultiplied texels. One filtered fetch replaces four
+    // texel fetches (the sampler quantises the weights to 1/256).
+    vec2 limit=min(source_rect.zw,image_extent.zw)-vec2(1.5);
+    if (transparent_edge && settings.z==0.0 && all(greaterThanEqual(base,vec2(0.5))) &&
+        all(lessThanEqual(base,limit))) {
+        vec2 uv=(base+f)/image_extent.xy;
+        if (settings.x>0.0) uv.y=1.0-uv.y;
+        return textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
+    }
     return mix(mix(surface_texel(base,transparent_edge),surface_texel(base+vec2(1.0,0.0),transparent_edge),f.x),
         mix(surface_texel(base+vec2(0.0,1.0),transparent_edge),surface_texel(base+vec2(1.0),transparent_edge),f.x),f.y);
 }
