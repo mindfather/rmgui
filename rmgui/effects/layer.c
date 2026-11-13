@@ -509,6 +509,30 @@ static void span_interior(const pass_t *p, const row_t *r, uint8_t *px, int64_t 
     uint32_t du = (uint32_t)p->m->du_dx, dv = (uint32_t)p->m->dv_dx;
     uint32_t u = interior_coord(r->u + p->m->du_dx * (x0 - p->box.x0), p->filter);
     uint32_t v = interior_coord(r->v + p->m->dv_dx * (x0 - p->box.x0), p->filter);
+    /* A translated row has invariant fractions and consecutive source taps.
+     * In particular fx == 0 needs only the two vertical taps, not two
+     * horizontal lerps whose result is their first argument. */
+    if (p->filter == RMGUI_LAYER_FILTER_BILINEAR &&
+        p->m->du_dx == Q16_ONE && p->m->dv_dx == 0 && (u & 0xFF00u) == 0) {
+        const uint8_t *top = p->src->pixels + (size_t)((v >> 16) - 1u) * stride +
+                             (size_t)((u >> 16) - 1u) * 4u;
+        const uint8_t *bottom = top + stride;
+        unsigned fy = (v >> 8) & 255u;
+        if (p->cover != NULL) {
+            for (int64_t x = x0; x < x1; ++x, px += 4, top += 4, bottom += 4) {
+                unsigned a = top[3];
+                if (a != bottom[3])
+                    a = (a * (256u - fy) + bottom[3] * fy + 128u) >> 8;
+                put(px, p->cover[a], p->ink->mode);
+            }
+        } else {
+            for (int64_t x = x0; x < x1; ++x, px += 4, top += 4, bottom += 4) {
+                uint32_t a = load_px(top), b = load_px(bottom);
+                put(px, shade(a == b ? a : premul_lerp(a, b, fy), p->ink), p->ink->mode);
+            }
+        }
+        return;
+    }
     if (p->cover != NULL) {
         for (int64_t x = x0; x < x1; ++x, px += 4, u += du, v += dv)
             put(px, p->cover[interior_alpha(p->src->pixels, stride, p->filter, u, v)],
@@ -597,6 +621,31 @@ static int64_t flat_fill(const uint8_t *top, const uint8_t *bottom, uint32_t c, 
     return (int64_t)n;
 }
 
+/* The common fractional translation: source rows and vertical fractions
+ * are invariant, and the horizontal fraction is zero for both passes.
+ * Shade and OVER rounding remain separate, exactly as in span_fused_runs. */
+static void span_fused_translate(const pass_t *s, uint32_t su, uint32_t sv,
+    const pass_t *e, uint32_t eu, uint32_t ev, uint8_t *px, int64_t count)
+{
+    size_t ss = (size_t)s->src->width * 4u, es = (size_t)e->src->width * 4u;
+    const uint8_t *st = s->src->pixels + (size_t)((sv >> 16) - 1u) * ss +
+                        (size_t)((su >> 16) - 1u) * 4u;
+    const uint8_t *et = e->src->pixels + (size_t)((ev >> 16) - 1u) * es +
+                        (size_t)((eu >> 16) - 1u) * 4u;
+    unsigned sf = (sv >> 8) & 255u, ef = (ev >> 8) & 255u;
+    for (int64_t x = 0; x < count; ++x, px += 4, st += 4, et += 4) {
+        uint32_t a = load_px(et), b = load_px(et + es);
+        uint32_t ep = shade(a == b ? a : premul_lerp(a, b, ef), e->ink);
+        if (premul_alpha(ep) != 255) {
+            unsigned coverage = st[3];
+            if (coverage != st[ss + 3])
+                coverage = (coverage * (256u - sf) + st[ss + 3] * sf + 128u) >> 8;
+            put(px, s->cover[coverage], s->ink->mode);
+        }
+        put(px, ep, RMGUI_DRAW_MODE_OVER);
+    }
+}
+
 /*
  * span_fused() for a BILINEAR element stepping du > 0: sample() at the
  * interior taps as bilinear_px, and a sample of four equal taps whose shade
@@ -663,6 +712,14 @@ static void span_fused(const pass_t *s, const row_t *sr, const pass_t *e, const 
     uint32_t sv = interior_coord(sr->v + s->m->dv_dx * (x0 - s->box.x0), s_filter);
     uint32_t eu = interior_coord(er->u + e->m->du_dx * (x0 - e->box.x0), e_filter);
     uint32_t ev = interior_coord(er->v + e->m->dv_dx * (x0 - e->box.x0), e_filter);
+    if (e_filter == RMGUI_LAYER_FILTER_BILINEAR &&
+        s_filter == RMGUI_LAYER_FILTER_BILINEAR && e_ink.opacity != 255 &&
+        e->m->du_dx == Q16_ONE && e->m->dv_dx == 0 &&
+        s->m->du_dx == Q16_ONE && s->m->dv_dx == 0 &&
+        (eu & 0xFF00u) == 0 && (su & 0xFF00u) == 0) {
+        span_fused_translate(s, su, sv, e, eu, ev, px, x1 - x0);
+        return;
+    }
     if (e_filter == RMGUI_LAYER_FILTER_BILINEAR && e->m->du_dx > 0) {
         span_fused_runs(s, su, sv, e, eu, ev, px, x0, x1);
         return;

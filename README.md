@@ -46,6 +46,14 @@ into a layer transform and shadow, and a dragged element's sway into a
 layer rotation. `rmgui.h` includes core, then
 elements, then effects.
 
+CPU linear gradients use exact quotient/remainder stepping for ordinary
+axes, with the wide-integer path retained for extreme coordinates. Vertical
+gradients evaluate colour once per row; equal-alpha segments use exact
+32-bit reciprocal interpolation. Fractionally translated layers reuse
+invariant filter fractions and omit identity horizontal interpolation.
+These paths allocate no storage and preserve the existing integer rounding
+and premultiplied painter order byte for byte.
+
 `core/mask.h` owns 8-bit coverage masks and provides rounded-rectangle,
 ellipse, convex-polygon and framebuffer-alpha generators. A layout node's
 optional `shape` intersects its rounded-rect and clip hit region; rejected

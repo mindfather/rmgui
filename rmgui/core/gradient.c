@@ -78,9 +78,9 @@ static rmgui_color_t rmgui__gradient_color(const rmgui_gradient_stop_t *s,
     if (alpha == 0)
         return (rmgui_color_t){0, 0, 0, 0};
     return (rmgui_color_t){
-        (uint8_t)(((uint64_t)wa * a.r + (uint64_t)wb * b.r + alpha / 2) / alpha),
-        (uint8_t)(((uint64_t)wa * a.g + (uint64_t)wb * b.g + alpha / 2) / alpha),
-        (uint8_t)(((uint64_t)wa * a.b + (uint64_t)wb * b.b + alpha / 2) / alpha),
+        (uint8_t)((wa * a.r + wb * b.r + alpha / 2) / alpha),
+        (uint8_t)((wa * a.g + wb * b.g + alpha / 2) / alpha),
+        (uint8_t)((wa * a.b + wb * b.b + alpha / 2) / alpha),
         (uint8_t)((alpha + d / 2) / d)};
 }
 
@@ -97,6 +97,10 @@ static void rmgui__gradient_blend(uint8_t *px, rmgui_color_t c,
 {
     if (c.a == 0)
         return;
+    if (c.a == 255 && mode == RMGUI_DRAW_MODE_OVER) {
+        memcpy(px, &c, sizeof c);
+        return;
+    }
     if (mode == RMGUI_DRAW_MODE_OVER) {
         blend_over(px, c.r, c.g, c.b, c.a);
     } else {
@@ -146,6 +150,129 @@ static int64_t rmgui__gradient_div(rmgui__gradient_wide_t n,
     return q;
 }
 
+/* The largest colour numerator is 65535 * 255 * 255 + alpha / 2,
+ * below UINT32_MAX. Equal-alpha segments cancel alpha entirely; their
+ * invariant divisor admits an exact reciprocal, including d == 1. */
+typedef struct {
+    uint32_t d;
+    uint64_t reciprocal;
+} rmgui__gradient_segment_t;
+
+static uint8_t rmgui__gradient_channel(uint32_t n,
+                                      const rmgui__gradient_segment_t *segment)
+{
+    uint32_t q = (uint32_t)((n * segment->reciprocal) >> 32);
+    return (uint8_t)(q + (n - q * segment->d >= segment->d));
+}
+
+static rmgui_color_t rmgui__gradient_color_fast(const rmgui_gradient_stop_t *s,
+    int count, uint16_t pos, const rmgui__gradient_segment_t *segments)
+{
+    int i = 0;
+    if (pos < s[0].pos)
+        return s[0].color;
+    while (i + 1 < count && s[i + 1].pos <= pos)
+        ++i;
+    if (i + 1 == count || s[i].pos == pos)
+        return s[i].color;
+    rmgui_color_t a = s[i].color, b = s[i + 1].color;
+    if (a.a != b.a)
+        return rmgui__gradient_color(s + i, 2, pos);
+    if (a.a == 0)
+        return (rmgui_color_t){0, 0, 0, 0};
+    uint32_t d = segments[i].d, f = pos - s[i].pos, g = d - f;
+    return (rmgui_color_t){
+        rmgui__gradient_channel(g * a.r + f * b.r + d / 2, &segments[i]),
+        rmgui__gradient_channel(g * a.g + f * b.g + d / 2, &segments[i]),
+        rmgui__gradient_channel(g * a.b + f * b.b + d / 2, &segments[i]), a.a};
+}
+
+/* Use a single machine word for ordinary axes, retaining the wide path
+ * for extreme coordinates. Dividing both dot and length by a shared
+ * power of two is exact, not a Q16 approximation. Only row entry divides;
+ * interior pixels advance the rounded quotient and its exact remainder. */
+static int rmgui__gradient_linear_narrow(rmgui_fb_t *fb, const int bounds[4],
+    rmgui_draw_point_t from, int64_t dx, int64_t dy,
+    rmgui__gradient_wide_t length,
+    const rmgui_gradient_stop_t *stops, int count, rmgui_draw_mode_t mode)
+{
+    if (length.hi != 0 || length.lo > UINT64_MAX / 65536)
+        return 0;
+    int64_t corners[4];
+    for (int k = 0; k < 4; ++k) {
+        int x = bounds[(k & 1) ? 2 : 0] - ((k & 1) != 0);
+        int y = bounds[(k & 2) ? 3 : 1] - ((k & 2) != 0);
+        rmgui__gradient_wide_t dot = rmgui__wide_add(
+            rmgui__wide_product((int64_t)x * 65536 + 32768 - from.x_q16, dx),
+            rmgui__wide_product((int64_t)y * 65536 + 32768 - from.y_q16, dy));
+        if (dot.hi == 0 && dot.lo <= INT64_MAX / 2)
+            corners[k] = (int64_t)dot.lo;
+        else if (dot.hi == UINT64_MAX && ~dot.lo <= INT64_MAX / 2)
+            corners[k] = -(int64_t)~dot.lo - 1;
+        else
+            return 0;
+    }
+    rmgui__gradient_segment_t segments[16] = {{0, 0}};
+    for (int i = 0; i + 1 < count; ++i) {
+        uint32_t d = stops[i + 1].pos - stops[i].pos;
+        segments[i].d = d;
+        if (d != 0)
+            segments[i].reciprocal = (UINT64_C(1) << 32) / d;
+    }
+    uint64_t d = length.lo, half = d / 2;
+    uint64_t advance = (uint64_t)(dx < 0 ? -dx : dx) * 65536 * 65535;
+    int64_t step_q = (int64_t)(advance / d);
+    uint64_t step_r = advance % d;
+    int64_t row_dot = corners[0], step = dx * 65536;
+    for (int y = bounds[1]; y < bounds[3]; ++y, row_dot += dy * 65536) {
+        uint8_t *px = fb->pixels + ((size_t)y * (size_t)fb->width +
+                                   (size_t)bounds[0]) * 4;
+        int64_t dot = row_dot, q = 0;
+        uint64_t rem = 0;
+        int active = 0;
+        if (dx == 0) {
+            uint16_t pos = dot <= 0 ? 0 : (uint64_t)dot >= d ? 65535 :
+                (uint16_t)(((uint64_t)dot * 65535 + half) / d);
+            rmgui_color_t c = rmgui__gradient_color_fast(stops, count, pos, segments);
+            if (mode == RMGUI_DRAW_MODE_OVER)
+                blend_rect(fb, bounds[0], y, bounds[2], y + 1, c.r, c.g, c.b, c.a);
+            else
+                for (int x = bounds[0]; x < bounds[2]; ++x, px += 4)
+                    rmgui__gradient_blend(px, c, mode);
+            continue;
+        }
+        for (int x = bounds[0]; x < bounds[2]; ++x, px += 4, dot += step) {
+            uint16_t pos;
+            if (dot < 0) {
+                pos = 0;
+                active = 0;
+            } else if ((uint64_t)dot >= d) {
+                pos = 65535;
+                active = 0;
+            } else {
+                if (!active) {
+                    uint64_t n = (uint64_t)dot * 65535 + half;
+                    q = (int64_t)(n / d);
+                    rem = n % d;
+                } else if (dx > 0) {
+                    q += step_q;
+                    rem += step_r;
+                    if (rem >= d) { rem -= d; ++q; }
+                } else {
+                    q -= step_q;
+                    if (rem < step_r) { rem += d; --q; }
+                    rem -= step_r;
+                }
+                pos = (uint16_t)q;
+                active = 1;
+            }
+            rmgui__gradient_blend(px,
+                rmgui__gradient_color_fast(stops, count, pos, segments), mode);
+        }
+    }
+    return 1;
+}
+
 int rmgui_gradient_linear(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t rect,
                           rmgui_draw_point_t from, rmgui_draw_point_t to,
                           const rmgui_gradient_stop_t *stops, int n_stops,
@@ -159,8 +286,16 @@ int rmgui_gradient_linear(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t rect,
     int status = rmgui__gradient_begin(fb, clip, rect, stops, n_stops, mode, bounds);
     if (status <= 0)
         return status;
+    int64_t axis_x = dx, axis_y = dy;
+    while (((uint64_t)(dx | dy) & 1u) == 0) {
+        dx /= 2;
+        dy /= 2;
+    }
     rmgui__gradient_wide_t length = rmgui__wide_add(
-        rmgui__wide_product(dx, dx), rmgui__wide_product(dy, dy));
+        rmgui__wide_product(dx, axis_x), rmgui__wide_product(dy, axis_y));
+    if (rmgui__gradient_linear_narrow(fb, bounds, from, dx, dy, length,
+                                     stops, n_stops, mode))
+        return 0;
     rmgui__gradient_wide_t half = {length.hi >> 1,
                                   (length.lo >> 1) | (length.hi << 63)};
     rmgui__gradient_wide_t step = rmgui__wide_product(65536, dx);

@@ -359,6 +359,57 @@ static void digest(void)
     rmgui_fb_free(&fb);
 }
 
+static uint32_t random_state = UINT32_C(0x138cafe);
+
+static uint32_t random_word(void)
+{
+    random_state = random_state * UINT32_C(1664525) + UINT32_C(1013904223);
+    return random_state;
+}
+
+/* The old per-pixel definition remains the oracle: 64-bit barycentric
+ * colour divisions and independent rational coordinate division, not the
+ * new reciprocal or incremental single-word implementation. */
+static void randomized(void)
+{
+    for (int trial = 0; trial < 256; ++trial) {
+        rmgui_gradient_stop_t stops[16];
+        int count = 1 + (int)(random_word() % 16);
+        unsigned position = random_word() % 3000;
+        uint8_t alpha = (uint8_t)random_word();
+        for (int i = 0; i < count; ++i) {
+            if (i != 0)
+                position += random_word() % ((65535u - position) / (unsigned)(count - i) + 1);
+            stops[i] = (rmgui_gradient_stop_t){(uint16_t)position,
+                {(uint8_t)random_word(), (uint8_t)random_word(), (uint8_t)random_word(),
+                 trial % 3 == 0 ? alpha : (uint8_t)random_word()}};
+        }
+        for (unsigned p = 0; p <= 65535; p += 127) {
+            rmgui_color_t a = rmgui_gradient_color(stops, count, (uint16_t)p);
+            rmgui_color_t b = oracle_color(stops, count, (uint16_t)p);
+            assert(memcmp(&a, &b, sizeof a) == 0);
+        }
+        rmgui_draw_point_t a = {(int32_t)(random_word() % (60 * ONE)) - 20 * ONE,
+                                 (int32_t)(random_word() % (60 * ONE)) - 20 * ONE};
+        rmgui_draw_point_t b = {(int32_t)(random_word() % (60 * ONE)) - 20 * ONE,
+                                 (int32_t)(random_word() % (60 * ONE)) - 20 * ONE};
+        /* Exercise exact power-of-two reduction, zero components, either
+         * sign, tiny axes, clamp crossings and fractions below one Q8. */
+        if (trial % 4 == 0) {
+            a.x_q16 = a.x_q16 / ONE * ONE;
+            a.y_q16 = a.y_q16 / ONE * ONE;
+            b.x_q16 = b.x_q16 / ONE * ONE;
+            b.y_q16 = b.y_q16 / ONE * ONE;
+        }
+        if (trial % 7 == 0) b.x_q16 = a.x_q16;
+        if (trial % 11 == 0) b.y_q16 = a.y_q16;
+        if (trial % 13 == 0) b = (rmgui_draw_point_t){a.x_q16 + 1, a.y_q16 - 1};
+        if (a.x_q16 == b.x_q16 && a.y_q16 == b.y_q16) ++b.y_q16;
+        compare_scene(1, 0, a, b, 0, 0, stops, count,
+                      trial % 2 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER, trial % 2);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--digest") == 0) {
@@ -370,6 +421,7 @@ int main(int argc, char **argv)
     solid_panel();
     extremes();
     scenes();
+    randomized();
     puts("gradient: ok");
     return 0;
 }

@@ -1227,7 +1227,7 @@ static rmgui_layer_transform_t random_transform(void)
  */
 static void check_composite_differential(void)
 {
-    enum { CASES = 400, MAX_W = 120, MAX_H = 90 };
+    enum { CASES = 600, MAX_W = 120, MAX_H = 90 };
     rmgui_layer_t layer;
     int bad = 0, cases = 0;
     char detail[96] = "";
@@ -1246,6 +1246,16 @@ static void check_composite_differential(void)
         const rmgui_layer_shadow_t *s = rnd() % 4u == 0 ? NULL : &shadow;
         rmgui_layer_target_t out;
         shadow.corner_radius = rnd_in(-2, (rect.w < rect.h ? rect.w : rect.h) / 2 + 2);
+        if (i >= 400) {
+            /* Force the invariant-fraction translated loops, including
+             * quantized-zero x fractions and every y fraction boundary,
+             * over the same random premultiplied runs and shadow/glow. */
+            static const int fractions[] = {0, 1, 255, 256, 32767, 32768, 65280, 65535};
+            t = identity();
+            t.offset_x_q16 = rnd_in(-20, 20) * ONE - rnd_in(0, 255);
+            t.offset_y_q16 = rnd_in(-20, 20) * ONE + fractions[i % 8];
+            t.opacity = (uint8_t)rnd_in(1, 254);
+        }
         if (rnd() % 4u != 0)
             clip = (rmgui_rect_t){rnd_in(-20, W), rnd_in(-20, H), rnd_in(0, W + 40), rnd_in(0, H + 40)};
         if (rnd() % 2u == 0) {
