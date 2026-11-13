@@ -108,6 +108,19 @@ ABI and pixel semantics; `_to` painters add explicit destinations.
 Recording does not implement raw hosted GL rendering or manage a host's
 graphics context, passes or presentation.
 
+Paragraph layouts using `rmgui_font_metrics_measure_layout` publish their
+caller-owned `rmgui_font_metrics_t` cache in the snapshot. Paragraph painting
+shares its 1024 exact pair advances and 256 codepoint-to-glyph tokens with
+measurement instead of repeating font-table walks; retained line breaks still
+avoid paint-time wrapping. `rmgui_font_draw_with_metrics` and its `_to` form
+opt standalone runs into the same cache. Pair lookups probe at most 16 slots
+before eviction; tokens are direct mapped. Eviction recomputes exact values,
+never changes output or allocates. The context is single-owner through
+measurement and painting, must outlive snapshots using it, and must be
+reinitialized after reinstalling a font. Font/size changes invalidate cached
+values automatically. Layout and metrics structs grow; rebuild consumers
+with matching headers.
+
 `gpu/native_gpu.h` rasterizes sealed draw streams with the native float GPU
 renderer and fixed create-time capacities, including image/layer pool extents.
 Pass frame dimensions and optional damage through the prepare descriptor.

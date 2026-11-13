@@ -605,12 +605,12 @@ $(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a $(N)/lib
 $(N)/tests/text_flow.o $(S)/tests/text_flow.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
 $(N)/test-text_flow: $(N)/tests/text_flow.o $(N)/librmgui.a $(N)/libckdl.a
-	$(NATIVE_CC) -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern,--wrap=rmgui__font_face_token,--wrap=rmgui__font_face_advance \
 	    -o $@ $< $(N_LINK)
 
 $(S)/test-text_flow: $(S)/tests/text_flow.o $(S)/librmgui.a $(S)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) \
-	    -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern \
+	    -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern,--wrap=rmgui__font_face_token,--wrap=rmgui__font_face_advance \
 	    -o $@ $< $(S_LINK)
 
 

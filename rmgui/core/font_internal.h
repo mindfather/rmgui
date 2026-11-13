@@ -96,6 +96,23 @@ int rmgui__font_face_render(const rmgui_font_face_t *face,
 /* Unkerned advance of the tofu box at `font_px`, device pixels. */
 int rmgui__font_tofu_advance(const rmgui_font_face_t *face, int font_px);
 
+/* Bind the optional cache identically for measurement and drawing. */
+static inline void rmgui__font_metrics_bind(rmgui_font_metrics_t *metrics,
+    const rmgui_font_t *font, const rmgui_font_face_t *face, int font_px)
+{
+    if (metrics && (metrics->cached_font != font ||
+                    metrics->face_data != face->font.data ||
+                    metrics->font_px != font_px)) {
+        for (unsigned i = 0; i < RMGUI_FONT_METRICS_PAIRS; ++i)
+            metrics->pairs[i].valid = 0;
+        for (unsigned i = 0; i < RMGUI_FONT_METRICS_TOKENS; ++i)
+            metrics->tokens[i].codepoint = 0;
+        metrics->cached_font = font;
+        metrics->face_data = face->font.data;
+        metrics->font_px = font_px;
+    }
+}
+
 /* --- the shaping cursor, inline so every fold compiles to one loop --- */
 
 static inline int rmgui__font_round_float(float value)
@@ -224,9 +241,22 @@ static inline int rmgui__font_shaper_fill(rmgui_font_shaper_t *shaper)
         unsigned token = rmgui__font_decode(
             shaper->bytes + shaper->offset, shaper->limit - shaper->offset,
             &shaper->span);
-        shaper->slot = token >= RMGUI_FONT_SLOTS &&
-                       token != RMGUI_FONT_ZERO_TOKEN ?
-            rmgui__font_face_token(shaper->face, token) : token;
+        if (token >= RMGUI_FONT_SLOTS && token != RMGUI_FONT_ZERO_TOKEN) {
+            rmgui_font_metrics_t *metrics = shaper->metrics;
+            unsigned index = (token ^ (token >> 8)) &
+                             (RMGUI_FONT_METRICS_TOKENS - 1u);
+            if (metrics && metrics->tokens[index].codepoint == token) {
+                token = metrics->tokens[index].token;
+            } else {
+                unsigned codepoint = token;
+                token = rmgui__font_face_token(shaper->face, codepoint);
+                if (metrics) {
+                    metrics->tokens[index].codepoint = codepoint;
+                    metrics->tokens[index].token = token;
+                }
+            }
+        }
+        shaper->slot = token;
     }
     return shaper->span != 0;
 }
@@ -268,11 +298,19 @@ static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
     rmgui_font_metrics_t *metrics = shaper->metrics;
     if (!metrics)
         return rmgui__font_shaper_advance_uncached(shaper, slot, next);
-    unsigned index = (slot * 2654435761u ^ (unsigned)(next + 1) * 2246822519u) &
-                     (RMGUI_FONT_METRICS_PAIRS - 1u);
-    if (metrics->pairs[index].valid && metrics->pairs[index].token == slot &&
-        metrics->pairs[index].next == next)
-        return metrics->pairs[index].advance;
+    uint32_t hash = slot * 2654435761u ^ (unsigned)(next + 1) * 2246822519u;
+    hash ^= hash >> 16;
+    unsigned home = hash & (RMGUI_FONT_METRICS_PAIRS - 1u), index = home;
+    for (unsigned probe = 0; probe < RMGUI_FONT_METRICS_PROBES; ++probe) {
+        index = (home + probe) & (RMGUI_FONT_METRICS_PAIRS - 1u);
+        if (!metrics->pairs[index].valid)
+            break;
+        if (metrics->pairs[index].token == slot &&
+            metrics->pairs[index].next == next)
+            return metrics->pairs[index].advance;
+        if (probe + 1u == RMGUI_FONT_METRICS_PROBES)
+            index = home; /* Full probe window: evict its home slot. */
+    }
     int advance = rmgui__font_shaper_advance_uncached(shaper, slot, next);
     metrics->pairs[index].token = slot;
     metrics->pairs[index].next = next;

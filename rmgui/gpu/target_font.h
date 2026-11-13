@@ -22,5 +22,12 @@ int rmgui_font_prepare_to(rmgui_font_t *, rmgui_target_t *, const char *, size_t
 void rmgui_font_draw_to(rmgui_font_t *, rmgui_target_t *, rmgui_rect_t,
     int, int, const char *, size_t, int, rmgui_color_t);
 
+/* Same target contract, reusing the caller-owned shaping cache. NULL
+ * metrics uses rmgui_font_draw_to's uncached path. See font.h for binding,
+ * invalidation and single-owner requirements. */
+void rmgui_font_draw_with_metrics_to(rmgui_font_t *, rmgui_font_metrics_t *,
+    rmgui_target_t *, rmgui_rect_t, int, int, const char *, size_t, int,
+    rmgui_color_t);
+
 
 #endif

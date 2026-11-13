@@ -85,6 +85,9 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
  *     rmgui_text_flow_line_prefix produces at the published `flow_w`
  *     (0: lines end only at newlines), one line height apart from text_y.
  *     Retained lines are never re-measured, including clipped-away rows.
+ *     With the built-in font metrics measure provider, glyph placement
+ *     shares node->text_metrics with measurement; cache collisions recompute
+ *     exact advances. Painting owns that mutable context for the call.
  * `text` must be the node's NUL-terminated text (strlen <
  * RMGUI_TEXT_MEASURE_CAP; longer text paints nothing on the wrapped path)
  * and `font` and `font_px` the face and pixel size the kernel measured it

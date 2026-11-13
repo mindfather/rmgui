@@ -85,14 +85,7 @@ static int measure_prefix(rmgui_font_metrics_t *metrics, const void *font,
     if (face == NULL || state == NULL || out_w == NULL || out_h == NULL ||
         start > end || end > length)
         return -1;
-    if (metrics && (metrics->cached_font != font ||
-                    metrics->face_data != face->font.data ||
-                    metrics->font_px != font_px)) {
-        memset(metrics->pairs, 0, sizeof metrics->pairs);
-        metrics->cached_font = font;
-        metrics->face_data = face->font.data;
-        metrics->font_px = font_px;
-    }
+    rmgui__font_metrics_bind(metrics, font, face, font_px);
     if (state->text == NULL) {
         *state = (font_prefix_t){
             .font = font, .text = text, .length = length, .start = start,

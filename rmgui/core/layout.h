@@ -24,6 +24,8 @@
 #include "scroll.h"
 #include "text.h"
 
+struct rmgui_font_metrics;
+
 /* Nodes per kernel; a node's index is below this bound. */
 #define RMGUI_LAYOUT_MAX_NODES 512
 /* Grid, scroll and overlay declarations per kernel, and columns per grid. */
@@ -249,6 +251,10 @@ typedef struct {
     const rmgui_text_line_t *text_lines;
     size_t text_line_count;
     int text_w, text_h;
+    /* Optional single-owner shaping cache borrowed from the built-in font
+     * metrics measure provider. Paragraph painting mutates this cache; it
+     * must remain alive through painting every snapshot that borrows it. */
+    struct rmgui_font_metrics *text_metrics;
     /* Ellipsis text leaves: the fitted UTF-8 prefix length and whether
      * U+2026 follows it. Painters never re-fit. */
     unsigned text_bytes;

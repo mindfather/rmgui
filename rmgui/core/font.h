@@ -76,23 +76,28 @@ typedef union {
     unsigned char bytes[RMGUI_FONT_BYTES];
 } rmgui_font_t;
 
-/* Slots in the optional caller-owned, direct-mapped advance cache. Hash
- * collisions replace one slot; eviction affects work, never measurements. */
+/* Caller-owned shaping caches: pairs use at most PROBES consecutive slots
+ * and evict their home slot when that window is full; tokens are direct
+ * mapped. Eviction changes work, never output. No cache lookup is unbounded. */
 #define RMGUI_FONT_METRICS_PAIRS 1024u
-/* Mutable measurement context, owned by one thread at a time. The borrowed
- * font remains read-only. Initialize before use and again after reinstalling
- * its face (including reinstalling different bytes at the same address).
- * Switching font pointers or pixel sizes automatically empties the cache.
- * A font change must also invalidate any layout that borrows this context
- * through rmgui_layout_set_text_measure. Members other than `font` are
- * private. No allocation is performed. */
-typedef struct {
+#define RMGUI_FONT_METRICS_PROBES 16u
+#define RMGUI_FONT_METRICS_TOKENS 256u
+/* Mutable measurement/drawing context, owned by one thread at a time. The
+ * borrowed font remains read-only during measurement. Initialize before use
+ * and again after reinstalling its face (including reinstalling different
+ * bytes at the same address). Switching font pointers or pixel sizes
+ * automatically empties both caches. A font change must also invalidate any
+ * layout that borrows this context through rmgui_layout_set_text_measure.
+ * Members other than `font` are private. No allocation is performed. */
+typedef struct rmgui_font_metrics {
     const rmgui_font_t *font;
     const rmgui_font_t *cached_font;
     const unsigned char *face_data;
     int font_px;
     struct { unsigned token; int next, advance; unsigned valid; }
         pairs[RMGUI_FONT_METRICS_PAIRS];
+    struct { unsigned codepoint, token; }
+        tokens[RMGUI_FONT_METRICS_TOKENS];
 } rmgui_font_metrics_t;
 /* Initializes or clears `metrics` for the borrowed `font`; NULL is ignored. */
 void rmgui_font_metrics_init(rmgui_font_metrics_t *metrics,
@@ -190,5 +195,14 @@ int rmgui_font_measure_prefix(const void *font, const char *text,
 void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
                      int x, int y, const char *text, size_t length,
                      int font_px, rmgui_color_t color);
+
+/* Same output and failure contract as rmgui_font_draw, sharing the optional
+ * mutable `metrics` cache with measurement. NULL metrics uses the uncached
+ * path. The explicit drawing font binds the cache for this call without
+ * changing metrics->font (the font borrowed by measurement). */
+void rmgui_font_draw_with_metrics(rmgui_font_t *font,
+    rmgui_font_metrics_t *metrics, rmgui_fb_t *fb, rmgui_rect_t clip,
+    int x, int y, const char *text, size_t length, int font_px,
+    rmgui_color_t color);
 
 #endif /* RMGUI_FONT_H */

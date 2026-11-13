@@ -3,6 +3,7 @@
  * anchored overlays, re-running only nodes that are dirty or whose box or
  * clip changed; then publication. */
 #include "layout_internal.h"
+#include "font.h"
 
 #include <string.h>
 
@@ -551,6 +552,9 @@ static int publish_text(rmgui_layout_t *k, const rmgui_layout_entry_t *n, rmgui_
         out->flow_w = text_w;
     if (!n->text || !k->measure_text)
         return 0;
+    if (k->measure_text == rmgui_font_metrics_measure_layout)
+        out->text_metrics = (rmgui_font_metrics_t *)(n->text_measure_userdata ?
+            n->text_measure_userdata : k->measure_text_ud);
     if (n->text_lines[0] && rmgui__layout_is_text_leaf(n->kind) &&
         x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP && text_w > 0) {
         if (rmgui__layout_measure_text_leaf(k, n, text_w, &width, &h) != 0)

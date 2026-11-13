@@ -755,9 +755,10 @@ static uint32_t recorded_glyph(font_state_t *state, const rmgui_target_t *target
     return id;
 }
 
-void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
-                        rmgui_rect_t clip, int x, int y, const char *text,
-                        size_t length, int font_px, rmgui_color_t color)
+static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
+                    rmgui_target_t *target, rmgui_rect_t clip,
+                    int x, int y, const char *text, size_t length,
+                    int font_px, rmgui_color_t color)
 {
     rmgui_fb_t *fb = target != NULL && target->kind == RMGUI_TARGET_CPU
                          ? target->destination.cpu : NULL;
@@ -776,6 +777,7 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
     };
     if (window.right <= window.left || window.bottom <= window.top)
         return;
+    rmgui__font_metrics_bind(metrics, font, face, font_px);
     float scale = rmgui__font_face_scale(face, (float)font_px);
     int face_height =
         rmgui__font_round_float((float)(face->ascent - face->descent) * scale);
@@ -789,6 +791,7 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
+    shaper.metrics = metrics;
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;
@@ -831,12 +834,37 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
     }
 }
 
+void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
+                        rmgui_rect_t clip, int x, int y, const char *text,
+                        size_t length, int font_px, rmgui_color_t color)
+{
+    draw_to(font, NULL, target, clip, x, y, text, length, font_px, color);
+}
+
+void rmgui_font_draw_with_metrics_to(rmgui_font_t *font,
+    rmgui_font_metrics_t *metrics, rmgui_target_t *target, rmgui_rect_t clip,
+    int x, int y, const char *text, size_t length, int font_px,
+    rmgui_color_t color)
+{
+    draw_to(font, metrics, target, clip, x, y, text, length, font_px, color);
+}
+
 void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
                      int x, int y, const char *text, size_t length,
                      int font_px, rmgui_color_t color)
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_font_draw_to(font, &target, clip, x, y, text, length, font_px, color);
+}
+
+void rmgui_font_draw_with_metrics(rmgui_font_t *font,
+    rmgui_font_metrics_t *metrics, rmgui_fb_t *fb, rmgui_rect_t clip,
+    int x, int y, const char *text, size_t length, int font_px,
+    rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_font_draw_with_metrics_to(font, metrics, &target, clip, x, y,
+                                   text, length, font_px, color);
 }
 
 int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,

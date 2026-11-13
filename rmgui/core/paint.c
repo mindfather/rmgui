@@ -92,9 +92,10 @@ static rmgui_rect_t clip_overlap(rmgui_rect_t a, rmgui_rect_t b)
     return out;
 }
 
-void rmgui_paint_text_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t r,
-                      rmgui_rect_t clip, int x, int y, const char *text,
-                      size_t length, int font_px, rmgui_color_t color)
+static void paint_text_with_metrics_to(rmgui_target_t *fb, rmgui_font_t *font,
+    rmgui_font_metrics_t *metrics, rmgui_rect_t r, rmgui_rect_t clip,
+    int x, int y, const char *text, size_t length, int font_px,
+    rmgui_color_t color)
 {
     rmgui_rect_t visible;
 
@@ -103,7 +104,16 @@ void rmgui_paint_text_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t r,
     visible = clip_overlap(r, clip);
     if (visible.w == 0 || visible.h == 0)
         return;
-    rmgui_font_draw_to(font, fb, visible, x, y, text, length, font_px, color);
+    rmgui_font_draw_with_metrics_to(font, metrics, fb, visible,
+                                    x, y, text, length, font_px, color);
+}
+
+void rmgui_paint_text_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, const char *text,
+                      size_t length, int font_px, rmgui_color_t color)
+{
+    paint_text_with_metrics_to(fb, font, NULL, r, clip, x, y, text,
+                               length, font_px, color);
 }
 
 void rmgui__paint_rule_to(rmgui_target_t *fb, int x, int y, int w, int h,
@@ -165,15 +175,17 @@ static void paint_truncated(rmgui_target_t *fb, rmgui_font_t *font,
     size_t bytes = node->text_bytes < length ? node->text_bytes : length;
     int64_t x;
 
-    rmgui_paint_text_to(fb, font, node->rect, node->clip, node->text_x,
-                     node->text_y, text, bytes, font_px, color);
+    paint_text_with_metrics_to(fb, font, node->text_metrics,
+        node->rect, node->clip, node->text_x, node->text_y,
+        text, bytes, font_px, color);
     if (!node->text_ellipsis)
         return;
     x = (int64_t)node->text_x + rmgui_font_measure(font, text, bytes, font_px);
     if (x > INT_MAX)
         return;
-    rmgui_paint_text_to(fb, font, node->rect, node->clip, (int)x, node->text_y,
-                     ellipsis, sizeof ellipsis - 1u, font_px, color);
+    paint_text_with_metrics_to(fb, font, node->text_metrics,
+        node->rect, node->clip, (int)x, node->text_y,
+        ellipsis, sizeof ellipsis - 1u, font_px, color);
 }
 
 void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
@@ -216,9 +228,9 @@ void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
         if (flow.next <= offset)
             return;
         if (flow.end > offset && y + line_height > visible.y)
-            rmgui_paint_text_to(fb, font, node->rect, node->clip, node->text_x,
-                             (int)y, text + offset, flow.end - offset,
-                             font_px, color);
+            paint_text_with_metrics_to(fb, font, node->text_metrics,
+                node->rect, node->clip, node->text_x, (int)y,
+                text + offset, flow.end - offset, font_px, color);
         offset = flow.next;
     }
 }
