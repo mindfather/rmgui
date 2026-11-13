@@ -91,6 +91,10 @@ static void nf_surface_reuse(const rmgui_native_desc_t *base)
         d.storage.surface_pools=tiers; d.storage.surface_pool_count=2;
         d.storage.retained_surface_slots=budget;
         d.parameters=1024; d.runs=64; d.passes=32; d.dependencies=32;
+        /* One image binding at create: effect state grows every per-binding
+         * table to 1+3*dependencies, and layers bind past the original one
+         * (texture_slots once stayed at its create size). */
+        d.storage.image_resources=shadow ? 1 : 0;
         rmgui_native_t *cached=NULL,*uncached=NULL;
         CHECK(rmgui_native_create(&cached,&d)==RMGUI_NATIVE_OK);
         d.storage.retained_surface_slots=0;

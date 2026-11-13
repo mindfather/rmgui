@@ -44,14 +44,19 @@ rmgui_native_result_t rmgui__native_effects_state_create(rmgui_native_t *g)
     if (count>(size_t)INT_MAX/sizeof(rmgui__gpu_texture_t)) return RMGUI_NATIVE_ARGS;
     rmgui__gpu_texture_t *textures=calloc(count,sizeof *textures);
     rmgui_native_alpha_t *representations=calloc(count,sizeof *representations);
+    size_t *texture_slots=calloc(count,sizeof *texture_slots);
     if ((g->desc.storage.readback && (!s->captures || !s->capture_pixels)) ||
-        !s->surface_class || !textures || !representations) {
-        free(textures); free(representations); return RMGUI_NATIVE_BACKEND;
+        !s->surface_class || !textures || !representations || !texture_slots) {
+        free(textures); free(representations); free(texture_slots);
+        return RMGUI_NATIVE_BACKEND;
     }
     memcpy(textures,g->store->textures,(old+2)*sizeof *textures);
     memcpy(representations,g->store->representations,(old+2)*sizeof *representations);
+    memcpy(texture_slots,g->store->texture_slots,(old+2)*sizeof *texture_slots);
     free(g->store->textures); free(g->store->representations);
+    free(g->store->texture_slots);
     g->store->textures=textures; g->store->representations=representations;
+    g->store->texture_slots=texture_slots;
     g->store->desc.image_resources=count-2;
     return RMGUI_NATIVE_OK;
 }
