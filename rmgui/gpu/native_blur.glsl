@@ -160,15 +160,12 @@ void main() {
 }
 @end
 
-@fs native_blur_surface_fs
-@include_block native_blur_distance
+@block native_blur_surface_inputs
 layout(binding=1) uniform native_blur_surface_fragment_params {
     vec4 image_extent;
     vec4 mask_extent;
     vec4 settings;
 };
-layout(binding=0) uniform texture2D surface_image;
-layout(binding=1) uniform texture2D surface_mask;
 layout(binding=0) uniform sampler surface_sampler;
 layout(binding=1) uniform sampler mask_sampler;
 in vec2 device_position;
@@ -179,12 +176,18 @@ flat in vec4 mapping_x;
 flat in vec4 mapping_y;
 flat in uvec3 attributes;
 out vec4 frag_color;
+// Which of the run's equal-geometry sources this instance samples: layer and
+// shadow composites store the index in the instance's first auxiliary word.
+uint source_index;
+@end
+
+@block native_blur_surface_body
 vec4 surface_fetch(vec2 pixel,bool transparent_edge) {
     if (transparent_edge && (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,source_rect.zw))))
         return vec4(0.0);
     vec2 uv=clamp(pixel,vec2(0.5),image_extent.zw-vec2(0.5))/image_extent.xy;
     if (settings.x>0.0) uv.y=1.0-uv.y;
-    vec4 color=textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
+    vec4 color=source_lod(uv);
     if (settings.z>0.0) color.rgb*=color.a;
     return color;
 }
@@ -195,7 +198,7 @@ vec4 surface_texel(vec2 center,bool transparent_edge) {
         return vec4(0.0);
     ivec2 texel=ivec2(clamp(center,vec2(0.5),image_extent.zw-vec2(0.5)));
     if (settings.x>0.0) texel.y=int(image_extent.y)-1-texel.y;
-    vec4 color=texelFetch(sampler2D(surface_image,surface_sampler),texel,0);
+    vec4 color=source_load(texel);
     if (settings.z>0.0) color.rgb*=color.a;
     return color;
 }
@@ -210,7 +213,7 @@ vec4 surface_bilinear(vec2 pixel,bool transparent_edge) {
         all(lessThanEqual(base,limit))) {
         vec2 uv=(base+f)/image_extent.xy;
         if (settings.x>0.0) uv.y=1.0-uv.y;
-        return textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
+        return source_lod(uv);
     }
     return mix(mix(surface_texel(base,transparent_edge),surface_texel(base+vec2(1.0,0.0),transparent_edge),f.x),
         mix(surface_texel(base+vec2(0.0,1.0),transparent_edge),surface_texel(base+vec2(1.0),transparent_edge),f.x),f.y);
@@ -218,6 +221,7 @@ vec4 surface_bilinear(vec2 pixel,bool transparent_edge) {
 void main() {
     uint kind=attributes.x;
     bool affine=kind==1u || kind==3u;
+    source_index=affine ? attributes.y : 0u;
     vec2 position=floor(device_position)+vec2(0.5);
     vec2 local=position-destination_rect.xy;
     vec2 pixel=source_rect.xy+local*source_rect.zw/destination_rect.zw;
@@ -262,4 +266,53 @@ void main() {
         frag_color=vec4(tint.rgb*alpha,alpha);
     } else frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
 }
+@end
+
+@fs native_blur_surface_fs
+@include_block native_blur_distance
+@include_block native_blur_surface_inputs
+layout(binding=0) uniform texture2D surface_image;
+layout(binding=1) uniform texture2D surface_mask;
+vec4 source_lod(vec2 uv) { return textureLod(sampler2D(surface_image,surface_sampler),uv,0.0); }
+vec4 source_load(ivec2 texel) { return texelFetch(sampler2D(surface_image,surface_sampler),texel,0); }
+@include_block native_blur_surface_body
+@end
+
+@fs native_blur_surface_multi_fs
+@include_block native_blur_distance
+@include_block native_blur_surface_inputs
+layout(binding=0) uniform texture2D surface_image;
+layout(binding=1) uniform texture2D surface_mask;
+layout(binding=2) uniform texture2D surface_image1;
+layout(binding=3) uniform texture2D surface_image2;
+layout(binding=4) uniform texture2D surface_image3;
+layout(binding=5) uniform texture2D surface_image4;
+layout(binding=6) uniform texture2D surface_image5;
+layout(binding=7) uniform texture2D surface_image6;
+layout(binding=8) uniform texture2D surface_image7;
+vec4 source_lod(vec2 uv) {
+    switch (source_index) {
+    case 1u: return textureLod(sampler2D(surface_image1,surface_sampler),uv,0.0);
+    case 2u: return textureLod(sampler2D(surface_image2,surface_sampler),uv,0.0);
+    case 3u: return textureLod(sampler2D(surface_image3,surface_sampler),uv,0.0);
+    case 4u: return textureLod(sampler2D(surface_image4,surface_sampler),uv,0.0);
+    case 5u: return textureLod(sampler2D(surface_image5,surface_sampler),uv,0.0);
+    case 6u: return textureLod(sampler2D(surface_image6,surface_sampler),uv,0.0);
+    case 7u: return textureLod(sampler2D(surface_image7,surface_sampler),uv,0.0);
+    default: return textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
+    }
+}
+vec4 source_load(ivec2 texel) {
+    switch (source_index) {
+    case 1u: return texelFetch(sampler2D(surface_image1,surface_sampler),texel,0);
+    case 2u: return texelFetch(sampler2D(surface_image2,surface_sampler),texel,0);
+    case 3u: return texelFetch(sampler2D(surface_image3,surface_sampler),texel,0);
+    case 4u: return texelFetch(sampler2D(surface_image4,surface_sampler),texel,0);
+    case 5u: return texelFetch(sampler2D(surface_image5,surface_sampler),texel,0);
+    case 6u: return texelFetch(sampler2D(surface_image6,surface_sampler),texel,0);
+    case 7u: return texelFetch(sampler2D(surface_image7,surface_sampler),texel,0);
+    default: return texelFetch(sampler2D(surface_image,surface_sampler),texel,0);
+    }
+}
+@include_block native_blur_surface_body
 @end

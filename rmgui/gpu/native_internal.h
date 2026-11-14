@@ -53,10 +53,16 @@ typedef struct {
     rmgui__native_sampler_t sampler, mask_sampler;
     rmgui_native_alpha_t alpha;
 } rmgui__native_run_key_t;
+/* A layer-composite run may sample up to RMGUI_NATIVE_SURFACE_SOURCES distinct
+ * equal-geometry surfaces: sources[0] is key.source and each instance's
+ * `resource` field selects its source. source_count is 0 for every other run. */
+enum { RMGUI_NATIVE_SURFACE_SOURCES = 8 };
 typedef struct {
     rmgui__native_run_key_t key;
     size_t first, count, first_index, index_count;
     uint32_t class_mask;
+    uint32_t source_count;
+    rmgui__gpu_slot_id sources[RMGUI_NATIVE_SURFACE_SOURCES];
 } rmgui__native_run_t;
 typedef enum {
     RMGUI_NATIVE_PASS_UI, RMGUI_NATIVE_PASS_LAYER, RMGUI_NATIVE_PASS_COPY,

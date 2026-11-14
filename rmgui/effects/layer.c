@@ -1298,10 +1298,10 @@ static int fb_shares(const rmgui_fb_t *a, const rmgui_fb_t *b)
     return a->pixels != NULL && a->pixels == b->pixels;
 }
 
-int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_t *src,
-                          rmgui_rect_t rect, rmgui_rect_t clip,
-                          const rmgui_layer_transform_t *transform,
-                          const rmgui_layer_shadow_t *shadow)
+/* -1 when the composite is refused; else 1 when it casts shadow, 0 when not. */
+static int composite_check(const rmgui_layer_t *layer, const rmgui_fb_t *dst, const rmgui_fb_t *src,
+                           rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
+                           const rmgui_layer_shadow_t *shadow)
 {
     if (layer == NULL || dst == NULL || src == NULL || transform == NULL)
         return -1;
@@ -1316,8 +1316,27 @@ int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_
     int casts = casts_shadow(shadow);
     if (casts && !mask_casts(layer, rect.w, rect.h, shadow))
         return -1;
+    return casts;
+}
+
+int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t rect, rmgui_rect_t clip,
+                          const rmgui_layer_transform_t *transform,
+                          const rmgui_layer_shadow_t *shadow)
+{
+    int casts = composite_check(layer, dst, src, rect, transform, shadow);
+    if (casts < 0)
+        return -1;
     put_element(layer, dst, clip, src, rect, transform, casts ? shadow : NULL);
     return 0;
+}
+
+int rmgui__layer_composite_valid(const rmgui_layer_t *layer, const rmgui_fb_t *dst,
+                                 const rmgui_fb_t *src, rmgui_rect_t rect,
+                                 const rmgui_layer_transform_t *transform,
+                                 const rmgui_layer_shadow_t *shadow)
+{
+    return composite_check(layer, dst, src, rect, transform, shadow) >= 0;
 }
 
 int rmgui__layer_shadow(rmgui_layer_t *layer, rmgui_fb_t *dst,

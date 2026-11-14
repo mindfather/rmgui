@@ -15,6 +15,8 @@ void rmgui__target_replay_glyph(rmgui_fb_t *, rmgui_rect_t, int, int,
     const unsigned char *, int, int, rmgui_color_t);
 int rmgui__layer_shadow(rmgui_layer_t *,rmgui_fb_t *,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);
+int rmgui__layer_composite_valid(const rmgui_layer_t *,const rmgui_fb_t *,const rmgui_fb_t *,
+    rmgui_rect_t,const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);
 int rmgui__target_effect_valid(const rmgui_draw_stream_t *,const rmgui_draw_command_t *);
 int rmgui__target_effect_replay(const rmgui_draw_stream_t *,const rmgui_draw_command_t *,rmgui_fb_t *);
 
@@ -73,8 +75,8 @@ static int layer_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *
     layer.mask=(rmgui_fb_t){64,64,&mask_pixel};
     layer.scale_percent=400;
     p.transform.opacity=0;
-    return rmgui_layer_composite(&layer,&dst,&src,c->rect,c->clip,&p.transform,
-        c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL)==0;
+    return rmgui__layer_composite_valid(&layer,&dst,&src,c->rect,&p.transform,
+        c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL);
 }
 
 static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c)
