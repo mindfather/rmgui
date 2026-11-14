@@ -191,7 +191,15 @@ the host's sokol backend compiles them at runtime. Admission requires a
 generated descriptor for the runtime backend and the required format capabilities.
 GPU output matches the CPU composite within 1 LSB, not bit-exactly, so the
 pixel-exact gates cover only the CPU path. Verified on software GL 4.5 core,
-GLES 3.2 and WebGL2 (llvmpipe, SwiftShader); not run on hardware GPUs or GL 4.1.
+GLES 3.2 and WebGL2 (llvmpipe, SwiftShader). The native path's `gpu_bench` has
+also run on hardware GLES 3.2: Intel UHD P630 (Mesa iris, TestLab) passes all
+scenes, and AMD Radeon RX 7800 XT (Mesa radeonsi 26.1.8) passes all but an
+intermittent single opaque-black pixel in the retained-damage cases, where
+tiny opaque fills overlap inside one draw. That pixel differs between two
+renders of the same frame in one process, and did not occur with
+`AMD_DEBUG=nodcc` (0 of 60 runs against 9 of 60), which points at the
+driver's colour compression rather than retained-damage logic. GL 4.1 has not
+been run.
 
 Native D3D11/Metal rendering and runtime shader compilation have not been
 executed. Projection Y follows sokol's +Y-up clip space independently of
