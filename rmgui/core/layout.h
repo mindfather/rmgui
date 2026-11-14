@@ -140,8 +140,11 @@ typedef struct {
 /* Optional visual effect for an arranged node. Zero-initialized means
  * identity, no shadow and ordinary sibling order. `raise` reorders its
  * whole subtree even when `enabled` is 0. When enabled, transform and
- * shadow must satisfy layer constraints at the kernel's scale. Visual
- * geometry never changes layout or hit testing. */
+ * shadow must satisfy layer constraints at the kernel's scale. The shadow
+ * follows the node's own corner_radius: the snapshot's shadow.corner_radius
+ * is that clamped radius whatever was declared, so a node is rounded, hit
+ * and shadowed by one number. Visual geometry never changes layout or hit
+ * testing. */
 typedef struct {
     uint8_t enabled, raise;
     rmgui_layer_transform_t transform;

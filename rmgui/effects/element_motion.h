@@ -144,9 +144,11 @@ int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned 
 #define RMGUI_ELEMENT_MOTION_VISUAL_SHADOW 0x2u
 
 /*
- * The paint-only visual of the element under `style`, for an element whose
- * resolved corner radius is corner_radius_px (>= 0) at UI scale
- * scale_percent (1..400; clamped into that range). Writes *t and *shadow:
+ * The paint-only visual of the element painted from `rs`, the record
+ * resolved for its class, at UI scale rs->scale_percent (clamped into
+ * 1..400). The motion is rs->motion and the shadow's silhouette is the
+ * face's own, rs->corner_radius, so a shadow or glow cannot disagree with
+ * the corners the painter draws. Writes *t and *shadow:
  *   t:      offset_x = shake + refusal, whole device px; scale_x = scale_y =
  *           the press pop (1 to press_pop_scale_q16) times the lift (1 to
  *           lift_scale_q16), each mixed by its spring's progress, clamped to
@@ -159,14 +161,13 @@ int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned 
  *           rounded; hover_glow_blur_px > 0 required, no offset; layer.h
  *           keeps a glow off the element's own face); otherwise color.a 0.
  *           Blur is clamped to layer.h's limit at scale_percent;
- *           corner_radius is corner_radius_px.
+ *           corner_radius is rs->corner_radius, negative counting as 0.
  * Returns the RMGUI_ELEMENT_MOTION_VISUAL_ flags; 0 means paint plainly. A
- * NULL m or style writes the identity and a non-casting shadow and returns
- * 0; a NULL t or shadow writes nothing and returns 0.
+ * NULL m or rs writes the identity and a non-casting shadow and returns 0;
+ * a NULL t or shadow writes nothing and returns 0.
  */
 unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
-                                     const rmgui_style_motion_resolved_t *style,
-                                     int corner_radius_px, int scale_percent,
+                                     const rmgui_style_resolved_t *rs,
                                      rmgui_layer_transform_t *t,
                                      rmgui_layer_shadow_t *shadow);
 

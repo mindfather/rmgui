@@ -51,9 +51,14 @@ typedef struct {
 static visual_t visual_of(const rmgui_element_motion_t *m,
                           const rmgui_style_motion_resolved_t *style, int scale_percent)
 {
+    rmgui_style_resolved_t rs;
     visual_t v;
+    memset(&rs, 0, sizeof rs);
+    rs.motion = *style;
+    rs.scale_percent = scale_percent;
+    rs.corner_radius = CORNER_PX;
     memset(&v, 0, sizeof v);
-    v.flags = rmgui_element_motion_visual(m, style, CORNER_PX, scale_percent, &v.t, &v.shadow);
+    v.flags = rmgui_element_motion_visual(m, &rs, &v.t, &v.shadow);
     return v;
 }
 

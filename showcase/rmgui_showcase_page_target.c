@@ -881,6 +881,18 @@ static void paint_ban(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmgui
                        dpx_q16(RMGUI_MOTION_ONE * 2), CRACK, RMGUI_DRAW_MODE_OVER);
 }
 
+/* The visual of `m` under tg.motion: only its offset is used here, so the
+ * record carries no face. */
+static unsigned motion_visual(const rmgui_element_motion_t *m, rmgui_layer_transform_t *t,
+                              rmgui_layer_shadow_t *shadow)
+{
+    rmgui_style_resolved_t rs;
+    memset(&rs, 0, sizeof rs);
+    rs.motion = tg.motion;
+    rs.scale_percent = g.scale_percent;
+    return SHOW(rmgui_element_motion_visual)(m, &rs, t, shadow);
+}
+
 /* The Users window at `r` of `fb` inside `clip`: chrome, then each row's
  * face, avatar, kept ban and name. */
 static void paint_users_window(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip)
@@ -911,8 +923,7 @@ static void paint_users_window(rmgui_target_t *target, int prepare, rmgui_fb_t *
         if (i == tg.refused_row) {
             rmgui_layer_transform_t t;
             rmgui_layer_shadow_t shadow;
-            (void)rmgui_element_motion_visual(&tg.refusal, &tg.motion, 0, g.scale_percent,
-                                              &t, &shadow);
+            (void)motion_visual(&tg.refusal, &t, &shadow);
             row.x += t.offset_x_q16 / RMGUI_MOTION_ONE;
         }
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, SHOW(rmgui_list_row_states)(&tg.list, (size_t)i),
@@ -940,8 +951,7 @@ static void paint_users_window(rmgui_target_t *target, int prepare, rmgui_fb_t *
 static void users_transform(rmgui_rect_t r, rmgui_layer_transform_t *t)
 {
     rmgui_layer_shadow_t shadow;
-    (void)SHOW(rmgui_element_motion_visual)(&tg.shake, &tg.motion, 0, g.scale_percent, t,
-                                            &shadow);
+    (void)motion_visual(&tg.shake, t, &shadow);
     t->rotation_turns_q16 =
         SHOW(rmgui_element_sway_turns_q16)(&tg.sway, SWAY_MAX_DEG * RMGUI_MOTION_ONE);
     t->pivot_x_q16 = 0;

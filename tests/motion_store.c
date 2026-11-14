@@ -53,13 +53,18 @@ static visual_t visual_of(const rmgui_motion_store_t *s, uint64_t id,
 {
     const rmgui_element_motion_t *m = rmgui_motion_store_motion(s, rmgui_motion_store_find(s, id));
     rmgui_element_motion_t plain;
+    rmgui_style_resolved_t rs;
     visual_t v;
     if (m == NULL) {
         rmgui_element_motion_init(&plain, style);
         m = &plain;
     }
+    memset(&rs, 0, sizeof rs);
+    rs.motion = *style;
+    rs.scale_percent = 100;
+    rs.corner_radius = CORNER_PX;
     memset(&v, 0, sizeof v);
-    v.flags = rmgui_element_motion_visual(m, style, CORNER_PX, 100, &v.t, &v.shadow);
+    v.flags = rmgui_element_motion_visual(m, &rs, &v.t, &v.shadow);
     return v;
 }
 

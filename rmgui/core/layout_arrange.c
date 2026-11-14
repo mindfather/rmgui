@@ -674,11 +674,12 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     seen = rmgui__layout_rect_intersect(box, clip);
     out->visible = !rmgui__layout_is_hidden(n) && seen.w > 0 && seen.h > 0;
     out->visual = n->visual;
+    out->visual.shadow.corner_radius = out->corner_radius;
     out->visual_bounds = !out->visible
         ? (rmgui_rect_t){0, 0, 0, 0}
         : n->visual.enabled
-            ? rmgui_layer_bounds(box, &n->visual.transform,
-                                 n->visual.shadow.color.a ? &n->visual.shadow : NULL,
+            ? rmgui_layer_bounds(box, &out->visual.transform,
+                                 out->visual.shadow.color.a ? &out->visual.shadow : NULL,
                                  k->scale_percent)
             : box;
     publish_image(n, box, out);

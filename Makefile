@@ -654,6 +654,7 @@ FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
 FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin section
 FX_TESTS += skin_builtin
+FX_TESTS += corner_radius
 $(N)/test-skin_builtin $(W)/test-skin_builtin.js \
 $(E)/test-skin_builtin.js $(S)/test-skin_builtin: private FX_LDFLAGS = \
     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free

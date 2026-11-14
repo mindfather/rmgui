@@ -47,10 +47,18 @@ to paint published IMAGE artwork. `core/layout.h` includes
 `rmgui_layer_shadow_t` by value in every layout node's visual record —
 those two types are shared value types, part of the layout ABI wherever
 they are declared. `effects/element_motion.h` includes `core/style.h`:
-it turns a class's resolved motion (`rmgui_style_motion_resolved_t`)
-into a layer transform and shadow, and a dragged element's sway into a
-layer rotation. `rmgui.h` includes core, then
-elements, then effects.
+it turns a class's resolved record (`rmgui_style_resolved_t`) into a layer
+transform and shadow, and a dragged element's sway into a layer rotation.
+`rmgui.h` includes core, then elements, then effects.
+
+A shadow follows the rounded rect of the face it is cast from, and the
+library takes that radius from the thing that draws the face rather than
+asking the caller to repeat it: `rmgui_style_resolved_t.corner_radius` is
+the silhouette of the bound skin art (`rmgui_style_resolve_with_skins`), and
+`rmgui_element_motion_visual` casts its lift shadow and hover glow with it;
+a layout node's snapshot carries its clamped `corner_radius` as its visual
+shadow's, so the node is rounded, hit and shadowed by one number. Only
+direct `rmgui_layer_shadow_t` use takes a radius from its caller.
 
 CPU linear gradients use exact quotient/remainder stepping for ordinary
 axes, with the wide-integer path retained for extreme coordinates. Vertical

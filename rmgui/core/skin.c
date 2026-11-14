@@ -72,16 +72,23 @@ int rmgui_skin_bind(const rmgui_skin_set_t *set,
     return 0;
 }
 
+static int face_corner_radius(const rmgui_skin_binding_t *skins,
+                              rmgui_style_class_t class_id, int scale_percent);
+
 int rmgui_style_resolve_with_skins(const rmgui_style_snapshot_t *snapshot,
                     const rmgui_skin_binding_t *skins,
                     rmgui_style_class_t class_id, rmgui_style_states_t states,
                     int font_px, int scale_percent, rmgui_style_resolved_t *out)
 {
+    int radius;
     if (rmgui_style_resolve(snapshot, class_id, states,
                             font_px, scale_percent, out) != 0)
         return -1;
     out->skin = skins;
     out->skin_colors = skins != NULL ? &snapshot->colors : NULL;
+    radius = face_corner_radius(skins, class_id, scale_percent);
+    if (radius >= 0)
+        out->corner_radius = radius;
     return 0;
 }
 
@@ -166,6 +173,61 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
         states &= ~RMGUI_STYLE_STATE_SELECTED;
     }
     return find_state(binding, target, part, normalized(states), percent);
+}
+
+/* Largest quadrant edge, source px, face_corner_radius reads. */
+#define CORNER_SCAN_MAX 64
+
+/* The corner radius, device px, of the silhouette the bound art of
+ * `class_id`'s face draws at `scale_percent`, or -1 when the class has no
+ * single face silhouette or no corner-preserving art is bound.
+ *
+ * The art's top left quadrant holds one quarter of the rounded outline,
+ * wherever its nine-patch insets fall. Row by row, the pixels of alpha below
+ * 128 that run from the left edge, while no row's run exceeds the one above
+ * it, are the outside; they number r^2 (1 - pi/4) for a corner of radius r,
+ * whatever its anti-aliasing, and a translucent interior does not extend
+ * them. r is that count inverted in 1/16 px, capped at the quadrant, then
+ * scaled as painting scales physical corners. */
+static int face_corner_radius(const rmgui_skin_binding_t *skins,
+                              rmgui_style_class_t class_id, int scale_percent)
+{
+    unsigned target;
+    const rmgui_skin_bound_t *bound;
+    const rmgui_skin_t *skin;
+    int width, height, outside = 0, previous, x, y;
+    int64_t scale, radius_q4;
+    switch (class_id) {
+    case RMGUI_STYLE_CLASS_BUTTON: target = RMGUI_SKIN_TARGET_BUTTON; break;
+    case RMGUI_STYLE_CLASS_DROPDOWN: target = RMGUI_SKIN_TARGET_DROPDOWN; break;
+    case RMGUI_STYLE_CLASS_LIST_ROW: target = RMGUI_SKIN_TARGET_LIST_ROW; break;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD: target = RMGUI_SKIN_TARGET_TEXT_FIELD; break;
+    case RMGUI_STYLE_CLASS_TAB: target = RMGUI_SKIN_TARGET_TAB; break;
+    case RMGUI_STYLE_CLASS_WINDOW: target = RMGUI_SKIN_TARGET_WINDOW; break;
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU: target = RMGUI_SKIN_TARGET_CONTEXT_MENU; break;
+    default: return -1;
+    }
+    bound = find_state(skins, target, RMGUI_SKIN_PART_FACE, 0, scale_percent);
+    if (bound == NULL) return -1;
+    skin = bound->declaration;
+    if (skin->mode != RMGUI_SKIN_NINE_PATCH || skin->left == 0 || skin->top == 0)
+        return 0;
+    width = skin->source.w / 2 < CORNER_SCAN_MAX ? skin->source.w / 2 : CORNER_SCAN_MAX;
+    height = skin->source.h / 2 < CORNER_SCAN_MAX ? skin->source.h / 2 : CORNER_SCAN_MAX;
+    for (y = 0, previous = width; y < height; ++y) {
+        const uint8_t *row = bound->sheet->pixels +
+            ((size_t)(skin->source.y + y) * (size_t)bound->sheet->width +
+             (size_t)skin->source.x) * 4;
+        for (x = 0; x < width && row[(size_t)x * 4 + 3] < 128; ++x)
+            ;
+        if (x == 0 || x > previous) break;
+        outside += previous = x;
+    }
+    radius_q4 = isqrt_bounded((int64_t)outside * 2560000 / 2146,
+                              16 * (width < height ? width : height));
+    scale = ((int64_t)scale_percent * 100 + skin->tier_percent / 2) / skin->tier_percent;
+    if (scale < 1) scale = 1;
+    return (int)((radius_q4 * scale + 800) / 1600);
 }
 
 /* WCAG sRGB transfer, rounded to linear Q24; painting performs no powers. */

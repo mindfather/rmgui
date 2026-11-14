@@ -449,6 +449,26 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=SPACE .*result=ACTIVATE
     receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*result=ACTIVATE' ||
     fail "x-button: SPACE and ENTER on the focused button did not both ACTIVATE"
 
+# x-corners: a hover glow and a drag lift take the corners their element is
+# painted with. Under the square builtin skin the BUTTON glow's radius is 0;
+# under lion the same glow, and the Settings window's lift shadow, carry the
+# skin art's nonzero radius. A host that leaves the radius to the layout node
+# (which declares none) reports 0 in all of them.
+f=$out/x-corners.txt
+show x-corners --page 0 --skin none --pointer live --advance 400 --receipt \
+    --skin lion --pointer 1,1 --pointer live --advance 400 --receipt ||
+    fail "x-corners did not run"
+receipt_has "$f" 1 '^rmgui-showcase: ANIM .* class=BUTTON .* shadow=add:[1-9][0-9]* .* radius=0$' &&
+    receipt_has "$f" 2 '^rmgui-showcase: ANIM .* class=BUTTON .* shadow=add:[1-9][0-9]* .* radius=[1-9][0-9]*$' ||
+    fail "x-corners: the BUTTON glow's radius is not the face's: $(grep ': ANIM ' "$f" | tr '\n' '|')"
+show x-corners-lift --page 0 --skin lion --click settings --advance 300 \
+    --pointer settings-part:MOVE --press --advance 150 --pointer @-120,60 \
+    --advance 150 --receipt ||
+    fail "x-corners-lift did not run"
+receipt_has "$out/x-corners-lift.txt" 1 \
+    '^rmgui-showcase: ANIM .* class=WINDOW .* shadow=over:[1-9][0-9]* .* radius=[1-9][0-9]*$' ||
+    fail "x-corners-lift: the lifted Settings window's shadow has no corner radius: $(grep ': ANIM ' "$out/x-corners-lift.txt" | tr '\n' '|')"
+
 # x-disabled: a DISABLED live BUTTON is not clickable. A click on it leaves
 # its state set DISABLED alone (no FOCUSED, no SELECTED), activates nothing
 # and still shakes for the refused press; once Tab alone has focused it,

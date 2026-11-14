@@ -350,7 +350,7 @@ static void resolve_progress(const rmgui_style_snapshot_t *style,
     out->min_thickness = scale(I(PROGRESS, min_thickness), percent);
     out->preferred_thickness = scale(I(PROGRESS, preferred_thickness), percent);
     out->border_width = scale(I(PROGRESS, border_width), percent);
-    out->radius = scale(I(PROGRESS, radius), percent);
+    out->corner_radius = out->radius = scale(I(PROGRESS, radius), percent);
     out->padding_x = out->padding_y = scale(I(PROGRESS, padding), percent);
     out->chunk_length = scale(I(PROGRESS, chunk_length), percent);
     out->chunk_gap = scale(I(PROGRESS, chunk_gap), percent);

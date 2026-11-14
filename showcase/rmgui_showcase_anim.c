@@ -545,12 +545,20 @@ static unsigned levels_of(size_t index)
     return levels;
 }
 
+/* The record `class_id` resolves to at the sheet's scale, with its skin
+ * art and so its face's corner radius; 0, or -1 when the installed
+ * declaration does not resolve it. */
+static int resolved_of(rmgui_style_class_t class_id, rmgui_style_resolved_t *out)
+{
+    return resolve(class_id, RMGUI_STYLE_STATE_NORMAL, out) != 0 ? -1 : 0;
+}
+
 /* The motion record `class_id` resolves to at the sheet's scale; 0, or -1
  * when the installed declaration does not resolve it. */
 static int style_of(rmgui_style_class_t class_id, rmgui_style_motion_resolved_t *out)
 {
     rmgui_style_resolved_t rs;
-    if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolved_of(class_id, &rs) != 0)
         return -1;
     *out = rs.motion;
     return 0;
@@ -1329,20 +1337,18 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
     return 0;
 }
 
-/* The visual of slot i's element at `node`: *t with the lean added,
- * *shadow; the RMGUI_ELEMENT_MOTION_VISUAL_ flags, 0 when it paints plainly
- * or its style does not resolve. */
-static unsigned visual_of(int i, const rmgui_layout_snapshot_node_t *node,
-                          rmgui_layer_transform_t *t, rmgui_layer_shadow_t *shadow)
+/* The visual of slot i's element: *t with the lean added, *shadow following
+ * the corners its class's painter draws; the RMGUI_ELEMENT_MOTION_VISUAL_
+ * flags, 0 when it paints plainly or its style does not resolve. */
+static unsigned visual_of(int i, rmgui_layer_transform_t *t, rmgui_layer_shadow_t *shadow)
 {
-    rmgui_style_motion_resolved_t style;
+    rmgui_style_resolved_t rs;
     unsigned flags;
 
-    if (style_of(slot_class(i), &style) != 0)
+    if (resolved_of(slot_class(i), &rs) != 0)
         return 0;
     flags = SHOW(rmgui_element_motion_visual)(SHOW(rmgui_motion_store_motion)(&an.store, i),
-                                              &style, node->corner_radius, g.scale_percent, t,
-                                              shadow);
+                                              &rs, t, shadow);
     if (lean_apply(&an.slots[i].lean, t))
         flags |= SHOW(RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM);
     return flags;
@@ -1367,7 +1373,7 @@ static void paint_open(rmgui_target_t *target, anim_paint_t *p, int i, size_t in
     size_t root = visual_root(snapshot, index);
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
-    unsigned flags = visual_of(i, node, &t, &shadow);
+    unsigned flags = visual_of(i, &t, &shadow);
 
     memset(p, 0, sizeof *p);
     if (glows(flags, &shadow) && root == index)
@@ -1407,7 +1413,7 @@ void anim_glows_under(rmgui_target_t *target, int prepare, size_t root)
             index >= snapshot->node_count || index == root ||
             animated_class(index) != slot_class(i) || !snapshot->nodes[index].visible ||
             visual_root(snapshot, index) != root ||
-            !glows(visual_of(i, &snapshot->nodes[index], &t, &shadow), &shadow))
+            !glows(visual_of(i, &t, &shadow), &shadow))
             continue;
         an.slots[i].glow_path = cast_glow(target, i, index, &snapshot->nodes[index], shadow,
                                           node_clip(root)) == 0
@@ -1546,32 +1552,29 @@ unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_
 }
 
 unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
-                          int corner_radius, rmgui_layer_transform_t *t,
-                          rmgui_layer_shadow_t *shadow)
+                          rmgui_layer_transform_t *t, rmgui_layer_shadow_t *shadow)
 {
     static const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
-    rmgui_style_motion_resolved_t style;
+    rmgui_style_resolved_t rs;
     unsigned flags;
 
     *t = identity;
     memset(shadow, 0, sizeof *shadow);
-    if (!lift->live || style_of(class_id, &style) != 0)
+    if (!lift->live || resolved_of(class_id, &rs) != 0)
         return 0;
-    flags = rmgui_element_motion_visual(&lift->motion, &style, corner_radius, g.scale_percent,
-                                        t, shadow);
+    flags = rmgui_element_motion_visual(&lift->motion, &rs, t, shadow);
     if (lean_apply(&lift->lean, t))
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
     return flags;
 }
 
 int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
-                   rmgui_rect_t clip, int corner_radius)
+                   rmgui_rect_t clip)
 {
     if (prepare) return -1;
-    lift->corner_radius = corner_radius;
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
-    unsigned flags = anim_lift_visual(lift, class_id, corner_radius, &t, &shadow);
+    unsigned flags = anim_lift_visual(lift, class_id, &t, &shadow);
 
     if (flags == 0 || an.host.mode != PAINT_NONE)
         return -1;
@@ -1659,7 +1662,7 @@ static size_t seen_ahead(seen_t *out)
             continue;
         node = &snapshot->nodes[index];
         root = visual_root(snapshot, index);
-        flags = visual_of(i, node, &t, &shadow);
+        flags = visual_of(i, &t, &shadow);
         if (glows(flags, &shadow)) {
             rmgui_layer_shadow_t glow = shadow;
             rmgui_rect_t clip = node_clip(root);
@@ -1693,7 +1696,7 @@ static size_t seen_ahead(seen_t *out)
         rmgui_layer_shadow_t shadow;
         unsigned flags;
         if (was->kind != SEEN_LIFT || lift == NULL || !lift->live) continue;
-        flags = anim_lift_visual(lift, lift->class_id, lift->corner_radius, &t, &shadow);
+        flags = anim_lift_visual(lift, lift->class_id, &t, &shadow);
         if (flags != 0) {
             const rmgui_layer_shadow_t *cast =
                 flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW ? &shadow : NULL;
@@ -1776,25 +1779,23 @@ const char *rmgui_showcase_anim_line(int n)
     const rmgui_element_motion_t *motion = rmgui_motion_store_motion(&an.store, i);
     uint64_t id = rmgui_motion_store_id(&an.store, i);
     static const char *const SHADOW_MODES[] = {"over", "add"};
-    rmgui_style_motion_resolved_t style;
+    rmgui_style_resolved_t rs;
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     size_t index = 0;
     int found;
-    int radius;
 
-    if (slot == NULL || style_of(slot_class(i), &style) != 0) {
+    if (slot == NULL || resolved_of(slot_class(i), &rs) != 0) {
         g.line[0] = '\0';
         return g.line;
     }
     found = snapshot != NULL && rmgui_layout_find(&g.kernel, id, &index) == 0 &&
             index < snapshot->node_count;
-    radius = found ? snapshot->nodes[index].corner_radius : 0;
-    (void)rmgui_element_motion_visual(motion, &style, radius, g.scale_percent, &t, &shadow);
+    (void)rmgui_element_motion_visual(motion, &rs, &t, &shadow);
     (void)snprintf(g.line, sizeof g.line,
                    "node=%u.%u role=%s class=%s levels=%c%c%c hover=%ld press=%ld lift=%ld "
                    "rest=%d moving=%d dx=%ld scale=%ld shadow=%s:%u blur=%d dy=%d path=%s "
-                   "turn=%ld sway=%d",
+                   "turn=%ld sway=%d radius=%d",
                    (unsigned)((id >> 20) & 0xfffffu), (unsigned)(id & 0xfffffu),
                    found ? role_name(g.roles[index].role) : "-",
                    CLASSES[slot_class(i)].name,
@@ -1812,7 +1813,7 @@ const char *rmgui_showcase_anim_line(int n)
                    (unsigned)shadow.color.a, shadow.color.a == 0 ? 0 : shadow.blur_px,
                    shadow.color.a == 0 ? 0 : shadow.offset_y, PATH_NAMES[slot->path],
                    (long)lean_turns(&slot->lean),
-                   rmgui_element_sway_is_moving(&slot->lean.sway));
+                   rmgui_element_sway_is_moving(&slot->lean.sway), shadow.corner_radius);
     return g.line;
 }
 

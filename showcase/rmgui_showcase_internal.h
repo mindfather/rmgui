@@ -1511,9 +1511,11 @@ void paint_scroll_default(rmgui_target_t *target, int prepare, const rmgui_scrol
  *                     after every pointer event; anim_lift_step steps it
  *                     by dt_ms of the showcase clock, 1 while it moves,
  *                     and drops it (layer freed) once at rest and let go;
- *                     anim_lift_visual is its lift of class `class_id`
- *                     plus the lean as `*t` and `*shadow` (identity and a
- *                     non-casting shadow when at rest), its
+ *                     anim_lift_visual is its lift of class `class_id`, its
+ *                     shadow following the corners the class's painter draws
+ *                     (rmgui_style_resolved_t.corner_radius), plus the lean
+ *                     as `*t` and `*shadow` (identity and a non-casting
+ *                     shadow when at rest), its
  *                     RMGUI_ELEMENT_MOTION_VISUAL_ flags; anim_lift_open
  *                     opens that visual over the element arranged at
  *                     `rect`, kept inside `clip`: the painters that follow
@@ -1581,17 +1583,15 @@ typedef struct {
     rmgui_layer_t layer;
     rmgui_rect_t rect;
     rmgui_style_class_t class_id;
-    int corner_radius;
     int live; /* motion and lean hold state: lifted, or not yet at rest */
 } anim_lift_t;
 void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,
                     rmgui_rect_t rect);
 unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_t dt_ms);
 unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
-                          int corner_radius, rmgui_layer_transform_t *t,
-                          rmgui_layer_shadow_t *shadow);
+                          rmgui_layer_transform_t *t, rmgui_layer_shadow_t *shadow);
 int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
-                   rmgui_rect_t clip, int corner_radius);
+                   rmgui_rect_t clip);
 void anim_lift_close(rmgui_target_t *target, int prepare);
 void anim_frame_done(void);
 int anim_damage_take(rmgui_rect_t *out);

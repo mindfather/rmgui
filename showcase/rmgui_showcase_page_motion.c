@@ -129,7 +129,6 @@ _Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
 /* Exhibit-only timing and geometry; all authored effect magnitudes live in
  * the resolved BUTTON motion record. */
 #define LIFT_RISE_PX 6
-#define SHADOW_RADIUS 3
 /* The card's largest sway angle, degrees. */
 #define SWAY_MAX_DEG 8
 /* Kick's impulse: two full leans of undamped swing. */
@@ -200,13 +199,27 @@ static int spring_moving(const rmgui_motion_spring_t *spring)
     return rmgui_motion_spring_step(&probe, 1);
 }
 
-/* The visual the driver gives `m` under the BUTTON record, for an element
- * whose corners are SHADOW_RADIUS. */
+/* The corner radius the BUTTON painter gives its face, and so the page's
+ * shadows and glows. */
+static int face_radius(void)
+{
+    rmgui_style_resolved_t rs;
+    return resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0
+               ? rs.corner_radius : 0;
+}
+
+/* The visual the driver gives `m` under the BUTTON record, whose corner
+ * radius the shadow and glow take from the same record that paints the
+ * buttons and the card. mo.motion is the record's motion until the style
+ * is next edited. */
 static unsigned element_visual(const rmgui_element_motion_t *m, rmgui_layer_transform_t *t,
                                rmgui_layer_shadow_t *shadow)
 {
-    return SHOW(rmgui_element_motion_visual)(m, &mo.motion, dpx(SHADOW_RADIUS),
-                                             g.scale_percent, t, shadow);
+    rmgui_style_resolved_t rs;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return SHOW(rmgui_element_motion_visual)(m, NULL, t, shadow);
+    rs.motion = mo.motion;
+    return SHOW(rmgui_element_motion_visual)(m, &rs, t, shadow);
 }
 
 /* `m`'s whole-pixel shake offset: its attention shake plus its refusal. */
@@ -569,12 +582,13 @@ static int build_stage(int parent)
     if (add_prose((int)column,
                   text_slot(NULL,
                             "The card's layer is %dx%d (RMGUI_LAYER_MAX_PX=%d), "
-                            "its shadow blur %d (RMGUI_LAYER_BLUR_MAX=%d). Below: "
-                            "one button painted plainly, then through "
+                            "its shadow blur %d (RMGUI_LAYER_BLUR_MAX=%d) and its "
+                            "shadow's corner radius %d, the BUTTON face's own. "
+                            "Below: one button painted plainly, then through "
                             "RMGUI_LAYER_IDENTITY.",
                             dpx(CARD_W), dpx(CARD_H), SHOW(RMGUI_LAYER_MAX_PX),
                             mo.motion.lift_shadow_blur_px,
-                            SHOW(RMGUI_LAYER_BLUR_MAX))) != 0 ||
+                            SHOW(RMGUI_LAYER_BLUR_MAX), face_radius())) != 0 ||
         add_box((int)column, 6, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_fixed((int)row, CELL_IDENTITY_PLAIN, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0 ||
         add_fixed((int)row, CELL_IDENTITY_LAYER, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0)

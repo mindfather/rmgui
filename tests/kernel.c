@@ -1668,6 +1668,42 @@ static void test_shape_overlay_precedence(void)
     rmgui_mask_free(&shape);
 }
 
+/* A node's shadow is cast by the rounded rect it is hit and clipped as. A
+ * kernel that publishes the declared shadow radius, here 40 or 0, rather
+ * than the node's clamped corner_radius leaves square halos behind rounded
+ * nodes; one that skips the clamp publishes 12 for a 10 x 10 node. */
+static void test_visual_shadow_follows_corner_radius(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, wide, small, plain;
+    const rmgui_layout_snapshot_t *s;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 60, 40); n.corner_radius = 12;
+    n.visual.enabled = 1; n.visual.shadow.blur_px = 4; n.visual.shadow.offset_y = 3;
+    n.visual.shadow.corner_radius = 40; n.visual.shadow.color.a = 100;
+    n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
+    n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
+    wide = add((int)root, &n);
+    n = fixed(3, 10, 10); n.corner_radius = 12;
+    n.visual.enabled = 1; n.visual.shadow.blur_px = 4; n.visual.shadow.color.a = 100;
+    n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
+    n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
+    small = add((int)root, &n);
+    n = fixed(4, 20, 20);
+    n.visual.enabled = 1; n.visual.shadow.blur_px = 4; n.visual.shadow.color.a = 100;
+    n.visual.shadow.corner_radius = 6; n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
+    n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
+    plain = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    s = rmgui_layout_snapshot(&g_k);
+    assert(s->nodes[wide].corner_radius == 12 && s->nodes[wide].visual.shadow.corner_radius == 12);
+    assert(s->nodes[small].corner_radius == 5 && s->nodes[small].visual.shadow.corner_radius == 5);
+    assert(s->nodes[plain].visual.shadow.corner_radius == 0);
+    assert(s->nodes[wide].visual.shadow.offset_y == 3 && s->nodes[wide].visual.shadow.blur_px == 4);
+    fresh();
+}
+
 int main(void)
 {
     test_layout_determinism_and_hit();
@@ -1705,6 +1741,7 @@ int main(void)
     test_shape_hits_and_update();
     test_shape_radius_and_clip();
     test_shape_overlay_precedence();
+    test_visual_shadow_follows_corner_radius();
     puts("layout kernel: all tests passed");
     return 0;
 }

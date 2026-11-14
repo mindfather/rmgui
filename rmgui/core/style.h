@@ -231,7 +231,16 @@ typedef struct rmgui_skin_binding rmgui_skin_binding_t;
  * Lengths are device px; enum values, percentages and ms remain unscaled.
  * Window inheritance sentinels are resolved. skin, skin_colors and their
  * backing storage are borrowed and must outlive use. Plain resolve leaves
- * them NULL; origins begin at framebuffer (0,0) and may be host-overridden. */
+ * them NULL; origins begin at framebuffer (0,0) and may be host-overridden.
+ *
+ * corner_radius is the corner radius, device px, of the rounded silhouette
+ * the library's painter gives the class's face, so a shadow, glow or cut-out
+ * that follows the face reads it from the record that paints it. With a
+ * skin bound (rmgui_style_resolve_with_skins), BUTTON, DROPDOWN, LIST_ROW,
+ * TEXT_FIELD, TAB, WINDOW and CONTEXT_MENU take it from the outside corner
+ * of the skin's FACE art; PROGRESS takes its authored `radius`; every other
+ * class, and any face drawn square, is 0. A host that paints its own face
+ * sets the field to that face's radius. */
 typedef struct {
     int min_width, min_height, padding_x, padding_y, gap, chevron_width;
     int font_px, line_height, track_height, thumb_width, indicator_size;
@@ -272,6 +281,7 @@ typedef struct {
     const rmgui_skin_binding_t *skin;
     const rmgui_style_colors_t *skin_colors;
     int scale_percent;
+    int corner_radius;
     int skin_origin_x, skin_origin_y;
 } rmgui_style_resolved_t;
 /* Shell-owned roles; no painted-state parameter. */

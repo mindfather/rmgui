@@ -314,30 +314,30 @@ static int element_shadow(const rmgui_element_motion_t *m,
 }
 
 unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
-                                     const rmgui_style_motion_resolved_t *style,
-                                     int corner_radius_px, int scale_percent,
+                                     const rmgui_style_resolved_t *rs,
                                      rmgui_layer_transform_t *t,
                                      rmgui_layer_shadow_t *shadow)
 {
     static const rmgui_layer_transform_t IDENTITY = RMGUI_LAYER_IDENTITY;
     unsigned flags = 0;
-    int offset_px;
+    int offset_px, scale_percent, corner_radius_px;
 
     if (t == NULL || shadow == NULL)
         return 0;
+    corner_radius_px = rs != NULL && rs->corner_radius > 0 ? rs->corner_radius : 0;
     *t = IDENTITY;
     *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
                                      RMGUI_DRAW_MODE_OVER};
-    if (m == NULL || style == NULL)
+    if (m == NULL || rs == NULL)
         return 0;
-    scale_percent = clamp(scale_percent, 1, 400);
-    offset_px = clamp((int64_t)shake_px(m, style) + refusal_px(m, style),
+    scale_percent = clamp(rs->scale_percent, 1, 400);
+    offset_px = clamp((int64_t)shake_px(m, &rs->motion) + refusal_px(m, &rs->motion),
                       -OFFSET_MAX_PX, OFFSET_MAX_PX);
     t->offset_x_q16 = offset_px * ONE;
-    t->scale_x_q16 = t->scale_y_q16 = element_scale(m, style);
+    t->scale_x_q16 = t->scale_y_q16 = element_scale(m, &rs->motion);
     if (offset_px != 0 || t->scale_x_q16 != ONE)
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
-    if (element_shadow(m, style, corner_radius_px, scale_percent, shadow))
+    if (element_shadow(m, &rs->motion, corner_radius_px, scale_percent, shadow))
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
     return flags;
 }
