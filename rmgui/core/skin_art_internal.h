@@ -75,6 +75,9 @@ typedef struct {
 #define SK_GLOBAL_SHEET_W 1024
 #define SK_TIERS 3
 static const int SK_TIER_PERCENT[SK_TIERS] = {100, 150, 200};
+/* Scales rmgui_skin_builtin_create_scaled generates a native tier for. */
+#define SK_NATIVE_MIN_PERCENT 50
+#define SK_NATIVE_MAX_PERCENT 400
 
 static inline int sk_px(int logical, int tier)
 {
@@ -422,8 +425,11 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                     x += w + 1;
                     if (h > row)
                         row = h;
-                    e.left = e.right = (uint16_t)sk_clamp(sk_px(ix, tier), 0, w / 2);
-                    e.top = e.bottom = (uint16_t)sk_clamp(sk_px(iy, tier), 0, h / 2);
+                    /* A tiled patch needs a centre to tile. */
+                    e.left = e.right = (uint16_t)sk_clamp(sk_px(ix, tier), 0,
+                        e.tile_edges || e.tile_center ? (w - 1) / 2 : w / 2);
+                    e.top = e.bottom = (uint16_t)sk_clamp(sk_px(iy, tier), 0,
+                        e.tile_edges || e.tile_center ? (h - 1) / 2 : h / 2);
                     scratch[count++] = e;
                 }
             }

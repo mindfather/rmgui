@@ -185,18 +185,22 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
  * The art's top left quadrant holds one quarter of the rounded outline,
  * wherever its nine-patch insets fall. Row by row, the pixels of alpha below
  * 128 that run from the left edge, while no row's run exceeds the one above
- * it, are the outside; they number r^2 (1 - pi/4) for a corner of radius r,
- * whatever its anti-aliasing, and a translucent interior does not extend
- * them. r is that count inverted in 1/16 px, capped at the quadrant, then
- * scaled as painting scales physical corners. */
+ * it, are the outside. When the runs reach 0 the whole corner was seen and
+ * its pixels number r^2 (1 - pi/4) whatever the anti-aliasing: r is that
+ * count inverted. When a translucent outline ends the runs early, each of the
+ * first CORNER_ROWS rows alone gives r = (x + t) + sqrt(2 x t) for a run x
+ * on the row centred t = y + 1/2 below the top, and r is their mean. Either
+ * way r is in 1/16 px, capped at the quadrant, then scaled as painting
+ * scales physical corners. */
+#define CORNER_ROWS 4
 static int face_corner_radius(const rmgui_skin_binding_t *skins,
                               rmgui_style_class_t class_id, int scale_percent)
 {
     unsigned target;
     const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
-    int width, height, outside = 0, previous, x, y;
-    int64_t scale, radius_q4;
+    int width, height, outside = 0, previous, rows = 0, closed = 0, x, y;
+    int64_t scale, radius_q4, rows_q4 = 0, limit_q4;
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON: target = RMGUI_SKIN_TARGET_BUTTON; break;
     case RMGUI_STYLE_CLASS_DROPDOWN: target = RMGUI_SKIN_TARGET_DROPDOWN; break;
@@ -214,17 +218,30 @@ static int face_corner_radius(const rmgui_skin_binding_t *skins,
         return 0;
     width = skin->source.w / 2 < CORNER_SCAN_MAX ? skin->source.w / 2 : CORNER_SCAN_MAX;
     height = skin->source.h / 2 < CORNER_SCAN_MAX ? skin->source.h / 2 : CORNER_SCAN_MAX;
+    limit_q4 = 16 * (width < height ? width : height);
     for (y = 0, previous = width; y < height; ++y) {
         const uint8_t *row = bound->sheet->pixels +
             ((size_t)(skin->source.y + y) * (size_t)bound->sheet->width +
              (size_t)skin->source.x) * 4;
         for (x = 0; x < width && row[(size_t)x * 4 + 3] < 128; ++x)
             ;
-        if (x == 0 || x > previous) break;
+        if (x == 0) {
+            closed = 1;
+            break;
+        }
+        if (x > previous) break;
         outside += previous = x;
+        if (rows < CORNER_ROWS) {
+            rows_q4 += 16 * (x + y) + 8 +
+                isqrt_bounded((int64_t)x * (2 * y + 1) * 256, limit_q4);
+            ++rows;
+        }
     }
-    radius_q4 = isqrt_bounded((int64_t)outside * 2560000 / 2146,
-                              16 * (width < height ? width : height));
+    if (closed || y == height)
+        radius_q4 = isqrt_bounded((int64_t)outside * 2560000 / 2146, limit_q4);
+    else
+        radius_q4 = rows ? rows_q4 / rows : 0;
+    if (radius_q4 > limit_q4) radius_q4 = limit_q4;
     scale = ((int64_t)scale_percent * 100 + skin->tier_percent / 2) / skin->tier_percent;
     if (scale < 1) scale = 1;
     return (int)((radius_q4 * scale + 800) / 1600);

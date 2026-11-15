@@ -13,8 +13,9 @@ typedef struct rmgui_skin_builtin rmgui_skin_builtin_t;
 size_t rmgui_skin_builtin_count(void);
 /** Static identifier at index, or NULL when index is out of range. */
 const char *rmgui_skin_builtin_name(size_t index);
-/** Create all native 100/150/200 percent tiers for a known identifier and valid
- * non-NULL snapshot. DPR2 uses native 200; scales above 200 reuse that tier.
+/** Create the 100/150/200 percent tiers for a known identifier and valid
+ * non-NULL snapshot. Resolving above 200 resamples the 200 tier; use
+ * rmgui_skin_builtin_create_scaled to generate the scale's own tier.
  * Returns NULL on invalid input or allocation/generation refusal, optionally
  * writing a NUL-terminated diagnostic to error when error_cap is nonzero.
  * Inputs are borrowed only during this call. No I/O or global style mutation.
@@ -23,12 +24,13 @@ const char *rmgui_skin_builtin_name(size_t index);
 rmgui_skin_builtin_t *rmgui_skin_builtin_create(
     const char *name, const rmgui_style_snapshot_t *snapshot,
     char *error, size_t error_cap);
-/** As rmgui_skin_builtin_create, except that for scale_percent in 100..200 the
+/** As rmgui_skin_builtin_create, except that for scale_percent in 50..400 the
  * tier nearest it (below 125 the first, below 175 the second, otherwise the
  * third) is generated natively at exactly scale_percent, so resolving at that
- * scale resamples no artwork. Sheet names keep identifying the three tier
- * slots, not their percentages. Other scale_percent values give the
- * 100/150/200 tiers. */
+ * scale resamples no artwork and the art's rounded ring meets the edges
+ * rmgui_window_frame_arrange lays out at that scale. Sheet names keep
+ * identifying the three tier slots, not their percentages. Other
+ * scale_percent values give the 100/150/200 tiers. */
 rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(
     const char *name, const rmgui_style_snapshot_t *snapshot, int scale_percent,
     char *error, size_t error_cap);

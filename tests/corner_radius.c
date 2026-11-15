@@ -3,11 +3,12 @@
  * the class's painter draws, so a shadow, glow or cut-out that takes its
  * radius from the record that paints cannot disagree with the pixels. For each
  * builtin skin, class and scale the face is painted onto transparent pixels
- * and the outside of its top left corner is counted (per row, the transparent
- * pixels running in from the left edge, while no row runs longer than the
- * one above it); the record's radius must be within 1 px per 100% of scale of
- * the radius whose anti-aliased circular corner, the silhouette layer.h's
- * shadows and rmgui_fb_blit_masked cast, leaves the closest count. The wrong
+ * and the outline of its top left corner is read (the transparent pixels
+ * running in from the left edge of its first rows); the record's radius must
+ * be within 1 px per 100% of scale of the radius whose anti-aliased circular
+ * corner, the silhouette layer.h's shadows and rmgui_fb_blit_masked cast,
+ * has the closest outline rows. The same radius must result from art whose
+ * interior is translucent. The wrong
  * implementations: a radius of 0 (what a host gets by declaring none) is off
  * by the art's radius on every rounded face, and art radii left in tier px
  * are off by the scale ratio wherever the scale is not the tier's.
@@ -20,7 +21,8 @@
 
 #define WIDTH 200
 #define HEIGHT 200
-#define MAX_RADIUS 32
+#define MAX_RADIUS 48
+#define OUTLINE_ROWS 4
 
 static int failures;
 
@@ -48,29 +50,26 @@ static const face_t FACES[] = {
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_CONTEXT_MENU, "CONTEXT_MENU"},
 };
 static const char *const SKINS[] = {"experience", "lion", "flat-hairline", "remix"};
-static const int SCALES[] = {100, 150, 200};
+static const int SCALES[] = {75, 100, 125, 150, 200, 250, 300, 400};
 
-/* The pixels outside the top left corner of `fb`: per row of the top left
- * HEIGHT/2 rows, those of alpha below 128 running in from the left edge,
- * counted while no row runs longer than the row above it. */
-static int outside_corner(const rmgui_fb_t *fb)
+/* The transparent pixels, alpha below 128, running in from the left edge of
+ * each of the first OUTLINE_ROWS rows of `fb`. They hold the corner's outline
+ * wherever the face's interior is translucent. */
+static void corner_runs(const rmgui_fb_t *fb, int runs[OUTLINE_ROWS])
 {
-    int count = 0, previous = WIDTH / 2, y;
-    for (y = 0; y < HEIGHT / 2; ++y) {
+    int y;
+    for (y = 0; y < OUTLINE_ROWS; ++y) {
         int run = 0;
         while (run < WIDTH / 2 &&
                fb->pixels[((size_t)y * WIDTH + (size_t)run) * 4 + 3] < 128)
             ++run;
-        if (run == 0 || run > previous)
-            break;
-        count += previous = run;
+        runs[y] = run;
     }
-    return count;
 }
 
-/* The radius range whose anti-aliased corner is closest in outside count to
+/* The radius range whose anti-aliased corner has outline rows closest to
  * `art`: [*lo, *hi]. */
-static void closest_radii(int art, int *lo, int *hi)
+static void closest_radii(const int art[OUTLINE_ROWS], int *lo, int *hi)
 {
     static unsigned char pixels[WIDTH * HEIGHT * 4], white[WIDTH * HEIGHT * 4];
     rmgui_fb_t fb = {WIDTH, HEIGHT, pixels}, source = {WIDTH, HEIGHT, white};
@@ -78,15 +77,17 @@ static void closest_radii(int art, int *lo, int *hi)
     memset(white, 255, sizeof white);
     *lo = *hi = 0;
     for (radius = 0; radius <= MAX_RADIUS; ++radius) {
-        int gap;
+        int runs[OUTLINE_ROWS], gap = 0, y;
         memset(pixels, 0, sizeof pixels);
         rmgui_fb_blit_masked(&fb, &source, (rmgui_rect_t){0, 0, WIDTH, HEIGHT},
                              (rmgui_rect_t){0, 0, WIDTH, HEIGHT},
                              (rmgui_rect_t){0, 0, WIDTH, HEIGHT},
                              (rmgui_rect_t){0, 0, WIDTH, HEIGHT}, radius,
                              (rmgui_color_t){255, 255, 255, 255});
-        gap = outside_corner(&fb) - art;
-        gap = gap < 0 ? -gap : gap;
+        corner_runs(&fb, runs);
+        for (y = 0; y < OUTLINE_ROWS; ++y)
+            if (art[y] < WIDTH / 2) /* a row clear across is interior, not outline */
+                gap += runs[y] < art[y] ? art[y] - runs[y] : runs[y] - art[y];
         if (best < 0 || gap < best) {
             best = gap;
             *lo = *hi = radius;
@@ -103,7 +104,7 @@ static void check_face(const rmgui_skin_binding_t *binding, const char *skin, in
     rmgui_fb_t fb = {WIDTH, HEIGHT, pixels};
     rmgui_style_resolved_t rs;
     char what[128];
-    int lo, hi, painted, art, slack = scale / 100 > 1 ? scale / 100 : 1;
+    int lo, hi, painted, art[OUTLINE_ROWS], slack = scale / 100 > 1 ? scale / 100 : 1;
     (void)snprintf(what, sizeof what, "%s %s at %d%%", skin, face->name, scale);
     if (rmgui_style_resolve_with_skins(rmgui_style_builtin(), binding, face->class_id, 0, 14,
                                        scale, &rs) != 0) {
@@ -118,10 +119,10 @@ static void check_face(const rmgui_skin_binding_t *binding, const char *skin, in
         expect(rs.corner_radius == 0, "a face with no art is square", what);
         return;
     }
-    art = outside_corner(&fb);
+    corner_runs(&fb, art);
     closest_radii(art, &lo, &hi);
-    (void)snprintf(what, sizeof what, "%s %s at %d%%: radius %d, painted corner %d px is %d..%d",
-                   skin, face->name, scale, rs.corner_radius, art, lo, hi);
+    (void)snprintf(what, sizeof what, "%s %s at %d%%: radius %d, outline rows %d,%d,%d,%d is %d..%d",
+                   skin, face->name, scale, rs.corner_radius, art[0], art[1], art[2], art[3], lo, hi);
     expect(rs.corner_radius >= lo - slack && rs.corner_radius <= hi + slack,
            "corner_radius matches the painted silhouette", what);
     if (rs.corner_radius > 0)
@@ -164,6 +165,54 @@ static void check_skins(void)
         }
     }
     expect(rounded >= 40, "rounded art was exercised", "fewer rounded faces than expected");
+}
+
+/* The radius is geometry, not colour: a translucent scheme's art, whose
+ * interior does not close the outline, resolves the radius of the opaque
+ * default's art at every native scale. */
+static void check_scheme_invariance(void)
+{
+    static const int NATIVE[] = {75, 100, 125, 150, 200, 250, 300, 400};
+    size_t skin, scale, face;
+    for (skin = 0; skin < sizeof SKINS / sizeof SKINS[0]; ++skin)
+        for (scale = 0; scale < sizeof NATIVE / sizeof NATIVE[0]; ++scale) {
+            rmgui_style_snapshot_t translucent = *rmgui_style_builtin();
+            char error[128], what[128];
+            rmgui_skin_builtin_t *plain = rmgui_skin_builtin_create_scaled(
+                SKINS[skin], rmgui_style_builtin(), NATIVE[scale], error, sizeof error);
+            rmgui_skin_builtin_t *glass;
+            expect(rmgui_style_scheme_apply(&translucent, RMGUI_STYLE_SCHEME_AERO) == 0,
+                   "scheme applies", "aero");
+            glass = rmgui_skin_builtin_create_scaled(SKINS[skin], &translucent, NATIVE[scale],
+                                                     error, sizeof error);
+            if (plain == NULL || glass == NULL) {
+                expect(0, "builtin skin creates", error);
+                rmgui_skin_builtin_destroy(plain);
+                rmgui_skin_builtin_destroy(glass);
+                continue;
+            }
+            for (face = 0; face < sizeof FACES / sizeof FACES[0]; ++face) {
+                rmgui_style_resolved_t a, b;
+                int difference;
+                if (rmgui_style_resolve_with_skins(rmgui_style_builtin(),
+                        rmgui_skin_builtin_binding(plain), FACES[face].class_id, 0, 14,
+                        NATIVE[scale], &a) != 0 ||
+                    rmgui_style_resolve_with_skins(&translucent,
+                        rmgui_skin_builtin_binding(glass), FACES[face].class_id, 0, 14,
+                        NATIVE[scale], &b) != 0) {
+                    expect(0, "resolve", SKINS[skin]);
+                    continue;
+                }
+                difference = a.corner_radius - b.corner_radius;
+                (void)snprintf(what, sizeof what, "%s %s at %d%%: default %d, aero %d",
+                               SKINS[skin], FACES[face].name, NATIVE[scale],
+                               a.corner_radius, b.corner_radius);
+                expect(difference >= -2 && difference <= 2,
+                       "translucent art resolves the same radius", what);
+            }
+            rmgui_skin_builtin_destroy(plain);
+            rmgui_skin_builtin_destroy(glass);
+        }
 }
 
 static void check_plain(void)
@@ -212,6 +261,7 @@ static void check_visual(void)
 int main(void)
 {
     check_skins();
+    check_scheme_invariance();
     check_plain();
     check_visual();
     if (failures != 0)

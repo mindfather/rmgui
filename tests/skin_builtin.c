@@ -807,6 +807,73 @@ static void steady_frames_and_retirement(void)
 }
 
 /*
+ * A skin created for a scale in 50..400 holds a tier of exactly that scale, and
+ * the frame rmgui_window_frame_arrange lays out at that scale is painted
+ * with no transparent pixel in its border ring (the border_width band inside
+ * the corner circle of the resolved radius, widened by one pixel of
+ * anti-aliasing), under an opaque and a translucent scheme. Scales between
+ * the sampled ones share their tier's arithmetic; the sample is dense enough
+ * that an off-by-one in a tier's rounding shows.
+ */
+static void native_frame_rings(void)
+{
+    static const rmgui_style_scheme_t native_schemes[] = {
+        RMGUI_STYLE_SCHEME_DEFAULT, RMGUI_STYLE_SCHEME_AERO
+    };
+    enum { FRAME_W = 360, FRAME_H = 240 };
+    for (size_t name = 0; name < sizeof names / sizeof names[0]; ++name)
+        for (size_t scheme = 0; scheme < 2; ++scheme)
+            for (int scale = 50; scale <= 400; scale += 7) {
+                rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+                rmgui_skin_builtin_t *owner;
+                rmgui_style_resolved_t resolved;
+                rmgui_window_frame_window_t window;
+                rmgui_fb_t fb = {0};
+                const rmgui_skin_bound_t *face;
+                char error[128];
+                CHECK(rmgui_style_scheme_apply(&snapshot, native_schemes[scheme]) == 0);
+                owner = rmgui_skin_builtin_create_scaled(names[name], &snapshot, scale,
+                                                         error, sizeof error);
+                if (owner == NULL) {
+                    fprintf(stderr, "skin-builtin: %s at %d%%: %s\n", names[name], scale, error);
+                    CHECK(owner != NULL);
+                }
+                CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+                    RMGUI_STYLE_CLASS_WINDOW, 0, 12, scale, &resolved) == 0);
+                face = NULL;
+                for (size_t i = 0; i < rmgui_skin_builtin_binding(owner)->count; ++i) {
+                    const rmgui_skin_t *d = rmgui_skin_builtin_binding(owner)->entries[i].declaration;
+                    if (d->target == RMGUI_SKIN_TARGET_WINDOW && d->part == RMGUI_SKIN_PART_FACE &&
+                        d->states == 0 && d->tier_percent == scale)
+                        face = &rmgui_skin_builtin_binding(owner)->entries[i];
+                }
+                CHECK(face != NULL);
+                CHECK(rmgui_window_frame_arrange(&resolved, (rmgui_rect_t){0, 0, FRAME_W, FRAME_H}, 40,
+                    RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+                    RMGUI_WINDOW_FRAME_RESIZABLE, 0, &window) == 0);
+                CHECK(rmgui_fb_alloc(&fb, FRAME_W, FRAME_H) == 0);
+                rmgui_fb_clear(&fb, (rmgui_color_t){0, 0, 0, 0});
+                rmgui_window_frame_paint(&fb, NULL, &resolved, &window,
+                    (rmgui_rect_t){0, 0, FRAME_W, FRAME_H}, NULL, NULL);
+                for (int y = 0; y < FRAME_H; ++y)
+                    for (int x = 0; x < FRAME_W; ++x) {
+                        int dx = x < FRAME_W - 1 - x ? x : FRAME_W - 1 - x;
+                        int dy = y < FRAME_H - 1 - y ? y : FRAME_H - 1 - y;
+                        long radius = resolved.corner_radius + 1, a = radius - dx, c = radius - dy;
+                        if (dx >= resolved.border_width && dy >= resolved.border_width) continue;
+                        if (dx < radius && dy < radius && a * a + c * c > radius * radius) continue;
+                        if (fb.pixels[((size_t)y * FRAME_W + (size_t)x) * 4 + 3] == 0) {
+                            fprintf(stderr, "skin-builtin: %s scheme %zu at %d%%: transparent ring pixel %d,%d\n",
+                                    names[name], scheme, scale, x, y);
+                            CHECK(0);
+                        }
+                    }
+                rmgui_fb_free(&fb);
+                rmgui_skin_builtin_destroy(owner);
+            }
+}
+
+/*
  * A window that is not the active one shows its Lion caption controls as
  * the DISABLED light gray face under every scheme and tier, apart from the
  * hover and press feedback on that gray; the active face stays coloured.
@@ -860,6 +927,7 @@ int main(void)
     source_texel_parity();
     independent_role_edits();
     allocation_failure_cleanup();
+    native_frame_rings();
     steady_frames_and_retirement();
     lion_inactive_captions();
     CHECK(live_bytes == initial_bytes && live_blocks == initial_blocks);

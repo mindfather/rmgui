@@ -41,6 +41,13 @@ int rmgui__skin_material(rmgui_fb_t *fb, rmgui_rect_t rect,
     return sk_art_material(fb, rect, palette, spec, id);
 }
 
+/* A sheet is SK_GLOBAL_SHEET_W wide, twice that above 200 percent, so that
+ * its height stays within the skin format's 4096 px at every native tier. */
+static int sheet_width(int tier_percent)
+{
+    return tier_percent > 200 ? 2 * SK_GLOBAL_SHEET_W : SK_GLOBAL_SHEET_W;
+}
+
 static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
     rmgui_skin_image_t images[SK_TIERS])
 {
@@ -54,9 +61,9 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
         int w = entry->source.w, h = entry->source.h, length;
         for (t = 0; t < SK_TIERS; ++t)
             if (entry->tier_percent == owner->tiers[t]) break;
-        if (t == SK_TIERS || w <= 0 || w > SK_GLOBAL_SHEET_W || h <= 0)
+        if (t == SK_TIERS || w <= 0 || h <= 0 || w > sheet_width(owner->tiers[t]))
             return -1;
-        if (cursors[t].x > SK_GLOBAL_SHEET_W - w) {
+        if (cursors[t].x > sheet_width(owner->tiers[t]) - w) {
             if (cursors[t].y >= INT_MAX - cursors[t].row) return -1;
             cursors[t].x = 0;
             cursors[t].y += cursors[t].row + 1;
@@ -72,18 +79,19 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
         if (!images[t].name) images[t].name = entry->sheet;
     }
     for (t = 0; t < SK_TIERS; ++t) {
+        int rows = sheet_width(owner->tiers[t]) / SK_GLOBAL_SHEET_W;
         heights[t] = cursors[t].y + cursors[t].row;
-        if (!images[t].name || heights[t] <= 0 || heights[t] > INT_MAX - height)
+        if (!images[t].name || heights[t] <= 0 || heights[t] > (INT_MAX - height) / rows)
             return -1;
-        height += heights[t];
+        height += heights[t] * rows;
     }
     if (rmgui_fb_alloc(&owner->storage, SK_GLOBAL_SHEET_W, height) != 0) return -1;
     height = 0;
     for (t = 0; t < SK_TIERS; ++t) {
-        owner->sheets[t] = (rmgui_fb_t){SK_GLOBAL_SHEET_W, heights[t],
+        owner->sheets[t] = (rmgui_fb_t){sheet_width(owner->tiers[t]), heights[t],
             owner->storage.pixels + (size_t)height * SK_GLOBAL_SHEET_W * 4u};
         images[t].sheet = &owner->sheets[t];
-        height += heights[t];
+        height += heights[t] * (sheet_width(owner->tiers[t]) / SK_GLOBAL_SHEET_W);
     }
     return 0;
 }
@@ -127,13 +135,14 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
     owner = calloc(1, sizeof *owner);
     if (!owner) goto fail;
     memcpy(owner->tiers, SK_TIER_PERCENT, sizeof owner->tiers);
-    if (scale_percent >= SK_TIER_PERCENT[0] && scale_percent <= SK_TIER_PERCENT[SK_TIERS - 1])
+    if (scale_percent >= SK_NATIVE_MIN_PERCENT && scale_percent <= SK_NATIVE_MAX_PERCENT)
         owner->tiers[scale_percent < 125 ? 0 : scale_percent < 175 ? 1 : 2] = scale_percent;
     if (sk_global_set(&builtin[index].style->geometry, builtin[index].name,
         builtin[index].kind, owner->tiers, owner->declarations, &owner->set, &height) != 0 ||
         prepare_sheets(owner, builtin[index].name, images) != 0) goto fail;
     if (builtin[index].kind == SK_EXPERIENCE) {
-        context.scratch = malloc(192u * 144u * 4u);
+        context.scratch = malloc((size_t)sk_px(96, owner->tiers[SK_TIERS - 1]) *
+            (size_t)sk_px(72, owner->tiers[SK_TIERS - 1]) * 4u);
         if (!context.scratch) goto fail;
     }
     for (i = 0; i < owner->set.count; ++i) {

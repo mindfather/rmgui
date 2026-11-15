@@ -134,7 +134,7 @@ static int referenced(const rmgui_skin_set_t *set, int skin)
  * generates a native tier for it, else 100 for the plain 100/150/200 tiers. */
 static int provider_scale(int scale)
 {
-    return scale < 100 || scale > 200 || scale == 150 || scale == 200 ? 100 : scale;
+    return scale < 50 || scale > 400 || scale == 150 || scale == 200 ? 100 : scale;
 }
 
 /* The provider scale whose artwork matches set's declarations of skin. */
