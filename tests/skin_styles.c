@@ -482,14 +482,17 @@ static void lion_window_material(void)
                 rmgui_rect_t ar = a->declaration->source, br = b->declaration->source;
                 const uint8_t *ap = pixel(a->sheet, ar.x + ar.w / 2, ar.y + ar.h / 2);
                 const uint8_t *bp = pixel(b->sheet, br.x + br.w / 2, br.y + br.h / 2);
-                int c, low = ap[0], high = ap[0];
+                int c, low = ap[0], high = ap[0], ilow = bp[0], ihigh = bp[0];
                 for (c = 0; c < 3; ++c) {
                     if (ap[c] < low) low = ap[c];
                     if (ap[c] > high) high = ap[c];
-                    require(delta(ap[c], bp[c]) <= 2, "lion-caption",
-                        "inactive marble loses its active hue");
+                    if (bp[c] < ilow) ilow = bp[c];
+                    if (bp[c] > ihigh) ihigh = bp[c];
                 }
                 require(high - low >= 48, "lion-caption", "marble is not saturated");
+                /* A window that is not active shows plain gray controls. */
+                require(ihigh - ilow < 32 && delta(gray(ap), gray(bp)) > 0,
+                    "lion-caption", "inactive marble is not the plain gray face");
             }
         }
     }

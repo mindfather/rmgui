@@ -411,7 +411,9 @@ Settings > INTERFACE pairs Colour scheme with Skin (`none`, `bevel-classic`,
 `flat-hairline`, `pixel-retro`, `experience`, `lion`); the scripted host also
 accepts `--skin NAME`. Skins supply structurally distinct neutral,
 scheme-tinted artwork; Experience's close/progress identities and Lion's
-traffic-light captions retain their semantic colours.
+traffic-light captions retain their semantic colours, except that the
+captions of an INACTIVE window are Lion's plain light gray (the DISABLED
+face; hover and press still shade it).
 Changing a scheme retains the skin; changing a skin retains edited colours
 and layout metrics. RESET restores the loaded style with skin `none`.
 Every Settings tab lists its rows in titled sections painted by

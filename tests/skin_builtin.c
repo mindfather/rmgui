@@ -806,6 +806,51 @@ static void steady_frames_and_retirement(void)
     rmgui_skin_cache_destroy(cache);
 }
 
+/*
+ * A window that is not the active one shows its Lion caption controls as
+ * the DISABLED light gray face under every scheme and tier, apart from the
+ * hover and press feedback on that gray; the active face stays coloured.
+ */
+static void lion_inactive_captions(void)
+{
+    static const rmgui_skin_part_t parts[] = {
+        RMGUI_SKIN_PART_CLOSE, RMGUI_SKIN_PART_MINIMIZE,
+        RMGUI_SKIN_PART_MAXIMIZE, RMGUI_SKIN_PART_RESTORE
+    };
+    static const int tiers[] = {100, 150, 200};
+    for (size_t scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme)
+        for (size_t tier = 0; tier < sizeof tiers / sizeof tiers[0]; ++tier) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            rmgui_skin_builtin_t *owner;
+            rmgui_style_resolved_t resolved;
+            int size = 14 * tiers[tier] / 100;
+            rmgui_rect_t face = {0, 0, size, size};
+            unsigned char pixels[4][32 * 32 * 4];
+            rmgui_fb_t fbs[4];
+            CHECK(rmgui_style_scheme_apply(&snapshot, schemes[scheme]) == 0);
+            owner = rmgui_skin_builtin_create_scaled("lion", &snapshot, tiers[tier], NULL, 0);
+            CHECK(owner != NULL);
+            CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+                RMGUI_STYLE_CLASS_WINDOW, 0, 12, tiers[tier], &resolved) == 0);
+            for (size_t part = 0; part < sizeof parts / sizeof parts[0]; ++part) {
+                static const unsigned states[4] = {
+                    0, RMGUI_STYLE_STATE_INACTIVE, RMGUI_STYLE_STATE_DISABLED,
+                    RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_HOVER
+                };
+                for (int i = 0; i < 4; ++i) {
+                    memset(pixels[i], 0, sizeof pixels[i]);
+                    fbs[i] = (rmgui_fb_t){size, size, pixels[i]};
+                    CHECK(rmgui_skin_paint(&fbs[i], &resolved, RMGUI_SKIN_TARGET_WINDOW,
+                        parts[part], states[i], face, face, 0, 0) == 1);
+                }
+                CHECK(memcmp(pixels[1], pixels[2], (size_t)size * size * 4) == 0);
+                CHECK(memcmp(pixels[1], pixels[0], (size_t)size * size * 4) != 0);
+                CHECK(memcmp(pixels[3], pixels[1], (size_t)size * size * 4) != 0);
+            }
+            rmgui_skin_builtin_destroy(owner);
+        }
+}
+
 int main(void)
 {
     size_t initial_bytes = live_bytes, initial_blocks = live_blocks;
@@ -816,6 +861,7 @@ int main(void)
     independent_role_edits();
     allocation_failure_cleanup();
     steady_frames_and_retirement();
+    lion_inactive_captions();
     CHECK(live_bytes == initial_bytes && live_blocks == initial_blocks);
     printf("skin-builtin: public ownership, tiers, tint, roles, failure cleanup and allocation-free record parity PASS digest=%08x\n", digest);
     return 0;

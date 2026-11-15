@@ -382,13 +382,19 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         SK_MATERIAL_CORNERS_ALL, 0};
     if (e->part == RMGUI_SKIN_PART_STRIPES) { stripes(fb, e, &p); return 0; }
     if (sk_global_caption(e->part)) {
+        int gray = (e->states & (GD | GI)) != 0;
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
             e->part == RMGUI_SKIN_PART_MINIMIZE ? 54 : 90);
-        p.border = blend(e->states & GD ? p.surface : p.accent, sk_grey(0, 255), 64);
+        /* A window that is not the active one shows plain light gray controls,
+         * the DISABLED face; hover and press on it keep their usual lightening
+         * and darkening of that gray. */
+        if (gray) p.accent = blend(p.panel, p.surface, 128);
+        p.border = blend(gray ? p.surface : p.accent, sk_grey(0, 255), 64);
         if (e->states & GF) p.border = blend(p.border, p.focus, 32);
         s.border_px = e->tier_percent < 200 ? 1 : e->tier_percent / 100;
         s.radius_px = r.h / 2;
         s.states |= GS;
+        if ((e->states & GI) && !(e->states & (GH | GP))) s.states |= GD;
         s.states &= ~(GI | GF | GA);
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         result = metal(fb, e, &p, s);
