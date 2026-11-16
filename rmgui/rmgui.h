@@ -118,14 +118,14 @@
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 8
-#define RMGUI_VERSION_PATCH 3
-#define RMGUI_VERSION_STRING "0.8.3"
+#define RMGUI_VERSION_MINOR 9
+#define RMGUI_VERSION_PATCH 0
+#define RMGUI_VERSION_STRING "0.9.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly, or a public symbol is removed.
  * Headers and archive agree exactly when rmgui_abi_version() == RMGUI_ABI_VERSION. */
-#define RMGUI_ABI_VERSION 8
+#define RMGUI_ABI_VERSION 9
 
 /* The version the linked archive was built as: a static NUL-terminated
  * "MAJOR.MINOR.PATCH" string, never NULL. */
