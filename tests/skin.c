@@ -753,7 +753,7 @@ static void field_chrome_hooks(void)
     rmgui_field_layout_t layout = {0};
     rmgui_field_action_t action = {"", RMGUI_FIELD_SLOT_TRAIL, 0};
     rmgui_field_actions_t actions = {&action, 1};
-    rmgui_field_metrics_t metrics = {&font, 14, 16, 1, 100, 0};
+    rmgui_field_metrics_t metrics = {&font, 14, 16, 1, 100, 0, NULL};
     rmgui_input_t input = {0};
     rmgui_rect_t box = {10, 12, 90, 32}, clip;
     char text[64] = "a\nb\nc\nd\ne\nf\ng\nh";

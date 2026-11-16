@@ -42,6 +42,7 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs, const rmgu
     metrics.min_rows = entry == &g.field_entry ? FIELD_MIN_ROWS : 1;
     metrics.max_rows = entry == &g.field_entry ? FIELD_MAX_ROWS : 0;
     metrics.scale_percent = g.scale_percent;
+    metrics.style = showcase_scroll_style(&g.style);
     return metrics;
 }
 

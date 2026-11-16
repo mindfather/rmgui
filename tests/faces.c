@@ -603,7 +603,7 @@ static void check_field_disabled_mid_drag(void)
     static char text[64] = "hello world this is text";
     const rmgui_rect_t rect = {0, 0, 300, 24};
     const rmgui_rect_t content = {2, 2, 296, 20};
-    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0, NULL};
     rmgui_field_t field;
     rmgui_field_layout_t layout;
     rmgui_input_t in;
@@ -634,7 +634,7 @@ static void check_field_bar_cancel(void)
         "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n";
     const rmgui_rect_t rect = {0, 0, 300, 64};
     const rmgui_rect_t content = {2, 2, 296, 60};
-    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0, NULL};
     int cancel;
 
     for (cancel = 0; cancel < 3; ++cancel) {
@@ -677,6 +677,88 @@ static void check_field_bar_cancel(void)
         (void)rmgui_field_input(&field, &layout, rect, &in);
         EXPECT(field.view_row > 0, "fresh field scrollbar drag %d moves", cancel);
     }
+}
+
+/*
+ * A field's embedded scrollbar follows the style in its metrics: arrows from
+ * an installed snapshot are laid out, painted and worked (one row per press,
+ * more per held repeat), and a style the metrics do not name leaves the bar
+ * as the built-in's.
+ */
+static void check_field_bar_steppers(void)
+{
+    static char text[256] =
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n";
+    const rmgui_rect_t rect = {0, 0, 120, 64};
+    const rmgui_rect_t content = {2, 2, 116, 60};
+    rmgui_style_snapshot_t installed = *rmgui_style_builtin();
+    rmgui_field_metrics_t plain = {&g_font, 14, 16, 1, 100, 0, NULL};
+    rmgui_field_metrics_t steppers = plain;
+    rmgui_field_t field = {0};
+    rmgui_field_layout_t layout = {0};
+    rmgui_rect_t increment, decrement;
+    rmgui_input_t in;
+    rmgui_style_resolved_t rs;
+    static uint8_t with_arrows[(size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL];
+    static uint8_t without[(size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL];
+    rmgui_fb_t fb_with = {FB_W, FB_H, with_arrows}, fb_without = {FB_W, FB_H, without};
+    size_t y, x, differing = 0;
+
+    installed.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
+    steppers.style = &installed;
+    field.multiline = 1;
+    EXPECT(rmgui_field_bind(&field, text, sizeof text - 1) == 0, "stepper field bind");
+    field.view_row = 0;
+    field.view_explicit = 1;
+    EXPECT(rmgui_field_layout(&field, &plain, content, &layout) == 0 && layout.has_bar,
+           "stepper field setup");
+    EXPECT(layout.bar.vertical.decrement.w == 0 && layout.bar.vertical.increment.w == 0,
+           "a field without a style lays out the built-in bar, no arrows");
+    EXPECT(rmgui_field_layout(&field, &steppers, content, &layout) == 0 &&
+               layout.bar.vertical.decrement.h > 0 && layout.bar.vertical.increment.h > 0,
+           "a field whose metrics name a style with arrows lays them out");
+    decrement = layout.bar.vertical.decrement;
+    increment = layout.bar.vertical.increment;
+
+    resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs);
+    blank(&fb_with);
+    blank(&fb_without);
+    rmgui_field_paint(&fb_with, &g_font, &rs, rect, rect, &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+    EXPECT(rmgui_field_layout(&field, &plain, content, &layout) == 0, "stepper field relayout");
+    rmgui_field_paint(&fb_without, &g_font, &rs, rect, rect, &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+    for (y = (size_t)decrement.y; y < (size_t)(decrement.y + decrement.h); ++y)
+        for (x = (size_t)decrement.x; x < (size_t)(decrement.x + decrement.w); ++x)
+            differing += memcmp(with_arrows + (y * FB_W + x) * RMGUI_FB_BYTES_PER_PIXEL,
+                                without + (y * FB_W + x) * RMGUI_FB_BYTES_PER_PIXEL,
+                                RMGUI_FB_BYTES_PER_PIXEL) != 0;
+    EXPECT(differing > 0, "the field paints the arrow the style asks for");
+
+    EXPECT(rmgui_field_layout(&field, &steppers, content, &layout) == 0, "stepper relayout");
+    EXPECT(field.view_row == 0 && rmgui_field_step(&field, &layout, 500) == 0,
+           "stepping a field with no held arrow moves nothing");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, increment.x + increment.w / 2,
+                 increment.y + increment.h / 2);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    EXPECT(field.capture == 2 && field.view_row == 1 && field.view_explicit,
+           "pressing the increment arrow scrolls one row and captures (row %u)",
+           (unsigned)field.view_row);
+    EXPECT(rmgui_field_step(&field, &layout, 399) == 0 && field.view_row == 1,
+           "no repeat before the style's delay");
+    EXPECT(rmgui_field_step(&field, &layout, 1) == 1 && field.view_row == 2,
+           "the first repeat moves one row (row %u)", (unsigned)field.view_row);
+    EXPECT(rmgui_field_step(&field, &layout, 120) == 1 && field.view_row == 4,
+           "two intervals caught up at once move two rows (row %u)", (unsigned)field.view_row);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    EXPECT(field.capture == 0 && rmgui_field_step(&field, &layout, 500) == 0 && field.view_row == 4,
+           "a released arrow stops repeating");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, decrement.x + decrement.w / 2,
+                 decrement.y + decrement.h / 2);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    EXPECT(field.view_row == 3, "pressing the decrement arrow scrolls one row up (row %u)",
+           (unsigned)field.view_row);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    (void)rmgui_field_input(&field, &layout, rect, &in);
 }
 
 /* The flag set every pre-flags standard window had: close, minimize and
@@ -1394,6 +1476,7 @@ int main(int argc, char **argv)
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();
     check_field_bar_cancel();
+    check_field_bar_steppers();
     check_window_frame_refusals(&fb, before);
     check_window_frame_drag();
     check_window_frame_control_masks(&fb, before);

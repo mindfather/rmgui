@@ -410,7 +410,7 @@ static void sk_paint_form(rmgui_target_t *target, int prepare, int skinned, rmgu
         (void)snprintf(text, sizeof text, "%s", "Skin field");
         if (rmgui_field_bind(&field, text, sizeof text - 1) == 0) {
             rmgui_field_metrics_t metrics = {&g.font, rs.font_px, rs.line_height, 1,
-                                             g.scale_percent, 1};
+                                             g.scale_percent, 1, NULL};
             if (rmgui_field_layout(&field, &metrics,
                                    rmgui_paint_content_box(
                                        box, rmgui_paint_face_inset(

@@ -377,7 +377,8 @@ static int metrics_valid(const rmgui_field_metrics_t *m)
 static int metrics_equal(const rmgui_field_metrics_t *a, const rmgui_field_metrics_t *b)
 {
     return a->font == b->font && a->font_px == b->font_px && a->line_height == b->line_height &&
-           a->min_rows == b->min_rows && a->scale_percent == b->scale_percent;
+           a->min_rows == b->min_rows && a->scale_percent == b->scale_percent &&
+           a->style == b->style;
 }
 
 static int bar_width(const rmgui_field_metrics_t *metrics)
@@ -760,7 +761,7 @@ static void place_bar(rmgui_field_layout_t *layout)
     layout->bar.axes = RMGUI_SCROLL_AXES_Y;
     layout->bar.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
     layout->bar.scale_percent = layout->metrics.scale_percent;
-    layout->bar.style = NULL;
+    layout->bar.style = layout->metrics.style;
     layout->bar.offset_y = (int)layout->first * line_height;
     rmgui_scroll_layout(&layout->bar, layout->content.w,
                         (int)layout->rows * line_height,
@@ -1513,7 +1514,8 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
                           layout->metrics.line_height, text_clip, rs->text);
     if (layout->has_bar) {
         rmgui_style_resolved_t bar;
-        if (rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_SCROLLBAR,
+        if (rmgui_style_resolve(layout->metrics.style != NULL ? layout->metrics.style : rmgui_style_builtin(),
+            RMGUI_STYLE_CLASS_SCROLLBAR,
             RMGUI_STYLE_STATE_NORMAL, layout->metrics.font_px,
             layout->bar.scale_percent, &bar) == 0) {
             bar.background = rs->background;
@@ -1683,15 +1685,56 @@ static int scroll_to(rmgui_field_t *self, rmgui_field_layout_t *layout, int64_t 
     return 1;
 }
 
+/* Whole rows one arrow step moved the bar by `delta` pixels: at least one, and
+ * exact when several repeats were caught up at once. */
+static int arrow_rows(const rmgui_field_layout_t *layout, int delta)
+{
+    rmgui_style_resolved_t rs;
+    int64_t step = 1, magnitude = delta < 0 ? -(int64_t)delta : delta;
+
+    if (rmgui_style_resolve(layout->metrics.style != NULL ? layout->metrics.style : rmgui_style_builtin(),
+                            RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, 14,
+                            layout->bar.scale_percent, &rs) == 0 && rs.step_size > 0)
+        step = rs.step_size;
+    return (int)((magnitude + step - 1) / step);
+}
+
+/* Move the window by what the bar did: an arrow moves rows, any other part
+ * names the offset it wants. */
+static int bar_moved(rmgui_field_t *self, rmgui_field_layout_t *layout, int before, int value)
+{
+    int line_height = layout->metrics.line_height;
+    uint8_t pressed = layout->bar.vertical.pressed;
+
+    if (pressed == RMGUI_SCROLL_PART_DECREMENT || pressed == RMGUI_SCROLL_PART_INCREMENT) {
+        int rows = arrow_rows(layout, value - before);
+        return scroll_to(self, layout,
+                         (int64_t)layout->first + (pressed == RMGUI_SCROLL_PART_DECREMENT ? -rows : rows));
+    }
+    return scroll_to(self, layout, ((int64_t)value + line_height / 2) / line_height);
+}
+
 static void bar_event(rmgui_field_t *self, rmgui_field_layout_t *layout,
                       const rmgui_input_t *in, rmgui_input_result_t *result)
 {
+    int before = layout->bar.offset_y;
     rmgui_input_result_t bar = rmgui_scroll_input(&layout->bar, in);
-    int line_height = layout->metrics.line_height;
 
-    if (bar.kind == RMGUI_INPUT_RESULT_CHANGE &&
-        scroll_to(self, layout, ((int64_t)bar.value + line_height / 2) / line_height))
+    if (bar.kind == RMGUI_INPUT_RESULT_CHANGE && bar_moved(self, layout, before, bar.value))
         result->repaint = 1;
+}
+
+int rmgui_field_step(rmgui_field_t *self, rmgui_field_layout_t *layout, uint16_t dt_ms)
+{
+    int before;
+
+    if (self == NULL || layout == NULL || dt_ms == 0 || !layout_current(layout, self) ||
+        !layout->has_bar || self->capture != CAPTURE_BAR)
+        return 0;
+    before = layout->bar.offset_y;
+    if (!rmgui_scroll_step(&layout->bar, dt_ms) || layout->bar.offset_y == before)
+        return 0;
+    return bar_moved(self, layout, before, layout->bar.offset_y);
 }
 
 static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgui_rect_t rect,
@@ -1717,7 +1760,9 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
         result->repaint = 1;
         return;
     }
-    if (current && layout->has_bar && contains(bar, x, y)) {
+    if (current && layout->has_bar &&
+        (contains(bar, x, y) || contains(layout->bar.vertical.decrement, x, y) ||
+         contains(layout->bar.vertical.increment, x, y))) {
         self->capture = CAPTURE_BAR;
         bar_event(self, layout, in, result);
         return;

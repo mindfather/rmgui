@@ -2016,9 +2016,10 @@ static void class_paint(rmgui_target_t *target, int prepare, size_t index, const
         paint_glyphs_button(target, prepare, node);
 }
 
-/* The class pages' clocks: the FIELD page's glyph motion, the SLIDER
- * page's thumb glide and the WINDOW page's desktop lifts age by `dt_ms`
- * and wake the host every frame while they move. Other class pages idle. */
+/* The class pages' clocks: the FIELD page's glyph motion and its scrollbar
+ * arrow repeat, the SLIDER page's thumb glide and the WINDOW page's desktop
+ * lifts age by `dt_ms` and wake the host every frame while they move. Other
+ * class pages idle. */
 static unsigned class_advance(uint16_t dt_ms)
 {
     if (!page_is_class(g.page))
@@ -2026,7 +2027,10 @@ static unsigned class_advance(uint16_t dt_ms)
     switch (page_class(g.page)) {
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
-        return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ? 1u : 0u;
+        if (dt_ms && SHOW(rmgui_field_step)(&g.field_entry, &g.field_layout, dt_ms))
+            damage_full();
+        return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ||
+               g.field_layout.bar.vertical.repeat_ms ? 1u : 0u;
     case RMGUI_STYLE_CLASS_SLIDER:
         (void)SHOW(rmgui_motion_tween_step)(&ex.glide, dt_ms);
         return ex.glide.elapsed_ms < ex.glide.duration_ms ? 1u : 0u;

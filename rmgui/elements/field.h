@@ -76,9 +76,9 @@ typedef struct {
  *       inserts a line break, UP/DOWN move between rows, nothing submits
  *       from a key).
  *   actions: the action buttons inside the field (NULL: none); host-owned.
- *   Action chrome consults BUTTON/FACE; the embedded scrollbar borrows the
- *   field's skin binding. Action labels, caret and selection remain owned
- *   by the field.
+ *   Action chrome consults BUTTON/FACE; the embedded scrollbar follows the
+ *   metrics' style and the field's skin binding. Action labels, caret and
+ *   selection remain owned by the field.
  * Every other member is read-only for hosts except the DISABLED bit of
  * `states`; hosts never write the bytes of `text`.
  *   view_row, view_explicit: when view_explicit is 1 the window is pinned with
@@ -110,6 +110,12 @@ typedef struct {
  * with it); rmgui_field_paint draws with the same font. font_px and
  * line_height are > 0; min_rows >= 1 is the minimum visible row count;
  * scale_percent is 1..400 and sizes the scrollbar gutter in device pixels.
+ * style is the snapshot the embedded scrollbar resolves from, the pointer a
+ * host gives rmgui_scroll_t.style (NULL: the built-in): it sets the bar's
+ * geometry (arrows, minimum thumb, track action, repeat timing) and metrics,
+ * and colours come from the field's resolved style and skin binding. It is
+ * borrowed like font and must outlive the layouts produced with these
+ * metrics; a layout re-lays itself when the pointer changes.
  * max_rows >= 0 is read by rmgui_field_measure only: 0 sizes the field at
  * min_rows; > 0 lets the measured height follow the rows the text wraps to,
  * between min_rows and min(max_rows, RMGUI_FIELD_VISIBLE_MAX) (never below
@@ -118,6 +124,7 @@ typedef struct {
 typedef struct {
     const rmgui_font_t *font;
     int font_px, line_height, min_rows, scale_percent, max_rows;
+    const rmgui_style_snapshot_t *style;
 } rmgui_field_metrics_t;
 
 /* One wrapped row: bytes [start, end) are drawn; `width` is their pixel width. */
@@ -284,6 +291,16 @@ void rmgui_field_paint_to(rmgui_target_t *, rmgui_font_t *,
  */
 rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
                                        rmgui_rect_t rect, const rmgui_input_t *in);
+
+/*
+ * Advance a held scrollbar arrow by dt_ms (rmgui_scroll_step's countdown and
+ * catch-up), moving the window one row per repeat and keeping `layout`
+ * current. A press on an arrow moves one row at once through
+ * rmgui_field_input; a host that wants hold-to-repeat calls this each frame
+ * while the field's capture is 2. Returns 1 when the window moved, otherwise
+ * 0 (also for NULL arguments, a stale layout, dt_ms 0 or no held arrow).
+ */
+int rmgui_field_step(rmgui_field_t *self, rmgui_field_layout_t *layout, uint16_t dt_ms);
 
 /*
  * Glyph motion: a caller-owned record of a field's most recent edits that
