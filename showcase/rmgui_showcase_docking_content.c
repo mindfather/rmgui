@@ -281,8 +281,6 @@ static int flow_wrap_at(rmgui_target_t *target, int prepare, flow_t *flow, int x
     if (text == NULL)
         return -1;
     length = strlen(text);
-    if (length >= RMGUI_TEXT_MEASURE_CAP)
-        return -1;
     line_height = rmgui_font_line_height(font_px);
     if (line_height <= 0)
         return -1;
@@ -292,7 +290,7 @@ static int flow_wrap_at(rmgui_target_t *target, int prepare, flow_t *flow, int x
         if (rmgui_text_flow_line_prefix(text, length, offset, font_px, width,
                                         rmgui_font_measure_layout,
                                         rmgui_font_measure_prefix, &g.font,
-                                        &line) != 0 || line.next <= offset)
+                                        NULL, 0, &line) != 0 || line.next <= offset)
             return -1;
         if (line.end > offset)
             text_n_at(target, prepare, flow, x, flow->y, width, text + offset,

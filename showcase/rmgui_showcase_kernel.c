@@ -139,9 +139,10 @@ static int declare_cell_grid(rmgui_layout_node_t *cell)
     rmgui_layout_grid_t grid;
     memset(&grid, 0, sizeof grid);
     grid.column_count = 2;
-    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
-    grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-    grid.columns[1].value = 1;
+    static const rmgui_layout_grid_column_t columns[] = {
+        {RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC, 0},
+        {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1}};
+    grid.columns = columns;
     grid.column_gap = dpx(MARGIN);
     grid.row_gap = dpx(2);
     return rmgui_layout_grid_declare(&g.kernel, &grid, &cell->grid);
@@ -495,7 +496,7 @@ static int in_settings_window(size_t index)
 {
     int node = (int)index;
     int depth;
-    for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; node >= 0 && depth < RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         if (g.roles[node].role == ROLE_SETTINGS)
             return 1;
         node = rmgui_layout_links(&g.kernel, (size_t)node).parent;
@@ -601,8 +602,8 @@ int add_kernel_body(int sheet)
     rmgui_layout_node_t node;
     rmgui_layout_grid_t grid;
     rmgui_scroll_t scroll;
-    uint16_t handle = 0;
-    uint16_t scroll_handle = 0;
+    uint32_t handle = 0;
+    uint32_t scroll_handle = 0;
     size_t viewport_index = 0;
     size_t grid_index = 0;
     int i;
@@ -612,12 +613,11 @@ int add_kernel_body(int sheet)
      * ran the last four rows off the bottom of a 760 px sheet. */
     memset(&grid, 0, sizeof grid);
     grid.column_count = 3;
-    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-    grid.columns[0].value = 1;
-    grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-    grid.columns[1].value = 1;
-    grid.columns[2].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-    grid.columns[2].value = 1;
+    static const rmgui_layout_grid_column_t columns[] = {
+        {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1},
+        {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1},
+        {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1}};
+    grid.columns = columns;
     grid.column_gap = dpx(MARGIN);
     grid.row_gap = dpx(ROW_GAP);
     if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {

@@ -19,7 +19,7 @@ static int contains(rmgui_rect_t r, int x, int y)
 static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
                                    int consumed)
 {
-    rmgui_input_result_t r;
+    rmgui_input_result_t r = {0};
     r.kind = kind;
     r.value = value;
     r.consumed = (unsigned char)consumed;
@@ -356,6 +356,8 @@ rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
             break;
         case RMGUI_INPUT_KIND_WHEEL:
         case RMGUI_INPUT_KIND_TEXT:
+            break;
+        default:
             break;
         }
     }

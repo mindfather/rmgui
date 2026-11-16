@@ -53,7 +53,7 @@ static void skeleton_fixture(unsigned op)
         rmgui_target_t child=reset(&native_child,rect.w,rect.h);
         rmgui_draw_fill_rect_to(&child,(rmgui_rect_t){0,0,rect.w,rect.h},color);
         rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
-        rmgui_layer_shadow_t shadow={3,4,4,3,{23,31,51,179},RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_shadow_t shadow={3,4,{4,4,4,4},3,{23,31,51,179},RMGUI_DRAW_MODE_OVER};
         CHECK(rmgui_layer_composite_to(&target,&child,rect,clip,&transform,&shadow)==0);
         break;
     }
@@ -150,6 +150,30 @@ static void capability_matrix(rmgui_native_t *native)
         printf("PASS native supported-family prepare/cancel op=%u name=%s prepare-draws=%zu prepare-passes=%zu\n",
             op,rmgui__native_op_table[op].name,traced_draws-draws,traced_passes-passes_before);
     }
+    for (unsigned corner=0;corner<4;++corner) {
+        skeleton_fixture(RMGUI_CMD_LAYER_SHADOW);
+        rmgui_target_array_args_t array;
+        rmgui_target_layer_shadow_args_t args;
+        memcpy(&array,native_record.commands[0].data,sizeof array);
+        memcpy(&args,native_record.stream.payload+array.offset,sizeof args);
+        if (corner==0) args.shadow.radii.top_left=1;
+        if (corner==1) args.shadow.radii.top_right=1;
+        if (corner==2) args.shadow.radii.bottom_right=1;
+        if (corner==3) args.shadow.radii.bottom_left=1;
+        memcpy(native_record.stream.payload+array.offset,&args,sizeof args);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        size_t draws=traced_draws, passes=traced_passes, copies=traced_upload_copies;
+        rmgui_native_stats_t before=rmgui_native_stats(native);
+        guard(1);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+        guard(0);
+        CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_LAYER_SHADOW);
+        CHECK(!native->ready && !native->stream && native_record.stream.phase==2);
+        CHECK(traced_draws==draws && traced_passes==passes && traced_upload_copies==copies);
+        rmgui_native_stats_t after=rmgui_native_stats(native);
+        CHECK(memcmp(&before,&after,sizeof before)==0);
+    }
+    result("native-asymmetric-layer-shadow-refuses-before-GPU-work",1);
     rmgui_target_t root=reset(&native_record,W,H);
     rmgui_draw_fill_rect_to(&root,(rmgui_rect_t){1,1,5,4},color);
     rmgui_target_t child=reset(&native_child,9,7);

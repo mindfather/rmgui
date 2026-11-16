@@ -17,27 +17,26 @@ static int scaled(int px, int scale_percent)
 }
 
 int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
-                      size_t count, unsigned selected_mask)
+                      size_t count, uint8_t *selected, size_t capacity)
 {
-    unsigned lowest = selected_mask & (0u - selected_mask);
-
-    if (self == NULL ||
+    size_t first = RMGUI_CHOICE_NONE, selected_count = 0;
+    if (self == NULL || selected == NULL ||
         (kind != RMGUI_CHOICE_KIND_CHECK && kind != RMGUI_CHOICE_KIND_RADIO) ||
-        count == 0 || count > RMGUI_CHOICE_MAX_OPTIONS ||
-        (selected_mask >> count) != 0 ||
-        (kind == RMGUI_CHOICE_KIND_RADIO &&
-         (selected_mask == 0 || lowest != selected_mask)))
+        count == 0 || count > INT_MAX || count > capacity)
         return -1;
-    self->kind = (uint8_t)kind;
-    self->count = (uint8_t)count;
-    self->selected = (uint8_t)selected_mask;
-    self->hover = RMGUI_CHOICE_NONE;
-    self->pressed = RMGUI_CHOICE_NONE;
-    self->focus = 0;
-    while (lowest > 1u) {
-        lowest >>= 1;
-        ++self->focus;
+    for (size_t i = 0; i < count; ++i) {
+        if (selected[i] > 1) return -1;
+        if (selected[i]) {
+            if (first == RMGUI_CHOICE_NONE) first = i;
+            ++selected_count;
+        }
     }
+    if (kind == RMGUI_CHOICE_KIND_RADIO && selected_count != 1) return -1;
+    self->kind = (uint8_t)kind;
+    self->count = count;
+    self->selected = selected;
+    self->hover = self->pressed = RMGUI_CHOICE_NONE;
+    self->focus = first == RMGUI_CHOICE_NONE ? 0 : first;
     self->states = 0;
     return 0;
 }
@@ -203,7 +202,7 @@ rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,
     if (self == NULL || option >= self->count)
         return 0;
     states = self->states & RMGUI_STYLE_STATE_DISABLED;
-    if ((self->selected >> option) & 1u)
+    if (self->selected[option])
         states |= RMGUI_STYLE_STATE_SELECTED;
     if (self->hover == option) {
         states |= RMGUI_STYLE_STATE_HOVER;
@@ -219,17 +218,16 @@ rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,
 
 /* Acts on option `option`: CHECK toggles it, RADIO selects it. Reports
  * CHANGE when the selection changed. */
-static void choice_act(rmgui_choice_t *self, unsigned option,
+static void choice_act(rmgui_choice_t *self, size_t option,
                        rmgui_input_result_t *res)
 {
-    unsigned bit = 1u << option;
-
     if (self->kind == RMGUI_CHOICE_KIND_RADIO) {
-        if (self->selected == bit)
-            return;
-        self->selected = (uint8_t)bit;
+        if (self->selected[option]) return;
+        for (size_t i = 0; i < self->count; ++i)
+            if (self->selected[i]) { self->selected[i] = 0; break; }
+        self->selected[option] = 1;
     } else {
-        self->selected = (uint8_t)(self->selected ^ bit);
+        self->selected[option] ^= 1u;
     }
     res->kind = RMGUI_INPUT_RESULT_CHANGE;
     res->value = (int)option;
@@ -241,16 +239,16 @@ static void choice_pointer(rmgui_choice_t *self, const rmgui_rect_t *options,
 {
     size_t hit = rmgui__paint_hit(options, self->count, in->u.pointer.x,
                                   in->u.pointer.y);
-    unsigned held = self->pressed;
+    size_t held = self->pressed;
 
-    self->hover = hit < self->count ? (uint8_t)hit : RMGUI_CHOICE_NONE;
+    self->hover = hit < self->count ? hit : RMGUI_CHOICE_NONE;
     res->consumed = (uint8_t)(hit < self->count || held != RMGUI_CHOICE_NONE);
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && hit < self->count &&
         !enabled)
         res->kind = RMGUI_INPUT_RESULT_REFUSED;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
         if (hit < self->count && enabled)
-            self->pressed = (uint8_t)hit;
+            self->pressed = hit;
         return;
     }
     if (in->kind != RMGUI_INPUT_KIND_POINTER_RELEASE ||
@@ -258,7 +256,7 @@ static void choice_pointer(rmgui_choice_t *self, const rmgui_rect_t *options,
         return;
     self->pressed = RMGUI_CHOICE_NONE;
     if (held == hit) {
-        self->focus = (uint8_t)held;
+        self->focus = held;
         choice_act(self, held, res);
     }
 }
@@ -266,7 +264,7 @@ static void choice_pointer(rmgui_choice_t *self, const rmgui_rect_t *options,
 static void choice_key(rmgui_choice_t *self, rmgui_input_key_t key,
                        rmgui_input_result_t *res)
 {
-    unsigned count = self->count;
+    size_t count = self->count;
 
     if (self->focus >= count)
         self->focus = 0;
@@ -276,13 +274,13 @@ static void choice_key(rmgui_choice_t *self, rmgui_input_key_t key,
         break;
     case RMGUI_INPUT_KEY_LEFT:
     case RMGUI_INPUT_KEY_UP:
-        self->focus = (uint8_t)((self->focus + count - 1u) % count);
+        self->focus = ((self->focus + count - 1u) % count);
         if (self->kind == RMGUI_CHOICE_KIND_RADIO)
             choice_act(self, self->focus, res);
         break;
     case RMGUI_INPUT_KEY_RIGHT:
     case RMGUI_INPUT_KEY_DOWN:
-        self->focus = (uint8_t)((self->focus + 1u) % count);
+        self->focus = ((self->focus + 1u) % count);
         if (self->kind == RMGUI_CHOICE_KIND_RADIO)
             choice_act(self, self->focus, res);
         break;
@@ -296,7 +294,7 @@ rmgui_input_result_t rmgui_choice_input(rmgui_choice_t *self,
                                         const rmgui_rect_t *options,
                                         const rmgui_input_t *in)
 {
-    rmgui_input_result_t res = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t res = {0};
     rmgui_choice_t before;
     int enabled;
 
@@ -332,7 +330,7 @@ rmgui_input_result_t rmgui_choice_input(rmgui_choice_t *self,
         break;
     }
     res.captured = self->pressed != RMGUI_CHOICE_NONE;
-    res.repaint = before.selected != self->selected ||
+    res.repaint = res.kind == RMGUI_INPUT_RESULT_CHANGE ||
                   before.hover != self->hover ||
                   before.pressed != self->pressed ||
                   before.focus != self->focus || before.states != self->states;

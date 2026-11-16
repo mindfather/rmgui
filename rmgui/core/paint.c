@@ -328,7 +328,7 @@ void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
             flow = node->text_lines[line_index++];
         } else if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
                 node->flow_w, rmgui_font_measure_layout,
-                rmgui_font_measure_prefix, font, &flow) != 0) {
+                rmgui_font_measure_prefix, font, NULL, 0, &flow) != 0) {
             return;
         }
         if (flow.next <= offset)

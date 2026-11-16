@@ -15,6 +15,7 @@ static const char *active_view = "default";
 static const struct { const char *page, *view; } TOPICS[] = {
     {"BUTTON", "SHAPES"}, {"BUTTON", "IMAGE"}, {"BUTTON", "RELIEF"},
     {"DRAW", "GRADIENTS"}, {"DRAW", "STROKES"}, {"DRAW", "SKIN FILLS"},
+    {"DRAW", "PATHS"},
     {"TEXT", "DOCUMENT"}, {"EFFECTS", "RELIEF"}, {"EFFECTS", "TARGET"},
     {"BACKDROPS", "TEXTURES"}
 };
@@ -75,7 +76,7 @@ typedef struct {
     int full;
     int painted, painted_caret;
     uint32_t arranged_key;
-    uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
+    uint32_t text_keys[RMGUI_SHOWCASE_NODE_CAPACITY];
 } host_commit_t;
 
 typedef struct {
@@ -247,7 +248,7 @@ int main(void)
     const rmgui_fb_t *fb;
     size_t bytes;
     int page, passed = 0, retry_page = -1, scenario;
-    int skins, skin_cases, cases;
+    int pages, skins, skin_cases, cases;
     int representative[3] = {-1, -1, -1};
     static const char *const representative_names[3] = {"WINDOW", "SKINS", "Desktop Environment"};
     int result = 1;
@@ -275,14 +276,15 @@ int main(void)
         goto shutdown;
     }
     skins = rmgui_showcase_skin_count();
-    skin_cases = 24 + (skins - 1) * 3;
+    pages = rmgui_showcase_page_count();
+    skin_cases = pages + (skins - 1) * 3;
     cases = skin_cases + (int)NAMES_COUNT(TOPICS);
-    if (rmgui_showcase_page_count() != 24 || skins != 7 ||
+    if (pages != 30 || skins != 7 ||
         rmgui_showcase_select_scheme("default") != 0) {
-        (void)fail("expected all 24 pages and complete seven-choice skin catalogue under the default scheme", -1);
+        (void)fail("expected all 30 pages and complete seven-choice skin catalogue under the default scheme", -1);
         goto free_pixels;
     }
-    for (page = 0; page < 24; ++page)
+    for (page = 0; page < pages; ++page)
         for (int i = 0; i < 3; ++i)
             if (strcmp(rmgui_showcase_page_label(page), representative_names[i]) == 0)
                 representative[i] = page;
@@ -290,18 +292,18 @@ int main(void)
         (void)fail("missing WINDOW/SKINS/Desktop Environment skin representatives", -1);
         goto free_pixels;
     }
-    printf("MANIFEST driver=tests/target_record_showcase.c pages=24 cases=%d skins=%d scheme=default size=%dx%d "
+    printf("MANIFEST driver=tests/target_record_showcase.c pages=%d cases=%d skins=%d scheme=default size=%dx%d "
            "command_capacity=%u payload_capacity=%u resource_capacity=%u "
            "command_bytes=%zu framebuffer_bytes=%zu scratch_bytes=%u initial_bytes=identical-a5\n",
-           cases, skins, fb->width, fb->height, COMMAND_CAPACITY, PAYLOAD_CAPACITY,
+           pages, cases, skins, fb->width, fb->height, COMMAND_CAPACITY, PAYLOAD_CAPACITY,
            RESOURCE_CAPACITY, sizeof *stream.commands, bytes, SCRATCH_CAPACITY);
     for (scenario = 0; scenario < cases; ++scenario) {
         host_commit_t commit;
         size_t glyphs;
         int painted;
-        int skin = scenario < 24 || scenario >= skin_cases ? 0 : 1 + (scenario - 24) / 3;
-        page = scenario < 24 ? scenario : scenario < skin_cases ?
-            representative[(scenario - 24) % 3] : page_named(TOPICS[scenario - skin_cases].page);
+        int skin = scenario < pages || scenario >= skin_cases ? 0 : 1 + (scenario - pages) / 3;
+        page = scenario < pages ? scenario : scenario < skin_cases ?
+            representative[(scenario - pages) % 3] : page_named(TOPICS[scenario - skin_cases].page);
         active_view = scenario < skin_cases ? "default" : TOPICS[scenario - skin_cases].view;
         active_skin = rmgui_showcase_skin_name(skin);
         if (rmgui_showcase_select_skin(active_skin) != 0 ||
@@ -373,7 +375,7 @@ int main(void)
         memcpy(fb->pixels, reference, bytes);
     }
     if (passed != cases) {
-        (void)fail("all 24 pages and every skin representative case must pass exactly", -1);
+        (void)fail("every page and skin representative case must pass exactly", -1);
         goto free_pixels;
     }
     {
@@ -490,7 +492,7 @@ int main(void)
         g.painted = 0;
         g.painted_caret = !caret_is_visible();
         g.arranged_key ^= UINT32_C(0x5a5a5a5a);
-        for (key = 0; key < RMGUI_LAYOUT_MAX_NODES; ++key)
+        for (key = 0; key < RMGUI_SHOWCASE_NODE_CAPACITY; ++key)
             g.text_keys[key] ^= UINT32_C(0xa5a5a5a5);
         g.frame_damage = (rmgui_rect_t){3, 5, 7, 11};
         g.presented = (rmgui_rect_t){13, 17, 19, 23};
@@ -550,8 +552,8 @@ int main(void)
         printf("ATOMIC page=%d verdict=PASS scenario=discard-retry commits=1 "
                "retained=settled private_history=quiet-next-frame\n", retry_page);
     }
-    printf("SUMMARY pages=24 cases=%d skins=%d pass=%d refused=0 differential=byte-equal "
-           "atomic=PASS recording_allocations=0\n", cases, skins, passed);
+    printf("SUMMARY pages=%d cases=%d skins=%d pass=%d refused=0 differential=byte-equal "
+           "atomic=PASS recording_allocations=0\n", pages, cases, skins, passed);
     result = 0;
 free_pixels:
     free(reference);

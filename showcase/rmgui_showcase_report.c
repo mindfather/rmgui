@@ -91,15 +91,53 @@ static double median(double *samples, int count)
 static struct {
     int page, group, inspector_scroll_top;
     uint64_t focus_id;
-    rmgui_tab_t tabs, bank_tabs, group_tabs, panel_tabs;
+    rmgui_tab_t tabs, bank_tabs, group_tabs, panel_tabs, live_tab;
+    rmgui_tab_item_t tab_items[5][SHOWCASE_TAB_CAPACITY];
+    uint64_t tab_focus[5][SHOWCASE_TAB_CAPACITY];
+    uint8_t tab_disabled[5][SHOWCASE_TAB_CAPACITY];
+    uint8_t choice_selected[3];
     unsigned char live[offsetof(struct showcase_state, node_count) -
                        offsetof(struct showcase_state, button)];
     unsigned char input[offsetof(struct showcase_state, scheme) -
                         offsetof(struct showcase_state, pointer_x)];
-    rmgui_scroll_t scrolls[RMGUI_LAYOUT_MAX_SCROLLS];
-    rmgui_layout_scroll_bind_t scroll_binds[RMGUI_LAYOUT_MAX_SCROLLS];
+    rmgui_scroll_t scrolls[SHOWCASE_SCROLL_CAPACITY];
+    rmgui_layout_scroll_bind_t scroll_binds[SHOWCASE_SCROLL_CAPACITY];
     size_t scroll_count;
 } saved;
+
+static void save_element_storage(int restore)
+{
+    rmgui_tab_t *strips[5] = {
+        &saved.tabs, &saved.bank_tabs, &saved.group_tabs, &saved.panel_tabs,
+        &saved.live_tab
+    };
+    for (size_t i = 0; i < 5; ++i) {
+        rmgui_tab_t *strip = strips[i];
+        if (!strip->count) continue;
+        if (restore) {
+            memcpy((rmgui_tab_item_t *)strip->items, saved.tab_items[i],
+                   strip->count * sizeof *strip->items);
+            memcpy(strip->saved_focus, saved.tab_focus[i],
+                   strip->count * sizeof *strip->saved_focus);
+            memcpy(strip->disabled, saved.tab_disabled[i], strip->count);
+        } else {
+            memcpy(saved.tab_items[i], strip->items,
+                   strip->count * sizeof *strip->items);
+            memcpy(saved.tab_focus[i], strip->saved_focus,
+                   strip->count * sizeof *strip->saved_focus);
+            memcpy(saved.tab_disabled[i], strip->disabled, strip->count);
+        }
+    }
+    if (restore) {
+        g.check.selected[0] = saved.choice_selected[0];
+        g.density.selected[0] = saved.choice_selected[1];
+        g.density.selected[1] = saved.choice_selected[2];
+    } else {
+        saved.choice_selected[0] = g.check.selected[0];
+        saved.choice_selected[1] = g.density.selected[0];
+        saved.choice_selected[2] = g.density.selected[1];
+    }
+}
 
 static void checkpoint(void)
 {
@@ -112,6 +150,8 @@ static void checkpoint(void)
     saved.bank_tabs = g.bank_tabs;
     saved.group_tabs = g.group_tabs;
     saved.panel_tabs = g.panel_tabs;
+    saved.live_tab = g.live_tab;
+    save_element_storage(0);
     memcpy(saved.live, &g.button, sizeof saved.live);
     memcpy(saved.input, &g.pointer_x, sizeof saved.input);
     memcpy(saved.scrolls, g.kernel.scrolls, sizeof saved.scrolls);
@@ -132,6 +172,7 @@ static int restore(void)
     g.group = saved.group;
     g.inspector_scroll_top = saved.inspector_scroll_top;
     memcpy(&g.button, saved.live, sizeof saved.live);
+    save_element_storage(1);
     memcpy(&g.pointer_x, saved.input, sizeof saved.input);
     memcpy(g.kernel.scrolls, saved.scrolls, sizeof saved.scrolls);
     memcpy(g.kernel.scroll_binds, saved.scroll_binds, sizeof saved.scroll_binds);
@@ -144,6 +185,7 @@ static int restore(void)
         rmgui_focus_set(&g.kernel, focus) != 0)
         result = -1;
     memcpy(&g.button, saved.live, sizeof saved.live);
+    save_element_storage(1);
     memcpy(&g.pointer_x, saved.input, sizeof saved.input);
     g.inspector_scroll_top = saved.inspector_scroll_top;
     return result;

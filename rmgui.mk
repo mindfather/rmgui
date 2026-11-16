@@ -19,11 +19,11 @@
 # compiled once, with STBTT_STATIC, in rmgui/core/font.c, so no stbtt_
 # symbol leaves librmgui.a. vendor/stb/stb_image.h is stb_image v2.30 (MIT or
 # public domain, license at the end of the file), upstream commit
-# 013ac3beddff3dbffafd5177e7972067cd2b5083, file SHA-256
-# 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3,
-# unmodified. Its implementation is compiled once, with STB_IMAGE_STATIC and
-# only the PNG decoder, in rmgui/core/image.c, so no stbi_ symbol leaves
-# librmgui.a.
+# 013ac3beddff3dbffafd5177e7972067cd2b5083, upstream file SHA-256
+# 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3.
+# Local guards omit PNG/zlib declarations when those decoders are disabled.
+# Implementations use STB_IMAGE_STATIC in rmgui/core/image.c (PNG) and
+# rmgui/codecs/image_jpeg.c (JPEG), so no stbi_ symbol leaves librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
@@ -104,6 +104,7 @@ RMGUI_MOD_render_SRCS = \
     rmgui/gpu/target_layer.c rmgui/gpu/target_effects.c \
     rmgui/gpu/target_clip.c rmgui/gpu/target_shade.c \
     rmgui/gpu/target_native_geometry.c rmgui/gpu/target_native_effects.c \
+    rmgui/gpu/target_contours.c \
     rmgui/core/image_fill.c rmgui/core/font_draw.c \
     rmgui/effects/layer.c rmgui/effects/particle.c rmgui/effects/backdrop.c \
     rmgui/effects/emboss.c
@@ -118,6 +119,7 @@ RMGUI_MOD_render_PRIVATE = \
     rmgui/core/image_fill_internal.h rmgui/effects/backdrop_internal.h \
     rmgui/gpu/target_clip.h rmgui/gpu/target_shade.h \
     rmgui/gpu/target_substream_internal.h \
+    rmgui/gpu/target_contours.h \
     rmgui/gpu/target_native_effects_internal.h
 RMGUI_MOD_render_DEPS = base motion text
 
@@ -136,19 +138,17 @@ RMGUI_MOD_image_HEADERS = rmgui/core/image.h
 RMGUI_MOD_image_PRIVATE =
 RMGUI_MOD_image_DEPS = base render layout
 
-# The declarative style schema, resolution, schemes, palettes and the KDL
-# codec.
+# Front-end-neutral style snapshots, schema, resolution, schemes and palettes.
 RMGUI_MODULES += style
 RMGUI_MOD_style_SRCS = \
     rmgui/core/style.c rmgui/core/style_builtin.c rmgui/core/style_resolve.c \
-    rmgui/core/style_schema.c rmgui/core/style_decode.c \
-    rmgui/core/style_kdl.c rmgui/core/style_encode.c rmgui/core/style_scheme.c \
-    rmgui/core/style_palette.c
+    rmgui/core/style_schema.c rmgui/core/style_scheme.c \
+    rmgui/core/style_palette.c rmgui/core/style_ext.c rmgui/core/style_skin_data.c
 RMGUI_MOD_style_HEADERS = \
-    rmgui/core/style.h rmgui/core/style_schema.h rmgui/core/style_palette.h
+    rmgui/core/style.h rmgui/core/style_schema.h rmgui/core/style_palette.h \
+    rmgui/core/style_ext.h
 RMGUI_MOD_style_PRIVATE = rmgui/core/style_internal.h
 RMGUI_MOD_style_DEPS = base text
-RMGUI_MOD_style_EXTERNAL = ckdl
 
 # Skins: nine-patch and tile art bound to style classes.
 RMGUI_MODULES += skin
@@ -183,7 +183,7 @@ RMGUI_MOD_layout_SRCS = \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \
     rmgui/core/layout_snapshot.c rmgui/core/layout_query.c rmgui/core/focus.c
-RMGUI_MOD_layout_HEADERS = rmgui/core/layout.h rmgui/core/focus.h
+RMGUI_MOD_layout_HEADERS = rmgui/core/layout.h rmgui/core/focus.h rmgui/core/a11y_types.h
 RMGUI_MOD_layout_PRIVATE = rmgui/core/layout_internal.h
 RMGUI_MOD_layout_DEPS = base motion text render style skin ui
 
@@ -204,7 +204,7 @@ $(eval $(call rmgui_element,slider,rmgui/elements/slider.c,rmgui/elements/slider
 $(eval $(call rmgui_element,list_row,rmgui/elements/list_row.c,rmgui/elements/list_row.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,dropdown,rmgui/elements/dropdown.c,rmgui/elements/dropdown.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,tab,rmgui/elements/tab.c,rmgui/elements/tab.h,$(RMGUI_ELEMENT_DEPS)))
-$(eval $(call rmgui_element,field,rmgui/elements/field.c,rmgui/elements/field.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,field,rmgui/elements/field.c,rmgui/elements/field.h,$(RMGUI_ELEMENT_DEPS) host))
 $(eval $(call rmgui_element,context_menu,rmgui/elements/context_menu.c,rmgui/elements/context_menu.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,window_frame,rmgui/elements/window_frame.c,rmgui/elements/window_frame.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,progress,rmgui/elements/progress.c,rmgui/elements/progress.h,$(RMGUI_ELEMENT_DEPS)))

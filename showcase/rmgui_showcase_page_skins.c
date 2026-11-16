@@ -35,7 +35,7 @@ static struct {
     int live;
     rmgui_button_t palette_button;
     size_t nodes[SK_CELL_COUNT];
-    uint16_t scroll;
+    uint32_t scroll;
 } skins;
 
 static rmgui_style_snapshot_t sk_plain;

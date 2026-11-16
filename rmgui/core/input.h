@@ -27,7 +27,14 @@ typedef enum {
     RMGUI_INPUT_KIND_KEY,
     RMGUI_INPUT_KIND_TEXT,
     RMGUI_INPUT_KIND_FOCUS_IN,       /* host focus moved onto the element */
-    RMGUI_INPUT_KIND_FOCUS_OUT       /* host focus left the element */
+    RMGUI_INPUT_KIND_FOCUS_OUT,      /* host focus left the element */
+    RMGUI_INPUT_KIND_AUX_PRESS,
+    RMGUI_INPUT_KIND_AUX_RELEASE,
+    RMGUI_INPUT_KIND_TOUCH_DOWN,
+    RMGUI_INPUT_KIND_TOUCH_MOVE,
+    RMGUI_INPUT_KIND_TOUCH_UP,
+    RMGUI_INPUT_KIND_TOUCH_CANCEL,
+    RMGUI_INPUT_KIND_COMPOSITION
 } rmgui_input_kind_t;
 
 /* A key the elements act on; hosts map their platform keys onto these. */
@@ -45,22 +52,43 @@ typedef enum {
     RMGUI_INPUT_KEY_ENTER,
     RMGUI_INPUT_KEY_BACKSPACE,
     RMGUI_INPUT_KEY_DELETE,
-    RMGUI_INPUT_KEY_ESCAPE
+    RMGUI_INPUT_KEY_ESCAPE,
+    RMGUI_INPUT_KEY_CHAR /* Unicode scalar in u.key.codepoint; never inserts text */
 } rmgui_input_key_t;
 
 /* KEY modifier bits (rmgui_input_t.u.key.mods). */
 #define RMGUI_INPUT_MOD_SHIFT 1u
 #define RMGUI_INPUT_MOD_CTRL  2u
 
-/* One input event, in logical framebuffer pixels; primary pointer button
- * only. `kind` selects the member of `u` that is meaningful. */
+#define RMGUI_INPUT_MOD_ALT   4u
+#define RMGUI_INPUT_MOD_META  8u
+
+/* Host cursor request. NONE leaves the host's current arbitration unchanged;
+ * ARROW explicitly restores the default. Results are requests, not OS calls. */
+typedef enum {
+    RMGUI_CURSOR_NONE, RMGUI_CURSOR_ARROW, RMGUI_CURSOR_TEXT,
+    RMGUI_CURSOR_POINTER, RMGUI_CURSOR_RESIZE_EW, RMGUI_CURSOR_RESIZE_NS,
+    RMGUI_CURSOR_RESIZE_NWSE, RMGUI_CURSOR_RESIZE_NESW
+} rmgui_cursor_t;
+/* One event in logical framebuffer pixels. POINTER_PRESS/RELEASE are primary
+ * only; clicks is 1, 2, 3... on press (0 is treated as 1). AUX button indices
+ * are host-defined non-primary indices. Touch IDs remain stable until UP or
+ * CANCEL. Composition offsets are UTF-8 byte boundaries, cursor <= length
+ * and selection is [selection_start, selection_end); text is borrowed only
+ * for the call. TEXT commits; an empty composition cancels preedit. */
 typedef struct {
     rmgui_input_kind_t kind;
     union {
-        struct { int x, y; } pointer;          /* POINTER_MOVE, POINTER_PRESS, POINTER_RELEASE */
+        struct { int x, y; unsigned mods, clicks; } pointer;
         struct { int x, y, notches_x, notches_y; } wheel; /* WHEEL: positive detents move toward content end per axis */
-        struct { rmgui_input_key_t key; unsigned mods; } key; /* KEY: mods is a RMGUI_INPUT_MOD_* set */
+        struct { rmgui_input_key_t key; unsigned mods; uint32_t codepoint; } key;
         struct { const char *utf8; size_t length; } text;     /* TEXT: borrowed for the call, length in bytes */
+        struct { unsigned button; int x, y; unsigned mods; } aux;
+        struct { uint32_t id; int x, y; } touch;
+        struct {
+            const char *utf8;
+            size_t length, cursor, selection_start, selection_end;
+        } composition;
     } u;
 } rmgui_input_t;
 
@@ -127,6 +155,7 @@ typedef struct {
     unsigned char consumed;  /* 1: the element used the event; the host must not route it further */
     unsigned char captured;  /* 1: the element holds the pointer; route pointer events to it until 0 */
     unsigned char repaint;   /* 1: the element's painted state changed */
+    rmgui_cursor_t cursor; /* NONE unless the element requests an interactive cursor */
 } rmgui_input_result_t;
 
 #endif /* RMGUI_INPUT_H */

@@ -1016,7 +1016,7 @@ static void check_accepted(void)
     for (size_t i = 0; i < COUNT(accepted); ++i) {
         const accepted_t *f = &accepted[i];
         rmgui_fb_t fb = {0, 0, NULL};
-        int rc = rmgui_image_decode_png(&fb, f->png, f->length);
+        int rc = rmgui_image_decode_png(&fb, f->png, f->length, NULL);
         expect(rc == 0, f->name, "decode refused a valid PNG");
         if (rc != 0)
             continue;
@@ -1039,7 +1039,7 @@ static void check_refused(void)
     for (size_t i = 0; i < COUNT(refused); ++i) {
         const refused_t *f = &refused[i];
         rmgui_fb_t fb = sentinel();
-        int rc = rmgui_image_decode_png(&fb, f->png, f->length);
+        int rc = rmgui_image_decode_png(&fb, f->png, f->length, NULL);
         expect(rc == -1, f->name, "decode accepted an invalid PNG");
         expect(is_sentinel(&fb), f->name, "*out changed on refusal");
         if (!is_sentinel(&fb))
@@ -1054,7 +1054,7 @@ static void check_prefixes(const char *name, const uint8_t *png, size_t length)
     size_t accepted_prefixes = 0, first_accepted = 0;
     for (size_t n = 0; n < length; ++n) {
         rmgui_fb_t fb = sentinel();
-        int rc = rmgui_image_decode_png(&fb, png, n);
+        int rc = rmgui_image_decode_png(&fb, png, n, NULL);
         if (rc != -1 || !is_sentinel(&fb)) {
             if (accepted_prefixes++ == 0)
                 first_accepted = n;
@@ -1079,12 +1079,12 @@ static void check_chunk_framing(void)
     memmove(png + iend + 9, png + iend + 8, 4);
     png[iend + 8] = 0;
     rmgui_fb_t fb = sentinel();
-    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1) == -1 &&
+    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1, NULL) == -1 &&
                is_sentinel(&fb),
            "nonzero IEND payload", "accepted or touched *out");
     /* A chunk length that cannot fit must not wrap an offset. */
     memset(png + 33, 255, 4);
-    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1) == -1 &&
+    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1, NULL) == -1 &&
                is_sentinel(&fb),
            "UINT32_MAX chunk length", "accepted or touched *out");
     /* Insert a complete ancillary chunk and truncate every possible byte. */
@@ -1094,7 +1094,7 @@ static void check_chunk_framing(void)
     memcpy(png + 46, png_rgba_1x1 + 33, sizeof png_rgba_1x1 - 33);
     check_prefixes("prefixes including ancillary metadata", png, sizeof png);
     fb = (rmgui_fb_t){0, 0, NULL};
-    expect(rmgui_image_decode_png(&fb, png, sizeof png) == 0,
+    expect(rmgui_image_decode_png(&fb, png, sizeof png, NULL) == 0,
            "ancillary framing", "complete metadata refused");
     if (fb.pixels != NULL) {
         expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
@@ -1104,7 +1104,7 @@ static void check_chunk_framing(void)
     /* CRC values and bytes after a complete IEND are intentionally ignored. */
     memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
     memset(png + iend + 8, 0, sizeof png - iend - 8);
-    expect(rmgui_image_decode_png(&fb, png, sizeof png) == 0,
+    expect(rmgui_image_decode_png(&fb, png, sizeof png, NULL) == 0,
            "CRC values and trailing bytes", "complete PNG refused");
     if (fb.pixels != NULL) {
         expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
@@ -1120,13 +1120,13 @@ static void check_bad_arguments(void)
     const uint8_t *png = png_rgba_2x2_alpha;
     size_t length = sizeof png_rgba_2x2_alpha;
     rmgui_fb_t fb = sentinel();
-    expect(rmgui_image_decode_png(NULL, png, length) == -1, "NULL out",
+    expect(rmgui_image_decode_png(NULL, png, length, NULL) == -1, "NULL out",
            "valid PNG with no destination was accepted");
-    expect(rmgui_image_decode_png(&fb, NULL, length) == -1 && is_sentinel(&fb),
+    expect(rmgui_image_decode_png(&fb, NULL, length, NULL) == -1 && is_sentinel(&fb),
            "NULL bytes", "refused wrongly or touched *out");
-    expect(rmgui_image_decode_png(&fb, png, 0) == -1 && is_sentinel(&fb),
+    expect(rmgui_image_decode_png(&fb, png, 0, NULL) == -1 && is_sentinel(&fb),
            "zero length", "valid bytes with length 0 were accepted or touched *out");
-    expect(rmgui_image_decode_png(&fb, png, (size_t)INT_MAX + 1u) == -1 && is_sentinel(&fb),
+    expect(rmgui_image_decode_png(&fb, png, (size_t)INT_MAX + 1u, NULL) == -1 && is_sentinel(&fb),
            "length above INT_MAX", "accepted or touched *out");
 }
 
@@ -1139,7 +1139,7 @@ static void check_caps(void)
     for (size_t i = 0; i < COUNT(at_cap); ++i) {
         const capped_t *f = &at_cap[i];
         rmgui_fb_t fb = {0, 0, NULL};
-        int rc = rmgui_image_decode_png(&fb, f->png, f->length);
+        int rc = rmgui_image_decode_png(&fb, f->png, f->length, NULL);
         expect(rc == 0, f->name, "image at the cap refused");
         if (rc != 0)
             continue;
@@ -1151,9 +1151,125 @@ static void check_caps(void)
         expect(bad == 0, f->name, "pixels are not all opaque black");
         rmgui_fb_free(&fb);
     }
-    expect(RMGUI_IMAGE_MAX_DIMENSION == 16384 &&
-               RMGUI_IMAGE_MAX_PIXELS == 16384 * 1024,
+    const rmgui_image_limits_t defaults = RMGUI_IMAGE_LIMITS_DEFAULT;
+    expect(defaults.max_dimension == 16384 &&
+               defaults.max_pixels == UINT64_C(16384) * 1024,
            "cap constants", "the fixtures above are built for these caps");
+}
+
+static void check_custom_limits(void)
+{
+    rmgui_fb_t fb = sentinel();
+    rmgui_image_limits_t limits = {1, 4};
+    expect(rmgui_image_decode_png(&fb, png_rgba_2x2_alpha,
+               sizeof png_rgba_2x2_alpha, &limits) == -1 && is_sentinel(&fb),
+           "custom dimension limit", "accepted dimensions above caller limit");
+    limits = (rmgui_image_limits_t){2, 3};
+    expect(rmgui_image_decode_png(&fb, png_rgba_2x2_alpha,
+               sizeof png_rgba_2x2_alpha, &limits) == -1 && is_sentinel(&fb),
+           "custom pixel limit", "accepted pixels above caller limit");
+    limits = (rmgui_image_limits_t){2, 4};
+    expect(rmgui_image_decode_png(&fb, png_rgba_2x2_alpha,
+               sizeof png_rgba_2x2_alpha, &limits) == 0,
+           "custom inclusive limits", "refused image exactly at caller limits");
+    if (!is_sentinel(&fb))
+        rmgui_fb_free(&fb);
+    const capped_t raised[] = {
+        {"raised width", png_grey1_16385x1_over_width_cap,
+         sizeof png_grey1_16385x1_over_width_cap, 16385, 1},
+        {"raised height", png_grey1_1x16385_over_height_cap,
+         sizeof png_grey1_1x16385_over_height_cap, 1, 16385},
+        {"raised pixels", png_grey1_16384x1025_over_pixel_cap,
+         sizeof png_grey1_16384x1025_over_pixel_cap, 16384, 1025}
+    };
+    for (size_t i = 0; i < COUNT(raised); ++i) {
+        const capped_t *f = &raised[i];
+        limits = (rmgui_image_limits_t){16385, UINT64_C(16384) * 1025};
+        fb = sentinel();
+        expect(rmgui_image_decode_png(&fb, f->png, f->length, &limits) == 0,
+               f->name, "library retained a fixed default bound");
+        if (!is_sentinel(&fb)) {
+            expect(fb.width == f->width && fb.height == f->height,
+                   f->name, "wrong dimensions");
+            rmgui_fb_free(&fb);
+        }
+    }
+    for (int invalid = 0; invalid < 3; ++invalid) {
+        limits = (rmgui_image_limits_t){invalid == 0 ? -1 : invalid == 1 ? 0 : 2,
+                                      invalid == 2 ? 0 : 4};
+        fb = sentinel();
+        expect(rmgui_image_decode_png(&fb, png_rgba_2x2_alpha,
+                   sizeof png_rgba_2x2_alpha, &limits) == -1 && is_sentinel(&fb),
+               "invalid limits", "accepted or touched output");
+    }
+}
+
+static int registry_matches(const uint8_t *bytes, size_t length)
+{
+    return bytes != NULL && length != 0;
+}
+
+static int registry_refuses(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
+    const rmgui_image_limits_t *limits)
+{
+    (void)out;
+    (void)bytes;
+    (void)length;
+    (void)limits;
+    return -1;
+}
+
+static void check_registry(void)
+{
+    const rmgui_image_codec_t *storage[2] = {NULL, NULL};
+    const rmgui_image_codec_t first = {"first", registry_matches, registry_refuses};
+    rmgui_image_codecs_t registry;
+    rmgui_fb_t fb = sentinel();
+    expect(rmgui_image_codecs_init(&registry, storage, COUNT(storage)) == 0 &&
+               registry.count == 0 && registry.items == storage &&
+               registry.capacity == COUNT(storage),
+           "registry init", "did not borrow caller storage");
+    expect(rmgui_image_decode(&registry, &fb, png_rgba_1x1,
+               sizeof png_rgba_1x1, NULL) == -1 && is_sentinel(&fb),
+           "empty registry", "accepted or changed output");
+    expect(rmgui_image_codecs_add(&registry, &rmgui_image_codec_png) == 0,
+           "register PNG", "refused available storage");
+    expect(rmgui_image_decode(&registry, &fb, png_rgba_1x1,
+               sizeof png_rgba_1x1, NULL) == 0,
+           "registry dispatch", "PNG magic did not dispatch");
+    if (!is_sentinel(&fb)) {
+        expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
+               "registry pixels", "dispatched decode differs from direct decode");
+        rmgui_fb_free(&fb);
+    }
+    expect(rmgui_image_codec_png.sniff(NULL, 8) == 0 &&
+               rmgui_image_codec_png.sniff(png_rgba_1x1, 7) == 0,
+           "PNG sniff", "accepted incomplete magic or NULL");
+    expect(rmgui_image_codecs_init(&registry, storage, COUNT(storage)) == 0 &&
+               rmgui_image_codecs_add(&registry, &first) == 0 &&
+               rmgui_image_codecs_add(&registry, &rmgui_image_codec_png) == 0,
+           "ordered registry", "registration failed");
+    fb = sentinel();
+    expect(rmgui_image_decode(&registry, &fb, png_rgba_1x1,
+               sizeof png_rgba_1x1, NULL) == -1 && is_sentinel(&fb),
+           "first matching codec", "fell through a matching decoder's refusal");
+    const rmgui_image_codecs_t before = registry;
+    const rmgui_image_codec_t *saved[2] = {storage[0], storage[1]};
+    expect(rmgui_image_codecs_add(&registry, &first) == -1 &&
+               memcmp(&registry, &before, sizeof registry) == 0 &&
+               memcmp(storage, saved, sizeof saved) == 0,
+           "registry capacity", "overflow changed registry or storage");
+    expect(rmgui_image_codecs_init(&registry, NULL, 1) == -1 &&
+               memcmp(&registry, &before, sizeof registry) == 0,
+           "invalid registry storage", "accepted or changed registry");
+    expect(rmgui_image_codecs_add(&registry, NULL) == -1 &&
+               rmgui_image_codecs_init(NULL, storage, 2) == -1 &&
+               rmgui_image_decode(NULL, &fb, png_rgba_1x1,
+                   sizeof png_rgba_1x1, NULL) == -1 && is_sentinel(&fb),
+           "registry NULL arguments", "accepted or changed output");
+    expect(rmgui_image_codecs_init(&registry, NULL, 0) == 0 &&
+               rmgui_image_codecs_add(&registry, &first) == -1,
+           "zero capacity registry", "invalid empty registry behavior");
 }
 
 /* ------------------------------------------------------------- digest */
@@ -1174,7 +1290,7 @@ static int print_digest(void)
     fnv = 2166136261u;
     for (size_t i = 0; i < COUNT(accepted); ++i) {
         rmgui_fb_t fb = {0, 0, NULL};
-        if (rmgui_image_decode_png(&fb, accepted[i].png, accepted[i].length) != 0) {
+        if (rmgui_image_decode_png(&fb, accepted[i].png, accepted[i].length, NULL) != 0) {
             printf("FAIL %s refused in the digest scene\n", accepted[i].name);
             return 1;
         }
@@ -1201,6 +1317,8 @@ int main(int argc, char **argv)
     check_chunk_framing();
     check_bad_arguments();
     check_caps();
+    check_custom_limits();
+    check_registry();
     if (failures != 0)
         return 1;
     printf("image_png: every colour type and depth, interlace, tRNS, caps and "

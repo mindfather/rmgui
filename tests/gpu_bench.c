@@ -18,6 +18,7 @@
 #include "native_frame.h"
 #include "gpu_sokol.h"
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 #include "target_effects.h"
 #include "target_layer.h"
 #include "target_composite.h"
@@ -618,8 +619,9 @@ static sg_trace_hooks bench_trace_hooks(int diagnostic)
 }
 
 /* ------------------------------------------------------------ scenes */
-enum { KIND_PAINTER, KIND_MIXED, KIND_SYNTHETIC, KIND_SHOWCASE };
-static const char *const KIND_NAMES[] = {"painter", "mixed", "synthetic", "showcase"};
+enum { KIND_PAINTER, KIND_MIXED, KIND_SYNTHETIC, KIND_SHOWCASE, KIND_CPU_PROFILE_ONLY };
+static const char *const KIND_NAMES[] = {
+    "painter", "mixed", "synthetic", "showcase", "cpu_profile_only"};
 typedef struct {
     int kind, index, scale, width, height;
     char name[96];
@@ -742,7 +744,7 @@ static void mx_layer(rmgui_target_t *t, size_t i, rmgui_rect_t rect, rmgui_rect_
     transform.offset_x_q16 = 16384; transform.offset_y_q16 = 32768;
     transform.filter = RMGUI_LAYER_FILTER_BILINEAR;
     transform.opacity = 183;
-    rmgui_layer_shadow_t shadow = {.offset_x = 7, .offset_y = 5, .corner_radius = 2,
+    rmgui_layer_shadow_t shadow = {.offset_x = 7, .offset_y = 5, .radii = {2, 2, 2, 2},
         .blur_px = 4, .color = {19, 31, 71, 173}, .mode = RMGUI_DRAW_MODE_OVER};
     rect.w = 18; rect.h = 14;
     FATAL(rmgui_layer_composite_to(t, &child, rect, clip, &transform, i == 18 ? &shadow : NULL) == 0);
@@ -1054,7 +1056,7 @@ static void gui_layers_paint(rmgui_target_t *t, int count, int effects)
         transform.opacity = effects ? (uint8_t)(180 + i % 40) : 204;
         transform.offset_x_q16 = 16384 + (i % 8) * 4096;
         transform.offset_y_q16 = 8192 + (i % 6) * 4096;
-        rmgui_layer_shadow_t shadow = {0, 4, 12, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_shadow_t shadow = {0, 4, {12, 12, 12, 12}, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
         rect.x = (i % 40) * 28; rect.y = (i / 40 % 28) * 28;
         FATAL(rmgui_layer_composite_to(t, &child, rect, clip, &transform,
             effects ? &shadow : NULL) == 0);
@@ -1084,7 +1086,7 @@ static void gui_panes_paint(rmgui_target_t *t)
         transform.opacity = (uint8_t)(180 + i % 40);
         transform.offset_x_q16 = 16384 + (i % 8) * 4096;
         transform.offset_y_q16 = 8192 + (i % 6) * 4096;
-        rmgui_layer_shadow_t shadow = {0, 4, 6, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_shadow_t shadow = {0, 4, {6, 6, 6, 6}, 12, {0, 0, 0, 102}, RMGUI_DRAW_MODE_OVER};
         FATAL(rmgui_layer_composite_to(t, &child, (rmgui_rect_t){
             16 + (i % 6) * 164 + (i / 6) * 13,
             16 + (i / 6) * 160 + (i % 6) * 9, 320, 220},
@@ -1519,6 +1521,8 @@ static result_t result;
 typedef struct { char name[96]; const char *status; double a, b, prepare, consume, d, gpu_a, gpu_d; } row_t;
 static row_t rows[160];
 static size_t row_count, failures, refused_scenes, capacity_skips, errors;
+static char expected_scene_names[sizeof rows / sizeof *rows][sizeof rows[0].name];
+static size_t expected_scene_count;
 static size_t native_passed, native_refused, native_capacity, native_failed, native_errors;
 
 static void compare_frame(check_t *c, const unsigned char *reference, const unsigned char *bottom_up,
@@ -1718,7 +1722,7 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         desc.initial_view = retained_input->initial_view;
         desc.initial_v_up = 1;
     }
-    timer_begin();
+    if (s->kind != KIND_CPU_PROFILE_ONLY) timer_begin();
     desc.external_resources = mesh_prepare(gpu, s, &desc.external_resource_count);
     rmgui_showcase_native_mesh_stats_t mesh_stats = rmgui_showcase_native_mesh_stats(gpu->mesh);
     if (retained_input && retained_input->mesh_union) {
@@ -3459,8 +3463,13 @@ static void retained_probe(const bench_scene_t *s, int frames, int warmup)
 static void run_scene(const bench_scene_t *s, int frames, int warmup)
 {
     static gpu_t gpu;
+    if (!native_profile_only && !retained_capture_only) {
+        FATAL(expected_scene_count < sizeof expected_scene_names / sizeof *expected_scene_names);
+        snprintf(expected_scene_names[expected_scene_count++], sizeof expected_scene_names[0], "%s", s->name);
+    }
     if (scene_filter && (retained_capture_only || thread_probe.enabled ?
         strcmp(s->name, scene_filter) != 0 : !strstr(s->name, scene_filter))) return;
+    if (native_profile_only && s->kind == KIND_CPU_PROFILE_ONLY) return;
     memset(&result, 0, sizeof result);
     result.status = "PASS";
     printf("SCENE %s %dx%d\n", s->name, s->width, s->height);
@@ -3504,6 +3513,9 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
     if (sized) {
         result.status = result.native.status;
         result.refused_stage = result.native.stage;
+        if (!strcmp(result.native.status, "REFUSED") && result.native.verdict_valid &&
+            result.native.verdict.opcode < RMGUI_CMD_COUNT)
+            result.refused_op = rmgui__native_op_table[result.native.verdict.opcode].name;
         if (result.native.verdict_valid && result.native.verdict.result != RMGUI_NATIVE_OK)
             result.error = result_name(result.native.verdict.result);
         rmgui_native_result_t opened = gpu_open(&gpu, s->width, s->height, &result.desc);
@@ -3665,6 +3677,39 @@ static void run_glass_scenes(int frames, int warmup)
         }
 }
 
+static void run_cpu_profile_scenes(int frames, int warmup)
+{
+    for (int scale = 1; scale <= 2; ++scale) {
+        FATAL(rmgui_showcase_init(1180 * scale, 760 * scale, 100 * scale) == 0);
+        FATAL(rmgui_showcase_select_scheme("default") == 0 &&
+            rmgui_showcase_select_skin("none") == 0);
+        int page = -1;
+        for (int i = 0; i < rmgui_showcase_page_count(); ++i)
+            if (!strcmp(rmgui_showcase_page_label(i), "DRAW")) page = i;
+        FATAL(page >= 0 && rmgui_showcase_select_page(page) == 0 && rmgui_showcase_frame() == 0);
+        int seen = 0, x = 0, y = 0;
+        for (int i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+            const char *line = rmgui_showcase_hotspot_line(i);
+            if (strncmp(line, "hotspot=page-view ", 18) || seen++ != 4) continue;
+            const char *center = strstr(line, "center=");
+            FATAL(center && sscanf(center, "center=%d,%d", &x, &y) == 2);
+            break;
+        }
+        FATAL(seen == 5);
+        rmgui_showcase_pointer_move(x, y);
+        FATAL(rmgui_showcase_frame() == 0);
+        rmgui_showcase_pointer_button(x, y, 1);
+        rmgui_showcase_pointer_button(x, y, 0);
+        FATAL(rmgui_showcase_frame() == 0 && !strcmp(draw_view_label(), "PATHS"));
+        rmgui_showcase_pointer_leave();
+        FATAL(rmgui_showcase_frame() == 0);
+        bench_scene_t s = {KIND_CPU_PROFILE_ONLY, page, scale, 1180 * scale, 760 * scale, ""};
+        snprintf(s.name, sizeof s.name, "showcase/DRAW-PATHS@%dx", scale);
+        run_scene(&s, frames, warmup);
+        rmgui_showcase_shutdown();
+    }
+}
+
 static void run_scenes(int frames, int warmup)
 {
     for (size_t i = 0; i < sizeof scenes / sizeof *scenes; ++i) {
@@ -3730,6 +3775,29 @@ static void run_scenes(int frames, int warmup)
         run_scene(&s, frames, warmup);
         FATAL(rmgui_font_dropped_glyphs(&font) == 0);
     }
+    run_cpu_profile_scenes(frames, warmup);
+}
+
+static void json_census(void)
+{
+    fputs(",\"census\":{\"showcase_pages\":[", json);
+    for (int page = 0; page < rmgui_showcase_page_count(); ++page) {
+        bench_scene_t s = {KIND_SHOWCASE, page, 1, 0, 0, ""};
+        showcase_scene_name(&s, 0);
+        if (page) fputc(',', json);
+        json_string(s.name);
+    }
+    fputs("],\"expected_scenes\":[", json);
+    for (size_t i = 0; i < expected_scene_count; ++i) {
+        if (i) fputc(',', json);
+        json_string(expected_scene_names[i]);
+    }
+    fputs("],\"opcode_names\":[", json);
+    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+        if (op) fputc(',', json);
+        json_string(rmgui__native_op_table[op].name);
+    }
+    fputs("]}", json);
 }
 
 int main(int argc, char **argv)
@@ -3818,7 +3886,9 @@ int main(int argc, char **argv)
     free(font_data);
 
     size_t total = retained_capture_only ? 1 : row_count;
-    fprintf(json, "\n],\"summary\":{\"scenes\":%zu,\"passed\":%zu,\"failed\":%zu,\"refused\":%zu,"
+    fputs("\n]", json);
+    if (!retained_capture_only) json_census();
+    fprintf(json, ",\"summary\":{\"scenes\":%zu,\"passed\":%zu,\"failed\":%zu,\"refused\":%zu,"
         "\"capacity\":%zu,\"errors\":%zu,\"timer_disjoint_samples\":%zu,\"sokol_errors\":%zu,"
         "\"native\":{\"passed\":%zu,\"refused\":%zu,\"capacity\":%zu,\"failed\":%zu,\"errors\":%zu}}}\n",
         total, total - failures - refused_scenes - capacity_skips - errors, failures, refused_scenes,

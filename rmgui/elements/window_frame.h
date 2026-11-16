@@ -16,11 +16,6 @@
 #include "style.h"
 #include "draw_target.h"
 
-/* Largest window count of one catalog declaration. */
-#define RMGUI_WINDOW_FRAME_MAX_WINDOWS 80
-/* Largest tray cell count of one catalog declaration. */
-#define RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS 3
-
 /* A window control; NONE is 0 so a zeroed rmgui_window_frame_t holds none. */
 typedef enum {
     RMGUI_WINDOW_FRAME_CONTROL_NONE,
@@ -81,7 +76,7 @@ typedef struct {
     int clock_label_width;         /* measured clock label width, >= 0 */
     rmgui_rect_t start_orb;        /* offset from taskbar origin; w, h >= 0 */
     int cursor_width, cursor_height; /* cursor sprite dimensions, > 0 */
-    size_t tray_count;             /* <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS */
+    size_t tray_count;             /* caller-supplied tray array count */
     int controls_side, controls_order; /* 0 right/1 left; order table 0..5 */
     int close_size, minimize_size, maximize_size; /* 0 inherits width/height */
     int close_gap, minimize_gap, maximize_gap; /* -1 inherits button gap */
@@ -108,8 +103,8 @@ typedef struct {
 typedef struct {
     rmgui_rect_t desktop; /* w, h > 0 */
     rmgui_window_frame_metrics_t metrics;
-    rmgui_window_frame_window_decl_t windows[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
-    size_t window_count;  /* <= RMGUI_WINDOW_FRAME_MAX_WINDOWS */
+    rmgui_window_frame_window_decl_t *windows; /* borrowed declarations */
+    size_t window_count;  /* declaration array length */
     size_t taskbar_count; /* <= window_count */
     int cursor_x, cursor_y;
 } rmgui_window_frame_decl_t;
@@ -143,24 +138,31 @@ typedef struct {
 /*
  * An arranged desktop. Taskbar cells beyond the visible ones and tray cells
  * beyond the visible ones are zero-width at their declared position, so
- * indices keep mapping to declarations.
+ * indices keep mapping to declarations. The host supplies windows, three
+ * parallel taskbar arrays, and tray_cells with their respective capacities.
+ * Arrays must not overlap declarations, out, or one another and remain
+ * alive until the catalog is retired. Capacities need cover only declared
+ * counts. Counts above INT_MAX are refused (integer geometry ceiling).
  */
 typedef struct {
     rmgui_rect_t desktop_fill;
     rmgui_rect_t taskbar;
-    rmgui_rect_t taskbar_cells[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
-    rmgui_rect_t taskbar_labels[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
-    rmgui_rect_t taskbar_separators[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
+    rmgui_rect_t *taskbar_cells;
+    rmgui_rect_t *taskbar_labels;
+    rmgui_rect_t *taskbar_separators;
+    size_t taskbar_capacity;
     size_t taskbar_count;
     rmgui_rect_t tray;
-    rmgui_rect_t tray_cells[RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS];
+    rmgui_rect_t *tray_cells;
+    size_t tray_capacity;
     size_t tray_count;
     rmgui_rect_t clock_cell;
     rmgui_rect_t clock_label;
     rmgui_rect_t clock_separator;
     rmgui_rect_t start_orb;
     rmgui_rect_t cursor;
-    rmgui_window_frame_window_t windows[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
+    rmgui_window_frame_window_t *windows;
+    size_t window_capacity;
     size_t window_count;
 } rmgui_window_frame_catalog_t;
 
@@ -203,7 +205,7 @@ typedef struct {
  * cells first shrink to their minimum, then tray cells drop from the end,
  * then the clock, then trailing cells. Returns 0, or -1 (*out unchanged)
  * when an argument is NULL, a declared value is outside its documented
- * range, a window is smaller than its chrome, or a rect overflows int.
+ * range, storage is NULL or insufficient, a window is smaller than its chrome, or a rect overflows int.
  */
 int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *declaration,
                                rmgui_window_frame_catalog_t *out);

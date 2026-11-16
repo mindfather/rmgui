@@ -38,7 +38,10 @@ if [ "$target" = showcase-src ]; then
         assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
         assets/fonts/NotoSansMono-Bold.ttf assets/tycoon/start.glb \
         assets/tycoon/volume.glb assets/tycoon/bell.glb assets/tycoon/bug.glb \
-        assets/tycoon/gear.glb; do
+        assets/tycoon/gear.glb showcase/rmgui_showcase_page_image_formats.c \
+        tests/fixtures/image_jpeg_showcase.png tests/fixtures/image_jpeg_baseline.jpg \
+        tests/fixtures/image_jpeg_showcase_lossy.webp \
+        tests/fixtures/image_jpeg_showcase_lossless.webp; do
         printf '%s\n' "$members" | grep -Fx "$stem/$file" >/dev/null ||
             fail "source archive missing $file"
     done
@@ -47,6 +50,10 @@ if [ "$target" = showcase-src ]; then
             ''|build.sh|rmgui.source|rmgui.target|SHA256SUMS|licenses/|licenses/*|\
             tools/|tools/bin2c.c|assets/|assets/fonts/|assets/fonts/*.ttf|\
             assets/tycoon/|assets/tycoon/*.glb|web/|web/*.html|web/*.js|\
+            tests/|tests/fixtures/|tests/fixtures/image_jpeg_showcase.png|\
+            tests/fixtures/image_jpeg_baseline.jpg|\
+            tests/fixtures/image_jpeg_showcase_lossy.webp|\
+            tests/fixtures/image_jpeg_showcase_lossless.webp|\
             showcase/|showcase/*.c|showcase/*.h|showcase/window/|showcase/window/*.m|\
             showcase/gpu/) ;;
             *) fail "unexpected source archive member $member" ;;

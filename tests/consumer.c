@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 #include "rmgui/rmgui.h"
 #include "rmgui/style_schema.h"
 
@@ -39,7 +40,7 @@ static void rejects(const char *text, const char *what)
     char error[RMGUI_STYLE_ERROR_CAP] = "";
     memset(&sentinel, 0x5a, sizeof sentinel);
     out = sentinel;
-    expect(rmgui_style_decode_kdl(text, strlen(text), &out, error, sizeof error) == -1 &&
+    expect(rmgui_style_decode_kdl(text, strlen(text), 0, &out, error, sizeof error) == -1 &&
            error[0] && memcmp(&sentinel, &out, sizeof out) == 0, what);
 }
 
@@ -49,7 +50,7 @@ static void rejects_naming(const char *text, const char *needle, const char *wha
     char error[RMGUI_STYLE_ERROR_CAP] = "";
     memset(&sentinel, 0x5a, sizeof sentinel);
     out = sentinel;
-    expect(rmgui_style_decode_kdl(text, strlen(text), &out, error, sizeof error) == -1 &&
+    expect(rmgui_style_decode_kdl(text, strlen(text), 0, &out, error, sizeof error) == -1 &&
            strstr(error, needle) != NULL && memcmp(&sentinel, &out, sizeof out) == 0,
            what);
 }
@@ -57,7 +58,7 @@ static void rejects_naming(const char *text, const char *needle, const char *wha
 static int accepts(const char *text, rmgui_style_snapshot_t *out)
 {
     char error[RMGUI_STYLE_ERROR_CAP] = "";
-    if (rmgui_style_decode_kdl(text, strlen(text), out, error, sizeof error) == 0)
+    if (rmgui_style_decode_kdl(text, strlen(text), 0, out, error, sizeof error) == 0)
         return 1;
     fprintf(stderr, "decode: %s\n", error);
     return 0;
@@ -65,7 +66,7 @@ static int accepts(const char *text, rmgui_style_snapshot_t *out)
 
 static void check_rejections(void)
 {
-    char *oversize = (char *)malloc(RMGUI_STYLE_MAX_BYTES + 2u);
+    char *oversize = (char *)malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 2u);
     rejects("schema 0\n", "schema 0 is rejected transactionally");
     rejects("schema 1\n", "schema 1 is rejected transactionally");
     rejects("schema 4\n", "schema 4 is rejected transactionally");
@@ -121,9 +122,9 @@ static void check_rejections(void)
         expect(0, "oversize fixture allocation");
         return;
     }
-    memset(oversize, ' ', RMGUI_STYLE_MAX_BYTES + 1u);
+    memset(oversize, ' ', RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u);
     memcpy(oversize, "schema 3\n", 9);
-    oversize[RMGUI_STYLE_MAX_BYTES + 1u] = '\0';
+    oversize[RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u] = '\0';
     rejects(oversize, "oversize KDL rejected transactionally");
     memcpy(oversize, "schema 2\n", 9);
     rejects(oversize, "oversize schema-2 KDL rejected transactionally");
@@ -146,7 +147,7 @@ static void check_schema_versions(void)
         "schema 3\nscrollbar {\n arrow-layout 1\n track-action 1\n}\n",
         "schema 3\nwindow {\n title-height 32\n controls-side 1\n controls-order 5\n shadow 0 0 0 96\n}\n",
     };
-    static char encoded[RMGUI_STYLE_MAX_BYTES];
+    static char encoded[RMGUI_STYLE_DEFAULT_MAX_BYTES];
     char error[RMGUI_STYLE_ERROR_CAP];
     size_t i;
     for (i = 0; i < sizeof old_documents / sizeof old_documents[0]; ++i) {
@@ -156,8 +157,8 @@ static void check_schema_versions(void)
         length = rmgui_style_encode_kdl(&decoded, encoded, sizeof encoded);
         expect(length > 0 && strncmp(encoded, "schema 3\n", 9) == 0,
                "a decoded schema-2 document encodes as schema 3");
-        expect(rmgui_style_decode_kdl(encoded, length, &again, error, sizeof error) == 0 &&
-               rmgui_style_roundtrip_check(encoded, length, &decoded, error, sizeof error) == 0,
+        expect(rmgui_style_decode_kdl(encoded, length, 0, &again, error, sizeof error) == 0 &&
+               rmgui_style_roundtrip_check(encoded, length, 0, &decoded, error, sizeof error) == 0,
                "the schema-3 encoding of a schema-2 document round-trips");
     }
     for (i = 0; i < sizeof new_documents / sizeof new_documents[0]; ++i) {
@@ -165,7 +166,7 @@ static void check_schema_versions(void)
         size_t length;
         expect(accepts(new_documents[i], &decoded), "a schema-3 document decodes");
         length = rmgui_style_encode_kdl(&decoded, encoded, sizeof encoded);
-        expect(length > 0 && rmgui_style_roundtrip_check(encoded, length, &decoded, error,
+        expect(length > 0 && rmgui_style_roundtrip_check(encoded, length, 0, &decoded, error,
                                                          sizeof error) == 0,
                "a schema-3 document round-trips through its encoding");
     }
@@ -356,11 +357,11 @@ static void check_reference_identity(void)
     if (literal_text && linked_text) {
         expect(literal_len != linked_len || strcmp(literal_text, linked_text) != 0,
                "equal RGBA encodes differently from named reference");
-        expect(rmgui_style_decode_kdl(literal_text, literal_len, &decoded, error,
+        expect(rmgui_style_decode_kdl(literal_text, literal_len, 0, &decoded, error,
                                       sizeof error) == 0 &&
                rmgui_style_field_reference(&decoded, button) == NULL,
                "literal remains literal through codec");
-        expect(rmgui_style_decode_kdl(linked_text, linked_len, &decoded, error,
+        expect(rmgui_style_decode_kdl(linked_text, linked_len, 0, &decoded, error,
                                       sizeof error) == 0 &&
                rmgui_style_field_reference(&decoded, button) == raised &&
                rmgui_style_field_reference(&decoded, padding) == md &&
@@ -516,8 +517,8 @@ static void check_scheme_precedence(void)
     char error[RMGUI_STYLE_ERROR_CAP];
     rmgui_style_snapshot_t a, b;
     int s;
-    expect(rmgui_style_decode_kdl(first, strlen(first), &a, error, sizeof error) == 0 &&
-           rmgui_style_decode_kdl(last, strlen(last), &b, error, sizeof error) == 0 &&
+    expect(rmgui_style_decode_kdl(first, strlen(first), 0, &a, error, sizeof error) == 0 &&
+           rmgui_style_decode_kdl(last, strlen(last), 0, &b, error, sizeof error) == 0 &&
            memcmp(&a, &b, sizeof a) == 0 &&
            same_color(a.colors.accent, (rmgui_color_t){1, 2, 3, 255}) &&
            a.scheme == RMGUI_STYLE_SCHEME_NORD,
@@ -597,7 +598,7 @@ static void check_motion(void)
         }
         used += (size_t)len;
     }
-    if (rmgui_style_decode_kdl(text, used, &style, error, sizeof error) != 0) {
+    if (rmgui_style_decode_kdl(text, used, 0, &style, error, sizeof error) != 0) {
         fprintf(stderr, "motion decode: %s\n", error);
         expect(0, "distinct twelve-class motion declaration decodes");
         return;
@@ -611,7 +612,7 @@ static void check_motion(void)
                    rs.motion.refusal_shake_amplitude_px == (i + 2) * scale / 100 &&
                    rs.motion.press_shake_duration_ms == 101 + i &&
                    rs.motion.refusal_shake_duration_ms == 201 + i &&
-                   rs.motion.hover_glow_blur_px == (scale == 400 ? 16 : 7 * scale / 100) &&
+                   rs.motion.hover_glow_blur_px == (7 * scale / 100) &&
                    rs.motion.press_pop_scale_q16 == (106 * 65536 + 50) / 100 &&
                    rs.motion.lift_scale_q16 == (109 * 65536 + 50) / 100 &&
                    same_color(rs.motion.hover_glow, (rmgui_color_t){15, 25, 35, 255}),
@@ -637,8 +638,12 @@ static void check_motion(void)
 static void check_card_percentages(void)
 {
     const rmgui_style_snapshot_t *style = rmgui_style_builtin();
-    rmgui_window_frame_decl_t request = {0};
-    rmgui_window_frame_catalog_t catalog, sentinel;
+    rmgui_window_frame_window_decl_t windows[1] = {0};
+    rmgui_window_frame_decl_t request = {.windows = windows};
+    rmgui_window_frame_catalog_t catalog = {
+        .windows = (rmgui_window_frame_window_t[1]){0}, .window_capacity = 1,
+        .tray_cells = (rmgui_rect_t[3]){{0}}, .tray_capacity = 3
+    }, sentinel;
     int scale;
     request.desktop = (rmgui_rect_t){0, 0, 2000, 1500};
     request.window_count = 1;
@@ -745,11 +750,12 @@ static int measure_face(const void *ud, const char *text, int px, int max_w, int
 static void check_node_text_userdata(void)
 {
     static rmgui_layout_t kernel;
+    static RMGUI_LAYOUT_STORAGE(storage, 3, 0, 0, 0, 128, 64, 8);
     static const int narrow = 4, wide = 8, fallback = 6;
     rmgui_layout_node_t n = {0}, got;
     const rmgui_layout_snapshot_node_t *a, *b;
     size_t root = 0, first = 0, second = 0;
-    rmgui_layout_init(&kernel);
+    expect(rmgui_layout_init(&kernel, &storage.storage) == 0, "caller storage accepted");
     rmgui_layout_set_text_measure(&kernel, measure_face, &fallback);
     n.id = 1; n.kind = RMGUI_LAYOUT_NODE_KIND_HBOX;
     expect(rmgui_layout_add_root(&kernel, &n, &root) == 0, "text face root declared");

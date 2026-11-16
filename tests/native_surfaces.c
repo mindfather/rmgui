@@ -55,7 +55,7 @@ static void nf_surface_record(int frame, int change, int size, int shadow)
         rmgui_layer_transform_t t=RMGUI_LAYER_IDENTITY;
         t.opacity=(uint8_t)(204-frame); t.offset_x_q16=16384+frame*8192;
         t.offset_y_q16=8192+frame*4096;
-        rmgui_layer_shadow_t s={0,4,size ? 11 : 12,change ? 6 : 5,
+        rmgui_layer_shadow_t s={0,4,{size ? 11 : 12,size ? 11 : 12,size ? 11 : 12,size ? 11 : 12},change ? 6 : 5,
             {0,0,0,102},frame==5 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER};
         CHECK(rmgui_layer_composite_to(&root,&child,(rmgui_rect_t){i*14,8,extent,extent},
             (rmgui_rect_t){0,0,64,56},&t,shadow ? &s : NULL)==0);

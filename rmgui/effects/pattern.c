@@ -36,7 +36,6 @@
 static int tile_fits(const rmgui_fb_t *tile, int period)
 {
     return tile != NULL && tile->pixels != NULL && tile->width > 0 && tile->height > 0 &&
-           tile->width <= RMGUI_PATTERN_SIZE_MAX && tile->height <= RMGUI_PATTERN_SIZE_MAX &&
            tile->width % period == 0 && tile->height % period == 0;
 }
 
@@ -208,7 +207,9 @@ int rmgui_pattern_zellige(rmgui_fb_t *tile, int cell_px, int grout_px,
                           const rmgui_pattern_zellige_colors_t *colors)
 {
     if (colors == NULL || cell_px < 1 || grout_px < 1 ||
-        (int64_t)cell_px < 4 * (int64_t)grout_px || !tile_fits(tile, cell_px))
+        (int64_t)cell_px < 4 * (int64_t)grout_px || !tile_fits(tile, cell_px) ||
+        (int64_t)tile->width + cell_px > INT32_MAX / 65536 ||
+        (int64_t)tile->height + cell_px > INT32_MAX / 65536)
         return -1;
 
     uint8_t palette[4][4];
@@ -239,7 +240,9 @@ int rmgui_pattern_hatch(rmgui_fb_t *tile, int spacing_px, int width_px, rmgui_co
 {
     if (spacing_px < 1 || width_px < 1 ||
         (int64_t)width_px * SQRT2_Q16 >= (int64_t)spacing_px * 65536 ||
-        !tile_fits(tile, spacing_px))
+        !tile_fits(tile, spacing_px) ||
+        (int64_t)tile->width + tile->height + 2 * (int64_t)spacing_px +
+            width_px + 1 > INT32_MAX / 65536)
         return -1;
 
     uint8_t palette[2][4];

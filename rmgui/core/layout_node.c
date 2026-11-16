@@ -4,64 +4,67 @@
 
 #include <string.h>
 
-#define ID_INDEX_SLOTS (2u * RMGUI_LAYOUT_MAX_NODES)
-
-static size_t id_slot(uint64_t id)
+static size_t id_slot(const rmgui_layout_t *k, uint64_t id)
 {
-    return (size_t)((id * UINT64_C(0x9E3779B97F4A7C15)) >> 54) & (ID_INDEX_SLOTS - 1u);
+    return (size_t)((id ^ (id >> 32)) * UINT64_C(0x9E3779B97F4A7C15)) %
+           (2u * k->node_capacity);
 }
 
 int rmgui__layout_find(const rmgui_layout_t *k, uint64_t id)
 {
-    size_t slot = id_slot(id), probes;
-    for (probes = 0; probes < ID_INDEX_SLOTS; ++probes) {
-        uint16_t entry = k->id_index[slot];
+    size_t slot, probes, slots = 2u * k->node_capacity;
+    if (!slots)
+        return -1;
+    slot = id_slot(k, id);
+    for (probes = 0; probes < slots; ++probes) {
+        uint32_t entry = k->id_index[slot];
         if (entry == 0)
             return -1;
         if (k->nodes[entry - 1u].id == id)
             return (int)(entry - 1u);
-        slot = (slot + 1u) & (ID_INDEX_SLOTS - 1u);
+        slot = (slot + 1u) % slots;
     }
     return -1;
 }
 
-/* The table holds at most RMGUI_LAYOUT_MAX_NODES of its 2x slots, so an empty
- * slot always exists. */
+/* The id index has two slots per available node. */
 static void id_insert(rmgui_layout_t *k, uint64_t id, size_t index)
 {
-    size_t slot = id_slot(id);
+    size_t slot = id_slot(k, id), slots = 2u * k->node_capacity;
     while (k->id_index[slot] != 0)
-        slot = (slot + 1u) & (ID_INDEX_SLOTS - 1u);
-    k->id_index[slot] = (uint16_t)(index + 1u);
+        slot = (slot + 1u) % slots;
+    k->id_index[slot] = (uint32_t)(index + 1u);
 }
 
 void rmgui__layout_mark(rmgui_layout_t *k, size_t index, int measure_changed)
 {
-    int parent = k->nodes[index].parent;
+    int child = (int)index, parent = k->nodes[index].parent;
     k->nodes[index].dirty |= RMGUI__LAYOUT_DIRTY_ARRANGE;
-    if (measure_changed)
+    k->nodes[index].flags |= RMGUI__LAYOUT_FLAG_DAMAGE;
+    if (measure_changed) {
+        k->nodes[index].dirty |= RMGUI__LAYOUT_DIRTY_LAYOUT;
         k->nodes[index].measure_avail_w = RMGUI__LAYOUT_NO_KEY;
+        k->nodes[index].text_flow_valid = 0;
+    }
     while (parent >= 0) {
         rmgui_layout_entry_t *p = &k->nodes[parent];
+        if (!(k->nodes[child].flags & RMGUI__LAYOUT_FLAG_DIRTY_LINK)) {
+            k->nodes[child].dirty_next = p->dirty_first;
+            p->dirty_first = child;
+            k->nodes[child].flags |= RMGUI__LAYOUT_FLAG_DIRTY_LINK;
+        }
         p->dirty |= RMGUI__LAYOUT_DIRTY_DESCENDANT;
-        if (measure_changed)
+        if (measure_changed) {
             p->measure_avail_w = RMGUI__LAYOUT_NO_KEY;
+            p->dirty |= RMGUI__LAYOUT_DIRTY_LAYOUT;
+        }
+        child = parent;
         parent = p->parent;
     }
 }
 
 static int in_range(int v, int lo, int hi) { return v >= lo && v <= hi; }
 
-static int text_fits(const char *text)
-{
-    size_t n;
-    if (!text)
-        return 1;
-    for (n = 0; n < RMGUI_TEXT_MEASURE_CAP; ++n)
-        if (text[n] == '\0')
-            return 1;
-    return 0;
-}
 
 static int enums_valid(const rmgui_layout_node_t *d)
 {
@@ -92,7 +95,6 @@ static int ranges_valid(const rmgui_layout_node_t *d)
            in_range(d->mar_t, INT16_MIN, INT16_MAX) &&
            in_range(d->mar_r, INT16_MIN, INT16_MAX) &&
            in_range(d->mar_b, INT16_MIN, INT16_MAX) &&
-           d->flex <= RMGUI_LAYOUT_MAX_FLEX &&
            (!d->fitted_anchor ||
             (in_range(d->fitted_y, 0, 1000) && in_range(d->fitted_right, 0, 256)));
 }
@@ -103,6 +105,7 @@ static int visual_valid(const rmgui_layout_t *k, const rmgui_layout_visual_t *v)
 {
     const rmgui_layer_transform_t *t = &v->transform;
     const rmgui_layer_shadow_t *s = &v->shadow;
+    (void)k;
     if (v->enabled > 1 || v->raise > 1)
         return 0;
     if (!v->enabled)
@@ -114,7 +117,6 @@ static int visual_valid(const rmgui_layout_t *k, const rmgui_layout_visual_t *v)
            (t->filter == RMGUI_LAYER_FILTER_NEAREST ||
             t->filter == RMGUI_LAYER_FILTER_BILINEAR) &&
            s->blur_px >= 0 &&
-           s->blur_px <= (RMGUI_LAYER_BLUR_MAX * k->scale_percent + 50) / 100 &&
            (s->mode == RMGUI_DRAW_MODE_OVER || s->mode == RMGUI_DRAW_MODE_ADD);
 }
 
@@ -129,9 +131,41 @@ static int visual_equal(const rmgui_layout_visual_t *a, const rmgui_layout_visua
            x->pivot_x_q16 == y->pivot_x_q16 && x->pivot_y_q16 == y->pivot_y_q16 &&
            x->opacity == y->opacity && x->filter == y->filter &&
            u->offset_x == v->offset_x && u->offset_y == v->offset_y &&
-           u->corner_radius == v->corner_radius && u->blur_px == v->blur_px &&
+           u->radii.top_left == v->radii.top_left && u->radii.top_right == v->radii.top_right &&
+           u->radii.bottom_right == v->radii.bottom_right &&
+           u->radii.bottom_left == v->radii.bottom_left && u->blur_px == v->blur_px &&
            u->color.r == v->color.r && u->color.g == v->color.g &&
            u->color.b == v->color.b && u->color.a == v->color.a && u->mode == v->mode;
+}
+
+static int a11y_ids_valid(rmgui_a11y_ids_t relation)
+{
+    if (relation.count && !relation.ids)
+        return 0;
+    for (size_t i = 0; i < relation.count; ++i)
+        if (!relation.ids[i])
+            return 0;
+    return 1;
+}
+
+static int a11y_valid(const rmgui_layout_t *k, const rmgui_a11y_record_t *a)
+{
+    if (!a)
+        return 1;
+    return k->a11y_records[0] && k->a11y_records[1] &&
+        (unsigned)a->role < RMGUI_A11Y_ROLE_COUNT &&
+        (unsigned)a->orientation <= RMGUI_A11Y_ORIENTATION_VERTICAL &&
+        (unsigned)a->live <= RMGUI_A11Y_LIVE_ASSERTIVE &&
+        !(a->states & ~UINT32_C(65535)) &&
+        (a->states & (RMGUI_A11Y_STATE_EXPANDED | RMGUI_A11Y_STATE_COLLAPSED)) !=
+            (RMGUI_A11Y_STATE_EXPANDED | RMGUI_A11Y_STATE_COLLAPSED) &&
+        (a->states & (RMGUI_A11Y_STATE_CHECKED | RMGUI_A11Y_STATE_MIXED)) !=
+            (RMGUI_A11Y_STATE_CHECKED | RMGUI_A11Y_STATE_MIXED) &&
+        a->has_numeric <= 1 &&
+        (!a->has_numeric || (a->minimum <= a->value && a->value <= a->maximum && a->step >= 0)) &&
+        (!a->set_size || a->pos_in_set <= a->set_size) &&
+        a11y_ids_valid(a->labelled_by) && a11y_ids_valid(a->controls) &&
+        a11y_ids_valid(a->owns) && a11y_ids_valid(a->flows_to);
 }
 
 /* Converts a declaration into the stored form; links, anchors and caches are
@@ -140,7 +174,7 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
                       rmgui_layout_entry_t *e)
 {
     if (!d || !d->id || !enums_valid(d) || !ranges_valid(d) || !visual_valid(k, &d->visual) ||
-        !text_fits(d->text) ||
+        !a11y_valid(k, d->a11y) ||
         ((d->text_lines[0] != NULL || d->text_lines[1] != NULL ||
           d->text_line_capacity != 0) &&
          (!d->text_lines[0] || !d->text_lines[1] ||
@@ -155,6 +189,7 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
     e->id = d->id;
     e->text = d->text;
     e->text_measure_userdata = d->text_measure_userdata;
+    e->a11y = d->a11y;
     e->text_lines[0] = d->text_lines[0];
     e->text_lines[1] = d->text_lines[1];
     e->text_line_capacity = d->text_line_capacity;
@@ -173,7 +208,7 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
     e->fitted_y = (int16_t)(d->fitted_anchor ? d->fitted_y : 0);
     e->fitted_right = (int16_t)(d->fitted_anchor ? d->fitted_right : 0);
     e->fitted = -1;
-    e->flex = (uint16_t)d->flex;
+    e->flex = d->flex;
     e->grid = d->grid; e->scroll = d->scroll; e->overlay = d->overlay;
     e->kind = (uint8_t)d->kind;
     e->align = (uint8_t)d->align; e->align_h = (uint8_t)d->align_h;
@@ -221,13 +256,13 @@ static int add_node(rmgui_layout_t *k, int parent, const rmgui_layout_node_t *d,
     rmgui_layout_entry_t e;
     size_t added;
     int fitted = -1, anchor = -1;
-    if (!k || k->node_count == RMGUI_LAYOUT_MAX_NODES || entry_from(k, d, &e) != 0 ||
+    if (!k || k->node_count == k->node_capacity || !k->work_capacity ||
+        entry_from(k, d, &e) != 0 ||
         rmgui__layout_find(k, d->id) >= 0)
         return -1;
     if (parent >= 0) {
         const rmgui_layout_entry_t *p = &k->nodes[parent];
-        if (!is_container(p->kind) || p->depth == RMGUI_LAYOUT_MAX_DEPTH ||
-            p->child_count == RMGUI_LAYOUT_MAX_CHILDREN ||
+        if (!is_container(p->kind) || p->depth + 1u >= k->work_capacity ||
             (p->kind == RMGUI_LAYOUT_NODE_KIND_SCROLL && p->child_count == 1))
             return -1;
     }
@@ -246,29 +281,31 @@ static int add_node(rmgui_layout_t *k, int parent, const rmgui_layout_node_t *d,
     if (fitted == -2)
         return -1;
     added = k->node_count++;
-    e.fitted = (int16_t)fitted;
-    e.parent = (int16_t)parent;
+    k->full_sync = k->order_dirty = 1;
+    e.fitted = fitted;
+    e.parent = parent;
     e.first_child = e.last_child = e.next_sibling = -1;
-    e.depth = parent >= 0 ? (uint8_t)(k->nodes[parent].depth + 1u) : 0;
+    e.dirty_first = e.dirty_next = -1;
+    e.depth = parent >= 0 ? k->nodes[parent].depth + 1u : 0;
     e.measure_avail_w = RMGUI__LAYOUT_NO_KEY;
     k->nodes[added] = e;
     if (parent >= 0) {
         rmgui_layout_entry_t *p = &k->nodes[parent];
         if (p->last_child >= 0)
-            k->nodes[p->last_child].next_sibling = (int16_t)added;
+            k->nodes[p->last_child].next_sibling = (int32_t)added;
         else
-            p->first_child = (int16_t)added;
-        p->last_child = (int16_t)added;
+            p->first_child = (int32_t)added;
+        p->last_child = (int32_t)added;
         p->child_count++;
         if (anchor >= 0 || fitted >= 0)
             p->flags |= RMGUI__LAYOUT_FLAG_ANCHORS;
     }
     id_insert(k, d->id, added);
     if (d->scroll)
-        k->scroll_binds[d->scroll - 1u].node = (int16_t)added;
+        k->scroll_binds[d->scroll - 1u].node = (int32_t)added;
     if (d->overlay) {
-        k->overlay_binds[d->overlay - 1u].node = (int16_t)added;
-        k->overlay_binds[d->overlay - 1u].anchor = (int16_t)anchor;
+        k->overlay_binds[d->overlay - 1u].node = (int32_t)added;
+        k->overlay_binds[d->overlay - 1u].anchor = anchor;
     }
     rmgui__layout_mark(k, added, 1);
     if (index)
@@ -326,18 +363,25 @@ int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node
         e.scroll != cur->scroll || e.overlay != cur->overlay ||
         node->fitted_anchor != fitted_id)
         return -1;
-    if (intrinsic_equal(cur, &e) && !e.text && e.flags == cur->flags &&
+    if (intrinsic_equal(cur, &e) && !e.text && !e.a11y && !cur->a11y &&
+        e.flags == (cur->flags & (RMGUI__LAYOUT_FLAG_FOCUSABLE | RMGUI__LAYOUT_FLAG_HIDDEN)) &&
         e.corner_radius == cur->corner_radius && e.shape == cur->shape &&
         e.text_align == cur->text_align &&
         visual_equal(&e.visual, &cur->visual))
         return 0;
     {
         int measure_changed = !intrinsic_equal(cur, &e) || e.text != NULL;
+        if (e.visual.raise != cur->visual.raise ||
+            ((e.flags ^ cur->flags) & RMGUI__LAYOUT_FLAG_HIDDEN))
+            k->order_dirty = 1;
         e.fitted = cur->fitted;
         e.parent = cur->parent; e.first_child = cur->first_child;
         e.last_child = cur->last_child; e.next_sibling = cur->next_sibling;
         e.depth = cur->depth; e.child_count = cur->child_count;
-        e.flags = (uint8_t)(e.flags | (cur->flags & RMGUI__LAYOUT_FLAG_ANCHORS));
+        e.dirty_first = cur->dirty_first; e.dirty_next = cur->dirty_next;
+        e.flags = (uint8_t)(e.flags | (cur->flags & (RMGUI__LAYOUT_FLAG_ANCHORS |
+            RMGUI__LAYOUT_FLAG_QUEUED | RMGUI__LAYOUT_FLAG_DAMAGE |
+            RMGUI__LAYOUT_FLAG_DIRTY_LINK)));
         e.dirty = cur->dirty;
         e.measure_avail_w = cur->measure_avail_w; e.measure_avail_h = cur->measure_avail_h;
         e.measured_w = cur->measured_w; e.measured_h = cur->measured_h;
@@ -345,6 +389,158 @@ int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node
         rmgui__layout_mark(k, index, measure_changed);
     }
     return 0;
+}
+
+int rmgui_layout_set_text(rmgui_layout_t *k, size_t index, const char *text)
+{
+    if (!k || index >= k->node_count)
+        return -1;
+    k->nodes[index].text = text;
+    rmgui__layout_mark(k, index, 1);
+    return 0;
+}
+
+int rmgui_layout_set_hidden(rmgui_layout_t *k, size_t index, int hidden)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count || (hidden != 0 && hidden != 1))
+        return -1;
+    e = &k->nodes[index];
+    if (rmgui__layout_is_hidden(e) == hidden)
+        return 0;
+    e->flags = (uint8_t)((e->flags & ~RMGUI__LAYOUT_FLAG_HIDDEN) |
+                         (hidden ? RMGUI__LAYOUT_FLAG_HIDDEN : 0u));
+    k->order_dirty = 1;
+    rmgui__layout_mark(k, index, 1);
+    return 0;
+}
+
+int rmgui_layout_set_preferred_size(rmgui_layout_t *k, size_t index, int w, int h)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count || w < 0 || h < 0)
+        return -1;
+    e = &k->nodes[index];
+    if (e->preferred_w != w || e->preferred_h != h) {
+        e->preferred_w = w; e->preferred_h = h;
+        rmgui__layout_mark(k, index, 1);
+    }
+    return 0;
+}
+
+int rmgui_layout_set_min_size(rmgui_layout_t *k, size_t index, int w, int h)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count || w < 0 || h < 0)
+        return -1;
+    e = &k->nodes[index];
+    if (e->min_w != w || e->min_h != h) {
+        e->min_w = w; e->min_h = h;
+        rmgui__layout_mark(k, index, 1);
+    }
+    return 0;
+}
+
+int rmgui_layout_set_max_size(rmgui_layout_t *k, size_t index, int w, int h, unsigned bound)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count || w < 0 || h < 0 ||
+        bound > (RMGUI_LAYOUT_BOUND_W | RMGUI_LAYOUT_BOUND_H))
+        return -1;
+    e = &k->nodes[index];
+    if (e->max_w != w || e->max_h != h || e->max_bound != bound) {
+        e->max_w = w; e->max_h = h; e->max_bound = (uint8_t)bound;
+        rmgui__layout_mark(k, index, 1);
+    }
+    return 0;
+}
+
+static int set_insets(rmgui_layout_t *k, size_t index, int16_t *left, int16_t *top,
+                       int16_t *right, int16_t *bottom, int l, int t, int r, int b)
+{
+    if (!in_range(l, INT16_MIN, INT16_MAX) || !in_range(t, INT16_MIN, INT16_MAX) ||
+        !in_range(r, INT16_MIN, INT16_MAX) || !in_range(b, INT16_MIN, INT16_MAX))
+        return -1;
+    if (*left != l || *top != t || *right != r || *bottom != b) {
+        *left = (int16_t)l; *top = (int16_t)t;
+        *right = (int16_t)r; *bottom = (int16_t)b;
+        rmgui__layout_mark(k, index, 1);
+    }
+    return 0;
+}
+
+int rmgui_layout_set_padding(rmgui_layout_t *k, size_t index, int l, int t, int r, int b)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count)
+        return -1;
+    e = &k->nodes[index];
+    return set_insets(k, index, &e->pad_l, &e->pad_t, &e->pad_r, &e->pad_b, l, t, r, b);
+}
+
+int rmgui_layout_set_margin(rmgui_layout_t *k, size_t index, int l, int t, int r, int b)
+{
+    rmgui_layout_entry_t *e;
+    if (!k || index >= k->node_count)
+        return -1;
+    e = &k->nodes[index];
+    return set_insets(k, index, &e->mar_l, &e->mar_t, &e->mar_r, &e->mar_b, l, t, r, b);
+}
+
+int rmgui_layout_set_flex(rmgui_layout_t *k, size_t index, uint32_t flex)
+{
+    if (!k || index >= k->node_count)
+        return -1;
+    if (k->nodes[index].flex != flex) {
+        k->nodes[index].flex = flex;
+        rmgui__layout_mark(k, index, 1);
+    }
+    return 0;
+}
+
+int rmgui_layout_set_visual(rmgui_layout_t *k, size_t index, const rmgui_layout_visual_t *visual)
+{
+    rmgui_layout_visual_t next;
+    if (!k || index >= k->node_count || !visual || !visual_valid(k, visual))
+        return -1;
+    next = *visual;
+    if (!next.enabled) {
+        memset(&next.transform, 0, sizeof next.transform);
+        memset(&next.shadow, 0, sizeof next.shadow);
+    }
+    if (visual_equal(&k->nodes[index].visual, &next))
+        return 0;
+    if (k->nodes[index].visual.raise != next.raise)
+        k->order_dirty = 1;
+    k->nodes[index].visual = next;
+    rmgui__layout_mark(k, index, 0);
+    return 0;
+}
+
+static void mark_a11y(rmgui_layout_t *k, size_t index)
+{
+    unsigned damage = k->nodes[index].flags & RMGUI__LAYOUT_FLAG_DAMAGE;
+    rmgui__layout_mark(k, index, 0);
+    if (!damage)
+        k->nodes[index].flags &= (uint8_t)~RMGUI__LAYOUT_FLAG_DAMAGE;
+}
+
+int rmgui_layout_set_a11y(rmgui_layout_t *k, size_t index,
+                           const rmgui_a11y_record_t *record)
+{
+    if (!k || index >= k->node_count || !a11y_valid(k, record))
+        return -1;
+    if (!record && !k->nodes[index].a11y)
+        return 0;
+    k->nodes[index].a11y = record;
+    mark_a11y(k, index);
+    return 0;
+}
+
+void rmgui__layout_a11y_focus(rmgui_layout_t *k, size_t index)
+{
+    if (index < k->node_count && k->nodes[index].a11y)
+        mark_a11y(k, index);
 }
 
 int rmgui_layout_node_get(const rmgui_layout_t *k, size_t index, rmgui_layout_node_t *out)
@@ -360,6 +556,7 @@ int rmgui_layout_node_get(const rmgui_layout_t *k, size_t index, rmgui_layout_no
     out->min_w = e->min_w; out->min_h = e->min_h;
     out->text = e->text; out->font_px = e->font_px;
     out->text_measure_userdata = e->text_measure_userdata;
+    out->a11y = e->a11y;
     out->text_lines[0] = e->text_lines[0];
     out->text_lines[1] = e->text_lines[1];
     out->text_line_capacity = e->text_line_capacity;

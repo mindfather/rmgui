@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 #include <rmgui/rmgui.h>
 #include "../rmgui/core/skin_internal.h"
 
@@ -42,12 +43,23 @@ static void ground(rmgui_fb_t *fb)
 
 static int equal(void) { return memcmp(a.pixels, b.pixels, 120 * 96 * 4) == 0; }
 
+static int same_declaration(const rmgui_skin_t *a, const rmgui_skin_t *b)
+{
+    rmgui_skin_t x=*a, y=*b;
+    if (strcmp(x.sheet,y.sheet)!=0) return 0;
+    y.sheet=x.sheet;
+    return memcmp(&x,&y,sizeof x)==0;
+}
+
 static int decode(const char *text, rmgui_style_snapshot_t *style,
                   rmgui_skin_t *storage, size_t capacity, rmgui_skin_set_t *set)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
-    int result = rmgui_style_decode_with_assets_kdl(text, strlen(text), NULL,
-                  style, NULL, storage, capacity, set, error, sizeof error);
+    static char names[2][RMGUI_STYLE_DEFAULT_MAX_BYTES];
+    static unsigned half;
+    half ^= 1u;
+    int result = rmgui_style_decode_with_assets_kdl(text, strlen(text), 0, NULL,
+                  style, NULL, storage, capacity, names[half], sizeof names[half], set, error, sizeof error);
     if (result != 0) fprintf(stderr, "decode: %s\n", error);
     return result;
 }
@@ -214,7 +226,7 @@ static void refusals(void)
     rmgui_style_snapshot_t style;
     rmgui_style_resolved_t rs, saved;
     char error[64];
-    memcpy(declarations[0].sheet, "synthetic", sizeof "synthetic");
+    declarations[0].sheet = "synthetic";
     declarations[0].source = (rmgui_rect_t){0,0,3,3};
     declarations[0].tier_percent = 100;
     declarations[1] = declarations[0];
@@ -251,6 +263,19 @@ static void refusals(void)
     expect(rmgui_style_resolve_with_skins(NULL, &out, RMGUI_STYLE_CLASS_BUTTON,
         0, 14, 100, &rs) == -1 && memcmp(&rs, &saved, sizeof rs) == 0, "resolve transactional");
 #undef REFUSE
+    {
+        char name[257];
+        rmgui_skin_image_t long_image = {name, &sheet};
+        memset(name, 'a', sizeof name - 1); name[sizeof name - 1] = 0;
+        declarations[0].sheet = name;
+        expect(rmgui_skin_bind(&set, &long_image, 1, scratch, 2, &out, error,
+            sizeof error) == 0, "borrowed names exceed the former name limit");
+        before = out;
+        declarations[0].sheet = NULL;
+        expect(rmgui_skin_bind(&set, &long_image, 1, scratch, 2, &out, error,
+            sizeof error) == -1 && memcmp(&out, &before, sizeof out) == 0,
+            "NULL declaration name refuses without publishing");
+    }
 }
 
 static void tile_and_tint(void)
@@ -574,18 +599,19 @@ static void declaration_capacity(void)
         {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_THUMB_HORIZONTAL},
         {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_TRACK_HORIZONTAL}
     };
-    static rmgui_skin_t storage[RMGUI_SKIN_MAX_ENTRIES + 1];
-    static rmgui_skin_bound_t scratch[RMGUI_SKIN_MAX_ENTRIES];
+    enum { COUNT = 1302 };
+    static rmgui_skin_t storage[COUNT];
+    static rmgui_skin_bound_t scratch[COUNT];
     rmgui_skin_set_t set;
     rmgui_skin_binding_t binding, saved;
     size_t tuple, count = 0;
     unsigned state, tier;
     for (tuple = 0; tuple < sizeof tuples / sizeof tuples[0]; ++tuple)
         for (state = 0; state < 14; ++state)
-            for (tier = 100; tier <= 200 && count <= RMGUI_SKIN_MAX_ENTRIES; tier += 50) {
+            for (tier = 100; tier <= 200; tier += 50) {
                 rmgui_skin_t *skin = &storage[count++];
                 unsigned interaction = state % 7;
-                (void)snprintf(skin->sheet, sizeof skin->sheet, "synthetic");
+                skin->sheet = "synthetic";
                 skin->source = (rmgui_rect_t){0, 0, 1, 1};
                 skin->tier_percent = (uint16_t)tier;
                 skin->target = tuples[tuple].target;
@@ -594,20 +620,19 @@ static void declaration_capacity(void)
                     (state >= 7 ? RMGUI_STYLE_STATE_INACTIVE : 0));
                 skin->mode = RMGUI_SKIN_TILE;
             }
-    expect(count == RMGUI_SKIN_MAX_ENTRIES + 1, "capacity fixture spans declaration limit");
-    set = (rmgui_skin_set_t){storage, RMGUI_SKIN_MAX_ENTRIES};
-    expect(rmgui_skin_bind(&set, &image, 1, scratch, RMGUI_SKIN_MAX_ENTRIES,
-        &binding, NULL, 0) == 0, "full declaration capacity binds");
+    expect(count == COUNT, "capacity fixture exceeds the former declaration limit");
+    set = (rmgui_skin_set_t){storage, count};
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, count,
+        &binding, NULL, 0) == 0, "declarations beyond the former limit bind");
     saved = binding;
-    expect(rmgui_skin_bind(&set, &image, 1, scratch, 256,
-        &binding, NULL, 0) == -1, "legacy caller capacity remains enforced");
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, count - 1,
+        &binding, NULL, 0) == -1, "caller capacity is enforced");
     expect(binding.entries == saved.entries && binding.count == saved.count,
         "undersized caller leaves published binding unchanged");
-    set.count++;
-    expect(rmgui_skin_bind(&set, &image, 1, scratch, RMGUI_SKIN_MAX_ENTRIES + 1,
-        &binding, NULL, 0) == -1, "declarations above global maximum are refused");
+    expect(rmgui_skin_bind(&set, &image, 1, NULL, count,
+        &binding, NULL, 0) == -1, "NULL binding scratch is refused");
     expect(binding.entries == saved.entries && binding.count == saved.count,
-        "global capacity refusal leaves published binding unchanged");
+        "NULL scratch leaves published binding unchanged");
 }
 
 static void independent_choice_indicators(void)
@@ -821,6 +846,8 @@ static size_t allocator_calls;
 #define rmgui_style_states_name counted_states_name
 #define rmgui_draw_nine_patch counted_nine_patch
 #define rmgui_draw_tile counted_tile
+#define rmgui_draw_nine_patch_filtered counted_nine_patch_filtered
+#define rmgui_draw_tile_filtered counted_tile_filtered
 #define rmgui__draw_nine_patch_ramp counted_nine_patch_ramp
 #define rmgui__draw_tile_ramp counted_tile_ramp
 #define rmgui__draw_nine_patch_bevel counted_nine_patch_bevel
@@ -876,6 +903,8 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui__draw_nine_patch_ramp
 #undef rmgui_draw_tile
 #undef rmgui_draw_nine_patch
+#undef rmgui_draw_tile_filtered
+#undef rmgui_draw_nine_patch_filtered
 #undef rmgui_style_resolve
 #undef rmgui_style_states_name
 #undef rmgui_style_resolve_desktop
@@ -982,7 +1011,7 @@ static void role_bevel(void)
         &style, storage, 1, &set) == 0, "role-bevel/decode");
     expect(rmgui_style_encode_with_assets_kdl(&style, NULL, &set, encoded, sizeof encoded) > 0 &&
         decode(encoded, &copy, decoded, 1, &roundtrip) == 0 &&
-        memcmp(storage, decoded, sizeof storage) == 0, "role-bevel/canonical-roundtrip");
+        same_declaration(storage, decoded), "role-bevel/canonical-roundtrip");
     for (mode = 0; mode < 2; ++mode) {
         storage[0].mode = mode ? RMGUI_SKIN_NINE_PATCH : RMGUI_SKIN_TILE;
         expect(rmgui_skin_bind(&set, &image_entry, 1, scratch, 1, &binding, NULL, 0) == 0,
@@ -1035,7 +1064,7 @@ static void role_ramp(void)
         storage[0].tint_role == RMGUI_STYLE_ROLE_ACCENT, "role-ramp/endpoint-identities");
     expect(rmgui_style_encode_with_assets_kdl(&style, NULL, &set, encoded, sizeof encoded) > 0 &&
         decode(encoded, &copy, decoded, 1, &roundtrip) == 0 &&
-        memcmp(storage, decoded, sizeof storage) == 0, "role-ramp/canonical-roundtrip");
+        same_declaration(storage, decoded), "role-ramp/canonical-roundtrip");
     for (mode = 0; mode < 2; ++mode) {
         storage[0].mode = mode ? RMGUI_SKIN_NINE_PATCH : RMGUI_SKIN_TILE;
         expect(rmgui_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == 0,
@@ -1098,7 +1127,7 @@ static void sprite_cache_contract(void)
     expect(rmgui_skin_cache_create(0) == NULL &&
         rmgui_skin_cache_create(SIZE_MAX) == NULL, "cache allocation bounds");
     style = *rmgui_style_builtin();
-    memcpy(declaration.sheet, "synthetic", sizeof "synthetic");
+    declaration.sheet = "synthetic";
     declaration.source = (rmgui_rect_t){0, 0, 12, 12};
     declaration.tier_percent = 100;
     declaration.target = RMGUI_SKIN_TARGET_BUTTON;
@@ -1307,7 +1336,7 @@ static void ink_cache_contract(void)
     expect(cache != NULL, "ink cache allocation");
     if (cache == NULL) return;
     memset(data, 255, sizeof data); memset(other, 255, sizeof other);
-    memcpy(declaration.sheet, "ink", sizeof "ink");
+    declaration.sheet = "ink";
     declaration.target = RMGUI_SKIN_TARGET_BUTTON;
     declaration.part = RMGUI_SKIN_PART_FACE;
     declaration.tier_percent = 100;
@@ -1382,7 +1411,7 @@ static void sprite_slot_contract(void)
     size_t fills = 0, allocs = 0;
     expect(cache != NULL, "inventory cache allocation");
     if (cache == NULL) return;
-    memcpy(declaration.sheet, "slots", sizeof "slots");
+    declaration.sheet = "slots";
     declaration.target = RMGUI_SKIN_TARGET_BUTTON;
     declaration.part = RMGUI_SKIN_PART_FACE;
     declaration.tier_percent = 100;
@@ -1445,7 +1474,7 @@ static void opaque_center_contract(void)
     rmgui_skin_binding_t binding;
     rmgui_style_resolved_t rs;
     rmgui_rect_t center;
-    memcpy(declaration.sheet, "center", sizeof "center");
+    declaration.sheet = "center";
     for (int y = 1; y < 3; ++y)
         for (int x = 1; x < 3; ++x) data[(y * 4 + x) * 4 + 3] = 255;
     expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
@@ -1485,7 +1514,7 @@ static void box_ground_contract(void)
     rmgui_skin_binding_t binding;
     rmgui_style_resolved_t rs, plain;
     rmgui_mask_nine_t nine = {0};
-    memcpy(declaration.sheet, "ground", sizeof "ground");
+    declaration.sheet = "ground";
     for (int y = 0; y < N; ++y)
         for (int x = 0; x < N; ++x) {
             int rim = x == 0 || y == 0 || x == N - 1 || y == N - 1;

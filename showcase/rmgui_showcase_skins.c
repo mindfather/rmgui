@@ -204,11 +204,12 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
             rmgui_skin_set_t built;
             if (selection >= 0 || !local_sheets[index].pixels) {
                 if (selection < 0 && !scratch) {
-                    scratch = malloc(RMGUI_SKIN_MAX_ENTRIES * sizeof *scratch);
+                    scratch = malloc(SHOWCASE_SKIN_CAPACITY * sizeof *scratch);
                     if (!scratch) goto fail;
                 }
                 if (sk_global_set(local, SHOWCASE_SKINS[skin].name, skin, SK_TIER_PERCENT,
-                    selection >= 0 ? g.assets.declarations[stage] : scratch, &built, &height) != 0)
+                    selection >= 0 ? g.assets.declarations[stage] : scratch,
+                    SHOWCASE_SKIN_CAPACITY, &built, &height) != 0)
                     goto fail;
                 if (selection >= 0) *set = built;
                 if (!local_sheets[index].pixels) {
@@ -234,11 +235,23 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
             }
             if (selection >= 0) {
                 const rmgui_skin_set_t *built = SHOW(rmgui_skin_builtin_declarations)(chosen[index]);
+                if (built->count > SHOWCASE_SKIN_CAPACITY) goto fail;
                 memcpy(g.assets.declarations[stage], built->entries,
                     built->count * sizeof built->entries[0]);
                 *set = (rmgui_skin_set_t){g.assets.declarations[stage], built->count};
             }
             if (provider_images(chosen[index], images, &count) != 0) goto fail;
+        }
+    }
+    if (selection >= 0) {
+        size_t used = 0;
+        for (i = 0; i < set->count; ++i) {
+            rmgui_skin_t *entry = &g.assets.declarations[stage][i];
+            size_t length = strlen(entry->sheet) + 1;
+            if (length > sizeof g.assets.names[stage] - used) goto fail;
+            memcpy(g.assets.names[stage] + used, entry->sheet, length);
+            entry->sheet = g.assets.names[stage] + used;
+            used += length;
         }
     }
     for (i = 0; i < set->count; ++i) {
@@ -248,7 +261,7 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
         if (image == count) { complete = 0; break; }
     }
     if (complete && set->count && SHOW(rmgui_skin_bind)(set, images, count,
-        g.assets.bound_entries[half], RMGUI_SKIN_MAX_ENTRIES, &binding, error, error_cap) != 0)
+        g.assets.bound_entries[half], SHOWCASE_SKIN_CAPACITY, &binding, error, error_cap) != 0)
         goto fail;
     if (remix.active) {
         if (remix.palette) preview_colors.accent = remix.palette == 1 ?

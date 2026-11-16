@@ -59,13 +59,17 @@ static int shape_is_valid(unsigned shape)
 
 static int emitter_is_valid(const rmgui_particle_emitter_t *e)
 {
+#if SIZE_MAX < UINT64_MAX
+    if ((uint64_t)e->color_count * sizeof e->colors[0] > SIZE_MAX)
+        return 0;
+#endif
     return e->angle_spread_q16 >= 0 &&
            e->angle_spread_q16 <= ANGLE_SPREAD_MAX && e->speed_min >= 0 &&
            e->speed_min <= e->speed_max && e->speed_max <= SPEED_MAX &&
            e->life_min_ms >= 1 && e->life_min_ms <= e->life_max_ms &&
            e->spin_rate_max >= 0 && e->w_min <= e->w_max &&
            e->h_min <= e->h_max && shape_is_valid((unsigned)e->shape) &&
-           e->color_count >= 1 && e->color_count <= RMGUI_PARTICLE_COLORS_MAX;
+           e->color_count >= 1 && e->colors != NULL;
 }
 
 /* Fills the free slot `p` from `e`, drawing from `rng` in the header's
@@ -83,7 +87,8 @@ static void spawn(rmgui_particle_t *p, const rmgui_particle_emitter_t *e,
     int32_t spin_rate = draw_range(rng, -e->spin_rate_max, e->spin_rate_max);
     int32_t w = draw_range(rng, e->w_min, e->w_max);
     int32_t h = draw_range(rng, e->h_min, e->h_max);
-    int32_t color = draw_range(rng, 0, e->color_count - 1);
+    uint32_t color = (uint32_t)(((uint64_t)rmgui_motion_rng_next(rng) *
+                                 e->color_count) >> 32);
     int32_t angle = wrap_turns((int64_t)e->angle_turns_q16 + turn);
 
     memset(p, 0, sizeof *p);

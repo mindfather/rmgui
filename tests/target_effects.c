@@ -201,7 +201,7 @@ static void malformed(void)
             if (variant == 5)
                 c = command(&f, RMGUI_CMD_GRADIENT_RADIAL);
             memcpy(&p, value(&f, c), sizeof p);
-            if (variant == 2) p.count = 17;
+            if (variant == 2) p.count = 0;
             if (variant == 3) p.stops_offset = UINT32_MAX;
             if (variant == 4) p.to = p.from;
             if (variant == 5) p.to.x_q16 = 0;
@@ -210,7 +210,7 @@ static void malformed(void)
             c = command(&f, variant == 6 ? RMGUI_CMD_STROKE_ROUNDED : RMGUI_CMD_GLOW_ROUNDED);
             rmgui_target_rounded_args_t p;
             memcpy(&p, value(&f, c), sizeof p);
-            p.value = variant == 6 ? 0 : 65;
+            p.value = 0;
             memcpy(value(&f, c), &p, sizeof p);
         } else if (variant == 8) {
             c = command(&f, RMGUI_CMD_BACKDROP_NOISE);

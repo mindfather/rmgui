@@ -296,13 +296,13 @@ static void shadow_layers(void)
             rmgui_target_t cpu_child=rmgui_target_cpu(&surface);
             if (mode<2) { paint_child(&cpu_child); paint_child(&child); }
             rmgui_layer_t layer={0};
-            CHECK(rmgui_layer_alloc(&layer,CW,CH,100)==0);
+            CHECK(rmgui_layer_alloc(&layer,CW,CH,16)==0);
             rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
             transform.rotation_turns_q16=7913;
             transform.scale_x_q16=73931;
             transform.opacity=193;
             transform.filter=(rmgui_layer_filter_t)filter;
-            rmgui_layer_shadow_t shadow={2,3,7,4,{91,39,131,187},(rmgui_draw_mode_t)(mode&1)};
+            rmgui_layer_shadow_t shadow={2,3,{7,7,7,7},4,{91,39,131,187},(rmgui_draw_mode_t)(mode&1)};
             rmgui_rect_t rect={17,11,CW,CH},clip={3,4,W-7,H-9};
             CHECK(rmgui_layer_composite(&layer,&direct,&surface,rect,clip,&transform,&shadow)==0);
             CHECK(rmgui_layer_composite_to(&parent,&child,rect,clip,&transform,&shadow)==0);
@@ -335,12 +335,12 @@ static void cached_shadow_layers(void)
             for (int mode = 0; mode < 2; ++mode) {
                 int w = size ? 320 : 192, h = size ? 220 : 112;
                 rmgui_layer_t layer = {0};
-                CHECK(rmgui_layer_alloc(&layer, w, h, 100) == 0);
+                CHECK(rmgui_layer_alloc(&layer, w, h, 16) == 0);
                 rmgui_rect_t rect = {48, 51, w, h};
                 rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
                 transform.filter = (rmgui_layer_filter_t)filter;
                 rmgui_layer_shadow_t shadow =
-                    {3, 5, 12, 12, {31, 47, 71, 173}, (rmgui_draw_mode_t)mode};
+                    {3, 5, {12, 12, 12, 12}, 12, {31, 47, 71, 173}, (rmgui_draw_mode_t)mode};
                 for (int change = 0; change < 8; ++change) {
                     if (change == 1) {
                         rect.x += 2;
@@ -351,7 +351,7 @@ static void cached_shadow_layers(void)
                     }
                     if (change == 2) --rect.w;
                     if (change == 3) --rect.h;
-                    if (change == 4) ++shadow.corner_radius;
+                    if (change == 4) shadow.radii = rmgui_corner_radii_uniform(shadow.radii.top_left + 1);
                     if (change == 5) --shadow.blur_px;
                     if (change == 6)
                         shadow.mode = shadow.mode == RMGUI_DRAW_MODE_ADD ?
@@ -368,7 +368,10 @@ static void cached_shadow_layers(void)
                     CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
                         rect, clip, &transform, &shadow) == 0);
                     CHECK(layer.mask_w == rect.w && layer.mask_h == rect.h);
-                    CHECK(layer.mask_radius == shadow.corner_radius);
+                    CHECK(layer.mask_radii.top_left == shadow.radii.top_left &&
+                          layer.mask_radii.top_right == shadow.radii.top_right &&
+                          layer.mask_radii.bottom_right == shadow.radii.bottom_right &&
+                          layer.mask_radii.bottom_left == shadow.radii.bottom_left);
                     CHECK(layer.mask_blur == (shadow.mode == RMGUI_DRAW_MODE_ADD ?
                         ~shadow.blur_px : shadow.blur_px));
                     CHECK(layer.mask.pixels[0] == (change == 1 || change == 7 ? 123 : 0));
@@ -379,12 +382,12 @@ static void cached_shadow_layers(void)
                 rmgui_layer_free(&layer);
             }
     rmgui_layer_t small = {0};
-    CHECK(rmgui_layer_alloc(&small, 1, 1, 100) == 0);
+    CHECK(rmgui_layer_alloc(&small, 1, 1, 16) == 0);
     initial(actual.pixels, (size_t)420 * 340 * 4);
     memcpy(expected.pixels, actual.pixels, (size_t)420 * 340 * 4);
     rmgui_rect_t rect = {48, 51, 192, 112};
     rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
-    rmgui_layer_shadow_t shadow = {3, 5, 12, 12, {31, 47, 71, 173}, RMGUI_DRAW_MODE_OVER};
+    rmgui_layer_shadow_t shadow = {3, 5, {12, 12, 12, 12}, 12, {31, 47, 71, 173}, RMGUI_DRAW_MODE_OVER};
     CHECK(rmgui_layer_composite_cached_to(&small, &parent, &child,
         rect, clip, &transform, &shadow) == -1);
     CHECK(small.mask_w == 0);
@@ -404,7 +407,7 @@ static void cached_shadow_layers(void)
     memcpy(actual.pixels, expected.pixels, (size_t)420 * 340 * 4);
     memcpy(replay.pixels, expected.pixels, (size_t)420 * 340 * 4);
     rmgui_layer_t layer = {0};
-    CHECK(rmgui_layer_alloc(&layer, 192, 112, 100) == 0);
+    CHECK(rmgui_layer_alloc(&layer, 192, 112, 16) == 0);
     CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
         rect, clip, &transform, &shadow) == 0);
     /* Static: 298 KB exceeds the wasm harness's 256 KiB STACK_SIZE. */

@@ -457,17 +457,18 @@ static int break_paragraph(void)
 {
     size_t length = sizeof PARAGRAPH - 1u, a = 0, b = 0;
     int identical = 1;
+    char scratch[sizeof PARAGRAPH];
 
     flow_count = 0;
     while (b < length && flow_count < MAX_FLOW_LINES) {
         rmgui_text_line_t plain, prefix;
         if (SHOW(rmgui_text_flow_line)(PARAGRAPH, length, a, body_px(),
                                        dpx(FLOW_W), rmgui_font_measure_layout,
-                                       font_b, &plain) != 0 ||
+                                       font_b, scratch, sizeof scratch, &plain) != 0 ||
             SHOW(rmgui_text_flow_line_prefix)(
                 PARAGRAPH, length, b, body_px(), dpx(FLOW_W),
                 rmgui_font_measure_layout, rmgui_font_measure_prefix, font_b,
-                &prefix) != 0)
+                NULL, 0, &prefix) != 0)
             return 0;
         identical = identical && a == b && plain.end == prefix.end &&
                     plain.next == prefix.next && plain.width == prefix.width;
@@ -489,8 +490,8 @@ static int build_flow(int column, rmgui_layout_node_t *node)
     if (panel(column, 30, "rmgui_text_flow_line / _prefix", &p, node) != 0)
         return -1;
     identical = break_paragraph();
-    if (readout((int)p, 1, "%zu bytes (< RMGUI_TEXT_MEASURE_CAP %d)",
-                sizeof PARAGRAPH - 1u, (int)SHOW(RMGUI_TEXT_MEASURE_CAP)) != 0 ||
+    if (readout((int)p, 1, "%zu bytes; caller scratch for fallback",
+                sizeof PARAGRAPH - 1u) != 0 ||
         readout((int)p, 1, "at %d px wide: %d lines, identical=%d", dpx(FLOW_W),
                 flow_count, identical) != 0)
         return -1;
@@ -638,7 +639,7 @@ static int build_label(int column, rmgui_layout_node_t *node,
 #define STACK_BELOW 1140
 
 /* The viewport's scroll handle, re-declared by every build. */
-static uint16_t text_viewport;
+static uint32_t text_viewport;
 
 static int build_text(int parent)
 {

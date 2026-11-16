@@ -3,9 +3,10 @@
 
 #include "skin.h"
 
-/** Immutable owner of procedural widget/chrome declarations, binding, and RGBA
- * sheets. Independent creation is reentrant; sharing read-only borrows requires
- * externally synchronized destruction. No caller input is retained. */
+/** Immutable owner of procedural widget/chrome declarations, binding, names,
+ * and RGBA sheets. Entry/name allocations match the authored inventory, not a
+ * library-wide capacity. Independent creation is reentrant; sharing read-only
+ * borrows requires externally synchronized destruction. No input is retained. */
 typedef struct rmgui_skin_builtin rmgui_skin_builtin_t;
 
 /** Number of stable built-in identifiers: experience, lion, flat-hairline,

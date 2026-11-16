@@ -192,7 +192,7 @@ size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
  * widest line clamped to `max_w`, *out_h the sum of the line heights (one
  * line for empty text). Returns 0, or -1 with the outputs unchanged for a
  * NULL `font`, `text` or output, `font_px` < 1, a font holding no face, or
- * (with `max_w` > 0) text of RMGUI_TEXT_MEASURE_CAP bytes or more. */
+ * a wrapped paragraph whose height exceeds INT_MAX. No text length cap. */
 int rmgui_font_measure_layout(const void *font, const char *text, int font_px,
                               int max_w, int *out_w, int *out_h);
 /* rmgui_text_prefix_fn over the rmgui_font_t `font` points to. Writes the

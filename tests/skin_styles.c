@@ -277,9 +277,9 @@ static void tuple_inventory(const char *style)
                 }
         }
     printf("INVENTORY style=%s required=%zu actual=%zu capacity=%u\n",
-           style, count, g.assets.binding.count, RMGUI_SKIN_MAX_ENTRIES);
+           style, count, g.assets.binding.count, SHOWCASE_SKIN_CAPACITY);
     require(count == required && g.assets.binding.count == count &&
-            g.assets.binding.count <= RMGUI_SKIN_MAX_ENTRIES,
+            g.assets.binding.count <= SHOWCASE_SKIN_CAPACITY,
             style, "complete state/part/tier inventory does not fit the declared contract");
 }
 #undef PART
@@ -1005,7 +1005,7 @@ static int has_horizontal_parts(void)
 static int discriminate(void)
 {
     static const char *const period[] = {"lion", "experience"};
-    static rmgui_skin_bound_t wrong_entries[RMGUI_SKIN_MAX_ENTRIES];
+    static rmgui_skin_bound_t wrong_entries[SHOWCASE_SKIN_CAPACITY];
     rmgui_fb_t fb = {0};
     rmgui_rect_t rect = {0, 0, CW, CH};
     int skin;
@@ -1064,7 +1064,7 @@ static int discriminate(void)
                 interior_is_background(&fb, g.style.colors.background),
                 period[skin], "actual content failed exact BACKGROUND");
         {
-            static rmgui_skin_t wrong_declarations[RMGUI_SKIN_MAX_ENTRIES];
+            static rmgui_skin_t wrong_declarations[SHOWCASE_SKIN_CAPACITY];
             rmgui_skin_binding_t wrong = g.assets.binding;
             size_t i;
             for (i = 0; i < wrong.count; ++i) {
@@ -1572,11 +1572,11 @@ static int baseline(const char *before, const char *after, const char *old_recei
 {
     rmgui_fb_t old = {0}, now = {0};
     static const char *const fields[] = {
-        "RMGUI_SKIN_PART_COUNT", "RMGUI_SKIN_MAX_ENTRIES", "RMGUI_STYLE_MAX_BYTES"
+        "RMGUI_SKIN_PART_COUNT", "RMGUI_STYLE_DEFAULT_MAX_BYTES"
     };
-    static const char *const current[] = {"31", "1280", "262144"};
+    static const char *const current[] = {"31", "262144"};
     const rmgui_layout_snapshot_t *snapshot;
-    rmgui_rect_t a[3] = {{0}};
+    rmgui_rect_t a[2] = {{0}};
     char old_scheme[64] = "", new_scheme[64] = "";
     int old_open = -1, new_open = -1;
     int x, y, changed = 0, outside = 0, row;
@@ -1590,7 +1590,7 @@ static int baseline(const char *before, const char *after, const char *old_recei
             rmgui_showcase_select_skin("none") == 0 && rmgui_showcase_frame() == 0 &&
             settings_view(new_open) == 0, "none-baseline", "ABOUT reconstruction failed");
     snapshot = rmgui_layout_snapshot(&g.kernel);
-    for (row = 0; row < 3; ++row) {
+    for (row = 0; row < 2; ++row) {
         char expected[96];
         int found = 0;
         (void)snprintf(expected, sizeof expected, "%s = %s", fields[row], current[row]);
@@ -1608,7 +1608,7 @@ static int baseline(const char *before, const char *after, const char *old_recei
         for (x = 0; x < WIDTH; ++x)
             if (memcmp(pixel(&old, x, y), pixel(&now, x, y), 4) != 0) {
                 int authorized = 0;
-                for (row = 0; row < 3; ++row)
+                for (row = 0; row < 2; ++row)
                     if (inside(a[row], x, y)) authorized = 1;
                 if (authorized) ++changed; else ++outside;
             }

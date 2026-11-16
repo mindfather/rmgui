@@ -9,7 +9,6 @@
 #include "rmgui_showcase_internal.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /* One box size for every demonstration, so the policies compare. */
@@ -103,12 +102,11 @@ static const struct {
 
 /*
  * Page state. Indices and handles are those of the last build. The probe
- * kernel is a whole rmgui_layout_t: heap storage that exists only while
- * build_layout runs (probe is NULL otherwise); the build keeps what the
- * page shows of it in the probe_* scalars.
+ * kernel borrows two caller-owned records; the build keeps its verdicts
+ * in the probe_* scalars for painting.
  */
 static struct {
-    rmgui_layout_t *probe;
+    rmgui_layout_t probe;
     size_t probe_text;
     int probe_wide, probe_boxed;
     uint64_t probe_generation, probe_generation_after;
@@ -116,8 +114,8 @@ static struct {
     int grow_steps;
     size_t clip_caption;
     int clip_caption_slot;
-    uint16_t viewport_scroll;
-    uint16_t scrolls[3];
+    uint32_t viewport_scroll;
+    uint32_t scrolls[3];
     unsigned serial;
 } page;
 
@@ -177,36 +175,39 @@ static int add_column(int parent, size_t *column, int *slot,
  * published generation stays the first one). On the page's kernel the
  * refusal would take the whole frame down with it.
  */
+static RMGUI_LAYOUT_STORAGE(probe_storage, 2, 0, 0, 0, 128, 256, 8);
+
 static int run_probe(rmgui_layout_node_t *node)
 {
     const rmgui_layout_snapshot_t *snapshot;
     size_t root_index = 0;
 
-    SHOW(rmgui_layout_init)(page.probe);
-    SHOW(rmgui_layout_set_text_measure)(page.probe, rmgui_font_measure_layout,
+    if (SHOW(rmgui_layout_init)(&page.probe, &probe_storage.storage) != 0)
+        return -1;
+    SHOW(rmgui_layout_set_text_measure)(&page.probe, rmgui_font_measure_layout,
                                         &g.font);
-    SHOW(rmgui_layout_set_text_prefix)(page.probe, rmgui_font_measure_prefix);
+    SHOW(rmgui_layout_set_text_prefix)(&page.probe, rmgui_font_measure_prefix);
     /* STRETCH hands the sentence the root's width, which is what it must
      * fit; at its intrinsic width it would fit any box. */
     node_init(node, 1u, RMGUI_LAYOUT_NODE_KIND_VBOX);
     node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (SHOW(rmgui_layout_add_root)(page.probe, node, &root_index) != 0)
+    if (SHOW(rmgui_layout_add_root)(&page.probe, node, &root_index) != 0)
         return -1;
     node_init(node, 2u, RMGUI_LAYOUT_NODE_KIND_TEXT);
     node->text = SENTENCE;
     node->font_px = body_px();
     node->overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
-    if (SHOW(rmgui_layout_add_child)(page.probe, root_index, node,
+    if (SHOW(rmgui_layout_add_child)(&page.probe, root_index, node,
                                      &page.probe_text) != 0)
         return -1;
     page.probe_wide = SHOW(rmgui_layout_arrange)(
-        page.probe, root_index,
+        &page.probe, root_index,
         (rmgui_rect_t){0, 0, dpx(PROBE_WIDE_W), dpx(BOX_H)});
-    snapshot = rmgui_layout_snapshot(page.probe);
+    snapshot = rmgui_layout_snapshot(&page.probe);
     page.probe_generation = snapshot != NULL ? snapshot->generation : 0;
     page.probe_boxed = SHOW(rmgui_layout_arrange)(
-        page.probe, root_index, (rmgui_rect_t){0, 0, dpx(BOX_W), dpx(BOX_H)});
-    snapshot = rmgui_layout_snapshot(page.probe);
+        &page.probe, root_index, (rmgui_rect_t){0, 0, dpx(BOX_W), dpx(BOX_H)});
+    snapshot = rmgui_layout_snapshot(&page.probe);
     page.probe_generation_after = snapshot != NULL ? snapshot->generation : 0;
     return 0;
 }
@@ -261,7 +262,7 @@ static int add_assert_box(int row, rmgui_layout_node_t *node)
     box_node(node, CELL_ASSERT, RMGUI_LAYOUT_NODE_KIND_FIXED,
              dpx(BOX_W), dpx(BOX_H));
     if (exhibit_node(node, (int)column, CELL_ASSERT, NULL) != 0 ||
-        SHOW(rmgui_layout_node_get)(page.probe, page.probe_text, node) != 0)
+        SHOW(rmgui_layout_node_get)(&page.probe, page.probe_text, node) != 0)
         return -1;
     spell(slot, name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
                                 (int)node->overflow),
@@ -391,16 +392,18 @@ static int add_image_section(int body, rmgui_layout_node_t *node)
 static int add_grid_section(int body, rmgui_layout_node_t *node)
 {
     rmgui_layout_grid_t grid;
+    static rmgui_layout_grid_column_t columns[4];
     size_t grid_index = 0;
     size_t i;
 
     node_init(node, container_id(), RMGUI_LAYOUT_NODE_KIND_GRID);
     memset(&grid, 0, sizeof grid);
     grid.column_count = 4;
-    memcpy(grid.columns, GRID_COLUMNS, sizeof GRID_COLUMNS);
+    memcpy(columns, GRID_COLUMNS, sizeof GRID_COLUMNS);
+    grid.columns = columns;
     for (i = 0; i < grid.column_count; ++i)
         if (grid.columns[i].kind == RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED)
-            grid.columns[i].value = dpx(grid.columns[i].value);
+            columns[i].value = dpx(columns[i].value);
     grid.column_gap = dpx(MARGIN);
     grid.row_gap = dpx(2);
     if (add_paragraph(body,
@@ -490,7 +493,7 @@ static int add_api_section(int body, rmgui_layout_node_t *node)
     return exhibit_node(node, body, CELL_API, NULL);
 }
 
-/* The page's tree, with page.probe live (heap) throughout. */
+/* The page's tree and its two-record probe. */
 static int build_body(int parent)
 {
     rmgui_layout_node_t node;
@@ -531,19 +534,9 @@ static int build_body(int parent)
 
 static int build_layout(int parent)
 {
-    int built;
-
     page.serial = 0;
     page.clip_caption_slot = -1;
-    page.probe = malloc(sizeof *page.probe);
-    if (page.probe == NULL) {
-        note_diagnostic("the LAYOUT page's probe kernel could not be allocated");
-        return -1;
-    }
-    built = build_body(parent);
-    free(page.probe);
-    page.probe = NULL;
-    return built;
+    return build_body(parent);
 }
 
 /* ---------------------------------------------------------------- input */
@@ -576,7 +569,7 @@ static void grow_clip_box(void)
 
 /* A wheel over a scroll box moves it; one it cannot move (or any other
  * wheel on the page) moves the page viewport. */
-static int scroll_event(uint16_t handle, const rmgui_input_t *in)
+static int scroll_event(uint32_t handle, const rmgui_input_t *in)
 {
     rmgui_input_result_t r =
         rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, handle), in);
@@ -772,7 +765,7 @@ static void paint_api(rmgui_target_t *target, int prepare,
     if (snapshot != NULL && ellipsis != NULL)
         (void)snprintf(lines[1], sizeof lines[1],
                        "snapshot: generation %llu, %zu nodes; ELLIPSIS box: "
-                       "text_bytes %u, text_ellipsis %u, rect %d,%d %dx%d",
+                       "text_bytes %zu, text_ellipsis %u, rect %d,%d %dx%d",
                        (unsigned long long)snapshot->generation,
                        snapshot->node_count, ellipsis->text_bytes,
                        ellipsis->text_ellipsis, ellipsis->rect.x,

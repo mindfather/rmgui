@@ -219,7 +219,7 @@ static void equal_owners(const rmgui_skin_builtin_t *a, const rmgui_skin_builtin
     const rmgui_skin_binding_t *left = rmgui_skin_builtin_binding(a);
     const rmgui_skin_binding_t *right = rmgui_skin_builtin_binding(b);
     CHECK(set != NULL && left != NULL && right != NULL);
-    CHECK(set->count > 0 && set->count <= RMGUI_SKIN_MAX_ENTRIES);
+    CHECK(set->count > 0);
     CHECK(set->count == left->count && left->count == right->count);
     for (size_t i = 0; i < left->count; ++i) {
         const rmgui_skin_bound_t *x = &left->entries[i], *y = &right->entries[i];
@@ -559,7 +559,8 @@ static void source_texel_parity(void)
             int scale = scales[scheme % 2];
             int tiers[SK_TIERS] = {100, scale == 100 ? 150 : scale, 200};
             rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
-            rmgui_skin_t *declarations = calloc(RMGUI_SKIN_MAX_ENTRIES, sizeof *declarations);
+            size_t declaration_capacity = sk_global_count(kinds[name]);
+            rmgui_skin_t *declarations = calloc(declaration_capacity, sizeof *declarations);
             rmgui_skin_set_t set;
             rmgui_fb_t atlas = {0};
             rmgui__skin_build_t context = {0};
@@ -574,7 +575,7 @@ static void source_texel_parity(void)
                 CHECK(context.scratch != NULL);
             }
             CHECK(sk_global_set(&styles[name]->geometry, names[name], kinds[name],
-                tiers, declarations, &set, &height) == 0);
+                tiers, declarations, declaration_capacity, &set, &height) == 0);
             CHECK(rmgui_fb_alloc(&atlas, SK_GLOBAL_SHEET_W, height) == 0);
             for (size_t i = 0; i < set.count; ++i)
                 CHECK(styles[name]->paint(&context, kinds[name], &atlas, &declarations[i]) == 0);
@@ -593,7 +594,7 @@ static void source_texel_parity(void)
                 CHECK(entry->source.x <= bound->sheet->width - entry->source.w);
                 CHECK(entry->source.y <= bound->sheet->height - entry->source.h);
                 CHECK(source_equal(&reference, bound));
-                memcpy(metadata.sheet, entry->sheet, sizeof metadata.sheet);
+                metadata.sheet = entry->sheet;
                 metadata.source.x = entry->source.x;
                 metadata.source.y = entry->source.y;
                 CHECK(same_declaration(&metadata, entry));

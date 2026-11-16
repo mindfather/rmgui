@@ -505,6 +505,9 @@ rmgui_native_result_t rmgui__native_surface_shadow(rmgui__native_context_t *c,
         t->scale_x_q16<=0 || t->scale_y_q16<=0) return RMGUI_NATIVE_REFUSED;
     if (shadow->color.a==0 || t->opacity==0 ||
         (shadow->mode==RMGUI_DRAW_MODE_ADD && shadow->blur_px==0)) return RMGUI_NATIVE_OK;
+    if (shadow->radii.top_left!=shadow->radii.top_right ||
+        shadow->radii.top_left!=shadow->radii.bottom_right ||
+        shadow->radii.top_left!=shadow->radii.bottom_left) return RMGUI_NATIVE_REFUSED;
     double cosine=rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16+16384u)&65535u))/65536.0;
     double sine=rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16&65535u))/65536.0;
     double scale_x=t->scale_x_q16/65536.0,scale_y=t->scale_y_q16/65536.0;
@@ -526,7 +529,7 @@ rmgui_native_result_t rmgui__native_surface_shadow(rmgui__native_context_t *c,
     if (lo_x<-(1<<23) || lo_y<-(1<<23) || hi_x>(1<<23) || hi_y>(1<<23))
         return RMGUI_NATIVE_REFUSED;
     rmgui_rect_t bounds={(int)lo_x,(int)lo_y,(int)(hi_x-lo_x),(int)(hi_y-lo_y)};
-    int radius=shadow->corner_radius,limit=(rect.w<rect.h ? rect.w : rect.h)/2;
+    int radius=shadow->radii.top_left,limit=(rect.w<rect.h ? rect.w : rect.h)/2;
     radius=radius<0 ? 0 : radius>limit ? limit : radius;
     if (shadow->mode==RMGUI_DRAW_MODE_ADD && radius>2048) return RMGUI_NATIVE_REFUSED;
     dx-=bounds.x; dy-=bounds.y;

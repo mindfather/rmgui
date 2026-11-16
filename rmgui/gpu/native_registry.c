@@ -9,6 +9,12 @@
 #define EFFECTS(name) { name, rmgui__native_effects_preflight, rmgui__native_effects_encode }
 #define LAYER(name) { name, rmgui__native_layer_preflight, rmgui__native_layer_encode }
 #define BLUR(name) { name, rmgui__native_blur_preflight, rmgui__native_blur_encode }
+static rmgui_native_result_t unsupported(rmgui__native_context_t *context)
+{
+    (void)context;
+    return RMGUI_NATIVE_REFUSED;
+}
+#define UNSUPPORTED(name) { name, unsupported, unsupported }
 const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACITY] = {
     SOLID("REPLACE"), SOLID("RECT"), SOLID("PIXEL"), SOLID("HLINE"),
     SOLID("VLINE"), SOLID("OUTLINE"), SOLID("ROUNDED"), GEOMETRY("LINE"),
@@ -23,7 +29,11 @@ const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACI
     EFFECTS("PARTICLES"), EFFECTS("MASK_FILL"), SOLID("INVERT"),
     { "CAPTURE", rmgui__native_capture_preflight, rmgui__native_capture_encode },
     IMAGE("NINE_SHADE"), IMAGE("TILE_SHADE"), GEOMETRY("AA_ELLIPSE"),
-    BLUR("IMAGE_BLUR"), BLUR("BACKDROP_BLUR")
+    BLUR("IMAGE_BLUR"), BLUR("BACKDROP_BLUR"),
+    UNSUPPORTED("PATH_FILL"), UNSUPPORTED("PATH_STROKE"),
+    UNSUPPORTED("CONIC_GRADIENT"), UNSUPPORTED("FILL_ROUNDED_CORNERS"),
+    UNSUPPORTED("RECT_BORDER"), UNSUPPORTED("NINE_FILTERED"),
+    UNSUPPORTED("TILE_FILTERED")
 };
 #undef SOLID
 #undef TEXT
@@ -33,4 +43,5 @@ const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACI
 #undef EFFECTS
 #undef LAYER
 #undef BLUR
+#undef UNSUPPORTED
 _Static_assert((unsigned)RMGUI_CMD_COUNT <= RMGUI_NATIVE_OPCODE_CAPACITY, "registry extension required");

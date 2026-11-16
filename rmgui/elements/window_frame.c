@@ -110,8 +110,7 @@ static int desktop_metrics_valid(const rmgui_window_frame_metrics_t *m)
            m->clock_min_width >= 0 && m->clock_margin_right >= 0 &&
            m->clock_label_width >= 0 && m->cursor_width > 0 &&
            m->cursor_height > 0 && m->start_orb.w >= 0 &&
-           m->start_orb.h >= 0 &&
-           m->tray_count <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS;
+           m->start_orb.h >= 0 && m->tray_count <= INT_MAX;
 }
 
 /* A `title_label_w` wide label centred on frame `f`, narrowed and shifted to
@@ -374,7 +373,11 @@ typedef struct {
 static int64_t plan_demand(const rmgui_window_frame_metrics_t *m,
                            int64_t minimum_total, size_t tabs, int64_t group_w)
 {
-    return minimum_total + (int64_t)tabs * m->taskbar_button_gap + group_w;
+    int64_t gaps = (int64_t)tabs * m->taskbar_button_gap;
+    if (minimum_total > INT64_MAX - gaps ||
+        minimum_total + gaps > INT64_MAX - group_w)
+        return INT64_MAX;
+    return minimum_total + gaps + group_w;
 }
 
 static int plan_taskbar(const rmgui_window_frame_decl_t *d,
@@ -431,9 +434,12 @@ static int plan_taskbar(const rmgui_window_frame_decl_t *d,
             minimum_total -= d->windows[plan->visible_tabs].taskbar_min_w;
         }
     }
-    plan->excess = tab_x + desired_total +
-                   (int64_t)d->taskbar_count * m->taskbar_button_gap + group_w -
-                   plan->right_edge;
+    plan->excess = plan_demand(m, desired_total, d->taskbar_count, group_w);
+    if (plan->excess == INT64_MAX ||
+        (tab_x > plan->right_edge &&
+         plan->excess > INT64_MAX - (tab_x - plan->right_edge)))
+        return -1;
+    plan->excess += tab_x - plan->right_edge;
     if (plan->degraded || plan->excess < 0)
         plan->excess = 0;
     return 0;
@@ -462,7 +468,7 @@ static int place_taskbar(const rmgui_window_frame_decl_t *d,
         } else if (i < plan->visible_tabs) {
             int64_t capacity = (int64_t)wd->taskbar_desired_w - wd->taskbar_min_w;
             int64_t cells_left = (int64_t)(plan->visible_tabs - i);
-            int64_t shrink = (excess + cells_left - 1) / cells_left;
+            int64_t shrink = excess / cells_left + (excess % cells_left != 0);
             if (shrink > capacity)
                 shrink = capacity;
             cell_w = wd->taskbar_desired_w - shrink;
@@ -586,7 +592,17 @@ int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *d,
                                rmgui_window_frame_catalog_t *out)
 {
     if (d == NULL || out == NULL ||
-        d->window_count > RMGUI_WINDOW_FRAME_MAX_WINDOWS ||
+        d->window_count > INT_MAX || d->window_count > out->window_capacity ||
+        d->window_count > SIZE_MAX / sizeof *d->windows ||
+        d->window_count > SIZE_MAX / sizeof *out->windows ||
+        d->taskbar_count > SIZE_MAX / sizeof *out->taskbar_cells ||
+        d->metrics.tray_count > SIZE_MAX / sizeof *out->tray_cells ||
+        d->taskbar_count > out->taskbar_capacity ||
+        d->metrics.tray_count > out->tray_capacity ||
+        (d->window_count && (!d->windows || !out->windows)) ||
+        (d->taskbar_count && (!out->taskbar_cells || !out->taskbar_labels ||
+                              !out->taskbar_separators)) ||
+        (d->metrics.tray_count && !out->tray_cells) ||
         d->taskbar_count > d->window_count || d->desktop.w <= 0 ||
         d->desktop.h <= 0 || !window_metrics_valid(&d->metrics) ||
         !desktop_metrics_valid(&d->metrics))
@@ -595,7 +611,25 @@ int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *d,
      * same declaration cannot fail and *out is never left partial. */
     if (catalog_pass(d, NULL) != 0)
         return -1;
-    memset(out, 0, sizeof *out);
+    {
+        rmgui_window_frame_catalog_t storage = *out;
+        memset(out, 0, sizeof *out);
+        out->windows = storage.windows;
+        out->window_capacity = storage.window_capacity;
+        out->taskbar_cells = storage.taskbar_cells;
+        out->taskbar_labels = storage.taskbar_labels;
+        out->taskbar_separators = storage.taskbar_separators;
+        out->taskbar_capacity = storage.taskbar_capacity;
+        out->tray_cells = storage.tray_cells;
+        out->tray_capacity = storage.tray_capacity;
+        if (d->taskbar_count) {
+            memset(out->taskbar_cells, 0, d->taskbar_count * sizeof *out->taskbar_cells);
+            memset(out->taskbar_labels, 0, d->taskbar_count * sizeof *out->taskbar_labels);
+            memset(out->taskbar_separators, 0, d->taskbar_count * sizeof *out->taskbar_separators);
+        }
+        if (d->metrics.tray_count)
+            memset(out->tray_cells, 0, d->metrics.tray_count * sizeof *out->tray_cells);
+    }
     return catalog_pass(d, out);
 }
 
@@ -1050,7 +1084,7 @@ void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
 static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
                                    int consumed)
 {
-    rmgui_input_result_t r;
+    rmgui_input_result_t r = {0};
     r.kind = kind;
     r.value = value;
     r.consumed = (unsigned char)consumed;
@@ -1189,6 +1223,8 @@ rmgui_input_result_t rmgui_window_frame_input(
     case RMGUI_INPUT_KIND_WHEEL:
     case RMGUI_INPUT_KIND_KEY:
     case RMGUI_INPUT_KIND_TEXT:
+        break;
+    default:
         break;
     }
     r.captured = self->capture;
@@ -1360,6 +1396,8 @@ rmgui_input_result_t rmgui_window_frame_drag(
     case RMGUI_INPUT_KIND_WHEEL:
     case RMGUI_INPUT_KIND_KEY:
     case RMGUI_INPUT_KIND_TEXT:
+        return r;
+    default:
         return r;
     }
     r.captured = self->part != RMGUI_WINDOW_FRAME_PART_NONE;

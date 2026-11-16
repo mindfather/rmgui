@@ -410,7 +410,7 @@ static int size_layer(int w, int h)
         return 0;
     SHOW(rmgui_layer_free)(&tg.layer);
     tg.layer_w = tg.layer_h = 0;
-    if (SHOW(rmgui_layer_alloc)(&tg.layer, w, h, g.scale_percent) != 0) {
+    if (SHOW(rmgui_layer_alloc)(&tg.layer, w, h, dpx(16)) != 0) {
         note_diagnostic("the target page could not allocate its window layer");
         return -1;
     }
@@ -478,7 +478,7 @@ static int add_layer(rmgui_layout_node_t *node, int cell, rmgui_layout_overlay_m
                      uint64_t anchor_id)
 {
     rmgui_layout_overlay_t overlay;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
 
     memset(&overlay, 0, sizeof overlay);
     overlay.anchor_id = anchor_id;
@@ -890,7 +890,7 @@ static unsigned motion_visual(const rmgui_element_motion_t *m, rmgui_layer_trans
     memset(&rs, 0, sizeof rs);
     rs.motion = tg.motion;
     rs.scale_percent = g.scale_percent;
-    return SHOW(rmgui_element_motion_visual)(m, &rs, t, shadow);
+    return SHOW(rmgui_element_motion_visual)(m, &rs, rmgui_corner_radii_uniform(rs.corner_radius), t, shadow);
 }
 
 /* The Users window at `r` of `fb` inside `clip`: chrome, then each row's
@@ -1275,10 +1275,9 @@ static void burst_glitter(int x, int y)
     e.w_max = e.h_max = (uint8_t)dpx(4);
     e.shape = RMGUI_PARTICLE_SHAPE_RECT;
     e.color_count = 4;
-    e.colors[0] = (rmgui_color_t){255, 214, 90, 255};
-    e.colors[1] = WHITE;
-    e.colors[2] = with_alpha(g.style.colors.focus, 255);
-    e.colors[3] = RED;
+    const rmgui_color_t colors[] = {
+        {255, 214, 90, 255}, WHITE, with_alpha(g.style.colors.focus, 255), RED};
+    e.colors = colors;
     (void)SHOW(rmgui_particle_emit)(tg.glitter, GLITTER_CAP, &e, &tg.rng, GLITTER_COUNT);
 }
 

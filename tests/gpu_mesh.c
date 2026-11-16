@@ -13,12 +13,15 @@
 #include <EGL/eglext.h>
 #endif
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define TEST_MODEL_BYTES (8u * 1024u * 1024u)
+#define TEST_INSTANCE_BYTES (1024u * 1024u)
 /* Full-edge maxima include different outline/AA algorithms; interior and
  * feature errors additionally constrain shading, atlas and ordering parity. */
 #define GPU_MESH_MAX_INTERIOR_MAE 0.1
@@ -169,6 +172,14 @@ static void context_close(void)
 #endif
 }
 
+static void copy_instance(rmgui_mesh_instance_t *out, const rmgui_mesh_instance_t *source)
+{
+    memcpy(out, source, source->storage_size);
+#define REBASE(field) out->field = (void *)((uint8_t *)out + ((const uint8_t *)source->field - (const uint8_t *)source))
+    REBASE(world); REBASE(scratch); REBASE(uv); REBASE(visible);
+#undef REBASE
+}
+
 typedef struct {
     int size;
     sg_image color, depth;
@@ -179,14 +190,14 @@ typedef struct {
     size_t scratch_size;
 } target_t;
 
-static int target_create(target_t *t, int size)
+static int target_create(target_t *t, int size, const rmgui_mesh_model_t *model)
 {
     memset(t, 0, sizeof *t);
     t->size = size;
     t->gpu = allocate((size_t)size * (size_t)size * 4);
     if (rmgui_fb_alloc(&t->cpu, size, size) != 0) return 0;
-    t->scratch_size = rmgui_mesh_scratch_size(size, size, 2);
-    t->scratch = allocate(t->scratch_size);
+    t->scratch_size = rmgui_mesh_scratch_size(model, size, size, 2);
+    t->scratch = allocate(t->scratch_size ? t->scratch_size : 1);
     t->color = sg_make_image(&(sg_image_desc){.width = size, .height = size,
         .pixel_format = description.color_format, .sample_count = 1,
         .usage.color_attachment = true});
@@ -429,9 +440,9 @@ static void invalid_cases(rmgui_gpu_mesh_t *gpu, const rmgui_mesh_model_t *model
     target_t t = {0};
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     rmgui_mesh_style_t style = rmgui_mesh_style_default();
-    rmgui_mesh_instance_t *saved = allocate(sizeof *saved);
-    memcpy(saved, instance, sizeof *saved);
-    if (!target_create(&t, 48)) { result("invalid-target", 0); goto done; }
+    rmgui_mesh_instance_t *saved = allocate(TEST_INSTANCE_BYTES);
+    copy_instance(saved, instance);
+    if (!target_create(&t, 48, model)) { result("invalid-target", 0); goto done; }
     rmgui_gpu_mesh_t *created = NULL;
     code("create-null-output", rmgui_gpu_mesh_create(NULL, &description, model), RMGUI_GPU_E_ARGS);
     code("create-null-desc", rmgui_gpu_mesh_create(&created, NULL, model), RMGUI_GPU_E_ARGS);
@@ -458,7 +469,7 @@ static void invalid_cases(rmgui_gpu_mesh_t *gpu, const rmgui_mesh_model_t *model
     for (unsigned fault = 0; fault < 12; ++fault) {
         rmgui_mesh_camera_t c = camera;
         rmgui_mesh_style_t s = style;
-        memcpy(instance, saved, sizeof *instance);
+        copy_instance(instance, saved);
         switch (fault) {
         case 0: c.scale = NAN; break;
         case 1: c.scale = 0; break;
@@ -477,15 +488,15 @@ static void invalid_cases(rmgui_gpu_mesh_t *gpu, const rmgui_mesh_model_t *model
         (void)snprintf(name, sizeof name, "invalid-preflight-%u", fault);
         code(name, draw(gpu, instance, &t, &c, &s), RMGUI_GPU_E_ARGS);
     }
-    memcpy(instance, saved, sizeof *instance);
-    rmgui_mesh_model_t *other = allocate(sizeof *other);
+    copy_instance(instance, saved);
+    rmgui_mesh_model_t *other = allocate(TEST_MODEL_BYTES);
     memcpy(other, model, sizeof *other);
     instance->model = other;
     code("incompatible-instance", draw(gpu, instance, &t, &camera, &style), RMGUI_GPU_E_ARGS);
-    free(other); memcpy(instance, saved, sizeof *instance);
+    free(other); copy_instance(instance, saved);
     code("empty-destination", rmgui_gpu_mesh_draw(gpu, instance, (rmgui_rect_t){0}, bounds(&t), &camera, &style), RMGUI_GPU_E_ARGS);
     code("oversize-destination", rmgui_gpu_mesh_draw(gpu, instance,
-        (rmgui_rect_t){0, 0, RMGUI_MESH_MAX_DIMENSION + 1, 48}, bounds(&t),
+        (rmgui_rect_t){0, 0, sg_query_limits().max_image_size_2d + 1, 48}, bounds(&t),
         &camera, &style), RMGUI_GPU_E_LIMIT);
     code("outside-clip-noop", rmgui_gpu_mesh_draw(gpu, instance, bounds(&t), (rmgui_rect_t){90, 90, 2, 2}, &camera, &style), RMGUI_GPU_OK);
     rmgui_gpu_mesh_end(gpu);
@@ -539,8 +550,9 @@ static void projection_draw(int base, int count, int instances, void *user)
 
 static void projection_cases(rmgui_gpu_mesh_t *gpu, rmgui_mesh_instance_t *instance)
 {
+    const rmgui_mesh_model_t *model = instance->model;
     target_t t = {0};
-    if (!target_create(&t, 48)) {
+    if (!target_create(&t, 48, model)) {
         result("projection-target", 0); target_destroy(&t); return;
     }
     rmgui_mesh_camera_t camera = {{0,0,5},{0,0,0},{0,1,0},2.4e-37f};
@@ -597,13 +609,16 @@ static void projection_cases(rmgui_gpu_mesh_t *gpu, rmgui_mesh_instance_t *insta
 static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
     const rmgui_mesh_model_t *model, const rmgui_mesh_instance_t *pose)
 {
-    if (model->vertex_count>=RMGUI_MESH_MAX_VERTICES) {
+    if (model->vertex_count > UINT16_MAX) {
         result("bounded-projection-unused-vertex-capacity",0);
         return;
     }
-    rmgui_mesh_model_t *wide=allocate(sizeof *wide);
-    rmgui_mesh_instance_t *a=allocate(sizeof *a),*b=allocate(sizeof *b);
+    rmgui_mesh_model_t *wide = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *a=allocate(TEST_INSTANCE_BYTES),*b=allocate(TEST_INSTANCE_BYTES);
     memcpy(wide,model,sizeof *wide);
+    wide->storage_size = sizeof *wide;
+    wide->vertices = allocate(((size_t)model->vertex_count + 1) * sizeof *wide->vertices);
+    memcpy(wide->vertices, model->vertices, model->vertex_count * sizeof *wide->vertices);
     wide->vertices[wide->vertex_count++]=(rmgui_mesh_vertex_t){
         .position={FLT_MAX,FLT_MAX,FLT_MAX},.normal={1,0,0}};
     rmgui_gpu_mesh_t *fallback=NULL;
@@ -613,7 +628,7 @@ static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
     rmgui_mesh_camera_t camera=rmgui_mesh_camera_default();
     rmgui_mesh_style_t style=rmgui_mesh_style_default();
     if (rmgui_gpu_mesh_create(&fallback,&description,wide)!=RMGUI_GPU_OK ||
-        !target_create(&t,64)) {
+        !target_create(&t,64, model)) {
         result("bounded-projection-fallback-fixture",0);
         goto done;
     }
@@ -622,7 +637,7 @@ static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
         .apply_pipeline=projection_pipeline,.apply_bindings=projection_bindings,
         .apply_uniforms=projection_uniforms,.draw=projection_draw});
     for (unsigned variant=0;variant<4;++variant) {
-        memcpy(a,pose,sizeof *a);
+        copy_instance(a, pose);
         for (uint32_t node=0;node<model->node_count;++node) {
             if (variant==1) {
                 for (unsigned i=0;i<3;++i) {
@@ -633,7 +648,10 @@ static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
                 for (unsigned i=0;i<3;++i) a->world[node][i]*=1.0e-20f;
             } else if (variant==3) a->world[node][14]=100;
         }
-        memcpy(b,a,sizeof *b); b->model=wide;
+        result("extended-pose-init", rmgui_mesh_instance_init(b, TEST_INSTANCE_BYTES, wide) == RMGUI_MESH_OK);
+        memcpy(b->world, a->world, model->node_count * sizeof *a->world);
+        memcpy(b->uv, a->uv, model->vertex_count * sizeof *a->uv);
+        memcpy(b->visible, a->visible, model->node_count);
         b->uv[wide->vertex_count-1][0]=b->uv[wide->vertex_count-1][1]=0;
         rmgui_gpu_mesh_t *renderers[]={gpu,fallback};
         rmgui_mesh_instance_t *instances[]={a,b};
@@ -655,7 +673,7 @@ static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
     (void)sg_install_trace_hooks(&previous);
 done:
     target_destroy(&t); rmgui_gpu_mesh_destroy(fallback);
-    free(reference); free(b); free(a); free(wide);
+    free(reference); free(b); free(a); free(wide->vertices); free(wide);
 }
 
 static int load_model(rmgui_mesh_model_t *model, const char *name)
@@ -666,11 +684,11 @@ static int load_model(rmgui_mesh_model_t *model, const char *name)
     if (!file) { result(path, 0); return 0; }
     int good = fseek(file, 0, SEEK_END) == 0;
     long size = good ? ftell(file) : -1;
-    good = good && size > 0 && size <= RMGUI_MESH_MAX_BYTES && fseek(file, 0, SEEK_SET) == 0;
+    good = good && size > 0 && size <= UINT32_MAX && fseek(file, 0, SEEK_SET) == 0;
     unsigned char *bytes = good ? allocate((size_t)size) : NULL;
     if (good) good = fread(bytes, 1, (size_t)size, file) == (size_t)size;
     if (fclose(file) != 0) good = 0;
-    if (good) good = rmgui_mesh_load(model, sizeof *model, bytes, (size_t)size) == RMGUI_MESH_OK;
+    if (good) good = rmgui_mesh_load(model, TEST_MODEL_BYTES, bytes, (size_t)size, NULL) == RMGUI_MESH_OK;
     free(bytes); result(path, good);
     return good;
 }
@@ -680,9 +698,9 @@ static void image_cases(void)
     static const char *icons[] = {"start", "volume", "bell", "bug", "gear"};
     static const int sizes[] = {48, 64, 256};
     static const int counts[] = {0, 7, 12, 99};
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
-    rmgui_mesh_instance_t *alternate = allocate(sizeof *alternate);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_instance_t *alternate = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     for (size_t icon = 1; icon < COUNT(icons); ++icon) {
         if (!load_model(model, icons[icon])) continue;
@@ -690,17 +708,17 @@ static void image_cases(void)
         if (rmgui_gpu_mesh_create(&gpu, &description, model) != RMGUI_GPU_OK) {
             result("gpu-mesh-create", 0); rmgui_mesh_release(model); continue;
         }
-        result("instance-init", rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK);
+        result("instance-init", rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK);
         if (icon == 1) invalid_cases(gpu, model, instance);
         if (icon == 1) bounded_projection_cases(gpu, model, instance);
         int states = icon == 1 ? 1 : icon == 2 ? 4 : 3;
         for (size_t size = 0; size < COUNT(sizes); ++size) {
             target_t t = {0};
-            if (!target_create(&t, sizes[size])) {
+            if (!target_create(&t, sizes[size], model)) {
                 result("target-create", 0); target_destroy(&t); continue;
             }
             for (int state = 0; state < states; ++state) {
-                result("pose-reset", rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK);
+                result("pose-reset", rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK);
                 rmgui_mesh_style_t style = rmgui_mesh_style_default();
                 char name[128], frame[32];
                 if (icon == 2) {
@@ -722,11 +740,11 @@ static void image_cases(void)
                     size_t bytes = (size_t)t.size * (size_t)t.size * 4;
                     unsigned char *correct = allocate(bytes);
                     memcpy(correct, t.cpu.pixels, bytes);
-                    memcpy(alternate, instance, sizeof *alternate);
+                    copy_instance(alternate, instance);
                     result("counterfactual-hide-badge", rmgui_mesh_badge(alternate, 0) == RMGUI_MESH_OK);
                     result("counterfactual-cpu", cpu_paint(&t, alternate, &camera, &style));
                     feature_compare(&t, "reject-missing-badge", correct, t.cpu.pixels);
-                    memcpy(alternate, instance, sizeof *alternate);
+                    copy_instance(alternate, instance);
                     result("counterfactual-wrong-count", rmgui_mesh_badge(alternate, counts[state] == 99 ? 12 : 99) == RMGUI_MESH_OK);
                     result("counterfactual-cpu", cpu_paint(&t, alternate, &camera, &style));
                     feature_compare(&t, "reject-missing-or-wrong-atlas-digits", correct, t.cpu.pixels);
@@ -789,8 +807,8 @@ static void ordering_case(void)
         put_float(binary+96+vertex*12+8, 1);
     }
     for (unsigned i = 0; i < 12; ++i) binary[256+i*2] = (unsigned char)(indices[i%6] + (i/6)*4);
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_gpu_mesh_t *gpu = NULL;
     target_t t = {0};
     rmgui_mesh_camera_t camera = {{0,0,5},{0,0,0},{0,1,0},2.8f};
@@ -798,10 +816,10 @@ static void ordering_case(void)
     style.outline_width = 0; style.rim_threshold = 0;
     for (int band = 0; band < 3; ++band)
         for (int channel = 0; channel < 3; ++channel) style.bands[band][channel] = 1;
-    if (rmgui_mesh_load(model, sizeof *model, glb, length) != RMGUI_MESH_OK ||
-        rmgui_mesh_instance_init(instance, model) != RMGUI_MESH_OK ||
+    if (rmgui_mesh_load(model, TEST_MODEL_BYTES, glb, length, NULL) != RMGUI_MESH_OK ||
+        rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) != RMGUI_MESH_OK ||
         rmgui_gpu_mesh_create(&gpu, &description, model) != RMGUI_GPU_OK ||
-        !target_create(&t, 64)) {
+        !target_create(&t, 64, model)) {
         result("ordering-fixture", 0); goto done;
     }
     target_begin(&t);
@@ -873,7 +891,9 @@ static void large_refusals(target_t *t, rmgui_gpu_mesh_t *gpu,
                             const rmgui_mesh_camera_t *camera,
                             const rmgui_mesh_style_t *style)
 {
-    rmgui_mesh_large_instance_t saved = *instance;
+    size_t saved_bytes = instance->storage_size;
+    void *saved = allocate(saved_bytes);
+    memcpy(saved, instance, saved_bytes);
     sg_trace_hooks previous = sg_install_trace_hooks(&(sg_trace_hooks){
         .apply_viewport = projection_viewport, .apply_scissor_rect = projection_viewport,
         .apply_pipeline = projection_pipeline, .apply_bindings = projection_bindings,
@@ -882,7 +902,7 @@ static void large_refusals(target_t *t, rmgui_gpu_mesh_t *gpu,
     target_begin(t);
     rmgui_gpu_mesh_begin(gpu, &(rmgui_gpu_frame_t){t->size, t->size});
     for (unsigned fault = 0; fault < 5; ++fault) {
-        *instance = saved;
+        memcpy(instance, saved, saved_bytes);
         switch (fault) {
         case 0: instance->uv_offset[0][0] = NAN; break;
         case 1: instance->world[0][0] = NAN; break;
@@ -902,7 +922,7 @@ static void large_refusals(target_t *t, rmgui_gpu_mesh_t *gpu,
             if (t->cpu.pixels[b] != 73) untouched = 0;
         result("large-cpu-refusal-preserves-framebuffer", untouched);
     }
-    *instance = saved;
+    memcpy(instance, saved, saved_bytes);
     result("large-cpu-short-scratch", rmgui_mesh_large_paint(&t->cpu,
         bounds(t), bounds(t), instance, camera, style, t->scratch,
         t->scratch_size - 1) == RMGUI_MESH_STORAGE);
@@ -915,27 +935,28 @@ static void large_refusals(target_t *t, rmgui_gpu_mesh_t *gpu,
     for (size_t b = 0; b < (size_t)t->size * (size_t)t->size * 4; ++b)
         if (t->gpu[b]) untouched = 0;
     result("large-gpu-refusals-preserve-target", untouched);
+    free(saved);
     (void)sg_install_trace_hooks(&previous);
 }
 
 static void globe_cases(void)
 {
     FILE *file = fopen("assets/tycoon/start.glb", "rb");
-    rmgui_mesh_large_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_large_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_large_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_large_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_gpu_mesh_t *gpu = NULL;
     unsigned char *bytes = NULL;
     if (!file) { result("globe-open", 0); goto done; }
     int good = fseek(file, 0, SEEK_END) == 0;
     long size = good ? ftell(file) : -1;
-    good = good && size > 0 && size <= RMGUI_MESH_LARGE_MAX_BYTES &&
+    good = good && size > 0 && size <= UINT32_MAX &&
         fseek(file, 0, SEEK_SET) == 0;
     if (good) {
         bytes = allocate((size_t)size);
         good = fread(bytes, 1, (size_t)size, file) == (size_t)size;
     }
     if (fclose(file) != 0) good = 0;
-    if (!good || rmgui_mesh_large_load(model, bytes, (size_t)size) != RMGUI_MESH_OK) {
+    if (!good || rmgui_mesh_large_load(model, TEST_MODEL_BYTES, bytes, (size_t)size, NULL) != RMGUI_MESH_OK) {
         result("globe-load", 0); goto done;
     }
     result("globe-48612-triangles-88435-vertices", model->triangle_count == 48612 &&
@@ -958,11 +979,11 @@ static void globe_cases(void)
     static const char *poses[] = {"rest", "hover_025", "hover_050"};
     for (size_t s = 0; s < COUNT(sizes); ++s) {
         target_t t = {0};
-        if (!target_create(&t, sizes[s])) {
+        if (!target_create(&t, sizes[s], NULL)) {
             result("globe-target", 0); target_destroy(&t); continue;
         }
         large_scratch(&t, model, style.supersample);
-        result("globe-instance", rmgui_mesh_large_instance_init(instance, model) == RMGUI_MESH_OK);
+        result("globe-instance", rmgui_mesh_large_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK);
         if (!s) large_refusals(&t, gpu, instance, &camera, &style);
         for (size_t pose = 0; pose < COUNT(poses); ++pose) {
             result("globe-hover-sample", rmgui_mesh_large_sample(instance,
@@ -997,8 +1018,8 @@ static unsigned char linear_byte(float value)
 
 static void large_seam_cases(void)
 {
-    rmgui_mesh_large_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_large_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_large_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_large_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     model->node_count = model->mesh_count = model->primitive_count = model->material_count = 1;
     model->vertex_count = 88435;
     model->index_count = 6; model->triangle_count = 2; model->draw_count = 1;
@@ -1007,6 +1028,11 @@ static void large_seam_cases(void)
     model->atlas.width = model->atlas.height = 2; model->atlas.pixels = allocate(16);
     static const unsigned char atlas[] = {0,0,0,255, 255,0,0,255, 0,255,0,255, 255,255,255,255};
     memcpy(model->atlas.pixels, atlas, sizeof atlas);
+    model->storage_size = sizeof *model;
+    model->nodes = allocate(sizeof *model->nodes);
+    model->primitives = allocate(sizeof *model->primitives);
+    model->materials = allocate(sizeof *model->materials);
+    model->nodes[0].name = "";
     model->nodes[0].parent = -1; model->nodes[0].mesh = 0;
     model->nodes[0].rotation[3] = 1;
     model->nodes[0].scale[0] = model->nodes[0].scale[1] = model->nodes[0].scale[2] = 1;
@@ -1038,11 +1064,11 @@ static void large_seam_cases(void)
         &description, model), RMGUI_GPU_E_ARGS);
     result("large-create-refusal-preserves-output", refused == NULL);
     model->indices[5] = valid_index;
-    model->vertex_count = RMGUI_MESH_LARGE_MAX_VERTICES + 1;
+    model->index_count = (uint32_t)INT_MAX + 1u;
     code("large-over-limit", rmgui_gpu_mesh_large_create(&refused,
         &description, model), RMGUI_GPU_E_LIMIT);
     result("large-limit-preserves-output", refused == NULL);
-    model->vertex_count = 88435;
+    model->index_count = 6;
     static const struct {
         float u, v;
         int linear, repeat_u, repeat_v;
@@ -1066,7 +1092,7 @@ static void large_seam_cases(void)
         model->atlas_repeat_u = cases[c].repeat_u;
         model->atlas_repeat_v = cases[c].repeat_v;
         rmgui_gpu_mesh_t *gpu = NULL;
-        result("u32-seam-instance", rmgui_mesh_large_instance_init(instance, model) == RMGUI_MESH_OK);
+        result("u32-seam-instance", rmgui_mesh_large_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK);
         instance->uv_offset[0][0] = cases[c].u;
         instance->uv_offset[0][1] = cases[c].v;
         code("u32-seam-create", rmgui_gpu_mesh_large_create(&gpu, &description, model), RMGUI_GPU_OK);
@@ -1092,7 +1118,10 @@ static void large_seam_cases(void)
         rmgui_gpu_mesh_destroy(gpu);
     }
 done:
-    target_destroy(&t); rmgui_mesh_large_release(model); free(instance); free(model);
+    target_destroy(&t);
+    free(model->vertices); free(model->indices); free(model->nodes);
+    free(model->primitives); free(model->materials);
+    rmgui_mesh_large_release(model); free(instance); free(model);
 }
 
 int main(int argc, char **argv)

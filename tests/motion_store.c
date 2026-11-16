@@ -64,7 +64,8 @@ static visual_t visual_of(const rmgui_motion_store_t *s, uint64_t id,
     rs.scale_percent = 100;
     rs.corner_radius = CORNER_PX;
     memset(&v, 0, sizeof v);
-    v.flags = rmgui_element_motion_visual(m, &rs, &v.t, &v.shadow);
+    v.flags = rmgui_element_motion_visual(m, &rs, rmgui_corner_radii_uniform(rs.corner_radius),
+                                        &v.t, &v.shadow);
     return v;
 }
 
@@ -76,6 +77,10 @@ static int visuals_equal(const visual_t *a, const visual_t *b)
            a->t.scale_y_q16 == b->t.scale_y_q16 &&
            a->t.rotation_turns_q16 == b->t.rotation_turns_q16 &&
            a->shadow.offset_x == b->shadow.offset_x && a->shadow.offset_y == b->shadow.offset_y &&
+           a->shadow.radii.top_left == b->shadow.radii.top_left &&
+           a->shadow.radii.top_right == b->shadow.radii.top_right &&
+           a->shadow.radii.bottom_right == b->shadow.radii.bottom_right &&
+           a->shadow.radii.bottom_left == b->shadow.radii.bottom_left &&
            a->shadow.blur_px == b->shadow.blur_px && a->shadow.color.a == b->shadow.color.a &&
            a->shadow.mode == b->shadow.mode;
 }

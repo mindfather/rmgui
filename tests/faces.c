@@ -532,7 +532,7 @@ static void check_dropdown_outside_press(void)
            "a press outside the open dropdown cancels it (kind %d, open %u)",
            (int)r.kind, dd.open);
     EXPECT(!r.consumed, "the cancelling outside press is left to the host");
-    EXPECT(dd.selected == 1, "cancel keeps the committed option (%u)",
+    EXPECT(dd.selected == 1, "cancel keeps the committed option (%zu)",
            dd.selected);
 }
 
@@ -552,18 +552,19 @@ static void check_tab_home_end(void)
     rmgui_input_t in;
     rmgui_input_result_t r;
 
-    EXPECT(rmgui_tab_init(&tab, items, 4, 0x9u, 1) == 0, "tab init");
+    EXPECT(rmgui_tab_init(&tab, items, 4, (uint64_t[4]){0},
+                          (uint8_t[4]){1, 0, 0, 1}, 4, 1) == 0, "tab init");
     in = key(RMGUI_INPUT_KEY_END);
     r = rmgui_tab_input(&tab, tabs, &in);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 2 &&
                tab.selected == 2,
-           "END selects the last enabled tab (kind %d, selected %u)",
+           "END selects the last enabled tab (kind %d, selected %zu)",
            (int)r.kind, tab.selected);
     in = key(RMGUI_INPUT_KEY_HOME);
     r = rmgui_tab_input(&tab, tabs, &in);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 1 &&
                tab.selected == 1,
-           "HOME selects the first enabled tab (kind %d, selected %u)",
+           "HOME selects the first enabled tab (kind %d, selected %zu)",
            (int)r.kind, tab.selected);
 }
 
@@ -580,10 +581,11 @@ static void check_tab_disabled_mid_press(void)
     rmgui_input_t in;
     rmgui_input_result_t r;
 
-    EXPECT(rmgui_tab_init(&tab, items, 2, 0u, 0) == 0, "tab init");
+    EXPECT(rmgui_tab_init(&tab, items, 2, (uint64_t[2]){0},
+                          (uint8_t[2]){0}, 2, 0) == 0, "tab init");
     in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, WIDGET.x + 25, WIDGET.y + 5);
     (void)rmgui_tab_input(&tab, tabs, &in);
-    tab.disabled |= 1u << 1;
+    tab.disabled[1] = 1;
     EXPECT(!(rmgui_tab_states(&tab, 1) & RMGUI_STYLE_STATE_PRESSED),
            "a disabled tab reports PRESSED (states 0x%x)",
            (unsigned)rmgui_tab_states(&tab, 1));
@@ -591,7 +593,7 @@ static void check_tab_disabled_mid_press(void)
     r = rmgui_tab_input(&tab, tabs, &in);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE && tab.selected == 0,
            "release on a tab disabled mid-press selected it (kind %d, "
-           "selected %u)", (int)r.kind, tab.selected);
+           "selected %zu)", (int)r.kind, tab.selected);
 }
 
 /*
@@ -1180,10 +1182,12 @@ static void check_disabled_refusal(void)
     resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_DISABLED,
             &menu_rs);
     EXPECT(rmgui_slider_init(&slider, 0, 10, 5) == 0 &&
-               rmgui_choice_init(&choice, RMGUI_CHOICE_KIND_RADIO, 2, 1u) == 0 &&
+               rmgui_choice_init(&choice, RMGUI_CHOICE_KIND_RADIO, 2,
+                                  (uint8_t[2]){1, 0}, 2) == 0 &&
                rmgui_list_row_init(&list, 2, 0) == 0 &&
                rmgui_dropdown_init(&dd, 2, 2, 0) == 0 &&
-               rmgui_tab_init(&tab, items, 2, 0u, 0) == 0 &&
+               rmgui_tab_init(&tab, items, 2, (uint64_t[2]){0},
+                          (uint8_t[2]){0}, 2, 0) == 0 &&
                rmgui_context_menu_init(&menu, 0u) == 0,
            "disabled fixtures init");
     slider.states = RMGUI_STYLE_STATE_DISABLED;
@@ -1225,13 +1229,13 @@ static void check_disabled_refusal(void)
     }
     EXPECT(slider.value == 5, "DISABLED slider value moved to %d",
            slider.value);
-    EXPECT(choice.selected == 1u, "DISABLED choice selection moved to %u",
-           (unsigned)choice.selected);
-    EXPECT(list.selected == 0, "DISABLED list selection moved to %u",
+    EXPECT(choice.selected[0] == 1u, "DISABLED choice selection moved to %u",
+           (unsigned)choice.selected[0]);
+    EXPECT(list.selected == 0, "DISABLED list selection moved to %zu",
            list.selected);
     EXPECT(dd.selected == 0 && dd.open == 0,
-           "DISABLED dropdown selected %u open %u", dd.selected, dd.open);
-    EXPECT(tab.selected == 0, "DISABLED tab selection moved to %u",
+           "DISABLED dropdown selected %zu open %u", dd.selected, dd.open);
+    EXPECT(tab.selected == 0, "DISABLED tab selection moved to %zu",
            tab.selected);
 }
 

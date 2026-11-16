@@ -261,7 +261,7 @@ static int scene(const native_fixture *f, int fault, int standalone,
         rmgui_target_t child = t->kind == RMGUI_TARGET_CPU ? rmgui_target_cpu(&fb) :
             record_begin(child_record, fb.width, fb.height);
         rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
-        rmgui_layer_shadow_t shadow = {3*s,4*s,7*s,2*s,{131,53,211,157},RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_shadow_t shadow = {3*s,4*s,{7*s,7*s,7*s,7*s},2*s,{131,53,211,157},RMGUI_DRAW_MODE_OVER};
         transform.opacity = 137;
         transform.filter = RMGUI_LAYER_FILTER_NEAREST;
         if (fault == NATIVE_OMIT_ISOLATION) {

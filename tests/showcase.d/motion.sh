@@ -29,8 +29,7 @@ motion_lifted() {
 # sheet's). Catches a shake amplitude, lift rise, shadow drop or blur left
 # in 1x px (half the motion at 200), a sway threshold left in 1x px/s
 # (double the sway), a card layer allocated in 1x px (refused the scaled
-# card, which is then not painted), and a shadow blur not clamped to
-# RMGUI_LAYER_BLUR_MAX (18 px at 300: the layer refuses the card).
+# card, which is then not painted), or a shadow blur allowance left in 1x px.
 for motion_pct in 100 200 300; do
     motion_step=$((40 * motion_pct / 100))
     motion_w=$((1180 * motion_pct / 100))
@@ -201,3 +200,52 @@ solid=$out/x-motion-style-no-shadow.txt springy=$out/x-motion-style-springy.txt
     [ "$(motion "$solid" 1 bounds)" != "$(motion "$springy" 1 bounds)" ] ||
     fail "x-motion-style: changing only the lift blur did not change bounds"
 rm -f "$out"/motion-style-*.raw
+
+# The caller-owned face and its cast share four device-pixel radii. Exercise
+# the live radius, equal/mixed and cast toggles at fractional as well as integer DPI.
+for rounded_pct in 100 200 250; do
+    rounded_w=$((1280 * rounded_pct / 100))
+    rounded_h=$((800 * rounded_pct / 100))
+    rounded_r=$((18 * rounded_pct / 100))
+    rounded_file=$out/x-rounded-motion-$rounded_pct.txt
+    show "x-rounded-motion-$rounded_pct" --size "${rounded_w}x${rounded_h}" \
+        --scale "$rounded_pct" --page "$motion_page" --click corners --receipt \
+        --pointer card --press --advance 120 --pointer "@$((20 * rounded_pct / 100)),0" \
+        --advance 16 --receipt --sheet "$out/rounded-motion-mixed.raw" --release \
+        --advance 1200 --click corners --receipt --pointer card --press --advance 120 \
+        --sheet "$out/rounded-motion-equal.raw" --release --advance 1200 \
+        --click radius --receipt --click cast --pointer card --press --advance 120 --receipt ||
+        fail "rounded Motion controls refused at $rounded_pct%"
+    [ "$(motion "$rounded_file" 1 radii)" = "$rounded_r,$((rounded_r / 8)),$((rounded_r * 2 / 3)),0" ] &&
+        [ "$(motion "$rounded_file" 2 card held)" = 1 ] &&
+        [ "$(motion "$rounded_file" 2 card shadow)" -gt 0 ] &&
+        [ "$(motion "$rounded_file" 3 radii)" = "$rounded_r,$rounded_r,$rounded_r,$rounded_r" ] &&
+        [ "$(motion "$rounded_file" 4 radii)" != "$(motion "$rounded_file" 3 radii)" ] &&
+        [ "$(motion "$rounded_file" 5 casts)" = 0 ] &&
+        [ "$(motion "$rounded_file" 5 card shadow)" = 0 ] &&
+        ! cmp -s "$out/rounded-motion-mixed.raw" "$out/rounded-motion-equal.raw" ||
+        fail "rounded Motion face/cast geometry or toggle failed at $rounded_pct%"
+done
+rm -f "$out"/rounded-motion-*.raw
+
+# DRAW > PATHS exposes rounded geometry as real controls, not receipts only.
+show x-paths-rounded --page "$(page_of DRAW)" --click page-view:4 \
+    --click path-cap --click path-join --click path-dash --click path-width \
+    --click path-fill-rule --click path-radius --click path-corners --click path-glow \
+    --pointer path-control --press --pointer @24,16 --release --receipt ||
+    fail "PATHS rounded/stroke controls or curve handle refused"
+grep -q 'event=paths-corners value=radius=0 corners=equal glow=0' "$out/x-paths-rounded.txt" &&
+    receipt_has "$out/x-paths-rounded.txt" 1 \
+        '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=path-control result=CHANGE ' ||
+    fail "PATHS rounded controls or handle did not change"
+for paths_pct in 100 200 250; do
+    show "x-paths-round-dashes-$paths_pct" --size "$((1280 * paths_pct / 100))x$((800 * paths_pct / 100))" \
+        --scale "$paths_pct" --page "$(page_of DRAW)" --click page-view:4 \
+        --click path-cap --click path-join --click path-dash --click path-width \
+        --click path-fill-rule --drag path-control @24,16 --receipt ||
+        fail "PATHS round dashed geometry refused at $paths_pct%"
+    receipt_has "$out/x-paths-round-dashes-$paths_pct.txt" 1 \
+        '^rmgui-showcase: PLAY .*diagnostic=""$' ||
+        fail "PATHS round dashes exhausted caller geometry at $paths_pct%"
+done
+printf 'showcase rounded Motion: matching four-corner casts, DPI, drag and toggles; PATHS controls PASS\n'

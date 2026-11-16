@@ -271,14 +271,16 @@ static int add_content(int pane, int cell)
         return 0;
     case CELL_BOTH: {
         rmgui_layout_grid_t grid;
+        static rmgui_layout_grid_column_t columns[GRID_COLUMNS];
         rmgui_layout_node_t node =
             node_new(node_id(TAG_EXHIBIT, CONTENT_BASE + content_serial++),
                      RMGUI_LAYOUT_NODE_KIND_GRID);
         memset(&grid, 0, sizeof grid);
         grid.column_count = GRID_COLUMNS;
+        grid.columns = columns;
         for (i = 0; i < GRID_COLUMNS; ++i) {
-            grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED;
-            grid.columns[i].value = dpx(GRID_CELL_W);
+            columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED;
+            columns[i].value = dpx(GRID_CELL_W);
         }
         grid.column_gap = grid.row_gap = dpx(ROW_GAP);
         if (rmgui_layout_grid_declare(&g.kernel, &grid, &node.grid) != 0 ||

@@ -13,9 +13,6 @@
 #include "geom.h"
 #include "motion.h"
 
-/* Colours an emitter picks from. */
-#define RMGUI_PARTICLE_COLORS_MAX 8
-
 /* How a particle is painted. */
 typedef enum {
     RMGUI_PARTICLE_SHAPE_RECT,   /* w*|cos(spin)| x h rect centred on the position: flutter */
@@ -34,7 +31,10 @@ typedef struct {
     rmgui_color_t color;
 } rmgui_particle_t;
 
-/* What one emit spawns; every range is inclusive and drawn uniformly. */
+/* What one emit spawns; every range is inclusive and drawn uniformly.
+ * colors is a borrowed non-NULL array of color_count entries, read only
+ * during emit. Count is bounded by UINT32_MAX and SIZE_MAX / sizeof(color);
+ * the caller chooses its storage and workload budget. */
 typedef struct {
     int32_t x_q16, y_q16;             /* spawn centre, px */
     uint16_t spread_w, spread_h;      /* spawn box around it, px */
@@ -45,8 +45,8 @@ typedef struct {
     int16_t spin_rate_max;            /* +- turns_q16 per ms, >= 0 */
     uint8_t w_min, w_max, h_min, h_max;
     rmgui_particle_shape_t shape;
-    uint8_t color_count;              /* 1..RMGUI_PARTICLE_COLORS_MAX */
-    rmgui_color_t colors[RMGUI_PARTICLE_COLORS_MAX];
+    uint32_t color_count;              /* 1..UINT32_MAX */
+    const rmgui_color_t *colors;        /* borrowed color_count entries; live during emit */
 } rmgui_particle_emitter_t;
 
 /* Forces on a pool. */
@@ -60,7 +60,9 @@ typedef struct {
  * lowest index first, drawing from `rng` in a fixed order per particle
  * (position x, y, angle, speed, life, spin rate, w, h, colour). Returns how
  * many it spawned: min(count, free slots). 0, changing nothing, when an
- * argument is NULL or the emitter breaks a range above.
+ * argument is NULL, colors is NULL, its byte extent overflows size_t, or
+ * the emitter breaks a range above. Emitted slots copy the chosen color
+ * and never retain the borrowed palette.
  */
 size_t rmgui_particle_emit(rmgui_particle_t *pool, size_t capacity,
                            const rmgui_particle_emitter_t *emitter,

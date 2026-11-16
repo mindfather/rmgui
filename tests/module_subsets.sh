@@ -19,7 +19,7 @@ nm=$4
 font=$5
 full=$6
 
-work=build/subsets
+work=$full/subsets
 mkdir -p "$work"
 
 # name | modules | probe
@@ -37,10 +37,20 @@ subset() {
     $cc $cflags -I "$dir/include" -fsyntax-only "$dir/umbrella.c"
     "$dir/probe-$probe" "$font"
     echo "module_subsets: PASS $name ($select)"
+    case "$name" in
+    style|style_json)
+        if "$nm" "$dir/probe-$probe" | awk '$NF ~ /^kdl_/ { found=1 } END { exit !found }'; then
+            echo "module_subsets: FAIL $name links a text frontend dependency" >&2
+            exit 1
+        fi
+        ;;
+    esac
 }
 
 subset base 'base' base
 subset text 'base text' text
+subset style 'base text style' style
+subset style_json 'base text style style_json' style_json
 subset layout 'base motion text render style skin ui layout button' layout
 
 # A program that calls only base functions, linked against the full archive.

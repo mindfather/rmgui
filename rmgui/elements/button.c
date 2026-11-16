@@ -16,12 +16,9 @@
 
 /* One flowed row: bytes [start, end) of the label, `width` pixels wide. */
 typedef struct {
-    uint16_t start, end;
+    size_t start, end;
     int width;
 } button_row_t;
-
-_Static_assert(RMGUI_TEXT_MEASURE_CAP - 1 <= UINT16_MAX,
-               "row offsets must fit uint16_t");
 
 /* The row of `label` starting at `offset`, broken at `wrap_w` (0: only at
  * newlines). Returns 0 and fills `row`, or -1 when the flow refuses or does
@@ -33,7 +30,7 @@ static int label_row(const rmgui_font_t *font, const char *label,
     if (rmgui_text_flow_line_prefix(label, length, offset, font_px, wrap_w,
                                     rmgui_font_measure_layout,
                                     rmgui_font_measure_prefix, font,
-                                    row) != 0 ||
+                                    NULL, 0, row) != 0 ||
         row->next <= offset)
         return -1;
     return 0;
@@ -67,8 +64,6 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
         if (wrap_w < 1)
             wrap_w = 1;
     }
-    if (length >= RMGUI_TEXT_MEASURE_CAP)
-        length = 0;
     for (offset = 0; offset < length; offset = row.next) {
         if (label_row(font, label, length, offset, rs->font_px, (int)wrap_w,
                       &row) != 0) {
@@ -120,8 +115,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
     int64_t bottom = (int64_t)clip.y + clip.h;
     int64_t y;
 
-    if (length == 0 || length >= RMGUI_TEXT_MEASURE_CAP || content.w <= 0 ||
-        line_h <= 0)
+    if (length == 0 || content.w <= 0 || line_h <= 0)
         return;
     ink = rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_BUTTON,
                                RMGUI_SKIN_PART_FACE, rs->states);
@@ -130,8 +124,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
                       &row) != 0)
             break;
         if (count < BUTTON_KEPT_ROWS)
-            kept[count] = (button_row_t){(uint16_t)offset, (uint16_t)row.end,
-                                         row.width};
+            kept[count] = (button_row_t){offset, row.end, row.width};
     }
     y = content.y + ((int64_t)content.h - (int64_t)count * line_h) / 2 +
         ((rs->states & RMGUI_STYLE_STATE_PRESSED) != 0);
@@ -149,8 +142,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
             return;
         if (y + line_h > rect.y && y + line_h > clip.y)
             paint_row(fb, font, rs, rect, clip, content, label,
-                      (button_row_t){(uint16_t)offset, (uint16_t)row.end,
-                                     row.width},
+                      (button_row_t){offset, row.end, row.width},
                       y, ink);
     }
 }
@@ -192,7 +184,7 @@ static void set_state(rmgui_button_t *self, unsigned state, int on)
 rmgui_input_result_t rmgui_button_input(rmgui_button_t *self, rmgui_rect_t rect,
                                         const rmgui_input_t *in)
 {
-    rmgui_input_result_t res = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t res = {0};
     uint8_t before;
     int enabled;
     int inside;

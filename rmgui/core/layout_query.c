@@ -4,22 +4,20 @@
 
 #include <string.h>
 
-int rmgui_layout_grid_declare(rmgui_layout_t *k, const rmgui_layout_grid_t *grid, uint16_t *handle)
+int rmgui_layout_grid_declare(rmgui_layout_t *k, const rmgui_layout_grid_t *grid, uint32_t *handle)
 {
     size_t i;
-    if (!k || !grid || k->grid_count == RMGUI_LAYOUT_MAX_GRIDS || grid->column_count == 0 ||
-        grid->column_count > RMGUI_LAYOUT_GRID_MAX_COLUMNS || grid->column_gap < 0 ||
-        grid->row_gap < 0)
+    if (!k || !grid || k->grid_count == k->grid_capacity || !grid->columns ||
+        grid->column_count == 0 || grid->column_count > INT32_MAX ||
+        grid->column_gap < 0 || grid->row_gap < 0)
         return -1;
     for (i = 0; i < grid->column_count; ++i)
         if ((unsigned)grid->columns[i].kind > RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE ||
-            grid->columns[i].value < 0 ||
-            (grid->columns[i].kind == RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE &&
-             (unsigned)grid->columns[i].value > RMGUI_LAYOUT_MAX_FLEX))
+            grid->columns[i].value < 0)
             return -1;
     k->grids[k->grid_count++] = *grid;
     if (handle)
-        *handle = (uint16_t)k->grid_count;
+        *handle = (uint32_t)k->grid_count;
     return 0;
 }
 
@@ -31,7 +29,7 @@ static int scroll_slot(rmgui_layout_t *k, uint64_t key)
     for (i = 0; i < k->scroll_count; ++i)
         if (k->scrolls[i].key == key)
             return (int)i;
-    if (k->scroll_count < RMGUI_LAYOUT_MAX_SCROLLS)
+    if (k->scroll_count < k->scroll_capacity)
         i = k->scroll_count++;
     else {
         for (i = 0; i < k->scroll_count && k->scroll_binds[i].live; ++i)
@@ -47,7 +45,7 @@ static int scroll_slot(rmgui_layout_t *k, uint64_t key)
 }
 
 int rmgui_layout_scroll_declare(rmgui_layout_t *k, uint64_t state_key,
-                                const rmgui_scroll_t *declaration, uint16_t *handle)
+                                const rmgui_scroll_t *declaration, uint32_t *handle)
 {
     int slot;
     if (!k || !declaration || state_key == 0 ||
@@ -68,11 +66,11 @@ int rmgui_layout_scroll_declare(rmgui_layout_t *k, uint64_t state_key,
     k->scrolls[slot].states = declaration->states;
     k->scroll_binds[slot].live = 1;
     if (handle)
-        *handle = (uint16_t)(slot + 1);
+        *handle = (uint32_t)(slot + 1);
     return 0;
 }
 
-rmgui_scroll_t *rmgui_layout_scroll_state(rmgui_layout_t *k, uint16_t handle)
+rmgui_scroll_t *rmgui_layout_scroll_state(rmgui_layout_t *k, uint32_t handle)
 {
     if (!k || handle == 0 || handle > k->scroll_count || !k->scroll_binds[handle - 1u].live)
         return NULL;
@@ -80,9 +78,9 @@ rmgui_scroll_t *rmgui_layout_scroll_state(rmgui_layout_t *k, uint16_t handle)
 }
 
 int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t *overlay,
-                                 uint16_t *handle)
+                                 uint32_t *handle)
 {
-    if (!k || !overlay || k->overlay_count == RMGUI_LAYOUT_MAX_OVERLAYS ||
+    if (!k || !overlay || k->overlay_count == k->overlay_capacity ||
         (unsigned)overlay->mode > RMGUI_LAYOUT_OVERLAY_MODE_MODELESS ||
         (unsigned)overlay->placement > RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER)
         return -1;
@@ -91,7 +89,7 @@ int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t
     k->overlay_binds[k->overlay_count].anchor = -1;
     k->overlay_count++;
     if (handle)
-        *handle = (uint16_t)k->overlay_count;
+        *handle = (uint32_t)k->overlay_count;
     return 0;
 }
 
@@ -123,24 +121,39 @@ static int in_rect(rmgui_rect_t r, int x, int y)
 
 /* Deepest hit under `idx`; later siblings paint over earlier ones, so the
  * last matching subtree wins. Overlay children are their own scopes. */
-static int hit(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int idx, int x, int y)
+static int hit(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int root, int x, int y)
 {
-    const rmgui_layout_snapshot_node_t *n = &s->nodes[idx];
-    int child, found = -1;
-    if (n->id != k->nodes[idx].id || !n->visible || !in_rect(n->rect, x, y) ||
-        !in_rect(n->clip, x, y))
-        return -1;
-    for (child = k->nodes[idx].first_child; child >= 0; child = k->nodes[child].next_sibling) {
-        int h;
-        if ((size_t)child >= s->node_count || k->nodes[child].overlay)
+    int node = root, found = -1;
+    while (node >= 0) {
+        const rmgui_layout_snapshot_node_t *n = &s->nodes[node];
+        int child = -1;
+        if (n->id == k->nodes[node].id && n->visible &&
+            in_rect(n->rect, x, y) && in_rect(n->clip, x, y)) {
+            if (rmgui_layout_contains(n, x, y))
+                found = node;
+            child = k->nodes[node].first_child;
+            while (child >= 0 && ((size_t)child >= s->node_count || k->nodes[child].overlay))
+                child = k->nodes[child].next_sibling;
+        }
+        if (child >= 0) {
+            node = child;
             continue;
-        h = hit(k, s, child, x, y);
-        if (h >= 0)
-            found = h;
+        }
+        for (;;) {
+            int next;
+            if (node == root)
+                return found;
+            next = k->nodes[node].next_sibling;
+            while (next >= 0 && ((size_t)next >= s->node_count || k->nodes[next].overlay))
+                next = k->nodes[next].next_sibling;
+            if (next >= 0) {
+                node = next;
+                break;
+            }
+            node = k->nodes[node].parent;
+        }
     }
-    if (found >= 0)
-        return found;
-    return rmgui_layout_contains(n, x, y) ? idx : -1;
+    return found;
 }
 
 /* 1 when `layer` is MODELESS and every overlay from its node up to the

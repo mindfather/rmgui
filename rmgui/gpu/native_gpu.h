@@ -168,8 +168,8 @@ typedef struct {
     const rmgui_native_external_t *external_resources;
     size_t external_resource_count;
 } rmgui_native_prepare_desc_t;
-/* Stable counter-array extent, including the three reserved appended opcodes. */
-enum { RMGUI_NATIVE_OPCODE_CAPACITY = 43, RMGUI_NATIVE_MEMORY_CLASSES = 8,
+/* Counter-array extent follows the complete public command vocabulary. */
+enum { RMGUI_NATIVE_OPCODE_CAPACITY = RMGUI_CMD_COUNT, RMGUI_NATIVE_MEMORY_CLASSES = 8,
     RMGUI_NATIVE_FLUSH_REASONS = 5 };
 /* Last successfully consumed frame, except submissions/draws accumulate.
  * All fields are bounded counters, not runtime timers. Failed prepare/consume

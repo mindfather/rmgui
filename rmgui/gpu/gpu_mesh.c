@@ -2,6 +2,7 @@
 #include "../mesh/mesh_render.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,7 +17,6 @@
 #endif
 #include RMGUI_GPU_MESH_SHADER_HEADER
 
-#define MESH_DRAWS (RMGUI_MESH_MAX_NODES * RMGUI_MESH_MAX_PRIMITIVES)
 
 typedef struct {
     int node, primitive;
@@ -50,9 +50,9 @@ struct rmgui_gpu_mesh {
     sg_view atlas_view;
     sg_sampler sampler;
     rmgui_gpu_frame_t frame;
-    float normals[RMGUI_MESH_MAX_NODES][9];
-    float uv_translation[RMGUI_MESH_MAX_PRIMITIVES][2];
-    mesh_draw_t draws[MESH_DRAWS];
+    float (*normals)[9];
+    float (*uv_translation)[2];
+    mesh_draw_t *draws;
     int draw_count, active, encode_output, surface_mode;
 };
 
@@ -108,18 +108,16 @@ static const rmgui_mesh_material_t *mesh_material(const rmgui_mesh_render_model_
 
 static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m, mesh_bounds_t *bounds)
 {
-    uint32_t vertex_limit = m->large ? RMGUI_MESH_LARGE_MAX_VERTICES : RMGUI_MESH_MAX_VERTICES;
-    uint32_t triangle_limit = m->large ? RMGUI_MESH_LARGE_MAX_TRIANGLES : RMGUI_MESH_MAX_TRIANGLES;
-    if (m->node_count > RMGUI_MESH_MAX_NODES ||
-        m->mesh_count > RMGUI_MESH_MAX_PRIMITIVES ||
-        m->primitive_count > RMGUI_MESH_MAX_PRIMITIVES ||
-        m->material_count > RMGUI_MESH_MAX_MATERIALS ||
-        m->vertex_count > vertex_limit ||
-        m->index_count > triangle_limit * 3 ||
-        m->triangle_count > triangle_limit ||
-        m->draw_count > MESH_DRAWS || m->channel_count > RMGUI_MESH_MAX_CHANNELS)
+    if (m->node_count > INT_MAX || m->mesh_count > INT_MAX ||
+        m->primitive_count > INT_MAX || m->material_count > INT_MAX ||
+        m->draw_count > INT_MAX || m->index_count > INT_MAX ||
+        (uint64_t)m->vertex_count * sizeof *m->vertices > SIZE_MAX ||
+        (uint64_t)m->index_count * (m->large ? sizeof(uint32_t) : sizeof(uint16_t)) > SIZE_MAX ||
+        (!m->large && m->vertex_count > (uint32_t)UINT16_MAX + 1u))
         return RMGUI_GPU_E_LIMIT;
     if (!m->vertex_count || !m->index_count || !m->node_count || !m->vertices ||
+        !m->nodes || (m->primitive_count && !m->primitives) ||
+        (m->material_count && !m->materials) ||
         !(m->large ? (const void *)m->indices32 : (const void *)m->indices16))
         return RMGUI_GPU_E_ARGS;
     *bounds=(mesh_bounds_t){.normal_min=DBL_MAX};
@@ -143,10 +141,10 @@ static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m, m
             if (!isfinite(material->color[j]) || material->color[j] < 0 ||
                 material->color[j] > 1) return RMGUI_GPU_E_ARGS;
         if (material->textured && (!m->atlas.pixels || m->atlas.width <= 0 ||
-            m->atlas.height <= 0 || m->atlas.width > 1024 || m->atlas.height > 1024))
+            m->atlas.height <= 0))
             return RMGUI_GPU_E_ARGS;
     }
-    uint32_t triangles = 0;
+    uint64_t triangles = 0;
     for (uint32_t i = 0; i < m->primitive_count; ++i) {
         const rmgui_mesh_primitive_t *p = &m->primitives[i];
         if (p->first_vertex > m->vertex_count ||
@@ -163,11 +161,11 @@ static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m, m
                 return RMGUI_GPU_E_ARGS;
         }
     }
-    if (triangles > triangle_limit)
-        return RMGUI_GPU_E_LIMIT;
+    if (triangles != m->triangle_count)
+        return RMGUI_GPU_E_ARGS;
     for (uint32_t i = 0; i < m->node_count; ++i) {
         if (m->nodes[i].mesh < -1 || m->nodes[i].mesh >= (int)m->mesh_count ||
-            !memchr(m->nodes[i].name, 0, sizeof m->nodes[i].name))
+            !m->nodes[i].name)
             return RMGUI_GPU_E_ARGS;
         int node = (int)i;
         for (uint32_t depth = 0; depth < m->node_count && node >= 0; ++depth) {
@@ -176,8 +174,8 @@ static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m, m
         }
         if (node >= 0) return RMGUI_GPU_E_ARGS;
     }
-    if (m->atlas.pixels && (m->atlas.width <= 0 || m->atlas.height <= 0 ||
-        m->atlas.width > 1024 || m->atlas.height > 1024)) return RMGUI_GPU_E_ARGS;
+    if (m->atlas.pixels && (m->atlas.width <= 0 || m->atlas.height <= 0))
+        return RMGUI_GPU_E_ARGS;
     return RMGUI_GPU_OK;
 }
 
@@ -211,14 +209,19 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
     }
     free(g->depths);
     free(g->projected);
+    free(g->normals);
+    free(g->uv_translation);
+    free(g->draws);
     free(g);
 }
 
 /* Private retained-mesh surface output: 0 restores color, 1 writes normal/material,
- * 2 depth/slopes. Called outside passes; allocates bounded pipelines on first use. */
+ * 2 depth/slopes. Material tags occupy exact binary32 integers, so this private
+ * surface format accepts at most 2^24 - 2 materials. Called outside passes. */
 int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *g, int mode)
 {
-    if (!g || mode < 0 || mode > 2 || sg_query_pass_state() != SG_PASSSTATE_NONE) return -1;
+    if (!g || mode < 0 || mode > 2 || sg_query_pass_state() != SG_PASSSTATE_NONE ||
+        (mode && g->model->material_count > 16777214u)) return -1;
     if (mode)
         for (int i = 0; i < 2; ++i) {
             if (!g->surface_pipelines[i].id) {
@@ -259,6 +262,16 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
     g->view = *model;
     g->model = &g->view;
     g->bounds = bounds;
+    if ((uint64_t)model->node_count * sizeof *g->normals > SIZE_MAX ||
+        (uint64_t)model->primitive_count * sizeof *g->uv_translation > SIZE_MAX ||
+        (uint64_t)model->draw_count * sizeof *g->draws > SIZE_MAX ||
+        (uint64_t)model->vertex_count * sizeof *g->depths > SIZE_MAX)
+        goto fail;
+    g->normals = malloc((size_t)model->node_count * sizeof *g->normals);
+    g->uv_translation = malloc((size_t)model->primitive_count * sizeof *g->uv_translation);
+    g->draws = malloc((size_t)model->draw_count * sizeof *g->draws);
+    if (!g->normals || (model->primitive_count && !g->uv_translation) ||
+        (model->draw_count && !g->draws)) goto fail;
     if (model->large) {
         g->depths = malloc((size_t)model->vertex_count * sizeof *g->depths);
         g->projected = malloc(model->vertex_count);
@@ -573,6 +586,7 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
             }
             if (!isfinite(mean)) return 0;
             if (!visible || !primitive->index_count) continue;
+            if ((uint32_t)g->draw_count >= m->draw_count) return 0;
             mesh_draw_t *draw = &g->draws[g->draw_count++];
             *draw = (mesh_draw_t){(int)node, (int)p, mean};
         }
@@ -631,7 +645,7 @@ static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
     f->flags[2] = (float)hull;
     if (g->surface_mode) {
         f->flags[3] = (float)(g->surface_mode + 1);
-        f->outline[0] = (float)(primitive->material + 2);
+        f->outline[0] = (float)primitive->material + 2.0f;
     }
     const char *name = g->model->nodes[draw->node].name;
     f->atlas_step[2] = material->textured && material->blend &&
@@ -671,10 +685,11 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
 {
     if (!g || !instance || !camera || !style ||
         dst.w <= 0 || dst.h <= 0 || !mesh_style_valid(style)) return RMGUI_GPU_E_ARGS;
-    if (dst.w > RMGUI_MESH_MAX_DIMENSION || dst.h > RMGUI_MESH_MAX_DIMENSION)
-        return RMGUI_GPU_E_LIMIT;
     if (!sg_isvalid() || !g->active || sg_query_pass_state() != SG_PASSSTATE_RENDER)
         return RMGUI_GPU_E_STATE;
+    int dimension = sg_query_limits().max_image_size_2d;
+    if (dst.w > dimension || dst.h > dimension)
+        return RMGUI_GPU_E_LIMIT;
     if (!mesh_resources_valid(g)) return RMGUI_GPU_E_BACKEND;
     uint8_t outline_alpha = rmgui_mesh_render_outline_alpha(style->outline.a, dst.w, dst.h);
     mesh_vertex_params_t v = {0};
@@ -727,8 +742,8 @@ rmgui_gpu_result_t rmgui_gpu_mesh_draw(rmgui_gpu_mesh_t *g,
     if (!g || !instance || g->model->large || instance->model != g->model->owner)
         return RMGUI_GPU_E_ARGS;
     rmgui_mesh_render_instance_t pose = {
-        .world = instance->world, .uv = instance->uv, .visible = instance->visible,
-        .owner = instance, .owner_size = sizeof *instance
+        .world = (const float (*)[16])instance->world, .uv = (const float (*)[2])instance->uv, .visible = instance->visible,
+        .owner = instance, .owner_size = instance->storage_size
     };
     return mesh_draw(g, &pose, dst, clip, camera, style);
 }
@@ -742,8 +757,8 @@ rmgui_gpu_result_t rmgui_gpu_mesh_large_draw(rmgui_gpu_mesh_t *g,
     if (!g || !instance || !g->model->large || instance->model != g->model->owner)
         return RMGUI_GPU_E_ARGS;
     rmgui_mesh_render_instance_t pose = {
-        .world = instance->world, .uv_offset = instance->uv_offset,
-        .visible = instance->visible, .owner = instance, .owner_size = sizeof *instance
+        .world = (const float (*)[16])instance->world, .uv_offset = (const float (*)[2])instance->uv_offset,
+        .visible = instance->visible, .owner = instance, .owner_size = instance->storage_size
     };
     return mesh_draw(g, &pose, dst, clip, camera, style);
 }

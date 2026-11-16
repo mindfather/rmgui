@@ -235,7 +235,7 @@ typedef struct {
     /* The colours follow the style. */
     int look_valid;
     uint64_t look_generation;
-    rmgui_color_t colors[PALETTES][RMGUI_PARTICLE_COLORS_MAX];
+    rmgui_color_t colors[PALETTES][8];
     uint8_t color_count[PALETTES];
     int light; /* the surface is light: blend 0 paints OVER */
     /* The tree: where each cell was built this frame. */
@@ -421,7 +421,7 @@ static int build_colors(void)
     const rmgui_style_colors_t *c = &g.style.colors;
     rmgui_color_t focus = with_alpha(c->focus, 255);
     rmgui_color_t text = with_alpha(c->text, 255);
-    rmgui_color_t accents[RMGUI_PARTICLE_COLORS_MAX];
+    rmgui_color_t accents[8];
     rmgui_color_t kw, type, fn, str, num;
     size_t i;
 
@@ -435,7 +435,7 @@ static int build_colors(void)
     fn = accents[4];
     str = accents[5];
     num = accents[6];
-    set_palette(PAL_ACCENTS, accents, RMGUI_PARTICLE_COLORS_MAX);
+    set_palette(PAL_ACCENTS, accents, 8);
     set_palette(PAL_SPARK, (rmgui_color_t[]){focus, num, text}, 3);
     set_palette(PAL_WARM, (rmgui_color_t[]){num, kw, str, focus}, 4);
     set_palette(PAL_SMOKE,
@@ -816,8 +816,8 @@ static void readout_counts(rmgui_target_t *target, int prepare, const rmgui_layo
     (void)snprintf(line, sizeof line, "stars %d/%d  trail %d/%d %s", live_count(POOL_STARS),
                    STARS_CAP, live_count(POOL_TRAIL), TRAIL_CAP, fx->trail_on ? "on" : "off");
     readout_line(target, prepare, node, 12, line);
-    (void)snprintf(line, sizeof line, "%d slots x %zu B static, %d colours", POOL_SLOTS,
-                   sizeof(rmgui_particle_t), SHOW(RMGUI_PARTICLE_COLORS_MAX));
+    (void)snprintf(line, sizeof line, "%d slots x %zu B static, 8 borrowed colours", POOL_SLOTS,
+                   sizeof(rmgui_particle_t));
     readout_line(target, prepare, node, 13, line);
 }
 
@@ -900,7 +900,7 @@ static rmgui_particle_emitter_t burst_emitter(int b, int x, int y)
     e.h_max = (uint8_t)dpx(d->h_max);
     e.shape = SHAPES[knob_of(b, KNOB_SHAPE)];
     e.color_count = fx->color_count[d->palette];
-    memcpy(e.colors, fx->colors[d->palette], sizeof e.colors);
+    e.colors = fx->colors[d->palette];
     return e;
 }
 
@@ -928,8 +928,8 @@ static void emit_stars(const shell_end_t *shell)
     e.w_min = e.w_max = e.h_min = e.h_max = (uint8_t)dpx(STAR_PX);
     e.shape = SHAPES[knob_of(BURST_FIREWORKS, KNOB_SHAPE)];
     e.color_count = 2;
-    e.colors[0] = shell->color;
-    e.colors[1] = with_alpha(g.style.colors.text, 255);
+    const rmgui_color_t colors[] = {shell->color, with_alpha(g.style.colors.text, 255)};
+    e.colors = colors;
     (void)emit(POOL_STARS, &e, STARS_PER_SHELL);
 }
 
@@ -945,7 +945,7 @@ static void emit_trail(int x, int y)
     e.w_max = e.h_max = (uint8_t)dpx(5);
     e.shape = RMGUI_PARTICLE_SHAPE_DOT;
     e.color_count = fx->color_count[PAL_TRAIL];
-    memcpy(e.colors, fx->colors[PAL_TRAIL], sizeof e.colors);
+    e.colors = fx->colors[PAL_TRAIL];
     (void)emit(POOL_TRAIL, &e, 1);
 }
 

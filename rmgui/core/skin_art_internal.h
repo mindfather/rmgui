@@ -374,28 +374,43 @@ static inline void sk_global_geometry(const sk_global_style_t *s, int skin, rmgu
         *iy = (*h - 1) / 2;
 }
 
+static inline int sk_global_part_enabled(const sk_global_part_t *part, int skin)
+{
+    if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS ||
+         part->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL ||
+         part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL) &&
+        skin != SK_LION && skin != SK_EXPERIENCE) return 0;
+    return part->target != RMGUI_SKIN_TARGET_TAB ||
+        part->part == RMGUI_SKIN_PART_FACE || skin == SK_LION;
+}
+
+/* Exact declaration storage needed for this authored inventory. */
+static inline size_t sk_global_count(int skin)
+{
+    size_t count = 0, p;
+    for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
+        const sk_global_part_t *part = &GLOBAL_PARTS[p];
+        unsigned bits = part->states, states = 1;
+        if (!sk_global_part_enabled(part, skin)) continue;
+        while (bits) { states += bits & 1u; bits >>= 1; }
+        count += states * (part->inactive + 1u) * SK_TIERS;
+    }
+    return count;
+}
+
 /* tiers are strictly increasing percentages, one per sheet slot. */
 static inline int sk_global_set(const sk_global_style_t *style, const char *name, int skin,
                          const int tiers[SK_TIERS], rmgui_skin_t *scratch,
-                         rmgui_skin_set_t *set, int *height)
+                         size_t capacity, rmgui_skin_set_t *set, int *height)
 {
     static const uint8_t states[] = {0, GH, GP, GF, GD, GS, GA};
     int x = 0, y = 0, row = 0;
     size_t p, count = 0;
-    if (strlen(name) >= RMGUI_SKIN_NAME_CAP)
+    if (!name || !scratch || !set || !height || capacity < sk_global_count(skin))
         return -1;
     for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
         const sk_global_part_t *part = &GLOBAL_PARTS[p];
-        if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS) &&
-            skin != SK_LION && skin != SK_EXPERIENCE)
-            continue;
-        if ((part->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL ||
-             part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL) &&
-            skin != SK_LION && skin != SK_EXPERIENCE)
-            continue;
-        if (part->target == RMGUI_SKIN_TARGET_TAB && part->part != RMGUI_SKIN_PART_FACE &&
-            skin != SK_LION)
-            continue;
+        if (!sk_global_part_enabled(part, skin)) continue;
         unsigned inactive;
         for (inactive = 0; inactive <= part->inactive; ++inactive) {
             size_t s;
@@ -406,14 +421,11 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                 for (t = 0; t < SK_TIERS; ++t) {
                     rmgui_skin_t e = {0};
                     int w, h, ix, iy, tier = tiers[t];
-                    if (count == RMGUI_SKIN_MAX_ENTRIES) {
-                        return -1;
-                    }
                     e.target = part->target;
                     e.part = part->part;
                     e.states = states[s] | (inactive ? GI : 0);
                     e.tier_percent = (uint16_t)tier;
-                    (void)snprintf(e.sheet, sizeof e.sheet, "%s", name);
+                    e.sheet = name;
                     sk_global_geometry(style, skin, &e, &w, &h, &ix, &iy);
                     sk_global_tint(skin, &e);
                     if (style->configure != NULL)

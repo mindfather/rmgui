@@ -56,6 +56,9 @@ typedef enum {
     RMGUI_CMD_NINE_SHADE, RMGUI_CMD_TILE_SHADE,
     RMGUI_CMD_AA_ELLIPSE = 40,
     RMGUI_CMD_IMAGE_BLUR = 41, RMGUI_CMD_BACKDROP_BLUR = 42,
+    RMGUI_CMD_PATH_FILL = 43, RMGUI_CMD_PATH_STROKE,
+    RMGUI_CMD_CONIC_GRADIENT, RMGUI_CMD_FILL_ROUNDED_CORNERS,
+    RMGUI_CMD_RECT_BORDER, RMGUI_CMD_NINE_FILTERED, RMGUI_CMD_TILE_FILTERED,
     RMGUI_CMD_COUNT
 } rmgui_target_op_t;
 
@@ -224,6 +227,11 @@ void rmgui_draw_aa_ring_to(rmgui_target_t *, rmgui_rect_t, rmgui_draw_point_t, i
 void rmgui_draw_aa_line_to(rmgui_target_t *, rmgui_rect_t, rmgui_draw_point_t, rmgui_draw_point_t, int32_t, rmgui_draw_cap_t, rmgui_color_t, rmgui_draw_mode_t);
 /* Q16 convex polygon; RECORD snapshots points before returning. */
 void rmgui_draw_aa_polygon_to(rmgui_target_t *, rmgui_rect_t, const rmgui_draw_point_t *, int, rmgui_color_t, rmgui_draw_mode_t);
+/* General contours; RECORD snapshots vertices, never caller intersections.
+ * Submit scratch supplies intersections. Return 0 or -1, latching failures. */
+int rmgui_draw_aa_contours_to(rmgui_target_t *, rmgui_rect_t,
+    const rmgui_draw_vertex_t *, size_t, rmgui_draw_fill_rule_t,
+    rmgui_color_t, rmgui_draw_mode_t, rmgui_draw_crossing_t *, size_t);
 /* Verbatim copy; RECORD pins the source through submit/discard. */
 void rmgui_fb_blit_to(rmgui_target_t *, const rmgui_fb_t *, int, int);
 /* Integer magnified copy with fb.h sampling and source pinning. */
@@ -280,6 +288,16 @@ typedef struct { uint32_t offset; int count; rmgui_color_t color; } rmgui_target
 typedef struct { rmgui_draw_point_t from, to; int32_t width; rmgui_color_t color; } rmgui_target_aa_args_t;
 /* Source rectangle, tint and opcode-dependent extra value. */
 typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_target_blit_args_t;
+/* PATH_FILL/PATH_STROKE share this data[24] layout. offset names count
+ * aligned rmgui_draw_vertex_t values; rule is a rmgui_draw_fill_rule_t.
+ * flags is OVER/ADD, resource is UINT32_MAX, clip never rebases geometry.
+ * Replay needs count crossings plus alignment padding in submit scratch. */
+typedef struct {
+    uint32_t offset, rule;
+    uint64_t count;
+    rmgui_color_t color;
+    uint32_t reserved; /* Must be zero. */
+} rmgui_target_contour_args_t;
 
 /* Maximum active layer scopes, including the root. Cycles and deeper trees
  * fail before any destination write. LAYER is a first-class scope: its
@@ -333,6 +351,12 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
  * resource pins the sheet. Two stops interpolate low/high; three interpolate
  * low/middle/high at luminance 0/128/255. These commands read destination
  * through straight OVER and preserve rect-relative sampling under clipping.
+ * CONIC_GRADIENT uses gradient_args: from is centre, to.x_q16 is the
+ * signed Q16-turn start angle, to.y_q16 is zero; stop count is positive.
+ * FILL_ROUNDED_CORNERS uses rounded_args with value zero.
+ * RECT_BORDER uses border_args. Both use flags OVER/ADD, no resource.
+ * NINE_FILTERED/TILE_FILTERED use the identical blit and value layouts as
+ * NINE/TILE, preserving alpha-weighted bilinear sampling under clipping.
  */
 
 /* Linear endpoints or radial centre/from and Q16 radii/to; stops_offset
@@ -348,6 +372,11 @@ typedef struct {
     int32_t value;
     rmgui_color_t color;
 } rmgui_target_rounded_args_t;
+/* Checked independent border side widths; flags selects OVER/ADD. */
+typedef struct {
+    rmgui_insets_t widths;
+    rmgui_color_t color;
+} rmgui_target_border_args_t;
 /* CPU window-frame silhouette, uniform radius and blur in device pixels. */
 typedef struct { int radius, blur; rmgui_color_t color; } rmgui_target_shadow_args_t;
 /* Full transformed scope and its deterministic rounded-rect shadow. */

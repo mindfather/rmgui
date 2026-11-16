@@ -25,7 +25,7 @@ static const rmgui_gradient_stop_t glow[] = {
     {0, {60, 130, 255, 220}}, {27000, {65, 115, 255, 100}},
     {65535, {255, 0, 0, 0}}
 };
-static uint16_t viewport_scroll;
+static uint32_t viewport_scroll;
 static size_t viewport_node;
 
 static int32_t q16(int px)

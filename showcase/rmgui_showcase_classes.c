@@ -162,14 +162,16 @@ void apply_live_disabled(void)
  * which is also the panel's first focus target. */
 static int init_panel_tabs(void)
 {
-    rmgui_tab_item_t items[PANEL_TABS];
+    static rmgui_tab_item_t items[PANEL_TABS];
+    static uint64_t saved[PANEL_TABS];
+    static uint8_t disabled[PANEL_TABS];
     size_t i;
     for (i = 0; i < PANEL_TABS; ++i) {
         items[i].tab_id = node_id(TAG_CELL, PANEL_TAB_BASE + (unsigned)i);
         items[i].panel_id = node_id(TAG_PANEL, PANEL_TAB_BASE + (unsigned)i);
         items[i].first_focus = items[i].panel_id;
     }
-    return SHOW(rmgui_tab_init)(&g.panel_tabs, items, PANEL_TABS, 0,
+    return SHOW(rmgui_tab_init)(&g.panel_tabs, items, PANEL_TABS, saved, disabled, PANEL_TABS,
                                 g.panel_tabs.selected < PANEL_TABS
                                     ? g.panel_tabs.selected : 0);
 }
@@ -182,7 +184,11 @@ static int init_panel_tabs(void)
  * (caret at the end, no selection, no state, no glyph motion). */
 void reset_live_elements(void)
 {
-    size_t density = (g.density.selected & 2u) != 0 ? 1u : 0u;
+    static uint8_t check_selected[1], density_selected[RADIO_OPTIONS];
+    size_t density = g.density.selected && g.density.selected[1] ? 1u : 0u;
+    check_selected[0] = 0;
+    density_selected[0] = density == 0;
+    density_selected[1] = density == 1;
 
     memset(&g.button, 0, sizeof g.button);
     memset(&g.frame, 0, sizeof g.frame);
@@ -199,9 +205,9 @@ void reset_live_elements(void)
     ex.field_painted = 0;
     ex.glide = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
     (void)SHOW(rmgui_slider_init)(&g.slider, 0, SLIDER_MAX, g.slider.value);
-    (void)SHOW(rmgui_choice_init)(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, 0);
+    (void)SHOW(rmgui_choice_init)(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, check_selected, 1);
     (void)SHOW(rmgui_choice_init)(&g.density, RMGUI_CHOICE_KIND_RADIO,
-                                  RADIO_OPTIONS, 1u << density);
+                                  RADIO_OPTIONS, density_selected, RADIO_OPTIONS);
     (void)SHOW(rmgui_dropdown_init)(&g.dropdown, DROPDOWN_OPTIONS,
                                     DROPDOWN_OPTIONS,
                                     g.dropdown.selected < DROPDOWN_OPTIONS
@@ -542,7 +548,7 @@ static int add_dropdown_popup(int layer, size_t anchor_node)
     rmgui_layout_overlay_t overlay;
     rmgui_layout_node_t popup;
     rmgui_layout_node_t anchor = node_declared(anchor_node);
-    uint16_t handle = 0;
+    uint32_t handle = 0;
     size_t popup_index = 0;
     rmgui_style_resolved_t rs;
     int i;
@@ -921,7 +927,7 @@ static int add_menu_popup(const specimen_decl_t *live)
 {
     rmgui_layout_overlay_t overlay;
     rmgui_layout_node_t popup = node_new(node_id(TAG_OVERLAY, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    uint16_t handle = 0;
+    uint32_t handle = 0;
     size_t popup_index = 0;
     size_t live_index = 0;
 
@@ -1227,7 +1233,7 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
     case RMGUI_STYLE_CLASS_CHOICE:
         r = SHOW(rmgui_choice_input)(&g.check, &rect, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
-            emit_value("change", "checked=%d", g.check.selected & 1u);
+            emit_value("change", "checked=%d", g.check.selected[0]);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         r = SHOW(rmgui_field_glyphs_input)(&g.field_glyphs, &g.field_entry, &g.field_layout,
@@ -1290,7 +1296,7 @@ static void select_panel_tab(size_t which, rmgui_tab_focus_t mode)
  */
 rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in)
 {
-    rmgui_rect_t parts[RMGUI_TAB_MAX];
+    rmgui_rect_t parts[SHOWCASE_TAB_CAPACITY];
     rmgui_input_result_t r;
     const char *element;
 

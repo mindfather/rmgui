@@ -1,7 +1,7 @@
 # RMGui
 
 A C11 retained-mode UI library: a trusted layout kernel, a style schema
-with a KDL codec, widget painters, bytes-in fonts and PNG images, and a
+with independent KDL and JSON front ends, widget painters, bytes-in fonts and images, and a
 software framebuffer. It has no windowing, filesystem or asset-loading
 dependencies — the host supplies trusted bytes, pixels and input, and
 the library arranges and paints. Headers and archive must agree on the ABI
@@ -13,7 +13,7 @@ plus the per-target flags in `rmgui.target`.
 ## Module map
 
     rmgui/core       geom, fb, draw (+gradient, rounded, image_fill), mask, image,
-                     font, text, style(+schema,KDL), style_palette.h (palette route),
+                     font, text, style(+schema,extensions), style_kdl, style_json, palettes,
                      skin.h (skins, bound sheets), layout kernel, scroll (+parts),
                      focus, input, paint
     rmgui/effects    motion, element motion (+keyed store), layers,
@@ -34,9 +34,11 @@ The library is a set of modules, listed with their sources, headers and
 declared dependencies in `rmgui.mk`: `base` (geometry, input events, the
 framebuffer, blended primitives, masks, gradients), `motion`, `text` (the
 bytes-in font, measuring, line breaking), `render` (the paint-target IR and
-what it replays), `style`, `skin`, `ui` (face and scroll painters), `layout`,
-one module per element (`button`, `field`, `dock`, `charts`, ...), the GPU
-modules (`gpu_sokol`, `gpu_mesh`, `gpu_cloud_orb`, `gpu_native`) and `mesh`.
+what it replays), `path` (caller-owned Q16 curves and stroked geometry;
+depends on `base render`), `style`, `style_kdl`, `style_json`, `skin`, `ui` (face and scroll painters), `layout`,
+one module per element (`button`, `field`, `dock`, `charts`, ...), `a11y`
+(semantic snapshots, element adapters and host actions), the GPU modules
+(`gpu_sokol`, `gpu_mesh`, `gpu_cloud_orb`, `gpu_native`) and `mesh`.
 Directories group files for reading; modules are what depend on each other
 (`render` replays glyphs, so the font cache lives in `text` and its drawing
 in `render`; the directories do not show that). `make check-modules` fails
@@ -68,6 +70,58 @@ New modules add `modules.d/<name>.mk` (appending to `RMGUI_MODULES` and
 defining `RMGUI_MOD_<name>_SRCS`, `_HEADERS`, `_PRIVATE`, `_DEPS` and, for
 tests, `modules.d/tests/<name>.mk`).
 
+### Style configuration
+
+`style` owns plain snapshots, typed schema access, extension classes, schemes
+and palette data; it contains no text codec or ckdl dependency. `style_kdl`
+owns the KDL codecs and is the only style module requiring ckdl. `style_json`
+is an allocation-free strict RFC 8259 front end over the same schema.
+Include their respective headers when using individual modules.
+
+Schema rows are addressable as section/leaf pairs or `section.leaf` paths.
+The neutral tagged-value API preserves spacing/colour token identities and
+rejects incompatible types, unknown names and out-of-range integers with
+diagnostics rather than clamping. A walk emits scheme metadata and every row
+once; the extension walk additionally emits registered properties and authored
+overlays. Decode operations take a per-call byte budget; zero chooses
+`RMGUI_STYLE_DEFAULT_MAX_BYTES`, not a library-imposed maximum. Outputs remain
+unchanged on refusal; diagnostics use the caller's buffer and capacity.
+
+Style JSON is an object with `"schema":3`, optional `"scheme":"nord"`,
+`"spacing":{...}`, `"font-size-delta":{...}`, `"colors":{...}`,
+`"templates":{"button":{...},...}` and `"desktop":{...}`. Leaves use the
+schema's dashed names: integers, `[red,green,blue,alpha]` byte arrays,
+text-style/spring names, or token strings such as `"$spacing.md"` and
+`"$colors.accent"`. Omitted fields inherit the builtin snapshot; unknown or
+duplicate keys, malformed UTF-8/Unicode, trailing input and invalid values
+are errors with line/column diagnostics. KDL retains its canonical schema-3
+spelling and accepts schema-2 input.
+
+Runtime classes borrow caller descriptor names and enum tables, and store
+copied properties/overlays in caller-sized arrays. Builtin class IDs remain
+`0..RMGUI_STYLE_CLASS_COUNT-1`; extension IDs start at
+`RMGUI_STYLE_CLASS_COUNT`, in registration order. Resolution writes a
+caller-sized typed property table. Lengths scale with UI scale; integers and
+enums do not. Precedence is base, HOVER, PRESSED, FOCUSED, DISABLED, SELECTED,
+DEFAULT, INACTIVE, with later authored overlays winning independently.
+Register descriptors before decoding values. KDL authors
+`class "badge" { count 7; state hover { count 8; } }`; JSON authors
+`"classes":{"badge":{"values":{"count":7},"states":{"hover":{"count":8}}}}`.
+Extension decoding takes a disjoint caller-owned scratch registry to preserve
+transactional failure, including allocation failure inside the KDL reader.
+
+Gruvbox, Nord, Dracula and the other builtin schemes are example palette data,
+not a closed authoring model. A caller-owned palette defines sixteen Base16
+slots, eleven optional role overrides and syntax colours; C can apply it
+directly, and KDL/JSON can encode and decode it without recompilation. JSON
+palettes use `{"schema":3,"palette":{"base00":[0,0,0,255],...},
+"roles":{...},"syntax":{...}}`; all sixteen slots are required. With a caller
+palette, `"$base00"` and `"$role.accent"` preserve palette bindings.
+The Style config showcase edits the same sheet through both front ends and
+paints a runtime-defined badge. Its decode-budget control switches between the
+caller pane capacity and 64 bytes; a refused Apply retains the live style.
+
+
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
 `chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_plot.h`,
 `chart_spark.h`: series, axis, bars, flame, heat, candles, plot, spark)
@@ -86,19 +140,65 @@ to paint published IMAGE artwork. `core/layout.h` includes
 `effects/layer.h` and embeds its `rmgui_layer_transform_t` /
 `rmgui_layer_shadow_t` by value in every layout node's visual record —
 those two types are shared value types, part of the layout ABI wherever
-they are declared. `effects/element_motion.h` includes `core/style.h`:
+they are declared. Size layer and layout storage from matching headers,
+using `sizeof` or the storage macros rather than hard-coded byte counts.
+`effects/element_motion.h` includes `core/style.h`:
 it turns a class's resolved record (`rmgui_style_resolved_t`) into a layer
 transform and shadow, and a dragged element's sway into a layer rotation.
 `rmgui.h` includes core, then elements, then effects.
 
-A shadow follows the rounded rect of the face it is cast from, and the
-library takes that radius from the thing that draws the face rather than
-asking the caller to repeat it: `rmgui_style_resolved_t.corner_radius` is
-the silhouette of the bound skin art (`rmgui_style_resolve_with_skins`), and
-`rmgui_element_motion_visual` casts its lift shadow and hover glow with it;
-a layout node's snapshot carries its clamped `corner_radius` as its visual
-shadow's, so the node is rounded, hit and shadowed by one number. Only
-direct `rmgui_layer_shadow_t` use takes a radius from its caller.
+A shadow follows the rounded rect of the face it is cast from. Share one
+`rmgui_corner_radii_t` value between the face and `shadow.radii`; its fields
+are `top_left`, `top_right`, `bottom_right`, `bottom_left`, in device pixels:
+
+```c
+rmgui_corner_radii_t radii = {12, 4, 16, 0};
+shadow.radii = radii;
+rmgui_draw_fill_rounded_corners(fb, clip, rect, radii, color, RMGUI_DRAW_MODE_OVER);
+```
+
+For motion-generated lift shadows and hover glows, pass that same value to
+`rmgui_element_motion_visual(m, rs, radii, t, shadow)`, after the resolved
+style and before the transform output. The radii already match the fill's
+device pixels; motion does not scale them again. A casting layer requires
+all four radii to be nonnegative; a non-casting shadow ignores them. Each
+radius is clamped independently to `floor(min(w, h) / 2)`, so adjacent radii
+sum to no more than their shared edge. Use the same values and face extent
+for fill and shadow so their clamped geometry agrees. Positional shadow
+initializers retain field order but nest the radii:
+`{offset_x, offset_y, {tl, tr, br, bl}, blur_px, color, mode}`.
+
+`rmgui_corner_radii_uniform(radius)` produces four equal radii. Built-in
+button, dropdown, list-row, text-field, tab, window and context-menu faces
+use the resolved `rs.corner_radius`, including the silhouette of bound skin
+art from `rmgui_style_resolve_with_skins`; progress uses its authored radius.
+Their motion callers can share `rmgui_corner_radii_uniform(rs.corner_radius)`.
+Choice indicators are separate faces: a radio indicator uses half its width,
+and a checkbox indicator is square. A layout node's snapshot likewise shares
+its clamped uniform radius between painting, hit testing and shadowing.
+
+Raster coverage has one deliberate distinction: `rmgui_draw_fill_rounded`
+uses binary scanlines, while `rmgui_draw_fill_rounded_corners` antialiases its
+edges. Uniform layer shadows preserve the legacy binary silhouette and
+raster digests; asymmetric shadows use the exact antialiased silhouette of
+`rmgui_draw_fill_rounded_corners`.
+
+`tracks` provides caller-owned Q16 property animation alongside the unchanged
+class motion recipes: tweens, springs, borrowed keyframes, decaying noise,
+trigger tables, sequence/parallel groups and centre/edge stagger. Channels
+cover layer transforms, tint, glow/shadow and corner radius; IDs from
+`RMGUI_TRACK_USER` animate host values. Mixing follows play order with
+override, saturating add or Q16 multiply. `rmgui_tracks_layer` maps the built-in
+channels into ordinary layer values without painting or allocating.
+Track slots and polled completion/emitter requests use caller-sized arrays.
+Drain `event_count` after consuming requests; a full queue refuses the whole
+advance without mutation. Held slots must be cleared before reuse. Hosts
+advance milliseconds, set pause/time scale, seek, or retarget to a
+velocity-preserving spring. Durations/delays are uint32 milliseconds; values
+are signed Q16 (roughly ±32768), with no library-imposed pool bound.
+Game-feel recipes cover shake, flash, punch, score/digit roll, floating text,
+cooldown turns, ghost-bar lag and combo decay. The Motion tracks showcase
+combines these into an interruptible game-UI sandbox.
 
 CPU linear gradients use exact quotient/remainder stepping for ordinary
 axes, with the wide-integer path retained for extreme coordinates. Vertical
@@ -107,6 +207,28 @@ gradients evaluate colour once per row; equal-alpha segments use exact
 invariant filter fractions and omit identity horizontal interpolation.
 These paths allocate no storage and preserve the existing integer rounding
 and premultiplied painter order byte for byte.
+
+`paths/path.h` builds Move/Line/Quad/Cubic/endpoint-Arc/Close commands into
+caller-provided command and point arrays. Fill handles nonconvex and
+self-intersecting contours with nonzero or even-odd winding; stroke supports
+butt, round and square caps, miter/round/bevel joins, and signed-offset dash
+arrays. Callers provide flattened-vertex, stroke-geometry and scanline-crossing
+scratch. Exhaustion refuses before pixels change. Curves use deterministic
+integer subdivision and the same Q8 rounding and 16×16 sample grid as
+`draw_aa`; the header specifies the flattening tolerance and Q16 range.
+Target variants snapshot flattened geometry; submit scratch holds the
+largest command's crossing array plus alignment padding. Native GPU
+submission explicitly refuses these new operations rather than silently
+substituting a different rasterizer.
+
+Gradients accept any positive `int` stop count, including conic gradients
+with clockwise Q16-turn rotation. Filtered tile and nine-patch painters
+interpolate premultiplied RGBA before tinting, wrapping tiled axes and
+clamping stretched axes. `rounded.h` provides AA independent-corner fills,
+checked per-side rectangle insets and single-composite side borders.
+The Paths showcase page exposes curve dragging, dash/cap/join and winding
+controls alongside these fills. All these CPU painters are integer-only,
+allocation-free and replay byte-identically through their target variants.
 
 `core/mask.h` owns 8-bit coverage masks and provides rounded-rectangle,
 ellipse, convex-polygon and framebuffer-alpha generators. A layout node's
@@ -118,7 +240,86 @@ unmodified until every snapshot generation using it is no longer queried.
 
 `rmgui_input_shape` filters pointer and wheel events before any element input call; use a rect enclosing all input regions for grouped elements. Sprite-sheet image buttons (`elements/image_button.h`) reuse button state and input, select REST/HOVER/PRESSED/DISABLED frames, composite filtered straight-alpha images, and derive a node's hit mask from the REST frame. They paint no label.
 
-`core/image.h` decodes trusted PNG bytes into straight-alpha RGBA8.
+Input is host-routed: primary pointer presses/releases keep their original
+meaning; `u.pointer.mods` carries SHIFT/CTRL/ALT/META and `clicks` is the
+press count (zero means one). Non-primary buttons use AUX events; contacts
+use TOUCH events with stable IDs. `KEY_CHAR` carries a Unicode scalar for
+shortcuts only, never committed text. `TEXT` commits UTF-8; `COMPOSITION`
+borrows preedit UTF-8 and byte-boundary cursor/selection offsets for one call.
+Hosts route keys, text and composition to the focused element.
+
+The `host` module's optional `rmgui_host_t` services are borrowed per field,
+never global: clipboard get/set copy UTF-8 byte spans into caller storage,
+text-input rectangles position IME candidates, and cursor requests let the
+host arbitrate the OS cursor. `rmgui_input_result_t.cursor == NONE` makes no
+request; an explicit ARROW restores the default. Fields request TEXT over
+their text region. Missing services refuse the operation, not the event loop.
+
+Fields borrow optional history records and `capacity * stride` byte storage
+from `rmgui_field_history_t`; no editing allocation occurs. Adjacent typing
+and same-direction deletions coalesce until navigation or another command.
+Full rings overwrite their oldest edit; edits larger than one slot clear
+history but still edit the text. Undo then editing discards redo. Attach
+history before binding; adopt/bind clear its contents. Clipboard paste uses
+the field's caller-owned clipboard scratch and refuses invalid UTF-8 or a
+paste that does not fit in full. `rmgui_field_command` exposes copy, cut,
+paste, select-all, undo and redo directly; CTRL/META + CHAR A/C/X/V/Z/Y
+provides the shortcuts (SHIFT+Z redoes).
+
+CTRL/ALT + LEFT/RIGHT or BACKSPACE/DELETE moves/deletes words; SHIFT extends
+selection. ALT + HOME/END moves to a newline-delimited paragraph edge;
+plain HOME/END retains text-edge motion. Word runs group ASCII letters,
+digits/underscore, Latin-1 and
+Latin Extended letters (excluding multiplication/division), whitespace and
+punctuation separately. Other scripts, including CJK, are single-codepoint
+words; this is a deterministic tier, not Unicode word-break segmentation.
+Double-click selects that run, triple-click the newline-delimited paragraph;
+shift-click and captured dragging extend selection. Caller-owned preedit
+storage preserves composition between calls: the run is underlined inline
+on the caret row, horizontally clipped without changing committed wrapping
+until TEXT commits. ESC or focus loss cancels it. The field reports the IME
+caret rectangle through the optional host callback. Glyph LAND/WIPE records
+committed edits, including clipboard and undo/redo edits.
+
+The `gesture` module consumes TOUCH events in caller-owned contact storage.
+`rmgui_gesture_init` copies configurable pixel slops and millisecond
+thresholds; `rmgui_gesture_input` receives nondecreasing host timestamps,
+or NULL events for long-press timer ticks. Its plain result combines tap,
+double-tap, long-press, pan and pinch flags with signed Q16 positions,
+translation, scale and clockwise rotation in turns. Cancellation drains
+remaining contacts without synthetic end gestures; excess contacts refuse
+without changing state. Integer square root and CORDIC preserve native/wasm
+results without floating point. The INPUT showcase page provides a clipboard
+shim, composition simulator, modifier/click monitor and mouse-driven gesture
+pad without depending on a platform clipboard or touch device. In Pinch mode,
+horizontal dragging changes separation; Alt + vertical dragging rotates the
+visible contact pair while panning it.
+
+
+`core/image.h` decodes PNG bytes into allocated straight-alpha RGBA8.
+`rmgui_image_codecs_t` borrows a caller-sized array of decoder descriptor
+pointers; initialize it with `rmgui_image_codecs_init`, explicitly register
+codecs with `rmgui_image_codecs_add`, and dispatch by magic using
+`rmgui_image_decode`. The first matching codec owns the decode attempt;
+failure does not fall through to another codec. There is no global registry.
+PNG's descriptor belongs to `image`; `image_jpeg` and `image_webp` are separate
+optional modules, linked only when their descriptors or direct decoders are
+used. Decode success transfers ownership to the caller (`rmgui_fb_free`);
+refusal leaves the output unchanged. Pass `rmgui_image_limits_t` on each
+decode to set dimension and pixel-count safety bounds, or NULL for the
+`RMGUI_IMAGE_LIMITS_DEFAULT` policy (16,384 pixels per side, 16,777,216 pixels).
+These defaults may be raised; positive `int` dimensions, representable byte
+counts and format-specific integer limits still apply. The limits do not
+bound intermediate allocations or CPU work of crafted compressed streams.
+The Image formats showcase registers PNG, JPEG and WebP in one local registry.
+JPEG supports baseline/progressive scans and applies EXIF orientations 1–8;
+alpha is 255. Malformed EXIF and color profiles are ignored. Its encoded length
+and decoded RGBA byte count must fit stb's signed `int` representation.
+WebP supports still VP8L and VP8 with optional ALPH. VP8L and alpha are exact;
+lossy RGB uses centered bilinear chroma and integer BT.601, within 3 per channel
+of libwebp's default fancy-upsampled output. Different YUV-to-RGB upsamplers
+(including ffmpeg's default conversion) need not meet that RGB bound.
+Animation is refused; ICC/EXIF/XMP do not modify pixels.
 `rmgui_image_paint` composites that framebuffer using an IMAGE snapshot's
 artwork placement and clips, with nearest-neighbour INTEGER_SCALE and
 filtered other fits, tint, and the intersection of rounded corners with an
@@ -188,6 +389,40 @@ ABI and pixel semantics; `_to` painters add explicit destinations.
 Recording does not implement raw hosted GL rendering or manage a host's
 graphics context, passes or presentation.
 
+The layout kernel borrows all storage from its caller. For example,
+`RMGUI_LAYOUT_STORAGE(arena, 3, 0, 0, 0, 128, 256, 8)` declares three nodes,
+no grid/scroll/overlay records, 128 integer work slots, 256 text-scratch bytes
+and eight damage rectangles; initialize with
+`rmgui_layout_init(&kernel, &arena.storage)` and check its return value.
+The descriptor also accepts separately allocated arrays (including both
+snapshot buffers), so heap-backed large trees need no library rebuild.
+There is no fixed node, child, depth, column or flex-weight cap; record and
+traversal-scratch exhaustion return `-1`, preserve output arguments, and never
+replace a published snapshot. Grid columns are borrowed immutable arrays
+that must remain alive until reset. Borrowed text and retained line buffers
+must also outlive every snapshot that uses them.
+
+Field setters (`rmgui_layout_set_text`, `_set_hidden`, `_set_preferred_size`,
+`_set_min_size`, `_set_max_size`, `_set_padding`, `_set_margin`, `_set_flex`,
+`_set_visual`) invalidate only the affected declaration and ancestor
+measurements; invalid calls refuse without mutation. Setting text invalidates
+even when its borrowed pointer is unchanged. After arrangement,
+`kernel.damage[0..damage_count)` describes repaint regions; unchanged passes
+publish zero damage, and exhausted damage storage collapses to one union
+with `damage_collapsed` set. Repaint the scene clipped to each region, not
+just the changed node. The showcase owns its 512-node capacity and its
+Layout storage / damage page demonstrates smaller storage, exhaustion,
+setters and an unchanged pass interactively.
+
+Text flow has no library text-length ceiling. `rmgui_text_flow_line` and
+`rmgui_text_flow_line_prefix` take `char *scratch, size_t scratch_capacity`
+before the output line. Fallback measurement needs enough disjoint caller
+scratch for the remaining paragraph through its next newline plus NUL;
+insufficient scratch returns `-1` with the output unchanged. An exact prefix
+provider needs no scratch (`NULL, 0`), including for layout ellipsis.
+Retained paragraph line-array exhaustion likewise refuses rather than
+truncating. Text fields retain their separate editable-buffer capacity.
+
 Paragraph layouts using `rmgui_font_metrics_measure_layout` publish their
 caller-owned `rmgui_font_metrics_t` cache in the snapshot. Paragraph painting
 shares its 1024 exact pair advances and 256 codepoint-to-glyph tokens with
@@ -217,6 +452,9 @@ same-extent RGBA8 image/view or an explicit transparent initial state; they
 prepare an offscreen root and replace damaged host pixels at consume. CPU-visible
 captures require the host's synchronizing readback callback; an explicit
 framebuffer-identity table opts individual captures into GPU-only output.
+Native layer shadows and glows support only uniform corner radii.
+Asymmetric radii are explicitly refused through the native renderer's
+existing fallback contract; CPU rendering fully supports them.
 
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
@@ -281,6 +519,36 @@ perform output transfer once after compositing. No CPU cloud oracle exists.
 `make check-gpu-cloud-orb`, `-gles3`, and `-webgl2` exercise the shader;
 the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
 
+## Accessibility data
+
+`<rmgui/a11y.h>` provides plain, deterministic accessibility data for a host
+bridge to AT-SPI, UIA, NSAccessibility or another platform. It makes no OS
+calls and allocates no memory. Metadata carries roles, borrowed UTF-8 names,
+descriptions/value text, integer numeric ranges, states, orientation, set
+position, live-region politeness and borrowed node-ID relations.
+
+Opt a layout into semantic publication by supplying two disjoint
+`a11y_records` banks in `rmgui_layout_storage_t`, each with `node_capacity`
+records. Existing storage without these banks remains valid; attachment
+refuses until both are supplied. `rmgui_layout_set_a11y` attaches a borrowed
+source record or detaches with NULL. Arrange copies it transactionally into
+the snapshot; source records may be rewritten immediately before calling
+the setter, but strings and relation arrays must outlive snapshots using
+them. Metadata-only changes do not invalidate measurements or pixel damage.
+Arrange after layout focus changes before reading semantic focus.
+
+`rmgui_a11y_walk` visits annotated visible nodes in paint/reading order,
+flattening unannotated containers; parent IDs and ordered visits define
+children and siblings. Hidden/unarranged nodes and semantic HIDDEN subtrees
+are excluded. Rectangles are clipped device coordinates; the host adds its
+screen-origin transform. Focus and hit queries use that same snapshot.
+Element builders derive supported states/values from public element state.
+`rmgui_a11y_perform` dispatches host actions through caller bindings and
+public element operations, or reports unsupported. Refresh element records
+and layout after mutation. Text-range/line helpers expose UTF-8 byte offsets,
+not UTF-16 indices, from a current field layout, including offscreen rows.
+The host owns platform registration, announcements and event delivery.
+
 ## The fastest way in
 
 * `rmgui/rmgui.h` — one header declaring the whole surface; the comments
@@ -301,6 +569,8 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   at their recorded insertion positions. Both pages expose all pages and Settings.
   Startup failure or context loss visibly selects the Canvas 2D fallback;
   recording/rendering failures remain visible without silently changing renderer.
+  Diagnostic alerts remain visible and announced but do not intercept pointer
+  input, so Settings and renderer recovery controls stay reachable.
   Native storage is fixed between viewport/source-extent changes. Resizing or
   selecting a larger source atlas recreates that storage; first-use glyph/font,
   skin and model caches retain their existing bounded allocation contracts.
@@ -329,8 +599,8 @@ panel/plate pixel samples. Smaller sheets wrap the swatches and scroll.
 
 ## Docking
 
-`<rmgui/dock.h>` provides a caller-owned retained tree (up to
-`RMGUI_DOCK_MAX_WINDOWS` = 32 IDs, `RMGUI_DOCK_MAX_NODES` = 63 groups/splits).
+`<rmgui/dock.h>` provides a retained tree in caller-supplied node, tab-ID
+and aspect-lock arrays. The host chooses the window and node capacities.
 The library owns each ID's unique docked-tab or floating-group membership,
 active tab, split ratio, floating frame, stacking order and optional
 content aspect lock. The host owns content, labels, eligibility,
@@ -365,11 +635,15 @@ right-click restores closed panels.
 int example(void)
 {
     rmgui_dock_t dock;
+    rmgui_dock_node_t nodes[3];
+    uint64_t ids[3 * 2];
+    rmgui_dock_aspect_t aspects[2];
     rmgui_dock_window_t panel;
     rmgui_dock_node_t group;
     rmgui_dock_preview_t preview;
     rmgui_rect_t client;
-    rmgui_dock_init(&dock);
+    if (rmgui_dock_init(&dock, nodes, 3, ids, 6, aspects, 2) != 0)
+        return -1;
     if (rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0,
                        (rmgui_rect_t){0}) != 0 ||
         rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0,
@@ -408,20 +682,46 @@ does not change membership, order, ratio or frame. Invalid IDs, capacity,
 placement or geometry return `-1` without changing the model. Removing a
 final tab collapses its group and parent split; the root may be empty.
 
+### Capacity
+
+Storage belongs to the host; painters and element kernels do not allocate it.
+Docking borrows nodes, per-node tab IDs and per-window aspect records. Tabs
+borrow identities, saved-focus entries and disabled bytes; choice groups
+borrow selection bytes. Window catalogs borrow declarations and output arrays
+for windows, taskbar cells/labels/separators and tray cells. Their capacities
+are explicit, and exhaustion refuses without changing published state.
+List rows and dropdowns retain only indexed state, not collection data; their
+counts, like tab and choice counts, fit the input result's int index.
+Flame charts walk the supplied frame array without a fixed depth bound;
+parents use int32_t. Axis ticks stream without a scratch array.
+
+Backdrop palettes borrow stop arrays; particle emitters borrow color arrays
+and use caller-owned particle slots. Patterns render into caller surfaces.
+Layer surfaces use caller-chosen dimensions and an explicit device-pixel blur
+allowance; sampling coordinates must fit unsigned 32-bit Q16. Skin declarations
+borrow sheet names; asset decoding writes names and entries into caller arenas.
+Mesh models and poses use caller-owned, max_align_t-aligned contiguous arenas
+sized by the measure and instance-size queries; loading and initialization
+receive explicit byte capacities. Mesh input budgets are caller supplied; zero
+budgets select the corresponding integer representation ceilings. CPU mesh
+scratch is sized for the model and target dimensions.
+
 ## Running the showcase
 
-The top bar groups 24 pages by purpose, independently of their implementation:
+The top bar groups 30 pages by purpose, independently of their implementation:
 
 * **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
   CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY, PROGRESS, SKINS.
-* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT, Desktop Environment.
+* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT,
+  Desktop Environment, INPUT, Image formats, Layout storage / damage,
+  Style config, Accessibility, Motion tracks.
 
 Related demonstrations share page-local view controls:
 
 | Page | Views, in selector order |
 |---|---|
 | BUTTON | STYLE, SHAPES, IMAGE, RELIEF |
-| DRAW | BASICS, GRADIENTS, STROKES, SKIN FILLS |
+| DRAW | BASICS, GRADIENTS, STROKES, SKIN FILLS, PATHS |
 | TEXT | METRICS, DOCUMENT |
 | EFFECTS | PARTICLES, RELIEF, TARGET |
 | BACKDROPS | SCENES, TEXTURES |
@@ -435,6 +735,28 @@ top-level pages through the strip arrows.
 CLI `--receipt` lists global page indices. `--click page-view:N` selects the
 zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
+
+ABOUT opens with a clickable guide to the 0.10.0 laboratories, including
+INPUT, Image formats, Layout storage / damage, Style config, Accessibility
+and Motion tracks. DRAW > PATHS contains the curve handles, stroke and
+winding controls, conic gradients, independent rounded corners, borders
+and filtered image fills. MOTION and Motion tracks expose rounded
+shadow, glow and drag demonstrations.
+
+For a screenshot, `--sheet` writes **raw RGBA8**, not PPM; the suffix does
+not select a format. Match ImageMagick's dimensions to the device-pixel
+`--size` (double both dimensions for the same logical viewport at 200%):
+
+```sh
+build/native/rmgui-showcase --size 1280x800 --page 24 --sheet input.rgba
+magick -size 1280x800 -depth 8 rgba:input.rgba input.png
+build/native/rmgui-showcase --size 2560x1600 --scale 200 --page 24 --sheet input-200.rgba
+magick -size 2560x1600 -depth 8 rgba:input-200.rgba input-200.png
+```
+
+Script `--click`, `--drag`, `--press` and `--advance` before `--sheet` to
+capture the resulting interaction state. Use `--receipt` to discover
+control hotspot names and `--help` for the complete CLI contract.
 
 Desktop Environment is a desktop with draggable Volume, Notifications, Bug report and
 Settings windows. Its globe, volume, bell, bug and gear use the CPU mesh

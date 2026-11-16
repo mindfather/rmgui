@@ -2,7 +2,6 @@
 #include "style.h"
 #include "style_internal.h"
 #include "font.h"
-#include "../effects/layer.h"
 
 #include <limits.h>
 #include <string.h>
@@ -64,10 +63,6 @@ static void resolve_motion(const rmgui_style_snapshot_t *style,
     out->hover_glow_blur_px = scale(rmgui_style_field_int(style, &rows[5]), percent);
     out->lift_scale_q16 = (int32_t)(((int64_t)rmgui_style_field_int(style, &rows[6]) * 65536 + 50) / 100);
     out->lift_shadow_blur_px = scale(rmgui_style_field_int(style, &rows[7]), percent);
-    if (out->hover_glow_blur_px > RMGUI_LAYER_BLUR_MAX)
-        out->hover_glow_blur_px = RMGUI_LAYER_BLUR_MAX;
-    if (out->lift_shadow_blur_px > RMGUI_LAYER_BLUR_MAX)
-        out->lift_shadow_blur_px = RMGUI_LAYER_BLUR_MAX;
     preset = rmgui_style_field_int(style, &rows[8]);
     out->spring_stiffness = SPRINGS[preset][0];
     out->spring_damping = SPRINGS[preset][1];

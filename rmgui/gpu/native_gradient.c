@@ -70,14 +70,14 @@ static void field_color(float *out,rmgui_color_t color,int opaque)
 
 static void field_sample(const float (*stops)[4],int count,float position,float out[4])
 {
-    int i=0;
-    while (i+1<count && stops[2*(i+1)][0]<=position) ++i;
+    size_t i=0;
+    while (i+1<(size_t)count && stops[2*(i+1)][0]<=position) ++i;
     float fraction=0;
-    if (position>stops[2*i][0] && i+1<count)
+    if (position>stops[2*i][0] && i+1<(size_t)count)
         fraction=(position-stops[2*i][0])/(stops[2*i+2][0]-stops[2*i][0]);
     for (unsigned channel=0;channel<4;++channel)
         out[channel]=stops[2*i+1][channel]*(1-fraction)+
-            stops[2*(i+(i+1<count))+1][channel]*fraction;
+            stops[2*(i+(i+1<(size_t)count))+1][channel]*fraction;
 }
 
 static int field_ramp(rmgui__gpu_store_t *store, field_program_t *p,
@@ -179,8 +179,8 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
     v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
     v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
     v->resource=(uint32_t)parameter; v->p1[2]=(float)count; v->p1[3]=-1;
-    int analytic=kind==0;
-    for (int i=0;i<count;++i) {
+    int analytic=kind==0 || rows>FIELD_KEY_BYTES/sizeof *stops;
+    for (size_t i=0;i<(size_t)count;++i) {
         rmgui_color_t color;
         float position;
         if (kind==0) {

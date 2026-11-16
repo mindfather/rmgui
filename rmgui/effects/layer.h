@@ -10,7 +10,7 @@
  * paints directly into the destination at the offset rect, so it is
  * byte-identical to plain painting and needs no allocation. Any other
  * transform paints into the layer's surface and is composited at end. An
- * element the surface cannot hold (RMGUI_LAYER_MAX_PX caps it) is painted
+ * element the caller-selected surface cannot hold is painted
  * by the host into an fb of its own and put through rmgui_layer_composite,
  * which takes only the shadow's mask from the layer.
  *
@@ -32,17 +32,7 @@
 #include "fb.h"
 #include "geom.h"
 #include "motion.h"
-
-/* Largest element extent per axis at 100%; scaled by the allocation percent. */
-#define RMGUI_LAYER_MAX_PX 1024
-/* Largest shadow blur radius at 100%; scaled by the allocation percent. */
-#define RMGUI_LAYER_BLUR_MAX 16
-/*
- * Largest element extent per axis at any scale that rmgui_layer_composite
- * composites, a direct begin casts a shadow for, and rmgui_layer_bounds
- * bounds; the element's own pixels are the caller's, not the layer's.
- */
-#define RMGUI_LAYER_SOURCE_MAX_PX 16384
+#include "rounded.h"
 
 /* Surface sampling for scale and rotation. */
 typedef enum {
@@ -71,25 +61,32 @@ typedef struct {
 
 /*
  * A shadow (OVER) or glow (ADD) cast by the rounded rect of the element,
- * `corner_radius` px. With blur_px > 0 its coverage at each pixel is a
- * smooth function of the signed distance d from the pixel centre to the
- * rounded rect: 1/2 on the edge, 1 at d <= -3 * blur_px, 0 at d >=
- * 3 * blur_px and decreasing between (the profile a triple box blur of
- * radius blur_px gives a straight edge), so every point of the halo at
- * one distance, beside a corner or an edge, is equally bright. With
- * blur_px 0 it is the rounded rect as rmgui_draw_fill_rounded fills it. A
- * glow is hollow: 0 on every pixel that fill covers, so on the direct path
+ * `radii` device px, the SAME value passed to the face painter:
+ *   shadow.radii = radii;
+ *   rmgui_draw_fill_rounded_corners(fb, clip, rect, radii, color, mode);
+ * Uniform shadows retain the legacy binary raster; asymmetric shadows use
+ * the corner fill's exact antialiased raster. A uniform face uses
+ * rmgui_corner_radii_uniform(radius). Each nonnegative radius is clamped to
+ * floor(min(rect.w, rect.h) / 2); adjacent radii sum to at most their edge.
+ * With blur_px > 0 coverage is a smooth function of signed distance d from
+ * the pixel centre:
+ * 1/2 on the edge, 1 at d <= -3 * blur_px, 0 at d >= 3 * blur_px, decreasing
+ * between (a triple box blur's straight-edge profile). With blur_px 0 it
+ * is exactly the corresponding fill.
+ * A glow is hollow: 0 on every pixel that fill covers, so on the direct path
  * a glow with no offset lights no pixel of the element's rounded face,
  * whatever the element paints there (a translucent face and its text
  * included); the hole moves with the offset. A glow with blur_px 0 lights
  * nothing. The cast is transformed with the element and then moved by
  * offset_x, offset_y destination pixels. color.a scales its coverage;
  * color.a == 0 casts none.
+ * Native GPU submission supports uniform radii only; asymmetric casting
+ * radii explicitly refuse before GPU work so the host can choose CPU rendering.
  */
 typedef struct {
     int offset_x, offset_y;
-    int corner_radius;
-    int blur_px; /* 0..round(RMGUI_LAYER_BLUR_MAX * scale_percent / 100) */
+    rmgui_corner_radii_t radii;
+    int blur_px; /* 0..the caller's max_blur_px allowance */
     rmgui_color_t color;
     rmgui_draw_mode_t mode;
 } rmgui_layer_shadow_t;
@@ -98,8 +95,10 @@ typedef struct {
  * Caller-owned layer. All-zero is valid and supports only direct painting
  * without a shadow. `surface` and `mask` belong to the layer: allocated by
  * rmgui_layer_alloc, released by rmgui_layer_free, read-only to the host.
- * `scale_percent` is recorded at allocation and used to validate blur.
- * Every other member is private.
+ * `max_blur_px` is the caller's device-pixel blur allowance.
+ * Every other member is private. Dimensions plus six times the blur plus
+ * two sampling apron pixels must be <= UINT16_MAX: the sampler uses
+ * uint32_t Q16 coordinates. Callers impose smaller hostile-input budgets.
  */
 typedef struct {
     rmgui_fb_t surface;
@@ -109,20 +108,22 @@ typedef struct {
     rmgui_layer_transform_t transform;
     rmgui_layer_shadow_t shadow;
     /* The cached mask's key; mask_w 0: none. A glow's mask_blur is ~blur_px. */
-    int mask_w, mask_h, mask_radius, mask_blur;
-    int scale_percent;                         /* 0: unallocated; otherwise 1..400 */
+    int mask_w, mask_h, mask_blur;
+    rmgui_corner_radii_t mask_radii;
+    int max_blur_px;                           /* >= 0, device pixels */
     uint8_t phase;                              /* 0 idle, 1 direct, 2 surface */
 } rmgui_layer_t;
 
 /*
- * Allocates the surface (max_w x max_h) and a shadow mask with 6 times the
- * scaled maximum blur added to each axis of an all-zero `layer`. Valid
- * scale_percent is 1..400. Each size must be 1..max(1,
- * round(RMGUI_LAYER_MAX_PX * scale_percent / 100)). Returns 0; -1 leaving
- * *layer unchanged on invalid arguments, an already allocated layer, or
- * allocation failure. Allocation is proportional to the requested sizes.
+ * Allocates the surface (max_w x max_h) and a shadow mask with
+ * 6 * max_blur_px added to each axis of an all-zero `layer`.
+ * Sizes must be positive, max_blur_px nonnegative, and each grown mask
+ * extent plus two must be <= UINT16_MAX (the Q16 sampling type ceiling).
+ * Returns 0; -1 leaving *layer unchanged on invalid arguments, an already
+ * allocated layer, or allocation failure. Memory is proportional to the
+ * requested sizes; callers choose dimensions and blur to bound resources.
  */
-int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int scale_percent);
+int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int max_blur_px);
 
 /* Releases both surfaces and zero-fills `layer`. NULL or all-zero: no-op. */
 void rmgui_layer_free(rmgui_layer_t *layer);
@@ -147,18 +148,19 @@ typedef struct {
  *           the same rect}, cleared to transparent black.
  * The shadow mask is the rect grown by 3 * blur_px per side. When the
  * layer's mask holds it, it is rebuilt only when rect.w, rect.h,
- * corner_radius, blur_px or the mode (OVER vs ADD) differ from the cached
- * one; scale is fixed per allocation. A larger mask is generated and
+ * radii, blur_px or the mode (OVER vs ADD) differ from the cached
+ * one. A larger mask is generated and
  * composited in tiles of the layer's mask, byte-identical to compositing
  * it whole, and leaves no mask cached.
  * Returns 0. Returns -1, changing nothing, when an argument other than
  * `shadow` is NULL, rect is empty, a scale is outside the transform range,
- * filter, mode or blur_px is out of range for the allocated percent, dst is
- * the layer's own surface or mask, a begin is already open on `layer`, the
- * surface path is needed and the layer is unallocated or smaller than
- * rect, or a shadow is needed and the layer is unallocated, rect exceeds
- * RMGUI_LAYER_SOURCE_MAX_PX on either axis, or the shadow mask must be
- * tiled and the layer's mask is smaller than 2 x 2. An all-zero layer still
+ * filter, mode, a casting radius or blur_px is out of range for the caller's
+ * blur allowance (radii must be nonnegative),
+ * dst is the layer's own surface or mask, a begin is already open on
+ * `layer`, the surface path is needed and the layer is unallocated or
+ * smaller than rect, or a shadow is needed and its grown extent plus two
+ * exceeds UINT16_MAX, the layer is unallocated, or its mask must be tiled
+ * and is smaller than 2 x 2. An all-zero layer still
  * supports direct painting without a shadow.
  */
 int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
@@ -178,13 +180,12 @@ void rmgui_layer_end(rmgui_layer_t *layer);
  * premultiplied form (layer.h's precondition), into `dst` through
  * `transform` and `shadow` (NULL for none), inside `clip`. The result is
  * byte-identical to rmgui_layer_begin's surface path and rmgui_layer_end
- * with a surface holding the same region, for any rect up to
- * RMGUI_LAYER_SOURCE_MAX_PX per axis: src bears the element's memory, so
- * RMGUI_LAYER_MAX_PX does not apply. The layer supplies only the shadow's
- * mask, cached or tiled as rmgui_layer_begin describes; without a shadow
- * an all-zero layer suffices. src is only read. Returns 0. Returns -1,
- * changing nothing, when layer, dst, src or transform is NULL, rect is
- * empty or exceeds RMGUI_LAYER_SOURCE_MAX_PX or src on either axis, the
+ * with a surface holding the same region. The layer supplies only the
+ * shadow's mask, cached or tiled as rmgui_layer_begin describes; without
+ * a shadow an all-zero layer suffices. src is only read. Returns 0.
+ * Returns -1, changing nothing, when layer, dst, src or transform is NULL,
+ * rect is empty, exceeds src, or its sampled extent plus two exceeds
+ * UINT16_MAX (including six times blur for a shadow), the
  * transform or shadow is invalid as for rmgui_layer_begin, dst shares its
  * pixels with src or the layer's surface or mask, src shares its pixels
  * with the layer's mask, a begin is open on `layer`, or a shadow is cast
@@ -201,14 +202,14 @@ int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_
  * rmgui_layer_composite may write for these arguments (unclipped): the
  * transformed rect grown by one source pixel, joined with the shadow's rect
  * grown by 3 * blur_px, transformed and moved by its offset. `shadow` may
- * be NULL; scale_percent must be 1..400 and governs the blur limit as in
- * rmgui_layer_alloc; rect may be up to RMGUI_LAYER_SOURCE_MAX_PX per axis.
+ * be NULL; max_blur_px is the nonnegative device-pixel blur allowance.
+ * Sampled extents plus two must fit UINT16_MAX, including the shadow margin.
  * Edges beyond the int range saturate, and a span still wider than INT_MAX
  * starts at 0, below which no fb pixel lies. An empty rect, a NULL
  * transform, or invalid arguments give {rect.x, rect.y, 0, 0}. Direct
  * painting without a shadow needs no allocation and permits larger rects.
  */
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
-                                const rmgui_layer_shadow_t *shadow, int scale_percent);
+                                const rmgui_layer_shadow_t *shadow, int max_blur_px);
 
 #endif /* RMGUI_LAYER_H */

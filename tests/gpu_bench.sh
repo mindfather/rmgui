@@ -1,7 +1,8 @@
 #!/bin/sh
 # make check-gpu-bench: CPU raster + upload versus native GPU frame times on
 # the EGL surfaceless GLES3 device, for the TestLab rmgui-gpu-replay workload.
-# The 102 scenes retain the original 95 in order, then append guibench/:
+# The census follows the compiled painter/fixture tables and showcase page roster,
+# at both DPRs, then appends guibench/:
 # anim-400, effects-24, effects-96, panes-24, chart-4096, images-200, anim-4000
 # (1280x800 at 1x). Animation uses square-cornered children to exclude the
 # CPU/native rounded-corner coverage difference. Layer/shadow scenes retain
@@ -15,7 +16,11 @@
 # Submit a committed integrated revision with `repodev-testlab submit
 # rmgui-gpu-replay REV`; use --native-accept on its collected result directory.
 # RMGUI_BENCH_NATIVE_ACCEPT=1 also gates immediately after a hardware run.
-# Native refuses are nonfatal during development, never hardware passes.
+# REFUSED/CAPACITY are nonfatal in development, never --native-accept passes.
+# Whole-page scenes use each page's default view: DRAW/BASICS, not DRAW/PATHS.
+# Appended DRAW-PATHS scenes are informational cpu_profile_only measurements:
+# CPU upload checks must pass, while native prepare must refuse PATH_FILL.
+# They are never hardware passes or required native-performance scenes.
 # .scenes[].native holds NATIVE verdict/timings/counters/check.
 # phase_ms.gpu_wait_and_sync is a residual, not a GPU measurement.
 # Mixed scenes without reference edge provenance use check.policy=aggregate_only.
@@ -70,7 +75,10 @@
 # mean_ms} or null; CPU upload checks retain their zero-error opaque-pixel bound):
 #   .hardware_evidence bool, .frames, .warmup, .clock, .sync, .gpu_timer,
 #   .summary {scenes, passed, failed, refused, capacity, errors, ...}
-#   .scenes[] {name, kind painter|mixed|synthetic|showcase, width, height, dpr,
+#   .census {showcase_pages (1x names), expected_scenes (ordered names),
+#     opcode_names (the compiled command vocabulary)}
+#   .scenes[] {name, kind painter|mixed|synthetic|showcase|cpu_profile_only,
+#     width, height, dpr,
 #     status PASS|FAIL|REFUSED|CAPACITY|ERROR, refused_op, refused_stage,
 #     capacity_kind, stream {commands, ..., ops{OPNAME: count}},
 #     memory_estimate_bytes {gpu{...}, cpu{...}},
@@ -144,6 +152,19 @@ native_evidence()
             .outside_damage_changed_pixels==0 and .changed_pixels>0 and
             (.partial_fnv1a64|test("^[0-9a-f]{16}$")) and .partial_fnv1a64==.full_fnv1a64));
       . as $root |
+      ["showcase/DRAW-PATHS@1x","showcase/DRAW-PATHS@2x"] as $cpu_profiles |
+      (.census.expected_scenes|type)=="array" and (.census.expected_scenes|length)>0 and
+      [.scenes[].name]==.census.expected_scenes and
+      ([.scenes[] | select(.kind=="cpu_profile_only") | .name]==$cpu_profiles) and
+      all(.scenes[]; (.name|IN($cpu_profiles[]))==(.kind=="cpu_profile_only")) and
+      all(.scenes[] | select(.kind=="cpu_profile_only");
+        .status=="REFUSED" and .native.status=="REFUSED" and
+        .refused_stage=="prepare" and .native.stage=="prepare" and .refused_op=="PATH_FILL" and
+        .native.prepare_verdict.result=="REFUSED" and
+        $root.census.opcode_names[.native.prepare_verdict.opcode]==.refused_op and
+        .stream.ops[.refused_op]>0 and .native.check==null and
+        .cpu_raster.upload_check.status=="PASS" and
+        .cpu_raster.total.n==$root.frames and .cpu_raster.raster.n==$root.frames) and
       all(.scenes[] | select(.native.check != null);
         .native.output_fingerprint as $f |
         $f.algorithm=="fnv1a64" and ($f.value|test("^[0-9a-f]{16}$")) and
@@ -254,21 +275,19 @@ native_accept()
          ($ceiling==null or $ui_draws<=$ceiling) and
          ($dense==false or .native.end_to_end.median_ms<=$target) and
          ($taskbar==false or taskbar_mesh($root.frames;$page=="Desktop-Environment-hover"))) as $pass |
-        {name,dpr,required:(.kind=="showcase" or $dense),pass:$pass,
+        {name,dpr,required:(.kind=="showcase" or $dense),cpu_profile_only:(.kind=="cpu_profile_only"),pass:$pass,
          median_ratio:$median,p95_ratio:$p95,ui_draws:$ui_draws,draw_ceiling:$ceiling,
          mesh_draws:.native.mesh.mesh_draws,mesh_conversions:.native.mesh.conversions,
          mesh_uploads:.native.mesh.uploads,target_ms:$target,
          target_pass:($target==null or (.native.end_to_end.median_ms!=null and .native.end_to_end.median_ms<=$target)),
          status:.native.status}
       ] as $rows |
-      ([budgets|keys[] as $page | 1,2 | "showcase/\($page)@\(.)x"] +
-       ["lion","experience" | . as $skin | "rest","drag","resize","settings","drag-live","resize-live" |
-        . as $state | 1,2 | "showcase/Desktop-Environment-\($skin)-\($state)@\(.)x"]) as $expected |
+      $root.census.expected_scenes as $expected |
       ($expected - [$rows[].name]) as $missing |
       ($hardware and ($missing|length)==0 and
        ([$rows[]|select(.required)]|length)>0 and
        all($rows[]|select(.required);.pass)) as $pass |
-      ($rows[] | "NATIVE_ACCEPT \(.pass|verdict) scene=\(.name) dpr=\(.dpr) native=\(.status) median_ratio=\(.median_ratio) p95_ratio=\(.p95_ratio) ui_draws=\(.ui_draws)/\(.draw_ceiling) mesh_draws=\(.mesh_draws) target_ms=\(.target_ms) target=\(.target_pass|verdict)"),
+      ($rows[] | "NATIVE_ACCEPT \(if .cpu_profile_only then "CPU_PROFILE_ONLY" else (.pass|verdict) end) scene=\(.name) dpr=\(.dpr) native=\(.status) median_ratio=\(.median_ratio) p95_ratio=\(.p95_ratio) ui_draws=\(.ui_draws)/\(.draw_ceiling) mesh_draws=\(.mesh_draws) target_ms=\(.target_ms) target=\(.target_pass|verdict)"),
       ($missing[] | "NATIVE_ACCEPT FAIL missing_scene=\(.)"),
       "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\([$rows[]|select(.required)]|length) missing=\($missing|length)",
       (if $pass then empty else error("native release acceptance failed") end)
@@ -307,7 +326,8 @@ if [ "${1:-}" = --self-test-native ]; then
       ((.name|startswith("showcase/Desktop-Environment")) and
        (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
       (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
-      .native.output_fingerprint as $fingerprint |
+      (.native.output_fingerprint // {algorithm:"fnv1a64",value:"0000000000000000",
+        format:"RGBA8",row_order:"GL-bottom-up",region:[0,0,.width,.height]}) as $fingerprint |
       .native_retained=(if (.name|test("^showcase/TEXT_FIELD@[12]x$"))
         then [retained("caret_blink";"showcase-native-presenter")]
         elif (.name|test("^showcase/SCROLL@[12]x$"))
@@ -322,6 +342,8 @@ if [ "${1:-}" = --self-test-native ]; then
         then [primary("animated-hover";.width;.height)]
         else [] end) |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
+      .cpu_raster.raster=timing |
+      if .kind=="cpu_profile_only" then . else
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
         output_fingerprint:$fingerprint,check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
         gpu:{n:30},counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
@@ -333,7 +355,7 @@ if [ "${1:-}" = --self-test-native ]; then
           check:(if $taskbar then "PASS" else null end),
           first_frame:{mesh_draws:(if $taskbar then 6 else 0 end),
             conversions:(if $taskbar then 5 else 0 end),uploads:(if $taskbar then 5 else 0 end)}},
-        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0}}) | .frames=30' \
+        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0}} end) | .frames=30' \
       "$2/bench.json" > "$fixture/good.json"
     printf '%s\n' '{"renderer":"native acceptance contract fixture"}' > "$fixture/gpu.json"
     cp "$fixture/good.json" "$fixture/bench.json"
@@ -356,9 +378,23 @@ if [ "${1:-}" = --self-test-native ]; then
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance changed-frame positive fixture' >&2; exit 1;
     }
     echo 'NATIVE_ACCEPT_CONTROL PASS changed_frames_without_retained'
-    for control in refused median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary evidence_missing_animated evidence_static_animated evidence_bad_production_probe evidence_missing_production_probe evidence_production_probe_area evidence_changed_missing_fill evidence_changed_draws; do
+    for control in refused refused_page capacity_page missing_page median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_cpu_profile_pass evidence_cpu_profile_error evidence_cpu_profile_missing evidence_cpu_profile_reason evidence_cpu_profile_pixels evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary evidence_missing_animated evidence_static_animated evidence_bad_production_probe evidence_missing_production_probe evidence_production_probe_area evidence_changed_missing_fill evidence_changed_draws; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
+          elif $control=="evidence_cpu_profile_pass" or $control=="evidence_cpu_profile_error" then
+            .scenes |= map(if .kind=="cpu_profile_only" then
+              .native.status=(if $control=="evidence_cpu_profile_pass" then "PASS" else "ERROR" end) else . end)
+          elif $control=="evidence_cpu_profile_missing" then .scenes |= map(select(.kind!="cpu_profile_only"))
+          elif $control=="evidence_cpu_profile_reason" then
+            .scenes |= map(if .kind=="cpu_profile_only" then .refused_op="RECT" else . end)
+          elif $control=="evidence_cpu_profile_pixels" then
+            .scenes |= map(if .kind=="cpu_profile_only" then .cpu_raster.upload_check.status="FAIL" else . end)
+          elif $control=="refused_page" or $control=="capacity_page" then
+            .census.showcase_pages[-1] as $page |
+            .scenes |= map(if .name==$page then
+              .native.status=(if $control=="refused_page" then "REFUSED" else "CAPACITY" end) else . end)
+          elif $control=="missing_page" then
+            .census.showcase_pages[-1] as $page | .scenes |= map(select(.name!=$page))
           elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
           elif $control=="p95" then .scenes |= map(.native.end_to_end.p95_ms=76)
           elif $control=="draws" then .scenes |= map(.native.counters_steady.draws=100)

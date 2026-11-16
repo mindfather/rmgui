@@ -203,9 +203,9 @@ static int live_is_popped(void)
     if (snapshot == NULL || live_class() != RMGUI_STYLE_CLASS_CONTEXT_MENU)
         return 0;
     index = (int)g.specimen_nodes[g.live_specimen];
-    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; index >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         for (i = 0; i < snapshot->overlay_count; ++i) {
-            if (snapshot->overlay_layers[i].node == (uint16_t)index &&
+            if (snapshot->overlay_layers[i].node == (uint32_t)index &&
                 snapshot->overlay_layers[i].mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP)
                 return 1;
         }
@@ -346,7 +346,7 @@ static rmgui_input_result_t deliver_exhibit(uint64_t cell_id,
 static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
                                     const rmgui_input_t *in)
 {
-    rmgui_rect_t parts[RMGUI_TAB_MAX];
+    rmgui_rect_t parts[SHOWCASE_TAB_CAPACITY];
     rmgui_input_result_t r;
 
     memset(&r, 0, sizeof r);
@@ -374,7 +374,7 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
             note_result("page-strip", r);
             break;
         }
-        part_rects(ROLE_PAGE_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
+        part_rects(ROLE_PAGE_TAB, SPEC_STATIC, parts, SHOWCASE_TAB_CAPACITY);
         r = SHOW(rmgui_tab_input)(&g.tabs, &parts[g.tabs.first_visible], in);
         note_result("page-strip", r);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
@@ -388,7 +388,7 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
             (void)rmgui_showcase_select_page(bank_first((bank_t)r.value));
         break;
     case TARGET_GROUP_STRIP:
-        part_rects(ROLE_GROUP_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
+        part_rects(ROLE_GROUP_TAB, SPEC_STATIC, parts, SHOWCASE_TAB_CAPACITY);
         r = rmgui_tab_input(&g.group_tabs, parts, in);
         note_result("group-strip", r);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
@@ -718,7 +718,7 @@ static int is_offered(const rmgui_scroll_t *scroll)
 /* The kernel's scroll state of node `index`; NULL for a node without one. */
 static rmgui_scroll_t *kernel_scroll(size_t index)
 {
-    uint16_t handle = node_declared(index).scroll;
+    uint32_t handle = node_declared(index).scroll;
     return handle != 0 ? rmgui_layout_scroll_state(&g.kernel, handle) : NULL;
 }
 

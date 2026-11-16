@@ -8,6 +8,9 @@
 
 /* One immutable model's GPU geometry, atlas and target-specific pipelines.
  * The model is borrowed and must remain live and immutable until destruction.
+ * Variable-sized CPU tables are allocated from the actual model counts at
+ * creation, not fixed library ceilings. Geometry indices/counts passed to sg
+ * draws must fit int; texture/destination dimensions follow the device limits.
  * All operations run on the host sg thread; no sg implementation is supplied. */
 typedef struct rmgui_gpu_mesh rmgui_gpu_mesh_t;
 

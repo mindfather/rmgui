@@ -4,14 +4,6 @@
  * tiles when the layer's mask cannot hold it. Integer-only Q16 fixed
  * point: every intermediate that can exceed 31 bits is int64_t, and a
  * value that can be negative is divided through floor_div, never shifted.
- *
- * Magnitudes: a source region is at most LINE_MAX_PX + 2 px wide, a pivot
- * at most 32768 px, and each transform scale in [SCALE_MIN_Q16,
- * SCALE_MAX_Q16]. Source distance stays below 2^31.6 (Q16), destination
- * distance inside a composite box below 2^38.6 (Q16), and inverse-map
- * derivative at most 2^24: every product stays under 2^62.6. A mask
- * distance is below 2^15.1 doubled px, so its squares, times 2^14, stay
- * under 2^46.
  */
 #include "layer.h"
 
@@ -31,9 +23,6 @@
 
 /* The mask margin: the falloff reaches 0 at 3 * blur_px outside the rect. */
 #define MASK_MARGIN_PER_BLUR 3
-/* The longest mask line: the largest source extent grown by the largest
- * mask margin. */
-#define LINE_MAX_PX (RMGUI_LAYER_SOURCE_MAX_PX + 6 * (4 * RMGUI_LAYER_BLUR_MAX))
 
 enum { PHASE_IDLE, PHASE_DIRECT, PHASE_SURFACE };
 
@@ -79,20 +68,12 @@ static int scale_valid(int32_t scale_q16)
     return scale_q16 >= SCALE_MIN_Q16 && scale_q16 <= SCALE_MAX_Q16;
 }
 
-static int percent_valid(int scale_percent)
+/* Sample coordinates are uint32_t Q16, including a two-pixel apron. */
+static int region_valid(int w, int h, int blur)
 {
-    return scale_percent >= 1 && scale_percent <= 400;
-}
-
-static int scaled(int pixels, int scale_percent)
-{
-    return (pixels * scale_percent + 50) / 100;
-}
-
-static int max_extent(int scale_percent)
-{
-    int extent = scaled(RMGUI_LAYER_MAX_PX, scale_percent);
-    return extent > 0 ? extent : 1;
+    int64_t grow = 6 * (int64_t)blur + 2;
+    return w > 0 && h > 0 && blur >= 0 &&
+           w + grow <= UINT16_MAX && h + grow <= UINT16_MAX;
 }
 
 static int transform_valid(const rmgui_layer_transform_t *t)
@@ -102,9 +83,11 @@ static int transform_valid(const rmgui_layer_transform_t *t)
             t->filter == RMGUI_LAYER_FILTER_BILINEAR);
 }
 
-static int shadow_valid(const rmgui_layer_shadow_t *s, int scale_percent)
+static int shadow_valid(const rmgui_layer_shadow_t *s, int max_blur_px)
 {
-    return s->blur_px >= 0 && s->blur_px <= scaled(RMGUI_LAYER_BLUR_MAX, scale_percent) &&
+    return s->blur_px >= 0 && s->blur_px <= max_blur_px &&
+           s->radii.top_left >= 0 && s->radii.top_right >= 0 &&
+           s->radii.bottom_right >= 0 && s->radii.bottom_left >= 0 &&
            (s->mode == RMGUI_DRAW_MODE_OVER || s->mode == RMGUI_DRAW_MODE_ADD);
 }
 
@@ -384,12 +367,6 @@ static inline uint32_t bilinear_px(const uint8_t *p, size_t stride, unsigned fx,
     return premul_lerp(premul_lerp(p00, p10, fx), premul_lerp(p01, p11, fx), fy);
 }
 
-/*
- * The region fits Q16 in 32 bits: a region is at most LINE_MAX_PX + 2 px
- * on each axis, so a coordinate inside it is below 2^16 * (LINE_MAX_PX + 2)
- * < 2^32, and unsigned stepping wraps only past a span's last sample.
- */
-_Static_assert(LINE_MAX_PX + 2 <= 65535, "a region coordinate outgrows 32-bit Q16");
 
 /*
  * One composite: the source region of m put into dst through m with one
@@ -840,11 +817,11 @@ static uint8_t falloff(int64_t d_q8, int b)
     return (uint8_t)((cover * 255 + half) >> 16);
 }
 
-/* floor(sqrt(value)) for 0 <= value < 2^46. */
+/* floor(sqrt(value)) for 0 <= value < 2^50. */
 static int64_t isqrt_floor(int64_t value)
 {
     int64_t root = 0;
-    for (int64_t bit = (int64_t)1 << 22; bit != 0; bit >>= 1) {
+    for (int64_t bit = (int64_t)1 << 25; bit != 0; bit >>= 1) {
         int64_t t = root + bit;
         if (t * t <= value)
             root = t;
@@ -852,7 +829,7 @@ static int64_t isqrt_floor(int64_t value)
     return root;
 }
 
-/* floor(sqrt(value)) for 0 <= value < 2^44, given that it lies in
+/* floor(sqrt(value)) for 0 <= value < 2^50, given that it lies in
  * [above - 256, above]. */
 static int64_t isqrt_below(int64_t value, int64_t above)
 {
@@ -963,6 +940,34 @@ static void shape_mask(rmgui_fb_t *mask, int margin, int w, int h, int radius, i
     }
 }
 
+static int radii_equal(rmgui_corner_radii_t a, rmgui_corner_radii_t b)
+{
+    return a.top_left == b.top_left && a.top_right == b.top_right &&
+           a.bottom_right == b.bottom_right && a.bottom_left == b.bottom_left;
+}
+
+static int radii_uniform(rmgui_corner_radii_t r)
+{
+    return r.top_left == r.top_right && r.top_left == r.bottom_right &&
+           r.top_left == r.bottom_left;
+}
+
+static void fill_mask(rmgui_fb_t *mask, rmgui_rect_t rect, rmgui_corner_radii_t radii)
+{
+    const rmgui_color_t opaque = {255, 255, 255, 255};
+    if (radii_uniform(radii)) {
+        rmgui_draw_fill_rounded(mask, rect, radii.top_left, opaque);
+    } else {
+        int result = rmgui_draw_fill_rounded_corners(mask,
+            (rmgui_rect_t){0, 0, mask->width, mask->height}, rect, radii,
+            opaque, RMGUI_DRAW_MODE_OVER);
+        (void)result; /* A valid framebuffer and OVER cannot be refused. */
+    }
+}
+
+static void mask_window(rmgui_fb_t *mask, int w, int h, const rmgui_layer_shadow_t *s,
+                        int ox, int oy, int bw, int bh);
+
 /* The cache key's blur: blur_px for a shadow, ~blur_px for a hollow glow. */
 static int mask_key_blur(const rmgui_layer_shadow_t *s)
 {
@@ -976,23 +981,25 @@ static void refresh_mask(rmgui_layer_t *layer, int w, int h, const rmgui_layer_s
     int blur = s->blur_px, margin = MASK_MARGIN_PER_BLUR * blur;
     int mw = w + 2 * margin, mh = h + 2 * margin;
     int key_blur = mask_key_blur(s), hollow = s->mode == RMGUI_DRAW_MODE_ADD;
-    const rmgui_color_t opaque = {255, 255, 255, 255};
-    if (layer->mask_w == w && layer->mask_h == h && layer->mask_radius == s->corner_radius &&
-        layer->mask_blur == key_blur)
+    if (layer->mask_w == w && layer->mask_h == h &&
+        radii_equal(layer->mask_radii, s->radii) && layer->mask_blur == key_blur)
         return;
-    if (hollow || blur == 0) {
-        for (int y = 0; y < mh; ++y)
-            memset(layer->mask.pixels + (size_t)y * (size_t)layer->mask.width * 4u, 0,
-                   (size_t)mw * 4u);
-        if (!hollow || blur > 0)
-            rmgui_draw_fill_rounded(&layer->mask, (rmgui_rect_t){margin, margin, w, h},
-                                    s->corner_radius, opaque);
+    if (!radii_uniform(s->radii)) {
+        mask_window(&layer->mask, w, h, s, 0, 0, mw, mh);
+    } else {
+        if (hollow || blur == 0) {
+            for (int y = 0; y < mh; ++y)
+                memset(layer->mask.pixels + (size_t)y * (size_t)layer->mask.width * 4u, 0,
+                       (size_t)mw * 4u);
+            if (!hollow || blur > 0)
+                fill_mask(&layer->mask, (rmgui_rect_t){margin, margin, w, h}, s->radii);
+        }
+        if (blur > 0)
+            shape_mask(&layer->mask, margin, w, h, s->radii.top_left, blur, hollow);
     }
-    if (blur > 0)
-        shape_mask(&layer->mask, margin, w, h, s->corner_radius, blur, hollow);
     layer->mask_w = w;
     layer->mask_h = h;
-    layer->mask_radius = s->corner_radius;
+    layer->mask_radii = s->radii;
     layer->mask_blur = key_blur;
 }
 
@@ -1034,27 +1041,38 @@ static void mask_window(rmgui_fb_t *mask, int w, int h, const rmgui_layer_shadow
 {
     int blur = s->blur_px, margin = MASK_MARGIN_PER_BLUR * blur;
     int mw = w + 2 * margin, mh = h + 2 * margin, hollow = s->mode == RMGUI_DRAW_MODE_ADD;
-    int r = s->corner_radius < 0 ? 0 : s->corner_radius, least = w < h ? w : h;
+    int limit = (w < h ? w : h) / 2;
+    int uniform = radii_uniform(s->radii);
+    int radii[4] = {s->radii.top_left, s->radii.top_right,
+                    s->radii.bottom_right, s->radii.bottom_left};
+    halo_t halos[4];
+    for (int i = 0; i < (uniform ? 1 : 4); ++i) {
+        if (radii[i] > limit) radii[i] = limit;
+        halos[i] = halo_make(blur, radii[i]);
+    }
     size_t stride = (size_t)mask->width * 4u;
-    const rmgui_color_t opaque = {255, 255, 255, 255};
     for (int y = 0; y < bh; ++y)
         memset(mask->pixels + (size_t)y * stride, 0, (size_t)bw * 4u);
     if (hollow == (blur > 0))
-        rmgui_draw_fill_rounded(mask, (rmgui_rect_t){margin - ox, margin - oy, w, h},
-                                s->corner_radius, opaque);
+        fill_mask(mask, (rmgui_rect_t){margin - ox, margin - oy, w, h}, s->radii);
     if (blur == 0)
         return;
-    r = r > least / 2 ? least / 2 : r;
-    halo_t halo = halo_make(blur, r);
     int x0 = ox < 0 ? -ox : 0, y0 = oy < 0 ? -oy : 0;
     int x1 = mw - ox < bw ? mw - ox : bw, y1 = mh - oy < bh ? mh - oy : bh;
     for (int y = y0; y < y1; ++y) {
         uint8_t *line = mask->pixels + (size_t)y * stride;
-        int64_t qy = mask_offset((int64_t)oy + y, mh, h - 2 * (int64_t)r);
-        for (int x = x0; x < x1; ++x)
+        int bottom = 2 * ((int64_t)oy + y) + 1 >= mh;
+        int64_t qy = mask_offset((int64_t)oy + y, mh, h);
+        for (int x = x0; x < x1; ++x) {
+            int right = 2 * ((int64_t)ox + x) + 1 >= mw;
+            int corner = uniform ? 0 : bottom ? (right ? 2 : 3) : right;
+            int r = radii[corner];
             put_mask(line + (size_t)x * 4u,
-                     mask_value(&halo, mask_offset((int64_t)ox + x, mw, w - 2 * (int64_t)r), qy),
+                     mask_value(&halos[corner],
+                        mask_offset((int64_t)ox + x, mw, w - 2 * (int64_t)r),
+                        qy + 2 * (int64_t)r),
                      hollow);
+        }
     }
 }
 
@@ -1070,7 +1088,7 @@ static int mask_holds(const rmgui_layer_t *layer, int w, int h, const rmgui_laye
  * whole mask, or tiles it (at least 2 x 2, for BILINEAR's second tap). */
 static int mask_casts(const rmgui_layer_t *layer, int w, int h, const rmgui_layer_shadow_t *s)
 {
-    if (layer->mask.pixels == NULL || w > RMGUI_LAYER_SOURCE_MAX_PX || h > RMGUI_LAYER_SOURCE_MAX_PX)
+    if (layer->mask.pixels == NULL || !region_valid(w, h, s->blur_px))
         return 0;
     return mask_holds(layer, w, h, s) || (layer->mask.width >= 2 && layer->mask.height >= 2);
 }
@@ -1178,16 +1196,13 @@ static void put_element(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t clip
 
 /* ------------------------------------------------------------ public */
 
-int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int scale_percent)
+int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int max_blur_px)
 {
     rmgui_fb_t surface = {0, 0, NULL}, mask = {0, 0, NULL};
-    if (layer == NULL || !percent_valid(scale_percent) ||
+    if (layer == NULL || !region_valid(max_w, max_h, max_blur_px) ||
         layer->surface.pixels != NULL || layer->mask.pixels != NULL)
         return -1;
-    int limit = max_extent(scale_percent);
-    if (max_w < 1 || max_w > limit || max_h < 1 || max_h > limit)
-        return -1;
-    int margin = 2 * MASK_MARGIN_PER_BLUR * scaled(RMGUI_LAYER_BLUR_MAX, scale_percent);
+    int margin = 2 * MASK_MARGIN_PER_BLUR * max_blur_px;
     if (rmgui_fb_alloc(&surface, max_w, max_h) != 0)
         return -1;
     if (rmgui_fb_alloc(&mask, max_w + margin, max_h + margin) != 0) {
@@ -1197,7 +1212,7 @@ int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int scale_perc
     layer->surface = surface;
     layer->mask = mask;
     layer->mask_w = 0;
-    layer->scale_percent = scale_percent;
+    layer->max_blur_px = max_blur_px;
     return 0;
 }
 
@@ -1252,16 +1267,18 @@ int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
                       const rmgui_layer_shadow_t *shadow, rmgui_layer_target_t *out)
 {
-    const rmgui_layer_shadow_t none = {0, 0, 0, 0, {0, 0, 0, 0}, RMGUI_DRAW_MODE_OVER};
+    const rmgui_layer_shadow_t none = {0, 0, {0, 0, 0, 0}, 0, {0, 0, 0, 0}, RMGUI_DRAW_MODE_OVER};
     if (layer == NULL || dst == NULL || transform == NULL || out == NULL)
         return -1;
     if (rect.w <= 0 || rect.h <= 0 || !transform_valid(transform) ||
-        (shadow != NULL && !shadow_valid(shadow, layer->scale_percent)))
+        (shadow != NULL && !shadow_valid(shadow, layer->max_blur_px)))
         return -1;
     if (layer->phase != PHASE_IDLE || dst == &layer->surface || dst == &layer->mask)
         return -1;
     int direct = is_direct(transform), casts = casts_shadow(shadow);
     if (!direct && !layer_holds(layer, rect))
+        return -1;
+    if (!direct && !region_valid(rect.w, rect.h, 0))
         return -1;
     if (casts && !mask_casts(layer, rect.w, rect.h, shadow))
         return -1;
@@ -1305,10 +1322,9 @@ static int composite_check(const rmgui_layer_t *layer, const rmgui_fb_t *dst, co
 {
     if (layer == NULL || dst == NULL || src == NULL || transform == NULL)
         return -1;
-    if (rect.w <= 0 || rect.h <= 0 || rect.w > RMGUI_LAYER_SOURCE_MAX_PX ||
-        rect.h > RMGUI_LAYER_SOURCE_MAX_PX || rect.w > src->width || rect.h > src->height ||
-        !transform_valid(transform) ||
-        (shadow != NULL && !shadow_valid(shadow, layer->scale_percent)))
+    if (!region_valid(rect.w, rect.h, 0) ||
+        rect.w > src->width || rect.h > src->height || !transform_valid(transform) ||
+        (shadow != NULL && !shadow_valid(shadow, layer->max_blur_px)))
         return -1;
     if (layer->phase != PHASE_IDLE || fb_shares(dst, src) || fb_shares(dst, &layer->surface) ||
         fb_shares(dst, &layer->mask) || fb_shares(src, &layer->mask))
@@ -1344,9 +1360,8 @@ int rmgui__layer_shadow(rmgui_layer_t *layer, rmgui_fb_t *dst,
     const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
 {
     if (layer == NULL || dst == NULL || transform == NULL || shadow == NULL ||
-        rect.w <= 0 || rect.h <= 0 || rect.w > RMGUI_LAYER_SOURCE_MAX_PX ||
-        rect.h > RMGUI_LAYER_SOURCE_MAX_PX || !transform_valid(transform) ||
-        !shadow_valid(shadow, layer->scale_percent) ||
+        !region_valid(rect.w, rect.h, shadow != NULL ? shadow->blur_px : 0) ||
+        !transform_valid(transform) || !shadow_valid(shadow, layer->max_blur_px) ||
         layer->phase != PHASE_IDLE || fb_shares(dst, &layer->surface) ||
         fb_shares(dst, &layer->mask))
         return -1;
@@ -1360,11 +1375,11 @@ int rmgui__layer_shadow(rmgui_layer_t *layer, rmgui_fb_t *dst,
 }
 
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
-                                const rmgui_layer_shadow_t *shadow, int scale_percent)
+                                const rmgui_layer_shadow_t *shadow, int max_blur_px)
 {
     const rmgui_rect_t none = {rect.x, rect.y, 0, 0};
-    if (!percent_valid(scale_percent) || transform == NULL || rect.w <= 0 || rect.h <= 0 ||
-        !transform_valid(transform) || (shadow != NULL && !shadow_valid(shadow, scale_percent)))
+    if (max_blur_px < 0 || transform == NULL || rect.w <= 0 || rect.h <= 0 ||
+        !transform_valid(transform) || (shadow != NULL && !shadow_valid(shadow, max_blur_px)))
         return none;
     int casts = casts_shadow(shadow);
     if (!casts && is_direct(transform)) {
@@ -1373,7 +1388,7 @@ rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t
         box_t moved = {x - 1, y - 1, x + rect.w + 1, y + rect.h + 1};
         return rect_from_box(moved);
     }
-    if (rect.w > RMGUI_LAYER_SOURCE_MAX_PX || rect.h > RMGUI_LAYER_SOURCE_MAX_PX)
+    if (!region_valid(rect.w, rect.h, casts ? shadow->blur_px : 0))
         return none;
     affine_t m = element_affine(rect, transform);
     box_t box = affine_box(&m);

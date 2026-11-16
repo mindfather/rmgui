@@ -1,4 +1,4 @@
-/* text.h — text measurement seams and the bounded paragraph line breaker
+/* text.h — text measurement seams and the paragraph line breaker
  * shared by the layout kernel, the painters and the field. Offsets and
  * lengths are UTF-8 byte counts. */
 #ifndef RMGUI_TEXT_H
@@ -6,10 +6,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* Every text the kernel or the line breaker measures is shorter than this
- * many bytes. */
-#define RMGUI_TEXT_MEASURE_CAP 4096
 
 /* Measures NUL-terminated `text` at `font_px`: max_w 0 measures one
  * unwrapped line, max_w > 0 the text wrapped at that width. `ud` is the
@@ -37,19 +33,25 @@ typedef int (*rmgui_text_prefix_fn)(
 /* One broken line: text[offset, end) is painted; the next line starts at
  * `next` (after trailing blanks and a consumed newline). */
 typedef struct { size_t end, next; int width, height; } rmgui_text_line_t;
-/* Breaks the line of `text` (`length` < RMGUI_TEXT_MEASURE_CAP bytes)
- * starting at `offset` at the last blank that fits `max_w` (0: no limit),
- * inside a token when its first word alone overflows (at least one
- * codepoint). A newline always ends the line. 0 on success; -1 on bad
- * arguments or a measure failure. */
+/* Breaks the line of `text` (`length` bytes) starting at `offset` at the
+ * last blank that fits `max_w` (0: no limit), inside a token when its first
+ * word alone overflows (at least one codepoint). A newline always ends the
+ * line. `scratch` must not overlap `text` and must hold the bytes from
+ * `offset` to the next newline (or `length`), plus a terminating NUL.
+ * Returns 0, or -1 on bad arguments, insufficient scratch or a measure
+ * failure, leaving `line` unchanged. No allocation or text length cap. */
 int rmgui_text_flow_line(const char *text, size_t length, size_t offset,
     int font_px, int max_w, rmgui_text_measure_fn measure,
-    const void *userdata, rmgui_text_line_t *line);
+    const void *userdata, char *scratch, size_t scratch_capacity,
+    rmgui_text_line_t *line);
 /* rmgui_text_flow_line through an exact-prefix provider, linear in the line
- * length; `prefix` NULL falls back to rmgui_text_flow_line. */
+ * length. With `prefix` non-NULL, `measure` and scratch are unused (NULL, 0
+ * is sufficient); otherwise falls back to rmgui_text_flow_line and its
+ * scratch requirements. Failure leaves `line` unchanged. */
 int rmgui_text_flow_line_prefix(
     const char *text, size_t length, size_t offset, int font_px, int max_w,
     rmgui_text_measure_fn measure, rmgui_text_prefix_fn prefix,
-    const void *userdata, rmgui_text_line_t *line);
+    const void *userdata, char *scratch, size_t scratch_capacity,
+    rmgui_text_line_t *line);
 
 #endif /* RMGUI_TEXT_H */

@@ -265,7 +265,7 @@ static void paste(void)
 
     if (bytes == 0)
         return;
-    if (bytes > RMGUI_STYLE_MAX_BYTES) {
+    if (bytes > RMGUI_STYLE_DEFAULT_MAX_BYTES) {
         say("clipboard text is over the style cap; not pasted");
         return;
     }
@@ -287,13 +287,13 @@ static void import_file(const char *path)
     }
     /* One byte past the cap, so the decoder refuses an oversized file with
      * its own diagnostic instead of reading a truncated one. */
-    text = malloc(RMGUI_STYLE_MAX_BYTES + 2u);
+    text = malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 2u);
     if (text == NULL) {
         (void)fclose(in);
         say("out of memory for the import");
         return;
     }
-    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES + 1u, in);
+    got = fread(text, 1, RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u, in);
     if (ferror(in)) {
         say("could not read the chosen file");
     } else {

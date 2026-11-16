@@ -64,7 +64,7 @@ static struct {
     int reduced;       /* Reduce motion: mirrored into every bar's record */
     int large_maximum; /* the live bar's maximum is LIVE_LARGE_MAX */
     unsigned live_remainder_ms;
-    uint16_t viewport_scroll;
+    uint32_t viewport_scroll;
     rmgui_progress_t bars[BAR_COUNT];
     rmgui_button_t buttons[BUTTON_COUNT];
     size_t nodes[CELL_COUNT];

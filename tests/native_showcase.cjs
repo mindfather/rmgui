@@ -14,11 +14,23 @@ const REPLACE = classNames.indexOf('REPLACE'), GLYPH = classNames.indexOf('GLYPH
  * Must equal the REFUSE() set of rmgui/gpu/native_registry.c exactly: an
  * integrated operation leaves this table when the registry changes, never
  * because a page happens to pass. */
-const expectedUnsupported = Object.freeze([]);
+const expectedUnsupported = Object.freeze([
+  {unsupported: 'PATH_FILL', opcode: 43, slice: 'caller-owned paths'},
+  {unsupported: 'PATH_STROKE', opcode: 44, slice: 'caller-owned paths'},
+  {unsupported: 'CONIC_GRADIENT', opcode: 45, slice: 'advanced fills'},
+  {unsupported: 'FILL_ROUNDED_CORNERS', opcode: 46, slice: 'advanced fills'},
+  {unsupported: 'RECT_BORDER', opcode: 47, slice: 'advanced fills'},
+  {unsupported: 'NINE_FILTERED', opcode: 48, slice: 'filtered image fills'},
+  {unsupported: 'TILE_FILTERED', opcode: 49, slice: 'filtered image fills'}
+].map(Object.freeze));
+const expectedAsymmetricShadow = Object.freeze({
+  unsupported: 'LAYER_SHADOW', opcode: 29, slice: 'asymmetric layer shadows',
+  refusalKind: 'asymmetric-layer-shadow'
+});
 
 /** Throw unless the registry's refused operations equal the explicit table. */
 function checkRegistry(source) {
-  const refused = [...source.matchAll(/\bREFUSE\("(\w+)"\)/g)].map(match => match[1]);
+  const refused = [...source.matchAll(/\b(?:REFUSE|UNSUPPORTED)\("(\w+)"\)/g)].map(match => match[1]);
   if (!/rmgui__native_op_table\[/.test(source)) throw new Error('cannot parse native registry refusals');
   const table = expectedUnsupported.map(entry => entry.unsupported);
   const stale = table.filter(op => !refused.includes(op));
@@ -43,12 +55,20 @@ function classify(info, meshItems, diagnostic) {
     return {kind: 'supported'};
   }
   const name = info.unsupported;
-  if (!Number.isInteger(info.opcode) || classNames[info.opcode] !== name)
+  const radii = info.shadowRadii;
+  const asymmetric = name === expectedAsymmetricShadow.unsupported &&
+    info.refusalKind === expectedAsymmetricShadow.refusalKind &&
+    Array.isArray(radii) && radii.length === 4 &&
+    radii.every(value => Number.isInteger(value) && value >= 0) &&
+    radii.some(value => value !== radii[0]);
+  const expected = asymmetric ? expectedAsymmetricShadow :
+    expectedUnsupported.find(item => item.unsupported === name);
+  if (!Number.isInteger(info.opcode) || (expected ? expected.opcode : classNames.indexOf(name)) !== info.opcode)
     throw new Error(`native refusal names ${name} but opcode ${info.opcode}`);
   if (!Number.isInteger(info.command) || info.command < 0)
     throw new Error(`native refusal lacks command index ${JSON.stringify(info)}`);
-  const entry = info.refusalKind == null &&
-    expectedUnsupported.find(item => item.unsupported === name);
+  const entry = expected && (expected.refusalKind ?
+    info.refusalKind === expected.refusalKind : info.refusalKind == null) ? expected : null;
   if (!entry) throw new Error(`unexpected native refusal ${name}` +
     `${info.refusalKind == null ? '' : '/' + info.refusalKind} command=${info.command}: ${diagnostic}`);
   return {kind: 'expected-refused', entry};

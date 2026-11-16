@@ -37,6 +37,8 @@ static struct {
     int output_valid, refused;
     unsigned refused_opcode;
     size_t refused_command;
+    size_t asymmetric_command;
+    rmgui_corner_radii_t asymmetric_radii;
     rmgui_draw_stream_t stream;
     rmgui_draw_command_t commands[COMMANDS];
     rmgui_draw_resource_t resources[RESOURCES];
@@ -213,6 +215,25 @@ static void stream_inventory(const rmgui_draw_stream_t *stream, unsigned depth)
     if (depth == 32) return;
     host.command_count += stream->command_count;
     host.recorded_resources += stream->resource_count;
+    if (host.inspect && host.asymmetric_command == SIZE_MAX) {
+        for (size_t i = 0; i < stream->command_count; ++i) {
+            const rmgui_draw_command_t *command = &stream->commands[i];
+            if (command->op != RMGUI_CMD_LAYER_SHADOW) continue;
+            rmgui_target_array_args_t array;
+            rmgui_target_layer_shadow_args_t layer;
+            memcpy(&array, command->data, sizeof array);
+            if (array.offset > stream->payload_bytes ||
+                    sizeof layer > stream->payload_bytes - array.offset) continue;
+            memcpy(&layer, stream->payload + array.offset, sizeof layer);
+            rmgui_corner_radii_t radii = layer.shadow.radii;
+            if (layer.shadow.color.a && (radii.top_left != radii.top_right ||
+                    radii.top_left != radii.bottom_right || radii.top_left != radii.bottom_left)) {
+                host.asymmetric_command = i;
+                host.asymmetric_radii = radii;
+                break;
+            }
+        }
+    }
     for (size_t i = 0; i < stream->resource_count; ++i) {
         const rmgui_draw_resource_t *r = &stream->resources[i];
         if (r->kind != RMGUI_RESOURCE_GLYPH) {
@@ -517,6 +538,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     static showcase_pools_t need, next;
     if (host.stream.phase == 1) {
         host.gpu_only_capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
+        host.asymmetric_command = SIZE_MAX;
+        host.asymmetric_radii = (rmgui_corner_radii_t){0};
         host.source_width = host.source_height = 0; stream_inventory(&host.stream, 0);
         if (!showcase_native_pools_require(&need, &host.stream, underlays, (size_t)count, width, height))
             return fail("Native GPU pool inventory exceeds presenter capacity");
@@ -654,9 +677,15 @@ EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_diagnostic(void) { return ho
 EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_info(void)
 {
     if (host.refused) {
+        int asymmetric = host.refused_opcode == RMGUI_CMD_LAYER_SHADOW &&
+            host.asymmetric_command != SIZE_MAX && host.refused_command == host.asymmetric_command;
         (void)snprintf(host.info, sizeof host.info,
-            "{\"mode\":\"native\",\"native\":true,\"supported\":false,\"refused\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":%zu,\"unsupported\":\"%s\",\"opcode\":%u,\"command\":%zu,\"frames\":%u,\"regions\":[]}",
-            show_native_cpu_surfaces(), showcase_native_op_name(host.refused_opcode), host.refused_opcode, host.refused_command, host.frames);
+            "{\"mode\":\"native\",\"native\":true,\"supported\":false,\"refused\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":%zu,\"unsupported\":\"%s\",\"refusalKind\":%s,\"shadowRadii\":[%d,%d,%d,%d],\"opcode\":%u,\"command\":%zu,\"frames\":%u,\"regions\":[]}",
+            show_native_cpu_surfaces(), showcase_native_op_name(host.refused_opcode),
+            asymmetric ? "\"asymmetric-layer-shadow\"" : "null",
+            host.asymmetric_radii.top_left, host.asymmetric_radii.top_right,
+            host.asymmetric_radii.bottom_right, host.asymmetric_radii.bottom_left,
+            host.refused_opcode, host.refused_command, host.frames);
         return host.info;
     }
     if (host.frames && host.receipt_dirty) {

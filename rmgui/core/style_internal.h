@@ -446,8 +446,6 @@ _Static_assert(STYLE_ROW_COUNT <= 384, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u
 #define STYLE_MAX_ARGUMENTS 24u
-#define STYLE_MAX_NODES 8192u
-#define STYLE_MAX_VALUES 32768u
 extern const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8];
 extern const char rmgui__style_spring_names[RMGUI_STYLE_SPRING_COUNT][9];
 const rmgui_style_field_t *rmgui__style_schema_find(rmgui_style_section_t section,
@@ -461,14 +459,13 @@ int rmgui__style_scheme_find(const char *name, rmgui_style_scheme_t *out);
 typedef enum { STYLE_VALUE_INTEGER, STYLE_VALUE_NAME, STYLE_VALUE_COLOR } style_value_kind_t;
 typedef struct {
     uint8_t kind;
-    int16_t integer;
+    int integer;
     rmgui_color_t color;
     char name[STYLE_NAME_CAP];
 } style_value_t;
 typedef struct {
     rmgui_style_snapshot_t candidate;
     uint8_t token_ref[STYLE_ROW_COUNT];
-    uint16_t nodes, values;
     uint8_t schema_seen, scheme_seen, scheme, failed;
     uint8_t schema_version;
     const rmgui_style_palette_t *palette;
@@ -493,7 +490,7 @@ int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t sectio
                             const char *field, const style_value_t *value);
 int rmgui__style_decode_finish(style_decode_t *decode);
 /* Shared bounded palette codec and validation; invalid input returns -1. */
-int rmgui__style_palette_parse(const char *text, size_t length,
+int rmgui__style_palette_parse(const char *text, size_t length, size_t max_bytes,
                               rmgui_style_palette_t *out,
                               char *error, size_t error_cap);
 /* Writes canonical palette KDL with snprintf-shaped output length. */

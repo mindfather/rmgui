@@ -85,6 +85,131 @@ static uint32_t next_boundary(const char *text, uint32_t length, uint32_t at)
     return at;
 }
 
+/* Word tier: ASCII/Latin letters, digits and underscore form runs; whitespace
+ * and punctuation each form runs; other scripts are single-codepoint words. */
+static unsigned word_class(const char *text, uint32_t length, uint32_t at)
+{
+    const unsigned char *s = (const unsigned char *)text + at;
+    uint32_t cp;
+    size_t n, i;
+    if (at >= length) return 0;
+    n = utf8_sequence(s, length - at);
+    cp = s[0] & (n == 1 ? 127u : n == 2 ? 31u : n == 3 ? 15u : 7u);
+    for (i = 1; i < n; ++i) cp = (cp << 6) | (s[i] & 63u);
+    if (cp == 32 || (cp >= 9 && cp <= 13) || cp == 0x85 ||
+        cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
+        cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F ||
+        cp == 0x3000) return 1;
+    if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') ||
+        (cp >= '0' && cp <= '9') || cp == '_' ||
+        cp == 0xAA || cp == 0xB5 || cp == 0xBA ||
+        (cp >= 0xC0 && cp <= 0x2AF && cp != 0xD7 && cp != 0xF7) ||
+        (cp >= 0x1E00 && cp <= 0x1EFF) || (cp >= 0x2C60 && cp <= 0x2C7F) ||
+        (cp >= 0xA720 && cp <= 0xA7FF) || (cp >= 0xAB30 && cp <= 0xAB6F) ||
+        (cp >= 0x10780 && cp <= 0x107BF) || (cp >= 0x1DF00 && cp <= 0x1DFFF)) return 2;
+    if (cp < 0xC0 || (cp >= 0x2000 && cp <= 0x206F) ||
+        (cp >= 0x3001 && cp <= 0x303F)) return 3;
+    return 4;
+}
+
+static uint32_t word_edge(const rmgui_field_t *self, uint32_t at, int right)
+{
+    unsigned c;
+    uint32_t next;
+    if (right) {
+        if (at == self->length) return at;
+        c = word_class(self->text, self->length, at);
+        do {
+            at = next_boundary(self->text, self->length, at);
+        } while (c != 4 && at < self->length &&
+                 word_class(self->text, self->length, at) == c);
+        while (at < self->length && word_class(self->text, self->length, at) == 1)
+            at = next_boundary(self->text, self->length, at);
+    } else {
+        while (at > 0 && word_class(self->text, self->length,
+                                   prev_boundary(self->text, at)) == 1)
+            at = prev_boundary(self->text, at);
+        if (at == 0) return at;
+        at = prev_boundary(self->text, at);
+        c = word_class(self->text, self->length, at);
+        while (c != 4 && at > 0) {
+            next = prev_boundary(self->text, at);
+            if (word_class(self->text, self->length, next) != c) break;
+            at = next;
+        }
+    }
+    return at;
+}
+
+static void history_break(rmgui_field_t *self)
+{
+    if (self->history != NULL) self->history->coalesce = 0;
+}
+
+static void history_clear(rmgui_field_t *self)
+{
+    if (self->history != NULL) {
+        self->history->first = self->history->count = self->history->applied = 0;
+        self->history->coalesce = 0;
+    }
+}
+
+static void history_note(rmgui_field_t *self, uint32_t at, uint32_t removed,
+                         const char *bytes, uint32_t inserted)
+{
+    rmgui_field_history_t *h = self->history;
+    rmgui_field_edit_t *r;
+    char *slot;
+    size_t index;
+    unsigned mode = removed == 0 ? 1u : inserted == 0 ?
+                    (at < self->caret ? 2u : 3u) : 0u;
+    if (h == NULL) return;
+    if (h->records == NULL || h->bytes == NULL || h->capacity == 0 ||
+        h->stride == 0 || h->capacity > SIZE_MAX / h->stride ||
+        (size_t)removed + inserted > h->stride) {
+        history_clear(self);
+        return;
+    }
+    h->count = h->applied;
+    if (h->count > 0 && mode != 0 && h->coalesce == mode) {
+        index = (h->first + h->count - 1) % h->capacity;
+        r = &h->records[index];
+        slot = h->bytes + index * h->stride;
+        if ((size_t)r->removed + r->inserted + removed + inserted <= h->stride &&
+            self->caret == self->anchor) {
+            if (mode == 1 && r->removed == 0 && at == r->at + r->inserted) {
+                memcpy(slot + r->inserted, bytes, inserted);
+                r->inserted += inserted;
+            } else if (mode == 2 && r->inserted == 0 && at + removed == r->at) {
+                memmove(slot + removed, slot, r->removed);
+                memcpy(slot, self->text + at, removed);
+                r->at = at;
+                r->removed += removed;
+            } else if (mode == 3 && r->inserted == 0 && at == r->at) {
+                memcpy(slot + r->removed, self->text + at, removed);
+                r->removed += removed;
+            } else goto new_record;
+            r->after_caret = r->after_anchor = at + inserted;
+            return;
+        }
+    }
+new_record:
+    if (h->count == h->capacity) {
+        h->first = (h->first + 1) % h->capacity;
+        --h->count;
+    }
+    index = (h->first + h->count) % h->capacity;
+    r = &h->records[index];
+    slot = h->bytes + index * h->stride;
+    r->at = at; r->removed = removed; r->inserted = inserted;
+    r->caret = self->caret; r->anchor = self->anchor;
+    r->after_caret = r->after_anchor = at + inserted;
+    if (removed != 0) memcpy(slot, self->text + at, removed);
+    if (inserted != 0) memcpy(slot + removed, bytes, inserted);
+    ++h->count;
+    h->applied = h->count;
+    h->coalesce = self->caret == self->anchor ? mode : 0;
+}
 /* -------------------------------------------------------------- the model */
 
 int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
@@ -103,7 +228,9 @@ int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
     hint = self->hint;
     actions = self->actions;
     multiline = self->multiline;
-    memset(self, 0, sizeof *self);
+    history_clear(self);
+    memset(self, 0, offsetof(rmgui_field_t, host));
+    self->preedit_length = self->preedit_cursor = self->preedit_start = self->preedit_end = 0;
     storage[length] = '\0';
     self->text = storage;
     self->hint = hint;
@@ -123,6 +250,8 @@ int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length)
     if (length > 0 && utf8_prefix(text, length, length) != length) return -1;
     if (length == self->length && (length == 0 || memcmp(self->text, text, length) == 0))
         return 0;
+    history_clear(self);
+    self->preedit_length = 0;
     memmove(self->text, text, length);
     self->text[length] = '\0';
     self->length = (uint32_t)length;
@@ -149,6 +278,7 @@ int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end)
 void rmgui_field_select_all(rmgui_field_t *self)
 {
     if (self == NULL || self->text == NULL) return;
+    history_break(self);
     self->anchor = 0;
     self->caret = self->length;
     self->nav_set = 0;
@@ -301,6 +431,8 @@ static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t rem
     field_edit_t edit = {at, removed, inserted};
     char *text = self->text;
 
+    history_note(self, at, removed, bytes, inserted);
+    self->preedit_length = 0;
     if (glyphs != NULL) {
         glyph_store_t s = field_store(glyphs);
         if (glyphs_note(&s, at, removed, text + at, NULL, inserted))
@@ -356,6 +488,79 @@ static int field_erase(rmgui_field_t *self, int backward, field_edit_t *edit,
     if (start == end) return 0;
     *edit = field_replace(self, start, end - start, NULL, 0, glyphs);
     return 1;
+}
+
+static int field_command(rmgui_field_t *self, rmgui_field_command_t command,
+                         rmgui_field_glyphs_t *glyphs)
+{
+    rmgui_field_history_t *h;
+    const rmgui_host_t *host;
+    uint32_t a, b;
+    if (self == NULL || self->text == NULL) return -1;
+    h = self->history;
+    host = self->host;
+    a = self->caret < self->anchor ? self->caret : self->anchor;
+    b = self->caret < self->anchor ? self->anchor : self->caret;
+    if (command == RMGUI_FIELD_COMMAND_UNDO || command == RMGUI_FIELD_COMMAND_REDO) {
+        int redo = command == RMGUI_FIELD_COMMAND_REDO;
+        size_t index;
+        rmgui_field_edit_t *r;
+        char *slot;
+        if (h == NULL || h->records == NULL || h->bytes == NULL ||
+            h->capacity == 0 || (redo ? h->applied == h->count : h->applied == 0))
+            return -1;
+        index = (h->first + h->applied - (redo ? 0u : 1u)) % h->capacity;
+        r = &h->records[index];
+        slot = h->bytes + index * h->stride;
+        if (r->at > self->length ||
+            (redo ? r->removed : r->inserted) > self->length - r->at ||
+            (uint64_t)self->length + (redo ? r->inserted : r->removed) >
+            (uint64_t)self->capacity + (redo ? r->removed : r->inserted)) return -1;
+        self->history = NULL;
+        field_replace(self, r->at, redo ? r->removed : r->inserted,
+                      redo ? slot + r->removed : slot,
+                      redo ? r->inserted : r->removed, glyphs);
+        self->history = h;
+        self->caret = redo ? r->after_caret : r->caret;
+        self->anchor = redo ? r->after_anchor : r->anchor;
+        if (redo) ++h->applied;
+        else --h->applied;
+        history_break(self);
+        return 0;
+    }
+    if (command == RMGUI_FIELD_COMMAND_SELECT_ALL) {
+        rmgui_field_select_all(self);
+        self->preedit_length = 0;
+        return 0;
+    }
+    if (command == RMGUI_FIELD_COMMAND_COPY || command == RMGUI_FIELD_COMMAND_CUT) {
+        if (a == b || host == NULL || host->clipboard_set == NULL ||
+            host->clipboard_set(host->context, self->text + a, b - a) != 0) return -1;
+        history_break(self);
+        if (command == RMGUI_FIELD_COMMAND_CUT)
+            field_replace(self, a, b - a, NULL, 0, glyphs);
+        history_break(self);
+        return 0;
+    }
+    if (command == RMGUI_FIELD_COMMAND_PASTE) {
+        size_t length = 0;
+        if (host == NULL || host->clipboard_get == NULL || self->clipboard == NULL ||
+            host->clipboard_get(host->context, self->clipboard,
+                                self->clipboard_capacity, &length) != 0 ||
+            length > self->clipboard_capacity || length > self->capacity - self->length + b - a ||
+            utf8_prefix(self->clipboard, length, length) != length) return -1;
+        history_break(self);
+        if (length != 0 || a != b)
+            field_replace(self, a, b - a, self->clipboard, (uint32_t)length, glyphs);
+        history_break(self);
+        return 0;
+    }
+    return -1;
+}
+
+int rmgui_field_command(rmgui_field_t *self, rmgui_field_command_t command)
+{
+    return field_command(self, command, NULL);
 }
 
 /* --------------------------------------------------------- the text flow */
@@ -468,7 +673,7 @@ static int flow_row(const field_flow_t *f, uint32_t start, rmgui_field_row_t *ro
     if (rmgui_text_flow_line_prefix(f->text, f->length, start, f->metrics->font_px,
                                     f->wrap_w, rmgui_font_measure_layout,
                                     rmgui_font_measure_prefix, f->metrics->font,
-                                    &line) != 0 ||
+                                    NULL, 0, &line) != 0 ||
         line.next <= start || line.next > f->length || line.end < start ||
         line.end > line.next)
         return -1;
@@ -1076,6 +1281,36 @@ static void paint_row(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_
     }
 }
 
+/* Preedit occupies the insertion column without mutating committed text or
+ * its wrap cache. The suffix on this row moves right; clipping bounds the
+ * transient IME run until TEXT commits and reflows it. */
+static void paint_preedit_row(rmgui_target_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                              unsigned index, rmgui_rect_t clip)
+{
+    const rmgui_field_row_t *row = &layout->row[index - layout->base];
+    uint32_t at = self->caret < row->end ? self->caret : row->end;
+    int px = layout->metrics.font_px;
+    int y = layout->content.y + (int)(index - layout->first) * layout->metrics.line_height;
+    int x = layout->content.x;
+    int width, sel0, sel1;
+    rmgui_font_draw_to(font, fb, clip, x, y, self->text + row->start,
+                       at - row->start, px, rs->text);
+    x += rmgui_font_measure(font, self->text + row->start, at - row->start, px);
+    width = rmgui_font_measure(font, self->preedit, self->preedit_length, px);
+    rmgui_font_draw_to(font, fb, clip, x, y, self->preedit, self->preedit_length, px, rs->text);
+    rmgui__paint_rule_to(fb, x, y + layout->metrics.line_height - 1, width, 1, clip, rs->text);
+    sel0 = rmgui_font_measure(font, self->preedit, self->preedit_start, px);
+    sel1 = rmgui_font_measure(font, self->preedit, self->preedit_end, px);
+    if (sel1 > sel0) {
+        rmgui_rect_t selected = {x + sel0, y, sel1 - sel0, layout->metrics.line_height};
+        invert(fb, rmgui_rect_intersect(selected, clip));
+    }
+    rmgui_font_draw_to(font, fb, clip, x + width, y, self->text + at,
+                       row->end - at, px, rs->text);
+}
+
 /* Glyph motion geometry, in Q16 fixed point (Q16 is 1). */
 #define Q16 65536
 /* Size a landing glyph starts at over its own, in percent. */
@@ -1494,19 +1729,24 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
         paint_actions(fb, font, rs, self, layout, visible);
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
-    if (self->length == 0 && self->hint != NULL)
+    if (self->length == 0 && self->hint != NULL && self->preedit_length == 0)
         rmgui_font_draw_to(font, fb, text_clip, layout->content.x, layout->content.y, self->hint,
                         strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
     for (index = layout->first; index < end; ++index) {
-        if (glyphs != NULL && row_animated(glyphs, layout, (int)(index - layout->base)))
+        if (self->preedit_length != 0 && index == layout->caret_row)
+            paint_preedit_row(fb, font, rs, self, layout, index, text_clip);
+        else if (glyphs != NULL && row_animated(glyphs, layout, (int)(index - layout->base)))
             paint_row_glyphs(fb, font, rs, self, layout, index, text_clip, glyphs, mode);
         else
             paint_row(fb, font, rs, self, layout, index, text_clip);
     }
     caret_x = layout->caret_x;
-    if (glyphs != NULL && layout->caret_in_view)
+    if (self->preedit_length != 0)
+        caret_x += rmgui_font_measure(font, self->preedit, self->preedit_cursor,
+                                      layout->metrics.font_px);
+    else if (glyphs != NULL && layout->caret_in_view)
         caret_x += ghost_shift(glyphs, layout, font, (int)(layout->caret_row - layout->base),
                                layout->caret, glyphs->caret_after_ghost);
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
@@ -1769,7 +2009,32 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
     }
     self->capture = CAPTURE_TEXT;
     if (!current) return;
-    self->caret = self->anchor = byte_at(layout, self, x, y);
+    history_break(self);
+    self->preedit_length = 0;
+    self->caret = byte_at(layout, self, x, y);
+    if (!(in->u.pointer.mods & RMGUI_INPUT_MOD_SHIFT)) self->anchor = self->caret;
+    if (in->u.pointer.clicks >= 3) {
+        self->anchor = self->caret;
+        while (self->anchor > 0 && self->text[self->anchor - 1] != '\n') --self->anchor;
+        while (self->caret < self->length && self->text[self->caret] != '\n') ++self->caret;
+    } else if (in->u.pointer.clicks == 2) {
+        unsigned c;
+        uint32_t before;
+        if (self->caret == self->length && self->caret != 0)
+            self->caret = prev_boundary(self->text, self->caret);
+        c = word_class(self->text, self->length, self->caret);
+        self->anchor = self->caret;
+        while (c != 4 && self->anchor > 0) {
+            before = prev_boundary(self->text, self->anchor);
+            if (word_class(self->text, self->length, before) != c) break;
+            self->anchor = before;
+        }
+        if (self->caret < self->length)
+            self->caret = next_boundary(self->text, self->length, self->caret);
+        while (c != 4 && self->caret < self->length &&
+               word_class(self->text, self->length, self->caret) == c)
+            self->caret = next_boundary(self->text, self->length, self->caret);
+    }
     self->view_explicit = 0;
     self->nav_set = 0;
     layout_after_move(layout, self);
@@ -1822,10 +2087,20 @@ static void move_caret(rmgui_field_t *self, rmgui_input_key_t key, unsigned mods
     uint32_t high = self->caret < self->anchor ? self->anchor : self->caret;
     int extend = (mods & RMGUI_INPUT_MOD_SHIFT) != 0;
     uint32_t caret = self->caret;
+    history_break(self);
+    self->preedit_length = 0;
 
-    if (key == RMGUI_INPUT_KEY_HOME) caret = 0;
-    else if (key == RMGUI_INPUT_KEY_END) caret = self->length;
-    else if (!extend && low != high) caret = key == RMGUI_INPUT_KEY_LEFT ? low : high;
+    if (key == RMGUI_INPUT_KEY_HOME) {
+        if (mods & RMGUI_INPUT_MOD_ALT)
+            while (caret > 0 && self->text[caret - 1] != '\n') --caret;
+        else caret = 0;
+    } else if (key == RMGUI_INPUT_KEY_END) {
+        if (mods & RMGUI_INPUT_MOD_ALT)
+            while (caret < self->length && self->text[caret] != '\n') ++caret;
+        else caret = self->length;
+    } else if (!extend && low != high) caret = key == RMGUI_INPUT_KEY_LEFT ? low : high;
+    else if (mods & (RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT))
+        caret = word_edge(self, caret, key == RMGUI_INPUT_KEY_RIGHT);
     else if (key == RMGUI_INPUT_KEY_LEFT) caret = prev_boundary(self->text, caret);
     else caret = next_boundary(self->text, self->length, caret);
     self->caret = caret;
@@ -1891,6 +2166,35 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
 
     result->consumed = 1;
     switch (k) {
+    case RMGUI_INPUT_KEY_CHAR: {
+        rmgui_field_command_t command;
+        uint32_t cp = in->u.key.codepoint;
+        uint8_t revision = self->revision;
+        if (!(in->u.key.mods & (RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_META))) {
+            result->consumed = 0;
+            return;
+        }
+        if (cp >= 'A' && cp <= 'Z') cp += 'a' - 'A';
+        switch (cp) {
+        case 'a': command = RMGUI_FIELD_COMMAND_SELECT_ALL; break;
+        case 'c': command = RMGUI_FIELD_COMMAND_COPY; break;
+        case 'x': command = RMGUI_FIELD_COMMAND_CUT; break;
+        case 'v': command = RMGUI_FIELD_COMMAND_PASTE; break;
+        case 'y': command = RMGUI_FIELD_COMMAND_REDO; break;
+        case 'z': command = in->u.key.mods & RMGUI_INPUT_MOD_SHIFT ?
+                          RMGUI_FIELD_COMMAND_REDO : RMGUI_FIELD_COMMAND_UNDO; break;
+        default: result->consumed = 0; return;
+        }
+        if (field_command(self, command, glyphs) != 0) return;
+        if (revision != self->revision) {
+            rmgui_field_metrics_t metrics = layout->metrics;
+            rmgui_rect_t box = layout->box;
+            if (rmgui_field_layout(self, &metrics, box, layout) != 0) layout->valid = 0;
+            result->kind = RMGUI_INPUT_RESULT_CHANGE;
+        } else layout_after_move(layout, self);
+        result->repaint = 1;
+        return;
+    }
     case RMGUI_INPUT_KEY_LEFT:
     case RMGUI_INPUT_KEY_RIGHT:
     case RMGUI_INPUT_KEY_HOME:
@@ -1905,11 +2209,26 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
         return;
     case RMGUI_INPUT_KEY_BACKSPACE:
     case RMGUI_INPUT_KEY_DELETE:
+        if ((in->u.key.mods & (RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT)) &&
+            self->anchor == self->caret) {
+            uint32_t edge = word_edge(self, self->caret, k == RMGUI_INPUT_KEY_DELETE);
+            uint32_t a = edge < self->caret ? edge : self->caret;
+            uint32_t b = edge < self->caret ? self->caret : edge;
+            history_break(self);
+            if (a != b) {
+                edit = field_replace(self, a, b - a, NULL, 0, glyphs);
+                edited(layout, self, edit, current, result);
+            }
+            history_break(self);
+            return;
+        }
         if (field_erase(self, k == RMGUI_INPUT_KEY_BACKSPACE, &edit, glyphs))
             edited(layout, self, edit, current, result);
         return;
     case RMGUI_INPUT_KEY_UP:
     case RMGUI_INPUT_KEY_DOWN:
+        history_break(self);
+        self->preedit_length = 0;
         if (!self->multiline) {
             result->consumed = 0;
             return;
@@ -1928,6 +2247,11 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
             edited(layout, self, edit, current, result);
         return;
     case RMGUI_INPUT_KEY_ESCAPE:
+        history_break(self);
+        if (self->preedit_length != 0) {
+            self->preedit_length = 0;
+            result->repaint = 1;
+        }
         if (self->anchor != self->caret) {
             self->anchor = self->caret;
             layout_after_move(layout, self);
@@ -1946,7 +2270,7 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
                                         rmgui_rect_t rect, const rmgui_input_t *in,
                                         rmgui_field_glyphs_t *glyphs)
 {
-    rmgui_input_result_t result = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t result = {0};
     int disabled;
     field_edit_t edit;
 
@@ -1957,6 +2281,11 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
     case RMGUI_INPUT_KIND_FOCUS_IN:
     case RMGUI_INPUT_KIND_FOCUS_OUT:
         result.consumed = 1;
+        history_break(self);
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT && self->preedit_length != 0) {
+            self->preedit_length = 0;
+            result.repaint = 1;
+        }
         set_state(self, RMGUI_STYLE_STATE_FOCUSED, in->kind == RMGUI_INPUT_KIND_FOCUS_IN,
                   &result);
         if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) end_capture(self, layout, &result);
@@ -1988,16 +2317,64 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
     case RMGUI_INPUT_KIND_KEY:
         if (!disabled) key(self, layout, in, &result, glyphs);
         break;
-    case RMGUI_INPUT_KIND_TEXT: {
-        int current = layout_current(layout, self);
-        if (disabled) break;
-        result.consumed = 1;
-        if (field_insert(self, in->u.text.utf8, in->u.text.length, &edit, glyphs))
-            edited(layout, self, edit, current, &result);
+    case RMGUI_INPUT_KIND_COMPOSITION: {
+        size_t n = in->u.composition.length;
+        size_t cursor = in->u.composition.cursor;
+        size_t a = in->u.composition.selection_start, b = in->u.composition.selection_end;
+        const char *text = in->u.composition.utf8;
+        if (disabled || n > self->preedit_capacity || cursor > n || a > b || b > n ||
+            (n != 0 && (text == NULL || self->preedit == NULL)) ||
+            (n != 0 && utf8_prefix(text, n, n) != n) ||
+            (cursor < n && is_continuation((unsigned char)text[cursor])) ||
+            (a < n && is_continuation((unsigned char)text[a])) ||
+            (b < n && is_continuation((unsigned char)text[b]))) break;
+        if (n != 0) memmove(self->preedit, text, n);
+        self->preedit_length = n;
+        self->preedit_cursor = cursor;
+        self->preedit_start = a; self->preedit_end = b;
+        history_break(self);
+        result.consumed = result.repaint = 1;
         break;
     }
+    case RMGUI_INPUT_KIND_TEXT: {
+        int current = layout_current(layout, self);
+        int committing = self->preedit_length != 0;
+        if (disabled) break;
+        result.consumed = 1;
+        if (self->preedit_length != 0) {
+            self->preedit_length = 0;
+            history_break(self);
+            result.repaint = 1;
+        }
+        if (field_insert(self, in->u.text.utf8, in->u.text.length, &edit, glyphs))
+            edited(layout, self, edit, current, &result);
+        if (committing) history_break(self);
+        break;
+    }
+    default:
+        break;
     }
     result.captured = self->capture != CAPTURE_NONE;
+    if ((in->kind == RMGUI_INPUT_KIND_POINTER_MOVE ||
+         in->kind == RMGUI_INPUT_KIND_POINTER_PRESS ||
+         in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) && !disabled &&
+        layout_current(layout, self) &&
+        contains((rmgui_rect_t){layout->content.x, layout->content.y,
+                 layout->wrap_w, layout->content.h}, in->u.pointer.x, in->u.pointer.y))
+        result.cursor = RMGUI_CURSOR_TEXT;
+    if (self->host != NULL) {
+        if (result.cursor != RMGUI_CURSOR_NONE && self->host->request_cursor != NULL)
+            self->host->request_cursor(self->host->context, result.cursor);
+        if (layout_current(layout, self) && layout->caret_in_view &&
+            self->host->text_input_rect != NULL) {
+            rmgui_rect_t caret_rect = {layout->content.x + layout->caret_x,
+                layout->content.y + layout->caret_y, 1, layout->metrics.line_height};
+            if (self->preedit_length != 0)
+                caret_rect.x += rmgui_font_measure(layout->metrics.font, self->preedit,
+                    self->preedit_cursor, layout->metrics.font_px);
+            self->host->text_input_rect(self->host->context, caret_rect);
+        }
+    }
     return result;
 }
 
@@ -2011,7 +2388,7 @@ rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgu
                                               rmgui_field_layout_t *layout, rmgui_rect_t rect,
                                               const rmgui_input_t *in)
 {
-    rmgui_input_result_t result = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t result = {0};
 
     if (glyphs == NULL || self == NULL || layout == NULL || in == NULL || self->text == NULL)
         return result;
@@ -2043,8 +2420,7 @@ int rmgui_field_glyphs_is_moving(const rmgui_field_glyphs_t *glyphs)
 static int label_valid(const rmgui_label_text_t *label)
 {
     return label != NULL && (label->text != NULL || label->length == 0) &&
-           (label->runs != NULL || label->run_count == 0) &&
-           label->length < RMGUI_TEXT_MEASURE_CAP;
+           (label->runs != NULL || label->run_count == 0);
 }
 
 static glyph_store_t label_store(rmgui_label_glyphs_t *g)
@@ -2111,25 +2487,28 @@ int rmgui_label_glyphs_is_moving(const rmgui_label_glyphs_t *glyphs)
     return glyphs != NULL && glyphs->count > 0;
 }
 
-/* Bits of the ghosts of `p` lying on the row that starts at `start` and is
- * followed by the row at `next` (NO_ROW after the last). */
-static uint32_t label_row_ghosts(const glyph_paint_t *p, uint32_t start, uint32_t next)
+/* Bits of the ghosts of `p` on this row; the last row includes its end. */
+static uint32_t label_row_ghosts(const glyph_paint_t *p, size_t start,
+                                size_t next, int more)
 {
     uint32_t ghosts = 0;
     unsigned i;
 
     for (i = 0; i < p->count; ++i)
-        if (p->glyph[i].ghost_length > 0 && p->glyph[i].at >= start && p->glyph[i].at < next)
+        if (p->glyph[i].ghost_length > 0 && p->glyph[i].at >= start &&
+            (!more || p->glyph[i].at < next))
             ghosts |= (uint32_t)1u << i;
     return ghosts;
 }
 
-static int label_row_inserts(const glyph_paint_t *p, const rmgui_field_row_t *row)
+static int label_row_inserts(const glyph_paint_t *p, size_t start, size_t end)
 {
     unsigned i;
 
     for (i = 0; i < p->count; ++i)
-        if (insertion_on_row(row, &p->glyph[i])) return 1;
+        if (p->glyph[i].length > 0 && p->glyph[i].at < end &&
+            (uint64_t)p->glyph[i].at + p->glyph[i].length > start)
+            return 1;
     return 0;
 }
 
@@ -2138,26 +2517,18 @@ void rmgui_label_glyphs_paint_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_r
                               const rmgui_label_text_t *label, const rmgui_label_glyphs_t *glyphs,
                               rmgui_field_glyphs_mode_t mode)
 {
-    rmgui_field_metrics_t metrics;
-    field_flow_t f;
     glyph_paint_t p;
-    rmgui_field_row_t row;
+    rmgui_text_line_t row;
     rmgui_rect_t visible;
-    uint32_t start = 0, next;
+    size_t start = 0, next;
     int64_t y, bottom;
+    int more = 1;
     int line_height, shift;
 
     if (fb == NULL || font == NULL || font_px < 1 || !label_valid(label)) return;
     visible = rmgui_rect_intersect(rect, clip);
     line_height = rmgui_font_line_height(font_px);
     if (visible.w <= 0 || visible.h <= 0) return;
-    memset(&metrics, 0, sizeof metrics);
-    metrics.font = font;
-    metrics.font_px = font_px;
-    f.text = label->text;
-    f.length = label->length;
-    f.metrics = &metrics;
-    f.wrap_w = wrap_w;
     memset(&p, 0, sizeof p);
     p.fb = fb;
     p.font = font;
@@ -2176,16 +2547,25 @@ void rmgui_label_glyphs_paint_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_r
         p.count = glyphs->count;
     }
     bottom = (int64_t)visible.y + visible.h;
-    for (y = rect.y; start != NO_ROW && y < bottom; y += line_height, start = next) {
+    for (y = rect.y; more && y < bottom; y += line_height, start = next) {
         uint32_t ghosts;
-        if (flow_row(&f, start, &row, &next) != 0) return;
+        if (rmgui_text_flow_line_prefix(label->text ? label->text : "",
+                label->length, start, font_px, wrap_w,
+                rmgui_font_measure_layout, rmgui_font_measure_prefix,
+                font, NULL, 0, &row) != 0)
+            return;
+        next = row.next;
+        more = next > start && (next < label->length ||
+            (label->length > 0 && label->text[label->length - 1u] == '\n'));
         if (y + line_height <= visible.y) continue;
-        ghosts = label_row_ghosts(&p, start, next);
-        if ((ghosts != 0 || label_row_inserts(&p, &row)) &&
-            paint_glyph_row(&p, row.start, row.end, ghosts, rect.x, (int)y, &shift) == 0)
+        ghosts = label_row_ghosts(&p, start, next, more);
+        if ((ghosts != 0 || label_row_inserts(&p, start, row.end)) &&
+            paint_glyph_row(&p, (uint32_t)start, (uint32_t)row.end, ghosts,
+                            rect.x, (int)y, &shift) == 0)
             continue;
-        if (row.end > row.start)
-            draw_inked(fb, font, visible, rect.x, (int)y, label->text, row.start, row.end, font_px,
+        if (row.end > start)
+            draw_inked(fb, font, visible, rect.x, (int)y, label->text,
+                       (uint32_t)start, (uint32_t)row.end, font_px,
                        &p.ink, 0, 0);
     }
 }

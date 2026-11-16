@@ -268,7 +268,7 @@ static void check_zero_and_mixed(void)
         do {
             rmgui_text_line_t line;
             CHECK(rmgui_text_flow_line_prefix(text, length, offset, 16, max,
-                  rmgui_font_measure_layout, rmgui_font_measure_prefix, &font, &line) == 0);
+                  rmgui_font_measure_layout, rmgui_font_measure_prefix, &font, NULL, 0, &line) == 0);
             CHECK(line.next > offset);
             CHECK(line.width == rmgui_font_measure(&font, text + offset, line.end - offset, 16));
             if (line.width > widest) widest = line.width;

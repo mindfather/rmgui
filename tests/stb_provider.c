@@ -119,7 +119,7 @@ static int check_wrap(void)
                 rmgui_text_line_t line;
                 if (rmgui_text_flow_line_prefix(text, length, offset, px, max_w,
                         rmgui_font_measure_layout, rmgui_font_measure_prefix,
-                        &g_font, &line) != 0 || line.next <= offset)
+                        &g_font, NULL, 0, &line) != 0 || line.next <= offset)
                     break;
                 flow_w = line.width > flow_w ? line.width : flow_w;
                 flow_h += line.height;

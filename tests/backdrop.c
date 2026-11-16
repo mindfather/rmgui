@@ -151,9 +151,9 @@ static void check_palette_refusals(void)
     rmgui_backdrop_stop_t ok[2] = {{0, {1, 2, 3, 4}}, {255, {5, 6, 7, 8}}};
     rmgui_backdrop_stop_t equal[2] = {{9, {1, 2, 3, 4}}, {9, {5, 6, 7, 8}}};
     rmgui_backdrop_stop_t down[3] = {{1, {1, 2, 3, 4}}, {50, {5, 6, 7, 8}}, {40, {0, 0, 0, 0}}};
-    rmgui_backdrop_stop_t many[RMGUI_BACKDROP_STOPS_MAX + 1];
-    for (int i = 0; i <= RMGUI_BACKDROP_STOPS_MAX; ++i)
-        many[i] = (rmgui_backdrop_stop_t){(uint8_t)(i * 20), {9, 9, 9, 9}};
+    rmgui_backdrop_stop_t many[257];
+    for (int i = 0; i < 257; ++i)
+        many[i] = (rmgui_backdrop_stop_t){(uint8_t)i, {(uint8_t)i, 9, 9, 255}};
     struct {
         const rmgui_backdrop_stop_t *stops;
         size_t count;
@@ -161,7 +161,7 @@ static void check_palette_refusals(void)
     } cases[] = {
         {NULL, 2, "NULL stops"},
         {ok, 0, "count 0"},
-        {many, RMGUI_BACKDROP_STOPS_MAX + 1, "count above STOPS_MAX"},
+        {many, 257, "count exceeds uint8_t index domain"},
         {equal, 2, "equal at"},
         {down, 3, "decreasing at"},
     };
@@ -175,8 +175,10 @@ static void check_palette_refusals(void)
     }
     expect(rmgui_backdrop_palette(NULL, ok, 2) == -1, "a NULL out is refused", "NULL out");
     p = sentinel;
-    expect(rmgui_backdrop_palette(&p, many, RMGUI_BACKDROP_STOPS_MAX) == 0,
-           "exactly STOPS_MAX stops are accepted", "count == STOPS_MAX");
+    expect(rmgui_backdrop_palette(&p, many, 256) == 0 &&
+               color_equal(p.colors[128], many[128].color) &&
+               color_equal(p.colors[255], many[255].color),
+           "all 256 representable stops are accepted", "borrowed stop array");
 }
 
 /* -------------------------------------------------------------- radial */

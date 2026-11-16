@@ -193,7 +193,7 @@ static int add_layer(rmgui_layout_node_t *node, int cell,
                      int pointer_x, int pointer_y)
 {
     rmgui_layout_overlay_t overlay;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
 
     memset(&overlay, 0, sizeof overlay);
     overlay.anchor_id = anchor_id;
@@ -379,10 +379,10 @@ static int layer_of(const rmgui_layout_snapshot_t *s, size_t index)
 {
     int node = (int)index;
     int depth;
-    for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; node >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         size_t i;
         for (i = 0; i < s->overlay_count; ++i) {
-            if (s->overlay_layers[i].node == (uint16_t)node)
+            if (s->overlay_layers[i].node == (uint32_t)node)
                 return (int)i;
         }
         node = rmgui_layout_links(&g.kernel, (size_t)node).parent;

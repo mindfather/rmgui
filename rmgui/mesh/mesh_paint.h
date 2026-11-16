@@ -4,8 +4,6 @@
 
 #include "mesh.h"
 
-/* Largest device-pixel width/height accepted by the software renderer. */
-#define RMGUI_MESH_MAX_DIMENSION 1024
 
 /* Orthographic camera: world-space eye/target/up and vertical view span.
  * Forward is target-eye; right=cross(forward,up). All fields must be finite;
@@ -60,9 +58,12 @@ rmgui_mesh_style_t rmgui_mesh_style_default(void);
  * Material RGBA is replaced with opaque fill only at paint time; models and
  * instances remain unchanged. */
 rmgui_mesh_style_t rmgui_mesh_style_start_orb(int hovered);
-/* Return scratch bytes for width,height and supersample (1,2,4), or zero for
- * invalid/excessive dimensions. Scratch must have malloc/max_align_t alignment. */
-size_t rmgui_mesh_scratch_size(int width, int height, int supersample);
+/* Return complete caller scratch bytes for this model and dimensions, or zero
+ * for invalid input/size_t overflow. Sampled width and height must fit int;
+ * there is no library dimension budget. Scratch requires max_align_t alignment.
+ * Callers impose hostile-work budgets before querying or painting. */
+size_t rmgui_mesh_scratch_size(const rmgui_mesh_model_t *model,
+    int width, int height, int supersample);
 /* Paint into intersection(rect,clip,fb), leaving outside pixels unchanged.
  * Caller owns aligned scratch of the size query; it must not overlap model,
  * instance, or fb. No allocation. Complete preflight precedes any fb write;

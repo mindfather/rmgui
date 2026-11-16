@@ -21,7 +21,7 @@
  * surface needs no windowing dependency to be shown or proved; only a
  * window host links one.
  *
- * Bounding: the whole vocabulary on one page needs more than RMGUI_LAYOUT_MAX_NODES
+ * Bounding: the whole vocabulary on one page needs more than RMGUI_SHOWCASE_NODE_CAPACITY
  * nodes, so the surface is paged — one page per style class, the
  * kernel-vocabulary page and one page per remaining area of the public
  * surface — and rmgui_showcase_node_count() reports the arranged node count
@@ -75,11 +75,12 @@
  * count is the table's length, asserted against this macro where the table
  * is declared; the gate requires each class on exactly one default page.
  * ELEMENTS groups controls and interactive surfaces; LIBRARY groups their
- * supporting machinery. Each bank fits RMGUI_TAB_MAX tabs. Page numbers
+ * supporting machinery. Each bank uses host-provided tab storage. Page numbers
  * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 24
+#define RMGUI_SHOWCASE_PAGE_COUNT 30
 #define RMGUI_SHOWCASE_KERNEL_PAGE 15
+#define RMGUI_SHOWCASE_NODE_CAPACITY 512
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */
@@ -93,17 +94,16 @@
 /*
  * Control rows one inspector tab holds: every schema field of its group, in
  * one scrolled column. A whole-snapshot inspector has hundreds of nodes and
- * does not fit under RMGUI_LAYOUT_MAX_NODES, so the schema is split into
+ * does not fit under RMGUI_SHOWCASE_NODE_CAPACITY, so the schema is split into
  * groups (tabs); the largest group must fit here, and a group that does not
  * refuses the frame with a diagnostic rather than dropping rows.
  */
 #define RMGUI_SHOWCASE_MAX_VARIABLES 64
 /* Channels of one control row: four for a colour, one for a metric. */
 #define RMGUI_SHOWCASE_MAX_CHANNELS 4
-/* The cap holds the largest document the decoder accepts
- * (RMGUI_STYLE_MAX_BYTES) and its NUL, so every declaration the page
- * can import it can also export, skins included, without silent truncation. */
-#define RMGUI_SHOWCASE_EXPORT_CAP (RMGUI_STYLE_MAX_BYTES + 1u)
+/* Host-selected import/export budget, including a terminating NUL.
+ * The library codecs accept independently chosen per-call limits. */
+#define RMGUI_SHOWCASE_EXPORT_CAP (RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u)
 /* Bytes the showcase clipboard holds, its NUL included. */
 #define RMGUI_SHOWCASE_CLIPBOARD_CAP 16384
 /*
@@ -287,7 +287,7 @@ void rmgui_showcase_seed(uint32_t seed);
 /* The CLOCK receipt body: `clock=<ms> wake=<ms> seed=<n>`, the wake as
  * rmgui_showcase_advance(0) reports it. */
 const char *rmgui_showcase_clock_line(void);
-/* Arranged nodes of the live page; the RMGUI_LAYOUT_MAX_NODES bound is asserted on it. */
+/* Arranged nodes of the live page; the RMGUI_SHOWCASE_NODE_CAPACITY bound is asserted on it. */
 int rmgui_showcase_node_count(void);
 int rmgui_showcase_specimen_count(void);
 int rmgui_showcase_specimen(int index, rmgui_specimen_t *out);

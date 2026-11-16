@@ -383,7 +383,7 @@ static void paste(void)
         return;
     }
     bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
-    if (bytes > 1 && (unsigned)bytes - 1u > RMGUI_STYLE_MAX_BYTES) {
+    if (bytes > 1 && (unsigned)bytes - 1u > RMGUI_STYLE_DEFAULT_MAX_BYTES) {
         say("clipboard text is over the style cap; not pasted");
     } else if (bytes > 1 && (text = malloc((size_t)bytes)) != NULL) {
         (void)WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, bytes, NULL, NULL);
@@ -409,13 +409,13 @@ static void import_file(const WCHAR *path)
     }
     /* One byte past the cap, so the decoder refuses an oversized file with
      * its own diagnostic instead of reading a truncated one. */
-    text = malloc(RMGUI_STYLE_MAX_BYTES + 2u);
+    text = malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 2u);
     if (text == NULL) {
         fclose(in);
         say("out of memory for the import");
         return;
     }
-    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES + 1u, in);
+    got = fread(text, 1, RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u, in);
     if (ferror(in)) {
         say("could not read the chosen file");
     } else {

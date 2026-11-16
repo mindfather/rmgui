@@ -1074,7 +1074,7 @@ static rmgui_skin_t declaration(const char *sheet, rmgui_skin_part_t part,
 {
     rmgui_skin_t s;
     memset(&s, 0, sizeof s);
-    (void)snprintf(s.sheet, sizeof s.sheet, "%s", sheet);
+    s.sheet = sheet;
     s.source = source;
     s.tier_percent = 100;
     s.target = RMGUI_SKIN_TARGET_PROGRESS;

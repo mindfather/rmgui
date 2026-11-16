@@ -448,7 +448,7 @@ static uint8_t *row_at(const rmgui_fb_t *fb, int y)
 int rmgui_backdrop_palette(rmgui_backdrop_palette_t *out,
                            const rmgui_backdrop_stop_t *stops, size_t count)
 {
-    if (out == NULL || stops == NULL || count == 0 || count > RMGUI_BACKDROP_STOPS_MAX)
+    if (out == NULL || stops == NULL || count == 0 || count > (size_t)UINT8_MAX + 1)
         return -1;
     for (size_t s = 1; s < count; ++s) {
         if (stops[s].at <= stops[s - 1].at)

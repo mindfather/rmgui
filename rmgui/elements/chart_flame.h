@@ -26,9 +26,6 @@ typedef struct {
     int32_t value;
 } rmgui_chart_frame_t;
 
-/* Rows (depths) a flame chart paints at most; deeper frames are dropped. */
-#define RMGUI_CHART_FLAME_MAX_DEPTH 64
-
 /*
  * Paints the icicle of `frames[0, count)`: root frames (parent -1) on the
  * top row share `rect`'s width proportionally to their values against
@@ -39,8 +36,7 @@ typedef struct {
  * wider). Row depth d spans y rect.y + d*rect.h/(max_depth+1) to
  * rect.y + (d+1)*rect.h/(max_depth+1) over the deepest painted depth
  * max_depth. A frame with a non-positive value, an invalid parent (out of
- * range, itself, or a cycle), or a depth at or beyond
- * RMGUI_CHART_FLAME_MAX_DEPTH is not painted, nor are its descendants'
+ * range, itself, or a cycle) is not painted, nor are its descendants'
  * widths derived from it (they still resolve through their own chain).
  *
  * A frame at depth d paints rs->series[d % 6] blended d steps toward
@@ -51,7 +47,9 @@ typedef struct {
  * centred in the cell, and clipped to the cell.
  *
  * NULL fb, rs or frames, zero count, an empty rect, or total <= 0 paints
- * nothing; a NULL font paints the cells without their labels. Pixels are
+ * nothing. Count must fit INT32_MAX, the parent-index type ceiling; larger
+ * counts are refused without painting. Ancestor walks use no scratch.
+ * A NULL font paints the cells without their labels. Pixels are
  * written only inside clip ∩ rect.
  */
 void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,

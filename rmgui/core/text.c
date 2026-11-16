@@ -1,4 +1,4 @@
-/* text.c — shared bounded paragraph line breaking. Offset and returned
+/* text.c — shared paragraph line breaking. Offset and returned
  * endpoints are UTF-8 boundaries; the measure seams are supplied per call. */
 #include "text.h"
 
@@ -38,14 +38,14 @@ static int text_break_anywhere(const char *text, size_t offset, size_t end,
 
 static int text_flow_fallback(const char *text, size_t length, size_t offset,
     int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
-    rmgui_text_line_t *line)
+    char *candidate, size_t capacity, rmgui_text_line_t *line)
 {
-    char candidate[RMGUI_TEXT_MEASURE_CAP];
-    if (!text || !measure || !line || length >= sizeof candidate ||
-        offset > length)
+    if (!text || !measure || !line || !candidate || offset > length)
         return -1;
     size_t limit = offset;
     while (limit < length && text[limit] != '\n') ++limit;
+    if (limit - offset >= capacity)
+        return -1;
     memcpy(candidate, text + offset, limit - offset);
     candidate[limit - offset] = 0;
     *line = (rmgui_text_line_t){offset, offset, 0, 0};
@@ -109,16 +109,17 @@ static int text_break_anywhere_prefix(
     return 0;
 }
 
-int rmgui_text_flow_line_prefix(
+static int text_flow_prefix(
     const char *text, size_t length, size_t offset, int font_px, int max_w,
     rmgui_text_measure_fn measure, rmgui_text_prefix_fn prefix,
-    const void *userdata, rmgui_text_line_t *line)
+    const void *userdata, char *scratch, size_t scratch_capacity,
+    rmgui_text_line_t *line)
 {
     if (!prefix)
         return text_flow_fallback(text, length, offset, font_px, max_w,
-                                  measure, userdata, line);
-    if (!text || !measure || !line || length >= RMGUI_TEXT_MEASURE_CAP ||
-        offset > length)
+                                  measure, userdata, scratch, scratch_capacity,
+                                  line);
+    if (!text || !line || offset > length)
         return -1;
     rmgui_text_prefix_cursor_t cursor;
     memset(&cursor, 0, sizeof(cursor));
@@ -156,10 +157,24 @@ int rmgui_text_flow_line_prefix(
     return 0;
 }
 
-int rmgui_text_flow_line(const char *text, size_t length, size_t offset,
-    int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
+int rmgui_text_flow_line_prefix(
+    const char *text, size_t length, size_t offset, int font_px, int max_w,
+    rmgui_text_measure_fn measure, rmgui_text_prefix_fn prefix,
+    const void *userdata, char *scratch, size_t scratch_capacity,
     rmgui_text_line_t *line)
 {
-    return text_flow_fallback(text, length, offset, font_px, max_w,
-                              measure, userdata, line);
+    rmgui_text_line_t result;
+    if (!line || text_flow_prefix(text, length, offset, font_px, max_w,
+            measure, prefix, userdata, scratch, scratch_capacity, &result) != 0)
+        return -1;
+    *line = result;
+    return 0;
+}
+
+int rmgui_text_flow_line(const char *text, size_t length, size_t offset,
+    int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
+    char *scratch, size_t scratch_capacity, rmgui_text_line_t *line)
+{
+    return rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
+        measure, NULL, userdata, scratch, scratch_capacity, line);
 }

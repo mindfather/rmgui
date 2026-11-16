@@ -34,7 +34,7 @@ typedef struct {
     .triangle_count = (m)->triangle_count, .draw_count = (m)->draw_count, \
     .channel_count = (m)->channel_count, .vertices = (m)->vertices, \
     .primitives = (m)->primitives, .materials = (m)->materials, \
-    .nodes = (m)->nodes, .atlas = (m)->atlas, .owner = (m), .owner_size = sizeof *(m)
+    .nodes = (m)->nodes, .atlas = (m)->atlas, .owner = (m), .owner_size = (m)->storage_size
 
 static inline rmgui_mesh_render_model_t rmgui_mesh_render_legacy(const rmgui_mesh_model_t *m)
 {

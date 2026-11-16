@@ -148,7 +148,7 @@ static int focus_inside(void)
     int depth;
     if (!s.built)
         return 0;
-    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; index >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         if ((size_t)index == s.node)
             return 1;
         index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
@@ -359,7 +359,7 @@ int settings_build(int root_layer)
     rmgui_layout_node_t node;
     rmgui_rect_t frame;
     insets_t in;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
     size_t index = 0;
     int choice;
 
@@ -712,7 +712,7 @@ static int add_choice_popup(settings_choice_t choice, int layer)
     rmgui_layout_overlay_t overlay;
     rmgui_layout_node_t popup;
     rmgui_style_resolved_t rs;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
     size_t popup_index = 0;
     unsigned i;
 
@@ -975,7 +975,7 @@ static int row_of(size_t index)
     int node = (int)index;
     int depth;
     int row;
-    for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; node >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         int parent = rmgui_layout_links(&g.kernel, (size_t)node).parent;
         if (parent >= 0 && g.roles[parent].role == ROLE_SECTION)
             break;

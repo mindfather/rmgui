@@ -53,14 +53,13 @@ static void apply_constants(rmgui_motion_spring_t *spring,
                             const rmgui_style_motion_resolved_t *style)
 {
     spring->stiffness = style->spring_stiffness == 0 ? 1 : style->spring_stiffness;
-    spring->damping = (uint16_t)clamp(style->spring_damping, 1,
-                                      RMGUI_MOTION_SPRING_DAMPING_MAX);
+    spring->damping = style->spring_damping == 0 ? 1 : style->spring_damping;
 }
 
 static void spring_rest_at_zero(rmgui_motion_spring_t *spring,
                                 const rmgui_style_motion_resolved_t *style)
 {
-    *spring = (rmgui_motion_spring_t){0, 0, 0, 0, 1, 1};
+    *spring = (rmgui_motion_spring_t){.stiffness = 1, .damping = 1};
     apply_constants(spring, style);
 }
 
@@ -283,28 +282,27 @@ static uint8_t glow_peak_alpha(rmgui_color_t color, int32_t p)
  * else a non-casting shadow. Returns 1 when it casts. */
 static int element_shadow(const rmgui_element_motion_t *m,
                           const rmgui_style_motion_resolved_t *style,
-                          int corner_radius_px, int scale_percent,
+                          rmgui_corner_radii_t radii, int scale_percent,
                           rmgui_layer_shadow_t *shadow)
 {
-    int blur_max = scaled(RMGUI_LAYER_BLUR_MAX, scale_percent);
     int32_t lift = progress(&m->lift);
     int32_t hover = progress(&m->hover);
     uint8_t lift_alpha = lift > 0 ? mixed_alpha(style->lift_shadow, lift) : 0;
     uint8_t glow_alpha = hover > 0 && style->hover_glow_blur_px > 0
                              ? glow_peak_alpha(style->hover_glow, hover) : 0;
 
-    *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
+    *shadow = (rmgui_layer_shadow_t){0, 0, radii, 0, {0, 0, 0, 0},
                                      RMGUI_DRAW_MODE_OVER};
     if (lift_alpha > 0) {
         shadow->offset_y = rmgui_motion_mix(scaled(SHADOW_NEAR, scale_percent),
                                             scaled(SHADOW_FAR, scale_percent), lift);
-        shadow->blur_px = clamp(style->lift_shadow_blur_px, 0, blur_max);
+        shadow->blur_px = style->lift_shadow_blur_px < 0 ? 0 : style->lift_shadow_blur_px;
         shadow->color = style->lift_shadow;
         shadow->color.a = lift_alpha;
         return 1;
     }
     if (glow_alpha > 0) {
-        shadow->blur_px = clamp(style->hover_glow_blur_px, 0, blur_max);
+        shadow->blur_px = style->hover_glow_blur_px;
         shadow->color = style->hover_glow;
         shadow->color.a = glow_alpha;
         shadow->mode = RMGUI_DRAW_MODE_ADD;
@@ -315,18 +313,22 @@ static int element_shadow(const rmgui_element_motion_t *m,
 
 unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
                                      const rmgui_style_resolved_t *rs,
+                                     rmgui_corner_radii_t radii,
                                      rmgui_layer_transform_t *t,
                                      rmgui_layer_shadow_t *shadow)
 {
     static const rmgui_layer_transform_t IDENTITY = RMGUI_LAYER_IDENTITY;
     unsigned flags = 0;
-    int offset_px, scale_percent, corner_radius_px;
+    int offset_px, scale_percent;
 
     if (t == NULL || shadow == NULL)
         return 0;
-    corner_radius_px = rs != NULL && rs->corner_radius > 0 ? rs->corner_radius : 0;
+    if (radii.top_left < 0) radii.top_left = 0;
+    if (radii.top_right < 0) radii.top_right = 0;
+    if (radii.bottom_right < 0) radii.bottom_right = 0;
+    if (radii.bottom_left < 0) radii.bottom_left = 0;
     *t = IDENTITY;
-    *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
+    *shadow = (rmgui_layer_shadow_t){0, 0, radii, 0, {0, 0, 0, 0},
                                      RMGUI_DRAW_MODE_OVER};
     if (m == NULL || rs == NULL)
         return 0;
@@ -337,7 +339,7 @@ unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
     t->scale_x_q16 = t->scale_y_q16 = element_scale(m, &rs->motion);
     if (offset_px != 0 || t->scale_x_q16 != ONE)
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
-    if (element_shadow(m, &rs->motion, corner_radius_px, scale_percent, shadow))
+    if (element_shadow(m, &rs->motion, radii, scale_percent, shadow))
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
     return flags;
 }

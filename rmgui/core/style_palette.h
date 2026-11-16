@@ -39,14 +39,6 @@ typedef struct {
     uint16_t syntax_mask;
 } rmgui_style_palette_t;
 
-/* Decode bounded schema-3 palette text; 0 succeeds, -1 leaves out unchanged.
- * Required text/out must be non-NULL; error is optional. No file I/O. */
-int rmgui_style_palette_decode_kdl(const char *text, size_t length,
-                    rmgui_style_palette_t *out, char *error, size_t error_cap);
-/* Return required bytes excluding NUL, writing a truncated NUL-terminated
- * prefix when capacity permits. Invalid palette returns 0. */
-size_t rmgui_style_palette_encode_kdl(const rmgui_style_palette_t *palette,
-                    char *out, size_t capacity);
 /* Copy one fixed RMGui-derived Base16 mapping and exact scheme overlays.
  * Invalid scheme/out returns -1 without changing out; success is 0. */
 int rmgui_style_palette_builtin(rmgui_style_scheme_t scheme,

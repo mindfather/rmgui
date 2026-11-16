@@ -11,33 +11,40 @@ static int valid_rect(rmgui_rect_t r, int positive)
            (int64_t)r.y + r.h <= INT_MAX && (int64_t)r.y + r.h >= INT_MIN;
 }
 
-static int locate(const rmgui_dock_t *d, uint64_t id, uint8_t *slot, uint8_t *index)
+static int locate(const rmgui_dock_t *d, uint64_t id, size_t *slot, size_t *index)
 {
-    int n, i;
+    size_t n, i;
     if (!d || !id) return -1;
-    for (n = 0; n < RMGUI_DOCK_MAX_NODES; ++n) {
+    for (n = 0; n < d->node_capacity; ++n) {
         const rmgui_dock_node_t *g = &d->nodes[n];
         if (!g->used || g->kind != RMGUI_DOCK_GROUP) continue;
         for (i = 0; i < g->count; ++i)
             if (g->ids[i] == id) {
-                if (slot) *slot = (uint8_t)n;
-                if (index) *index = (uint8_t)i;
+                if (slot) *slot = (size_t)n;
+                if (index) *index = (size_t)i;
                 return 0;
             }
     }
     return -1;
 }
-static int aspect_slot(const rmgui_dock_t *d, uint64_t id)
+static size_t aspect_slot(const rmgui_dock_t *d, uint64_t id)
 {
-    int i;
-    for (i = 0; i < RMGUI_DOCK_MAX_WINDOWS; ++i)
+    size_t i;
+    for (i = 0; i < d->window_capacity; ++i)
         if (d->aspects[i].id == id) return i;
-    return -1;
+    return RMGUI_DOCK_NONE;
 }
 
-static void discard_group(rmgui_dock_t *d, uint8_t slot)
+static void reset_node(rmgui_dock_node_t *node)
 {
-    uint8_t parent = d->nodes[slot].parent, sibling, grand;
+    uint64_t *ids = node->ids;
+    memset(node, 0, sizeof *node);
+    node->ids = ids;
+}
+
+static void discard_group(rmgui_dock_t *d, size_t slot)
+{
+    size_t parent = d->nodes[slot].parent, sibling, grand;
     if (parent == RMGUI_DOCK_NONE) {
         if (d->root == slot) d->root = RMGUI_DOCK_NONE;
     } else {
@@ -48,35 +55,36 @@ static void discard_group(rmgui_dock_t *d, uint8_t slot)
         if (grand == RMGUI_DOCK_NONE) d->root = sibling;
         else if (d->nodes[grand].first == parent) d->nodes[grand].first = sibling;
         else d->nodes[grand].second = sibling;
-        memset(&d->nodes[parent], 0, sizeof d->nodes[parent]);
+        reset_node(&d->nodes[parent]);
     }
-    memset(&d->nodes[slot], 0, sizeof d->nodes[slot]);
+    reset_node(&d->nodes[slot]);
 }
 
 static int free_slots(const rmgui_dock_t *d)
 {
-    int i, total = 0;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) total += !d->nodes[i].used;
+    size_t i;
+    int total = 0;
+    for (i = 0; i < d->node_capacity; ++i) total += !d->nodes[i].used;
     return total;
 }
 
-static uint8_t alloc_node(rmgui_dock_t *d)
+static size_t alloc_node(rmgui_dock_t *d)
 {
-    int i;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+    size_t i;
+    for (i = 0; i < d->node_capacity; ++i)
         if (!d->nodes[i].used) {
-            memset(&d->nodes[i], 0, sizeof d->nodes[i]);
+            reset_node(&d->nodes[i]);
             d->nodes[i].used = 1;
             d->nodes[i].parent = d->nodes[i].first = d->nodes[i].second = RMGUI_DOCK_NONE;
-            return (uint8_t)i;
+            return (size_t)i;
         }
     return RMGUI_DOCK_NONE;
 }
 
-static void detach(rmgui_dock_t *d, uint8_t slot, uint8_t index)
+static void detach(rmgui_dock_t *d, size_t slot, size_t index)
 {
     rmgui_dock_node_t *g = &d->nodes[slot];
-    int i;
+    size_t i;
     for (i = index; i + 1 < g->count; ++i) g->ids[i] = g->ids[i + 1];
     g->ids[--g->count] = 0;
     if (g->count) {
@@ -87,9 +95,9 @@ static void detach(rmgui_dock_t *d, uint8_t slot, uint8_t index)
     discard_group(d, slot);
 }
 
-static void insert(rmgui_dock_node_t *g, uint64_t id, uint8_t index)
+static void insert(rmgui_dock_node_t *g, uint64_t id, size_t index)
 {
-    int i;
+    size_t i;
     for (i = g->count; i > index; --i) g->ids[i] = g->ids[i - 1];
     g->ids[index] = id;
     if (g->count && g->active >= index) ++g->active;
@@ -97,25 +105,43 @@ static void insert(rmgui_dock_node_t *g, uint64_t id, uint8_t index)
     g->active = index;
 }
 
-void rmgui_dock_init(rmgui_dock_t *d)
+int rmgui_dock_init(rmgui_dock_t *d, rmgui_dock_node_t *nodes,
+                    size_t node_capacity, uint64_t *ids, size_t id_capacity,
+                    rmgui_dock_aspect_t *aspects, size_t window_capacity)
 {
-    if (!d) return;
+    if (!d || !nodes || !ids || !aspects || !node_capacity || !window_capacity ||
+        node_capacity > INT_MAX || window_capacity > INT_MAX ||
+        node_capacity > SIZE_MAX / sizeof *nodes ||
+        window_capacity > SIZE_MAX / sizeof *aspects ||
+        node_capacity > SIZE_MAX / window_capacity ||
+        node_capacity * window_capacity > SIZE_MAX / sizeof *ids ||
+        id_capacity < node_capacity * window_capacity)
+        return -1;
     memset(d, 0, sizeof *d);
+    memset(nodes, 0, node_capacity * sizeof *nodes);
+    memset(aspects, 0, window_capacity * sizeof *aspects);
+    d->nodes = nodes;
+    d->aspects = aspects;
+    d->node_capacity = node_capacity;
+    d->window_capacity = window_capacity;
+    for (size_t i = 0; i < node_capacity; ++i)
+        nodes[i].ids = ids + i * window_capacity;
     d->root = RMGUI_DOCK_NONE;
+    return 0;
 }
 
-static int place(rmgui_dock_t *d, uint64_t id, uint8_t source, uint8_t source_index,
-                 uint64_t target, rmgui_dock_placement_t placement, uint8_t index,
+static int place(rmgui_dock_t *d, uint64_t id, size_t source, size_t source_index,
+                 uint64_t target, rmgui_dock_placement_t placement, size_t index,
                  rmgui_rect_t frame)
 {
-    uint8_t dest = RMGUI_DOCK_NONE, ignored, group, split, old_parent;
+    size_t dest = RMGUI_DOCK_NONE, ignored, group, split, old_parent;
     int nodes_needed, freed = 0;
     rmgui_dock_node_t *g;
     if (!d || !id || (unsigned)placement > RMGUI_DOCK_FLOAT ||
-        (source == RMGUI_DOCK_NONE && (d->window_count == RMGUI_DOCK_MAX_WINDOWS ||
+        (source == RMGUI_DOCK_NONE && (d->window_count == d->window_capacity ||
                                       locate(d, id, NULL, NULL) == 0))) return -1;
     if (source != RMGUI_DOCK_NONE) {
-        if (source >= RMGUI_DOCK_MAX_NODES || !d->nodes[source].used ||
+        if (source >= d->node_capacity || !d->nodes[source].used ||
             source_index >= d->nodes[source].count || d->nodes[source].ids[source_index] != id)
             return -1;
         if (d->nodes[source].count == 1) freed = d->nodes[source].parent == RMGUI_DOCK_NONE ? 1 : 2;
@@ -131,9 +157,9 @@ static int place(rmgui_dock_t *d, uint64_t id, uint8_t source, uint8_t source_in
         if (locate(d, target, &dest, &ignored) != 0) return -1;
         g = &d->nodes[dest];
         if (placement == RMGUI_DOCK_TAB) {
-            int after = g->count - (source == dest);
-            if (index == RMGUI_DOCK_NONE) index = (uint8_t)after;
-            if (index > after || (after >= RMGUI_DOCK_MAX_WINDOWS && source != dest)) return -1;
+            size_t after = g->count - (source == dest);
+            if (index == RMGUI_DOCK_NONE) index = (size_t)after;
+            if (index > after || (after >= d->window_capacity && source != dest)) return -1;
             nodes_needed = 0;
             if (source == dest) freed = 0;
             if (source == dest && g->count == 1) {
@@ -148,8 +174,8 @@ static int place(rmgui_dock_t *d, uint64_t id, uint8_t source, uint8_t source_in
     if (free_slots(d) + freed < nodes_needed) return -1;
     if (source != RMGUI_DOCK_NONE) detach(d, source, source_index);
     else {
-        int i;
-        for (i = 0; i < RMGUI_DOCK_MAX_WINDOWS; ++i)
+        size_t i;
+        for (i = 0; i < d->window_capacity; ++i)
             if (!d->aspects[i].id) { d->aspects[i].id = id; break; }
         ++d->window_count;
     }
@@ -198,24 +224,24 @@ static int place(rmgui_dock_t *d, uint64_t id, uint8_t source, uint8_t source_in
 }
 
 int rmgui_dock_add(rmgui_dock_t *d, uint64_t id, uint64_t target,
-                   rmgui_dock_placement_t placement, uint8_t index, rmgui_rect_t frame)
+                   rmgui_dock_placement_t placement, size_t index, rmgui_rect_t frame)
 {
     return place(d, id, RMGUI_DOCK_NONE, 0, target, placement, index, frame);
 }
 
 int rmgui_dock_move(rmgui_dock_t *d, uint64_t id, uint64_t target,
-                    rmgui_dock_placement_t placement, uint8_t index, rmgui_rect_t frame)
+                    rmgui_dock_placement_t placement, size_t index, rmgui_rect_t frame)
 {
-    uint8_t slot, at;
+    size_t slot, at;
     if (locate(d, id, &slot, &at) != 0) return -1;
     return place(d, id, slot, at, target, placement, index, frame);
 }
 /* Validate before detaching: the target node survives its sibling's collapse. */
-static int group_destination(const rmgui_dock_t *d, uint8_t source,
+static int group_destination(const rmgui_dock_t *d, size_t source,
                              uint64_t target, rmgui_dock_placement_t placement,
-                             uint8_t *index, rmgui_rect_t frame, uint8_t *dest)
+                             size_t *index, rmgui_rect_t frame, size_t *dest)
 {
-    uint8_t ignored;
+    size_t ignored;
     const rmgui_dock_node_t *g = &d->nodes[source];
     *dest = RMGUI_DOCK_NONE;
     if ((unsigned)placement > RMGUI_DOCK_FLOAT) return -1;
@@ -230,48 +256,47 @@ static int group_destination(const rmgui_dock_t *d, uint8_t source,
         return *index <= g->count ? 0 : -1;
     }
     if (placement == RMGUI_DOCK_TAB) {
-        int count = d->nodes[*dest].count;
-        if (*index == RMGUI_DOCK_NONE) *index = (uint8_t)count;
-        return *index <= count && count + g->count <= RMGUI_DOCK_MAX_WINDOWS ? 0 : -1;
+        size_t count = d->nodes[*dest].count;
+        if (*index == RMGUI_DOCK_NONE) *index = (size_t)count;
+        return *index <= count && count + g->count <= d->window_capacity ? 0 : -1;
     }
     return !d->nodes[*dest].floating &&
            free_slots(d) + (g->parent != RMGUI_DOCK_NONE) >= 1 ? 0 : -1;
 }
 
 int rmgui_dock_move_group(rmgui_dock_t *d, uint64_t source_id, uint64_t target,
-                          rmgui_dock_placement_t placement, uint8_t index,
+                          rmgui_dock_placement_t placement, size_t index,
                           rmgui_rect_t frame)
 {
-    uint8_t source, dest, old_parent, split;
+    size_t source, dest, old_parent, split;
     rmgui_dock_node_t *g, *to;
-    int i;
+    size_t i;
     if (locate(d, source_id, &source, NULL) != 0 ||
         group_destination(d, source, target, placement, &index, frame, &dest) != 0)
         return -1;
     if (source == dest) return 0;
     g = &d->nodes[source];
     if (placement == RMGUI_DOCK_TAB && dest != RMGUI_DOCK_NONE) {
-        uint8_t count = g->count, active = g->active;
-        uint64_t ids[RMGUI_DOCK_MAX_WINDOWS];
-        memcpy(ids, g->ids, count * sizeof ids[0]);
-        discard_group(d, source);
+        size_t count = g->count, active = g->active;
+        const uint64_t *ids = g->ids;
         to = &d->nodes[dest];
-        for (i = to->count - 1; i >= index; --i) to->ids[i + count] = to->ids[i];
+        for (i = to->count; i > index; --i) to->ids[i + count - 1] = to->ids[i - 1];
         memcpy(&to->ids[index], ids, count * sizeof ids[0]);
         to->count += count;
         to->active = index + active;
+        discard_group(d, source);
     } else {
         old_parent = g->parent;
         if (old_parent != RMGUI_DOCK_NONE) {
-            uint8_t sibling = d->nodes[old_parent].first == source ?
+            size_t sibling = d->nodes[old_parent].first == source ?
                 d->nodes[old_parent].second : d->nodes[old_parent].first;
-            uint8_t grand = d->nodes[old_parent].parent;
+            size_t grand = d->nodes[old_parent].parent;
             d->nodes[sibling].parent = grand;
             if (grand == RMGUI_DOCK_NONE) d->root = sibling;
             else if (d->nodes[grand].first == old_parent)
                 d->nodes[grand].first = sibling;
             else d->nodes[grand].second = sibling;
-            memset(&d->nodes[old_parent], 0, sizeof d->nodes[old_parent]);
+            reset_node(&d->nodes[old_parent]);
         } else if (d->root == source) d->root = RMGUI_DOCK_NONE;
         g->parent = RMGUI_DOCK_NONE;
         g->floating = placement == RMGUI_DOCK_FLOAT;
@@ -312,13 +337,13 @@ int rmgui_dock_move_group(rmgui_dock_t *d, uint64_t source_id, uint64_t target,
 
 int rmgui_dock_remove(rmgui_dock_t *d, uint64_t id)
 {
-    uint8_t slot, at;
+    size_t slot, at;
     if (locate(d, id, &slot, &at) != 0) return -1;
     detach(d, slot, at);
     --d->window_count;
     {
-        int aspect = aspect_slot(d, id);
-        if (aspect >= 0) memset(&d->aspects[aspect], 0, sizeof d->aspects[aspect]);
+        size_t aspect = aspect_slot(d, id);
+        if (aspect != RMGUI_DOCK_NONE) memset(&d->aspects[aspect], 0, sizeof d->aspects[aspect]);
     }
     ++d->generation;
     return 0;
@@ -326,7 +351,7 @@ int rmgui_dock_remove(rmgui_dock_t *d, uint64_t id)
 
 int rmgui_dock_activate(rmgui_dock_t *d, uint64_t id)
 {
-    uint8_t slot, at;
+    size_t slot, at;
     if (locate(d, id, &slot, &at) != 0) return -1;
     if (d->nodes[slot].active != at) {
         d->nodes[slot].active = at;
@@ -337,7 +362,7 @@ int rmgui_dock_activate(rmgui_dock_t *d, uint64_t id)
 
 int rmgui_dock_raise(rmgui_dock_t *d, uint64_t id)
 {
-    uint8_t slot;
+    size_t slot;
     if (locate(d, id, &slot, NULL) != 0 || !d->nodes[slot].floating) return -1;
     d->nodes[slot].z = ++d->z_top;
     ++d->generation;
@@ -346,7 +371,7 @@ int rmgui_dock_raise(rmgui_dock_t *d, uint64_t id)
 
 int rmgui_dock_float_frame(rmgui_dock_t *d, uint64_t id, rmgui_rect_t frame)
 {
-    uint8_t slot;
+    size_t slot;
     if (!valid_rect(frame, 1) || locate(d, id, &slot, NULL) != 0 ||
         !d->nodes[slot].floating) return -1;
     if (memcmp(&d->nodes[slot].frame, &frame, sizeof frame) != 0) {
@@ -358,11 +383,11 @@ int rmgui_dock_float_frame(rmgui_dock_t *d, uint64_t id, rmgui_rect_t frame)
 int rmgui_dock_aspect(rmgui_dock_t *d, uint64_t id,
                        uint32_t width, uint32_t height)
 {
-    int slot;
+    size_t slot;
     if ((width == 0) != (height == 0) || locate(d, id, NULL, NULL) != 0)
         return -1;
     slot = aspect_slot(d, id);
-    if (slot < 0) return -1;
+    if (slot == RMGUI_DOCK_NONE) return -1;
     if (d->aspects[slot].width != width || d->aspects[slot].height != height) {
         d->aspects[slot].width = width;
         d->aspects[slot].height = height;
@@ -384,13 +409,13 @@ static uint32_t aspect_gcd(uint32_t a, uint32_t b)
 int rmgui_dock_content_fit(const rmgui_dock_t *d, uint64_t id,
                             rmgui_rect_t client, rmgui_rect_t *out)
 {
-    int slot;
+    size_t slot;
     rmgui_rect_t fit;
     uint32_t width, height, divisor, units;
     if (!out || !valid_rect(client, 0) || locate(d, id, NULL, NULL) != 0)
         return -1;
     slot = aspect_slot(d, id);
-    if (slot < 0) return -1;
+    if (slot == RMGUI_DOCK_NONE) return -1;
     width = d->aspects[slot].width;
     height = d->aspects[slot].height;
     fit = client;
@@ -410,22 +435,45 @@ int rmgui_dock_content_fit(const rmgui_dock_t *d, uint64_t id,
     return 0;
 }
 
-static int min_axis(const rmgui_dock_t *d, uint8_t slot, int horizontal)
+static int bounded_size(int64_t value)
 {
-    const rmgui_dock_node_t *n = &d->nodes[slot];
-    int a, b;
-    if (n->kind == RMGUI_DOCK_GROUP) {
-        int64_t size = horizontal ? d->minimum.w :
-            (int64_t)d->minimum.h + (n->count == 1 ? d->title_height : d->tab_height);
-        return size > INT_MAX ? INT_MAX : (int)size;
+    return value > INT_MAX ? INT_MAX : (int)value;
+}
+
+static void measure_tree(rmgui_dock_t *d, size_t root)
+{
+    size_t slot = root, previous = RMGUI_DOCK_NONE;
+    while (slot != RMGUI_DOCK_NONE) {
+        rmgui_dock_node_t *n = &d->nodes[slot];
+        size_t next;
+        if (n->kind == RMGUI_DOCK_GROUP) {
+            n->minimum.w = d->minimum.w;
+            n->minimum.h = bounded_size((int64_t)d->minimum.h +
+                (n->count == 1 ? d->title_height : d->tab_height));
+            next = n->parent;
+        } else if (previous == n->parent) {
+            next = n->first;
+        } else if (previous == n->first) {
+            next = n->second;
+        } else {
+            rmgui_size_t a = d->nodes[n->first].minimum;
+            rmgui_size_t b = d->nodes[n->second].minimum;
+            n->minimum.w = n->kind == RMGUI_DOCK_SPLIT_H ?
+                bounded_size((int64_t)a.w + b.w + d->splitter_width) :
+                (a.w > b.w ? a.w : b.w);
+            n->minimum.h = n->kind == RMGUI_DOCK_SPLIT_V ?
+                bounded_size((int64_t)a.h + b.h + d->splitter_width) :
+                (a.h > b.h ? a.h : b.h);
+            next = n->parent;
+        }
+        previous = slot;
+        slot = next;
     }
-    a = min_axis(d, n->first, horizontal);
-    b = min_axis(d, n->second, horizontal);
-    if ((n->kind == RMGUI_DOCK_SPLIT_H) == horizontal) {
-        int64_t sum = (int64_t)a + b + d->splitter_width;
-        return sum > INT_MAX ? INT_MAX : (int)sum;
-    }
-    return a > b ? a : b;
+}
+
+static int min_axis(const rmgui_dock_t *d, size_t slot, int horizontal)
+{
+    return horizontal ? d->nodes[slot].minimum.w : d->nodes[slot].minimum.h;
 }
 
 static int partition(const rmgui_dock_t *d, const rmgui_dock_node_t *n, int available)
@@ -443,47 +491,59 @@ static int partition(const rmgui_dock_t *d, const rmgui_dock_node_t *n, int avai
     return (int)wanted;
 }
 
-static void layout(rmgui_dock_t *d, uint8_t slot, rmgui_rect_t r)
+static void layout(rmgui_dock_t *d, size_t root, rmgui_rect_t rect)
 {
-    rmgui_dock_node_t *n = &d->nodes[slot];
-    int horizontal, extent, separator, available, first;
-    rmgui_rect_t a, b;
-    n->rect = rmgui_rect_intersect(r, d->viewport);
-    if (n->kind == RMGUI_DOCK_GROUP) {
-        int header = n->count == 1 ? d->title_height : d->tab_height;
-        int h = n->rect.h < header ? n->rect.h : header;
-        n->strip = (rmgui_rect_t){n->rect.x, n->rect.y, n->rect.w, h};
-        n->content = (rmgui_rect_t){n->rect.x, n->rect.y + h, n->rect.w, n->rect.h - h};
-        return;
+    size_t slot = root;
+    measure_tree(d, root);
+    d->nodes[root].allocation = rect;
+    while (slot != RMGUI_DOCK_NONE) {
+        rmgui_dock_node_t *n = &d->nodes[slot];
+        rmgui_rect_t r = n->allocation;
+        n->rect = rmgui_rect_intersect(r, d->viewport);
+        if (n->kind == RMGUI_DOCK_GROUP) {
+            int header = n->count == 1 ? d->title_height : d->tab_height;
+            int h = n->rect.h < header ? n->rect.h : header;
+            n->strip = (rmgui_rect_t){n->rect.x, n->rect.y, n->rect.w, h};
+            n->content = (rmgui_rect_t){n->rect.x, n->rect.y + h,
+                                      n->rect.w, n->rect.h - h};
+        } else {
+            int horizontal = n->kind == RMGUI_DOCK_SPLIT_H;
+            int extent = horizontal ? r.w : r.h;
+            int separator = extent < d->splitter_width ? extent : d->splitter_width;
+            int available = extent - separator;
+            int first = partition(d, n, available);
+            rmgui_rect_t a = r, b = r;
+            if (horizontal) {
+                a.w = first;
+                b.x = r.x + first + separator;
+                b.w = available - first;
+                n->splitter = rmgui_rect_intersect(
+                    (rmgui_rect_t){r.x + first, r.y, separator, r.h}, d->viewport);
+            } else {
+                a.h = first;
+                b.y = r.y + first + separator;
+                b.h = available - first;
+                n->splitter = rmgui_rect_intersect(
+                    (rmgui_rect_t){r.x, r.y + first, r.w, separator}, d->viewport);
+            }
+            d->nodes[n->first].allocation = a;
+            d->nodes[n->second].allocation = b;
+            slot = n->first;
+            continue;
+        }
+        while (d->nodes[slot].parent != RMGUI_DOCK_NONE &&
+               d->nodes[d->nodes[slot].parent].second == slot)
+            slot = d->nodes[slot].parent;
+        if (d->nodes[slot].parent == RMGUI_DOCK_NONE) break;
+        slot = d->nodes[d->nodes[slot].parent].second;
     }
-    horizontal = n->kind == RMGUI_DOCK_SPLIT_H;
-    extent = horizontal ? r.w : r.h;
-    separator = extent < d->splitter_width ? extent : d->splitter_width;
-    available = extent - separator;
-    first = partition(d, n, available);
-    a = b = r;
-    if (horizontal) {
-        a.w = first;
-        b.x = r.x + first + separator;
-        b.w = available - first;
-        n->splitter = rmgui_rect_intersect(
-            (rmgui_rect_t){r.x + first, r.y, separator, r.h}, d->viewport);
-    } else {
-        a.h = first;
-        b.y = r.y + first + separator;
-        b.h = available - first;
-        n->splitter = rmgui_rect_intersect(
-            (rmgui_rect_t){r.x, r.y + first, r.w, separator}, d->viewport);
-    }
-    layout(d, n->first, a);
-    layout(d, n->second, b);
 }
 
 int rmgui_dock_arrange(rmgui_dock_t *d, rmgui_rect_t viewport,
                        int title_height, int tab_height, int splitter_width,
                        rmgui_size_t minimum)
 {
-    int i;
+    size_t i;
     if (!d) return -1;
     if (viewport.w < 0) viewport.w = 0;
     if (viewport.h < 0) viewport.h = 0;
@@ -502,30 +562,31 @@ int rmgui_dock_arrange(rmgui_dock_t *d, rmgui_rect_t viewport,
     d->splitter_width = splitter_width < 0 ? 0 : splitter_width;
     d->minimum = (rmgui_size_t){minimum.w < 0 ? 0 : minimum.w,
                                 minimum.h < 0 ? 0 : minimum.h};
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+    for (i = 0; i < d->node_capacity; ++i)
         if (d->nodes[i].used) {
             d->nodes[i].rect = d->nodes[i].strip = d->nodes[i].content =
                 d->nodes[i].splitter = (rmgui_rect_t){0, 0, 0, 0};
         }
     if (d->root != RMGUI_DOCK_NONE) layout(d, d->root, viewport);
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+    for (i = 0; i < d->node_capacity; ++i)
         if (d->nodes[i].used && d->nodes[i].floating)
-            layout(d, (uint8_t)i, d->nodes[i].frame);
+            layout(d, (size_t)i, d->nodes[i].frame);
     return 0;
 }
 
-int rmgui_dock_node(const rmgui_dock_t *d, uint8_t slot, rmgui_dock_node_t *out)
+int rmgui_dock_node(const rmgui_dock_t *d, size_t slot, rmgui_dock_node_t *out)
 {
-    if (!d || !out || slot >= RMGUI_DOCK_MAX_NODES || !d->nodes[slot].used) return -1;
+    if (!d || !out || slot >= d->node_capacity || !d->nodes[slot].used) return -1;
     *out = d->nodes[slot];
     return 0;
 }
 
 int rmgui_dock_window(const rmgui_dock_t *d, uint64_t id, rmgui_dock_window_t *out)
 {
-    uint8_t slot, at;
+    size_t slot, at;
     const rmgui_dock_node_t *g;
-    int start = 0, end = 0, aspect;
+    int start = 0, end = 0;
+    size_t aspect;
     if (!out || locate(d, id, &slot, &at) != 0) return -1;
     g = &d->nodes[slot];
     if (g->count > 1) {
@@ -571,7 +632,7 @@ int rmgui_dock_drag_begin_group(rmgui_dock_t *d, uint64_t id)
 
 int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *out)
 {
-    int i, chosen = -1;
+    size_t i, chosen = RMGUI_DOCK_NONE;
     uint32_t top = 0;
     rmgui_dock_preview_t p;
     rmgui_dock_node_t *g;
@@ -579,19 +640,19 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
     memset(&p, 0, sizeof p);
     p.index = RMGUI_DOCK_NONE;
     p.placement = RMGUI_DOCK_FLOAT;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < d->node_capacity; ++i) {
         g = &d->nodes[i];
         if (g->used && g->floating && contains(g->rect, x, y) &&
-            (chosen < 0 || g->z >= top)) { chosen = i; top = g->z; }
+            (chosen == RMGUI_DOCK_NONE || g->z >= top)) { chosen = i; top = g->z; }
     }
-    if (chosen < 0)
-        for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+    if (chosen == RMGUI_DOCK_NONE)
+        for (i = 0; i < d->node_capacity; ++i)
             if (d->nodes[i].used && d->nodes[i].kind == RMGUI_DOCK_GROUP &&
                 !d->nodes[i].floating && contains(d->nodes[i].rect, x, y)) {
                 chosen = i;
                 break;
             }
-    if (chosen >= 0) {
+    if (chosen != RMGUI_DOCK_NONE) {
         int edge_x, edge_y, dx, dy;
         g = &d->nodes[chosen];
         p.target = g->ids[g->active];
@@ -610,7 +671,7 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
         else if (!contains(g->strip, x, y) && !g->floating && dy >= g->rect.h - edge_y)
             p.placement = RMGUI_DOCK_BOTTOM;
         if (p.placement != RMGUI_DOCK_TAB) {
-            uint8_t src;
+            size_t src;
             if (locate(d, d->drag.id, &src, NULL) != 0 ||
                 (src == chosen && (d->drag.group || g->count == 1))) {
                 d->drag.preview_valid = 0;
@@ -627,13 +688,13 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
                 if (p.placement == RMGUI_DOCK_BOTTOM) p.rect.y += g->rect.h - p.rect.h;
             }
         } else if (contains(g->strip, x, y)) {
-            int j;
-            uint8_t src, at;
+            size_t j;
+            size_t src, at;
             p.index = g->count;
             for (j = 0; j < g->count; ++j) {
                 int midpoint = g->strip.x + (int)((int64_t)g->strip.w * (2*j+1) /
                                                       (2*g->count));
-                if (x < midpoint) { p.index = (uint8_t)j; break; }
+                if (x < midpoint) { p.index = (size_t)j; break; }
             }
             if (!d->drag.group &&
                 locate(d, d->drag.id, &src, &at) == 0 && src == chosen && p.index > at)
@@ -645,7 +706,7 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
         p.index = 0;
         p.rect = d->viewport;
     } else {
-        uint8_t src;
+        size_t src;
         int w, h;
         int64_t size_w, size_h, px, py, max_x, max_y;
         if (locate(d, d->drag.id, &src, NULL) != 0 ||
@@ -674,8 +735,8 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
         p.rect = (rmgui_rect_t){(int)px, (int)py, w, h};
     }
     if (d->drag.group) {
-        uint8_t src, dest;
-        uint8_t index = p.index;
+        size_t src, dest;
+        size_t index = p.index;
         if (locate(d, d->drag.id, &src, NULL) != 0 ||
             group_destination(d, src, p.target, p.placement,
                               &index, p.rect, &dest) != 0) {
@@ -710,11 +771,11 @@ void rmgui_dock_drag_cancel(rmgui_dock_t *d)
     if (d) d->drag.held = d->drag.preview_valid = 0;
 }
 
-int rmgui_dock_resize_split(rmgui_dock_t *d, uint8_t slot, int coordinate)
+int rmgui_dock_resize_split(rmgui_dock_t *d, size_t slot, int coordinate)
 {
     rmgui_dock_node_t *n;
     int horizontal, length, separator, available, desired, a, b;
-    if (!d || slot >= RMGUI_DOCK_MAX_NODES || !d->nodes[slot].used ||
+    if (!d || slot >= d->node_capacity || !d->nodes[slot].used ||
         d->nodes[slot].kind == RMGUI_DOCK_GROUP) return -1;
     n = &d->nodes[slot];
     horizontal = n->kind == RMGUI_DOCK_SPLIT_H;
@@ -742,10 +803,10 @@ int rmgui_dock_resize_split(rmgui_dock_t *d, uint8_t slot, int coordinate)
     return 0;
 }
 
-int rmgui_dock_split_ratio(rmgui_dock_t *d, uint8_t slot, uint16_t ratio)
+int rmgui_dock_split_ratio(rmgui_dock_t *d, size_t slot, uint16_t ratio)
 {
     rmgui_dock_node_t *n;
-    if (!d || slot >= RMGUI_DOCK_MAX_NODES || ratio > 1000 ||
+    if (!d || slot >= d->node_capacity || ratio > 1000 ||
         !d->nodes[slot].used || d->nodes[slot].kind == RMGUI_DOCK_GROUP)
         return -1;
     n = &d->nodes[slot];

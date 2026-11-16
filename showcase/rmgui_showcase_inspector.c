@@ -104,7 +104,7 @@ int inspector_section_add(int parent, const char *title, section_kind_t kind,
 {
     rmgui_layout_node_t node;
     rmgui_section_insets_t in = section_insets(title);
-    uint16_t handle = 0;
+    uint32_t handle = 0;
 
     if (g.section_count >= INSPECTOR_MAX_SECTIONS)
         return -1;
@@ -116,11 +116,15 @@ int inspector_section_add(int parent, const char *title, section_kind_t kind,
     } else {
         rmgui_layout_grid_t grid;
         memset(&grid, 0, sizeof grid);
-        grid.columns[0].kind = SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC);
-        grid.columns[1].kind = kind == SECTION_GRID_FILL
-                                   ? SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE)
-                                   : RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
-        grid.columns[1].value = kind == SECTION_GRID_FILL ? 1 : 0;
+        static const rmgui_layout_grid_column_t fill[] = {
+            {RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC, 0},
+            {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1}};
+        static const rmgui_layout_grid_column_t intrinsic[] = {
+            {RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC, 0},
+            {RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC, 0}};
+        grid.columns = kind == SECTION_GRID_FILL ? fill : intrinsic;
+        (void)SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC);
+        (void)SHOW(RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE);
         grid.column_count = 2;
         grid.column_gap = dpx(VAR_COLUMN_GAP);
         grid.row_gap = dpx(VAR_ROW_GAP);
@@ -580,7 +584,7 @@ static int add_list(rmgui_layout_node_t *node, int column, const char *prose,
     rmgui_scroll_t scroll;
     size_t list_index = 0;
     size_t content_index = 0;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
 
     node_init(node, node_id(TAG_INSPECTOR, 1u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
     memset(&scroll, 0, sizeof scroll);

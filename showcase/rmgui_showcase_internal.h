@@ -94,6 +94,9 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 /* The inspector column. Each titled section is a two-column grid: the label
  * column is as wide as the section's widest name and the controls column
  * takes the rest, so every control of a section starts at one x. */
+#define SHOWCASE_GRID_CAPACITY 64
+#define SHOWCASE_SCROLL_CAPACITY 32
+#define SHOWCASE_OVERLAY_CAPACITY 32
 #define GROUP_TAB_H 26
 #define VAR_ROW_H 20
 /* Narrowest a track may shrink to and still be draggable. */
@@ -110,7 +113,7 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define VAR_COLUMN_GAP 8
 /* Rows one section grid holds: two cells each. A longer run of rows
  * continues in a second section under the same title. */
-#define SECTION_MAX_ROWS (RMGUI_LAYOUT_MAX_CHILDREN / 2)
+#define SECTION_MAX_ROWS 32
 /* Between two sections of the list, the sections one tab may hold, and the
  * least padding between a section's border and its content. */
 #define INSPECTOR_SECTION_GAP 6
@@ -156,7 +159,7 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 
 /* Group 0 is shared tokens; class groups follow. WINDOW adds DESKTOP after
  * its class group. INTERFACE is last (scheme, fonts, import; no schema rows).
- * Paging the schema keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
+ * Paging the schema keeps the arranged tree under RMGUI_SHOWCASE_NODE_CAPACITY. */
 #define GROUP_SHARED 0
 
 typedef enum {
@@ -276,11 +279,13 @@ typedef struct {
  */
 typedef enum { BANK_ELEMENTS, BANK_LIBRARY, BANK_COUNT } bank_t;
 #define BANK_ELEMENTS_PAGE_COUNT 15
+/* Host storage for navigation and specimen tab strips. */
+#define SHOWCASE_TAB_CAPACITY 32
 _Static_assert(BANK_ELEMENTS_PAGE_COUNT > 0 &&
-                   BANK_ELEMENTS_PAGE_COUNT <= RMGUI_TAB_MAX &&
+                   BANK_ELEMENTS_PAGE_COUNT <= SHOWCASE_TAB_CAPACITY &&
                    RMGUI_SHOWCASE_PAGE_COUNT > BANK_ELEMENTS_PAGE_COUNT &&
-                   RMGUI_SHOWCASE_PAGE_COUNT - BANK_ELEMENTS_PAGE_COUNT <= RMGUI_TAB_MAX &&
-                   BANK_COUNT <= RMGUI_TAB_MAX,
+                   RMGUI_SHOWCASE_PAGE_COUNT - BANK_ELEMENTS_PAGE_COUNT <= SHOWCASE_TAB_CAPACITY &&
+                   BANK_COUNT <= SHOWCASE_TAB_CAPACITY,
                "every bank fits one tab strip");
 /* The bank page `page` (0 <= page < RMGUI_SHOWCASE_PAGE_COUNT) is in, its
  * first page, how many pages it holds, and its label. */
@@ -436,6 +441,8 @@ typedef enum {
 /* Images a document's skins can name: the sheets pages register with
  * assets_image_add while they hold them. */
 #define SHOWCASE_MAX_IMAGES 24
+/* Host-selected storage, not a library skin limit. */
+#define SHOWCASE_SKIN_CAPACITY 2048u
 
 /*
  * The sidecar of the installed declaration: what a plain snapshot cannot
@@ -455,12 +462,13 @@ typedef struct {
     int palette_installed;
     rmgui_style_palette_refs_t refs;
     rmgui_style_palette_refs_t baseline_refs;
-    rmgui_skin_t declarations[2][RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_t declarations[2][SHOWCASE_SKIN_CAPACITY];
+    char names[2][RMGUI_STYLE_DEFAULT_MAX_BYTES];
     rmgui_skin_set_t set;
     unsigned declaration_half;
     rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
     size_t image_count;
-    rmgui_skin_bound_t bound_entries[2][RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_bound_t bound_entries[2][SHOWCASE_SKIN_CAPACITY];
     rmgui_skin_binding_t binding;
     unsigned bound_half;
     int bound;
@@ -507,7 +515,7 @@ struct showcase_state {
     size_t root;      /* the LAYER every overlay is a child of, and the
                        * focus-traversal root */
     size_t page_root; /* the page's own VBOX */
-    node_role_t roles[RMGUI_LAYOUT_MAX_NODES];
+    node_role_t roles[RMGUI_SHOWCASE_NODE_CAPACITY];
     char text[MAX_TEXT_SLOTS][RMGUI_SHOWCASE_LINE_CAP];
     int text_count;
     /* The next free TAG_LABEL index of add_paragraph/add_label: one serial
@@ -673,7 +681,7 @@ struct showcase_state {
      * SCROLL node, its scroll-state handle (0 while the inspector is not in
      * the tree) and the column its rows are the children of. */
     size_t inspector_scroll_node;
-    uint16_t inspector_scroll;
+    uint32_t inspector_scroll;
     size_t inspector_rows;
     /* The next add_inspector starts the list at its top (a new tab). */
     int inspector_scroll_top;
@@ -709,7 +717,7 @@ struct showcase_state {
     int painted;
     int painted_caret;
     uint32_t arranged_key;
-    uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
+    uint32_t text_keys[RMGUI_SHOWCASE_NODE_CAPACITY];
 
     showcase_assets_t assets;
 
@@ -872,7 +880,7 @@ extern const named_t SKIN_TINT_NAMES[5];
 extern const named_t STYLE_COLOR_ROLE_NAMES[RMGUI_STYLE_ROLE_COUNT];
 extern const named_t STYLE_PALETTE_REF_KIND_NAMES[3];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 69
+#define LIMIT_ROWS 45
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* One root hook table per page. BUTTON composes CLASS_PAGE's live contract;
@@ -881,7 +889,8 @@ extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
     SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE, MOTION_PAGE, EFFECTS_PAGE,
     BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE, PROGRESS_PAGE,
-    SKINS_PAGE, TASKBAR_PAGE;
+    SKINS_PAGE, TASKBAR_PAGE, INPUT_PAGE, IMAGE_FORMATS_PAGE, LAYOUT_STORAGE_PAGE,
+    STYLE_CONFIG_PAGE, A11Y_PAGE, TRACKS_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role
@@ -1059,6 +1068,8 @@ void shapes_shutdown(void);
  * it decoded and the masks its nodes' `shape` fields point at. Called once
  * by rmgui_showcase_shutdown, after which no snapshot is queried. */
 void images_release(void);
+/* The IMAGE FORMATS page retains its immutable decoded artwork until shutdown. */
+void image_formats_release(void);
 
 /* Release taskbar model atlases and scratch, and reset its retained controls
  * at showcase shutdown. Page switches retain size, selection and count. */
@@ -1224,7 +1235,7 @@ const rmgui_style_snapshot_t *preset_declaration(void);
  * asset codec to keep them.
  *
  * assets_image_add registers a borrowed sheet under `name` (lowercase
- * kebab-case, at most RMGUI_SKIN_NAME_CAP - 1 bytes, replacing an earlier
+ * kebab-case without a library length limit, replacing an earlier
  * sheet of that name): 0, or -1 when the name is invalid or the table is
  * full. `name` and the sheet's header and pixels must stay alive until
  * assets_unbind. assets_bind binds the declared skins to the registered

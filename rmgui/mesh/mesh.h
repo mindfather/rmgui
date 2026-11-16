@@ -1,4 +1,4 @@
-/* mesh.h — bounded GLB scenes, shareable geometry and caller-owned poses. */
+/* Caller-owned GLB scenes, shareable geometry and caller-owned poses. */
 #ifndef RMGUI_MESH_H
 #define RMGUI_MESH_H
 
@@ -6,31 +6,27 @@
 #include <stdint.h>
 #include "fb.h"
 
-/* Maximum nodes and parent-chain depth in an accepted scene. */
-#define RMGUI_MESH_MAX_NODES 32
-/* Maximum mesh objects and triangle primitives in an accepted scene. */
-#define RMGUI_MESH_MAX_PRIMITIVES 16
-/* Maximum distinct materials in an accepted scene. */
-#define RMGUI_MESH_MAX_MATERIALS 8
-/* Maximum triangles across all mesh primitives, before node instancing. */
-#define RMGUI_MESH_MAX_TRIANGLES 4096
-/* Maximum exported vertices across all primitives. */
-#define RMGUI_MESH_MAX_VERTICES 8192
-/* Maximum channels in the single optional Hover animation. */
-#define RMGUI_MESH_MAX_CHANNELS 16
-/* Maximum samples in each animation channel. */
-#define RMGUI_MESH_MAX_KEYS 64
-/* Maximum UTF-8 name storage including the terminating zero. */
-#define RMGUI_MESH_NAME_SIZE 96
-/* Maximum GLB byte length. JSON additionally accepts at most 128 KiB,
- * depth 32, 16383 tokens and 256 members per object. Bufferview/accessor
- * tables each accept 128 records. Embedded PNG bytes are capped at 1 MiB,
- * dimensions at 1024 per axis, and decoded pixels at 1048576. */
-#define RMGUI_MESH_MAX_BYTES 2097152
+/* Optional hostile-input budgets. Zero means the representation's ceiling.
+ * GLB lengths and geometry counts are uint32_t; node, mesh and material
+ * indices and draw counts are int and cannot exceed INT_MAX. Triangles are
+ * limited to UINT32_MAX / 3 by the index count. PNG dimensions fit int and
+ * decoded RGBA bytes fit size_t. name_bytes includes the NUL terminator.
+ * Budgets bound input work; callers must choose safe recursion/JSON budgets
+ * for untrusted documents. The u16 API exports at most
+ * UINT16_MAX + 1 vertices. JSON tokens use unsigned indices, reserving zero
+ * and an end sentinel (at most UINT_MAX - 2 tokens). All arena byte sizes
+ * must fit size_t; GPU draw index counts additionally fit int. */
+typedef struct {
+    size_t bytes, json_bytes, json_tokens, json_depth, json_members;
+    size_t views, accessors, nodes, meshes, primitives, materials;
+    size_t vertices, triangles, channels, keys, name_bytes;
+    size_t png_bytes, png_dimension, png_pixels;
+} rmgui_mesh_limits_t;
 
 /* Stable results: success, malformed bytes, unsupported glTF feature,
  * exceeded budget, invalid caller argument, insufficient storage, allocation
- * failure. Every failure leaves output records and destination pixels intact. */
+ * failure. Every failure leaves published records and destination pixels intact;
+ * caller scratch contents are unspecified. */
 typedef enum {
     /* Operation completed. */
     RMGUI_MESH_OK = 0,
@@ -67,12 +63,12 @@ typedef struct {
     int double_sided, blend, textured;
 } rmgui_mesh_material_t;
 
-/* Local TRS, normalized XYZW quaternion, parent index (-1 for a root), glTF
- * mesh index (-1 for a group), and a zero-terminated UTF-8 name. */
+/* Local TRS, normalized XYZW quaternion and int parent/mesh indices (-1 for
+ * none). The UTF-8 name borrows storage within the caller's model buffer. */
 typedef struct {
     float translation[3], rotation[4], scale[3];
     int parent, mesh;
-    char name[RMGUI_MESH_NAME_SIZE];
+    const char *name;
 } rmgui_mesh_node_t;
 
 /* Animation path values for translation, XYZW rotation and scale. */
@@ -85,30 +81,31 @@ typedef enum {
     RMGUI_MESH_SCALE
 } rmgui_mesh_path_t;
 
-/* A bounded channel; strictly increasing finite seconds, STEP when step is
- * nonzero, otherwise linear vectors/shortest-path normalized slerp rotations. */
+/* Strictly increasing finite seconds; STEP when step is nonzero, otherwise
+ * linear vectors/shortest-path normalized slerp. Arrays borrow model storage. */
 typedef struct {
     int node, step;
     rmgui_mesh_path_t path;
     uint32_t key_count;
-    float times[RMGUI_MESH_MAX_KEYS];
-    float values[RMGUI_MESH_MAX_KEYS][4];
+    float *times;
+    float (*values)[4];
 } rmgui_mesh_channel_t;
 
-/* Immutable after loading and shareable across threads. The caller owns this
- * record; atlas pixels alone are library-allocated, released by mesh_release.
- * Counts bound all valid array entries; model data must not be hand-mutated.
- * Geometry budgets count unique primitives, draw_count counts scene instances. */
+/* Immutable after loading. All arrays/names/keys borrow the caller's aligned
+ * buffer of storage_size bytes, including this header. Atlas pixels alone
+ * are library-owned. Do not copy the header to relocate a loaded model.
+ * Counts bound all valid entries; draw_count counts scene instances. */
 typedef struct {
     uint32_t node_count, mesh_count, primitive_count, material_count;
     uint32_t vertex_count, index_count, triangle_count, draw_count, channel_count;
     float duration;
-    rmgui_mesh_vertex_t vertices[RMGUI_MESH_MAX_VERTICES];
-    uint16_t indices[RMGUI_MESH_MAX_TRIANGLES * 3];
-    rmgui_mesh_primitive_t primitives[RMGUI_MESH_MAX_PRIMITIVES];
-    rmgui_mesh_material_t materials[RMGUI_MESH_MAX_MATERIALS];
-    rmgui_mesh_node_t nodes[RMGUI_MESH_MAX_NODES];
-    rmgui_mesh_channel_t channels[RMGUI_MESH_MAX_CHANNELS];
+    size_t storage_size;
+    rmgui_mesh_vertex_t *vertices;
+    uint16_t *indices;
+    rmgui_mesh_primitive_t *primitives;
+    rmgui_mesh_material_t *materials;
+    rmgui_mesh_node_t *nodes;
+    rmgui_mesh_channel_t *channels;
     rmgui_fb_t atlas;
 } rmgui_mesh_model_t;
 
@@ -117,21 +114,23 @@ typedef struct {
  * through parents. Different instances may be evaluated/painted independently. */
 typedef struct {
     const rmgui_mesh_model_t *model;
-    float world[RMGUI_MESH_MAX_NODES][16];
-    float uv[RMGUI_MESH_MAX_VERTICES][2];
-    uint8_t visible[RMGUI_MESH_MAX_NODES];
+    size_t storage_size;
+    float (*world)[16], (*scratch)[16];
+    float (*uv)[2];
+    uint8_t *visible;
 } rmgui_mesh_instance_t;
 
-/* Validate a GLB and return the caller record size (sizeof model). No retained
- * allocation; PNG validation may temporarily allocate as image_decode_png does.
- * Outputs are unchanged on error. */
+/* Validate and report complete caller model buffer bytes. NULL limits selects
+ * representation ceilings; nonzero budgets refuse with LIMIT. Temporary heap
+ * allocations are released. Output is unchanged on failure. */
 rmgui_mesh_result_t rmgui_mesh_measure(const uint8_t *bytes, size_t length,
+                                       const rmgui_mesh_limits_t *limits,
                                        size_t *model_bytes);
-/* Decode caller bytes into an unowned output record with at least storage_size
- * bytes. Temporary bounded heap storage and the existing PNG decoder allocate;
- * atlas pixels are the sole retained allocation. Paint allocates nothing.
- * Refusal preserves *out byte-for-byte.
- * Only one default scene, triangle lists, f32 attributes/u16 indices, TRS,
+/* Decode into caller-owned max_align_t-aligned storage including the header.
+ * Pass the measured size as storage_size. Temporary heap storage and PNG
+ * decoding allocate; atlas pixels are the sole retained allocation.
+ * Refusal preserves the entire caller buffer. NULL limits means type ceilings.
+ * One default scene, triangle lists, f32 attributes/u16 indices, TRS,
  * optional Hover LINEAR/STEP animation and one embedded PNG are supported.
  * Textures require explicit CLAMP_TO_EDGE wrapping and nearest filtering;
  * NEAREST_MIPMAP_NEAREST deliberately samples base-level NEAREST (no mipmaps),
@@ -140,14 +139,20 @@ rmgui_mesh_result_t rmgui_mesh_measure(const uint8_t *bytes, size_t length,
  * Named BadgeDigitOnes/Tens meshes must be unshared, with U in [0,1] confined
  * to one atlas cell per primitive; unsupported badge layouts are refused.
  * Embedded PNG decoding inherits image.h's trusted-compressed-stream contract;
- * the loader additionally bounds PNG bytes, dimensions and decoded pixels. */
+ * the loader additionally applies the caller's PNG budgets. */
 rmgui_mesh_result_t rmgui_mesh_load(rmgui_mesh_model_t *out, size_t storage_size,
-                                    const uint8_t *bytes, size_t length);
+                                    const uint8_t *bytes, size_t length,
+                                    const rmgui_mesh_limits_t *limits);
 /* Release the atlas and zero a loaded or zero-initialized model. NULL is safe. */
 void rmgui_mesh_release(rmgui_mesh_model_t *model);
-/* Initialize a caller instance at the rest pose, all nodes visible and UVs
- * copied. No allocation. Failure leaves *out unchanged. */
+/* Return complete aligned instance buffer bytes, or zero on overflow/NULL. */
+size_t rmgui_mesh_instance_size(const rmgui_mesh_model_t *model);
+/* Initialize a caller-owned max_align_t-aligned instance buffer at rest.
+ * The model must be loader-validated and immutable. No allocation. Failure
+ * preserves the header and published pose; scratch storage is unspecified.
+ * The loaded instance cannot be relocated by copying its header. */
 rmgui_mesh_result_t rmgui_mesh_instance_init(rmgui_mesh_instance_t *out,
+                                             size_t storage_size,
                                              const rmgui_mesh_model_t *model);
 /* Find an exact node name, or return -1 for no match/NULL inputs. */
 int rmgui_mesh_node_find(const rmgui_mesh_model_t *model, const char *name);
@@ -157,7 +162,7 @@ int rmgui_mesh_node_find(const rmgui_mesh_model_t *model, const char *name);
  * 1e-6 of zero snap to zero before normalization, making full-turn endpoints
  * exact. No animation means rest pose; a zero-duration single-key animation
  * evaluates its keyed pose at every time. No allocation; failure leaves the
- * instance unchanged. */
+ * published instance unchanged; its scratch array is unspecified. */
 rmgui_mesh_result_t rmgui_mesh_sample(rmgui_mesh_instance_t *instance,
                                       float seconds, int loop);
 /* Override one node's visibility; hidden parents hide descendants at paint.

@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 /*
  * tests/conformance/completeness.c — completeness by enumeration in the
  * RMGui conformance harness (contract in internal.h).
@@ -134,7 +135,7 @@ static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)
                 "rmgui-conformance: FAIL -- T9 %s: the second encode wrote a "
                 "different length than the first reported\n", what);
         fail = 1;
-    } else if (rmgui_style_roundtrip_check(text, needed, style, error,
+    } else if (rmgui_style_roundtrip_check(text, needed, 0, style, error,
                                         sizeof error) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T9 %s: %s\n", what,
                 error);

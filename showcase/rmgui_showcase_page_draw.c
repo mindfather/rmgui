@@ -286,7 +286,9 @@ static int build_draw(int parent)
     rmgui_layout_node_t grid_node =
         node_new(node_id(TAG_EXHIBIT, GRID_ID), RMGUI_LAYOUT_NODE_KIND_GRID);
     rmgui_layout_grid_t grid;
-    uint16_t handle = 0;
+    static const rmgui_layout_grid_column_t column = {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1};
+    static rmgui_layout_grid_column_t columns[DRAW_COLUMNS];
+    uint32_t handle = 0;
     size_t grid_index = 0;
     int i;
 
@@ -301,9 +303,9 @@ static int build_draw(int parent)
 
     memset(&grid, 0, sizeof grid);
     grid.column_count = DRAW_COLUMNS;
+    grid.columns = columns;
     for (i = 0; i < DRAW_COLUMNS; ++i) {
-        grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-        grid.columns[i].value = 1;
+        columns[i] = column;
     }
     grid.column_gap = dpx(MARGIN);
     grid.row_gap = dpx(GRID_ROW_GAP);
@@ -829,9 +831,9 @@ static void leave_draw(void)
 static const page_hooks_t BASICS_TOPIC = {build_draw, paint_draw, event_draw, hotspots_draw,
                                           leave_draw, NULL, NULL, NULL};
 
-enum { DRAW_BASICS, DRAW_GRADIENTS, DRAW_STROKES, DRAW_SKINFILL, DRAW_VIEW_COUNT };
+enum { DRAW_BASICS, DRAW_GRADIENTS, DRAW_STROKES, DRAW_SKINFILL, DRAW_PATHS, DRAW_VIEW_COUNT };
 static const char *const DRAW_VIEW_LABELS[DRAW_VIEW_COUNT] = {
-    "BASICS", "GRADIENTS", "STROKES", "SKIN FILLS"};
+    "BASICS", "GRADIENTS", "STROKES", "SKIN FILLS", "PATHS"};
 static topic_views_t draw_views = {
     .labels = DRAW_VIEW_LABELS, .count = DRAW_VIEW_COUNT, .tag = TAG_DRAW_VIEWS};
 
@@ -844,6 +846,8 @@ static const page_hooks_t *draw_topic(void)
         return &STROKES_TOPIC;
     case DRAW_SKINFILL:
         return &SKINFILL_TOPIC;
+    case DRAW_PATHS:
+        return &PATHS_TOPIC;
     default:
         return &BASICS_TOPIC;
     }

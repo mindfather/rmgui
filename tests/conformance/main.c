@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 /*
  * tests/conformance/main.c — RMGui library conformance, product excluded;
  * the entry point and check orchestration of the conformance family
@@ -148,7 +149,7 @@ int main(int argc, char **argv)
         size_t style_length = 0;
         unsigned char *text = rmgui_conf_load_file(style_path, &style_length);
         int loaded = text != NULL &&
-                     rmgui_style_decode_kdl((const char *)text, style_length,
+                     rmgui_style_decode_kdl((const char *)text, style_length, 0,
                                             &style, error, sizeof error) == 0;
         free(text);
         if (!loaded) {

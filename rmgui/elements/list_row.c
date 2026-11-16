@@ -11,14 +11,14 @@
 
 int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected)
 {
-    if (self == NULL || count == 0 || count >= RMGUI_LIST_ROW_NONE ||
+    if (self == NULL || count == 0 || count > INT_MAX ||
         (selected >= count && selected != RMGUI_LIST_ROW_NONE))
         return -1;
-    self->count = (uint16_t)count;
-    self->selected = (uint16_t)selected;
+    self->count = (size_t)count;
+    self->selected = (size_t)selected;
     self->hover = RMGUI_LIST_ROW_NONE;
     self->pressed = RMGUI_LIST_ROW_NONE;
-    self->focus = selected != RMGUI_LIST_ROW_NONE ? (uint16_t)selected : 0;
+    self->focus = selected != RMGUI_LIST_ROW_NONE ? (size_t)selected : 0;
     self->states = 0;
     return 0;
 }
@@ -90,13 +90,13 @@ rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
     return states;
 }
 
-static void list_select(rmgui_list_row_t *self, unsigned row,
+static void list_select(rmgui_list_row_t *self, size_t row,
                         rmgui_input_result_t *res)
 {
-    self->focus = (uint16_t)row;
+    self->focus = (size_t)row;
     if (self->selected == row)
         return;
-    self->selected = (uint16_t)row;
+    self->selected = (size_t)row;
     res->kind = RMGUI_INPUT_RESULT_CHANGE;
     res->value = (int)row;
 }
@@ -107,16 +107,16 @@ static void list_pointer(rmgui_list_row_t *self, const rmgui_rect_t *rows,
 {
     size_t hit = rmgui__paint_hit(rows, self->count, in->u.pointer.x,
                                   in->u.pointer.y);
-    unsigned held = self->pressed;
+    size_t held = self->pressed;
 
-    self->hover = hit < self->count ? (uint16_t)hit : RMGUI_LIST_ROW_NONE;
+    self->hover = hit < self->count ? (size_t)hit : RMGUI_LIST_ROW_NONE;
     res->consumed = (uint8_t)(hit < self->count || held != RMGUI_LIST_ROW_NONE);
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && hit < self->count &&
         !enabled)
         res->kind = RMGUI_INPUT_RESULT_REFUSED;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
         if (hit < self->count && enabled)
-            self->pressed = (uint16_t)hit;
+            self->pressed = (size_t)hit;
         return;
     }
     if (in->kind != RMGUI_INPUT_KIND_POINTER_RELEASE ||
@@ -154,7 +154,7 @@ static void list_key(rmgui_list_row_t *self, rmgui_input_key_t key,
         row = 0;
     if (row > last)
         row = last;
-    list_select(self, (unsigned)row, res);
+    list_select(self, (size_t)row, res);
     res->consumed = 1;
 }
 
@@ -162,7 +162,7 @@ rmgui_input_result_t rmgui_list_row_input(rmgui_list_row_t *self,
                                           const rmgui_rect_t *rows,
                                           const rmgui_input_t *in)
 {
-    rmgui_input_result_t res = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t res = {0};
     rmgui_list_row_t before;
     int enabled;
 

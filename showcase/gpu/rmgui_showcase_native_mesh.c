@@ -17,7 +17,7 @@ typedef struct {
     const rmgui_mesh_large_model_t *model;
     uint64_t generation;
     rmgui_gpu_mesh_t *gpu;
-    rmgui_mesh_large_instance_t pose;
+    rmgui_mesh_large_instance_t *pose;
     rmgui_mesh_camera_t camera;
     rmgui_mesh_style_t style;
     rmgui_rect_t bounds;
@@ -165,6 +165,7 @@ void rmgui_showcase_native_mesh_release(rmgui_showcase_native_mesh_t *m)
     for (size_t i = 0; i < CAP; ++i) {
         mesh_slot *s = &m->slots[i];
         rmgui_gpu_mesh_destroy(s->gpu);
+        free(s->pose);
         if (s->attachment.id) sg_destroy_view(s->attachment);
         if (s->texture.id) sg_destroy_view(s->texture);
         if (s->tile.id) sg_destroy_image(s->tile);
@@ -234,7 +235,12 @@ static int changed(const mesh_slot *s, const rmgui_showcase_mesh_item_t *p)
 {
     return !s->valid || s->model != p->instance->model || s->generation != p->model_generation ||
         s->width != p->rect.w || s->height != p->rect.h ||
-        memcmp(&s->pose, p->instance, sizeof s->pose) ||
+        !s->pose ||
+        memcmp(s->pose->world, p->instance->world,
+            s->model->node_count * sizeof *s->pose->world) ||
+        memcmp(s->pose->visible, p->instance->visible, s->model->node_count) ||
+        memcmp(s->pose->uv_offset, p->instance->uv_offset,
+            s->model->primitive_count * sizeof *s->pose->uv_offset) ||
         memcmp(&s->camera, &p->camera, sizeof s->camera) ||
         memcmp(&s->style, &p->style, sizeof s->style);
 }
@@ -246,6 +252,12 @@ static int upload_model(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     rmgui_gpu_mesh_t *gpu = NULL;
     rmgui_gpu_desc_t desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
     if (rmgui_gpu_mesh_large_create(&gpu, &desc, p->instance->model) != RMGUI_GPU_OK) return -1;
+    size_t pose_bytes = rmgui_mesh_large_instance_size(p->instance->model);
+    rmgui_mesh_large_instance_t *pose = pose_bytes ? malloc(pose_bytes) : NULL;
+    if (!pose || rmgui_mesh_large_instance_init(pose, pose_bytes, p->instance->model) != RMGUI_MESH_OK) {
+        free(pose); rmgui_gpu_mesh_destroy(gpu); return -1;
+    }
+    free(s->pose); s->pose = pose;
     rmgui_gpu_mesh_destroy(s->gpu); s->gpu = gpu;
     s->model = p->instance->model; s->generation = p->model_generation; s->valid = 0;
     ++m->stats.geometry_uploads;
@@ -331,7 +343,11 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
         (p->rect.w < 48 || p->rect.h < 48 ? 2.0f : 1.0f) : 0.0f;
     sg_apply_uniforms(0, &SG_RANGE(uniforms));
     sg_draw(0, 3, 1); sg_end_pass(); ++m->stats.conversion_draws;
-    s->pose = *p->instance; s->camera = p->camera; s->style = p->style;
+    memcpy(s->pose->world, p->instance->world, s->model->node_count * sizeof *s->pose->world);
+    memcpy(s->pose->visible, p->instance->visible, s->model->node_count);
+    memcpy(s->pose->uv_offset, p->instance->uv_offset,
+        s->model->primitive_count * sizeof *s->pose->uv_offset);
+    s->camera = p->camera; s->style = p->style;
     s->width = p->rect.w; s->height = p->rect.h; s->valid = 1;
     return 0;
 }

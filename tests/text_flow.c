@@ -8,18 +8,20 @@
 static rmgui_font_t font, other;
 static rmgui_font_metrics_t metrics;
 static rmgui_layout_t layout;
+static RMGUI_LAYOUT_STORAGE(storage, 8, 0, 0, 0, 512, 32768, 16);
 static rmgui_text_line_t lines[2][128];
 static unsigned char pixels[320 * 512 * 4], reference[sizeof pixels];
 static unsigned flows, kerns, tokens, advances;
 int __real_rmgui_text_flow_line_prefix(const char *, size_t, size_t, int, int,
-    rmgui_text_measure_fn, rmgui_text_prefix_fn, const void *, rmgui_text_line_t *);
+    rmgui_text_measure_fn, rmgui_text_prefix_fn, const void *, char *, size_t, rmgui_text_line_t *);
 int __wrap_rmgui_text_flow_line_prefix(const char *text, size_t length,
     size_t offset, int px, int width, rmgui_text_measure_fn measure,
-    rmgui_text_prefix_fn prefix, const void *ud, rmgui_text_line_t *line)
+    rmgui_text_prefix_fn prefix, const void *ud, char *scratch,
+    size_t scratch_capacity, rmgui_text_line_t *line)
 {
     ++flows;
     return __real_rmgui_text_flow_line_prefix(text, length, offset, px, width,
-                                             measure, prefix, ud, line);
+                                             measure, prefix, ud, scratch, scratch_capacity, line);
 }
 int __real_rmgui__font_face_kern(const rmgui_font_face_t *, int, int);
 int __wrap_rmgui__font_face_kern(const rmgui_font_face_t *face, int first, int second)
@@ -97,7 +99,7 @@ static void flow_contract(void)
     static char text[] = "AVATAR words wrap at blanks.\n\nA longer paragraph tests retained lines, "
         "spaces and trailing blanks. A_very_long_token_without_any_blank.\n";
     rmgui_layout_node_t node = {0}, got;
-    rmgui_layout_init(&layout);
+    assert(rmgui_layout_init(&layout, &storage.storage) == 0);
     rmgui_font_metrics_init(&metrics, &font);
     rmgui_layout_set_text_measure(&layout, rmgui_font_metrics_measure_layout, &metrics);
     node.id = 1;
@@ -247,7 +249,7 @@ static void draw_contract(void)
 static void retained_draw_contract(void)
 {
     static const char text[] = "AVAVAV AVAVAV AVAVAV AVAVAV";
-    rmgui_layout_init(&layout);
+    assert(rmgui_layout_init(&layout, &storage.storage) == 0);
     rmgui_font_metrics_init(&metrics, &font);
     rmgui_font_metrics_t override;
     rmgui_font_metrics_init(&override, &font);
@@ -275,6 +277,43 @@ static void retained_draw_contract(void)
     snapshot = rmgui_layout_snapshot_node(&layout, index);
     assert(snapshot->text_metrics == NULL);
 }
+static void uncapped_flow_contract(void)
+{
+    enum { LENGTH = 12000 };
+    char *text = malloc(LENGTH + 1), *scratch = malloc(LENGTH + 1);
+    rmgui_text_line_t exact, fallback, sentinel;
+    assert(text && scratch);
+    for (size_t i = 0; i < LENGTH; ++i)
+        text[i] = i % 13 == 12 ? ' ' : 'A';
+    text[LENGTH] = '\0';
+    assert(rmgui_text_flow_line_prefix(text, LENGTH, 0, 17, 180,
+        rmgui_font_measure_layout, rmgui_font_measure_prefix, &font,
+        NULL, 0, &exact) == 0);
+    assert(rmgui_text_flow_line(text, LENGTH, 0, 17, 180,
+        rmgui_font_measure_layout, &font, scratch, LENGTH + 1, &fallback) == 0);
+    assert(exact.end == fallback.end && exact.next == fallback.next && exact.width == fallback.width);
+    memset(&sentinel, 0x5a, sizeof sentinel);
+    fallback = sentinel;
+    assert(rmgui_text_flow_line(text, LENGTH, 0, 17, 180,
+        rmgui_font_measure_layout, &font, scratch, LENGTH, &fallback) == -1);
+    assert(memcmp(&sentinel, &fallback, sizeof sentinel) == 0);
+    assert(rmgui_layout_init(&layout, &storage.storage) == 0);
+    rmgui_layout_set_text_measure(&layout, rmgui_font_measure_layout, &font);
+    rmgui_layout_node_t node = {0};
+    size_t index;
+    node.id = 1; node.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
+    node.text = text; node.font_px = 17; node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    assert(rmgui_layout_add_root(&layout, &node, &index) == 0);
+    assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 180, 40}) == 0);
+    const rmgui_layout_snapshot_node_t *snapshot = rmgui_layout_snapshot_node(&layout, index);
+    assert(snapshot->text_truncated && snapshot->text_ellipsis);
+    rmgui_layout_set_text_prefix(&layout, NULL);
+    assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 180, 40}) == 0);
+    rmgui_layout_reset(&layout);
+    free(scratch);
+    free(text);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -285,6 +324,7 @@ int main(int argc, char **argv)
     assert(rmgui_font_init(&other, other_bytes, other_length) == 0);
     cache_contract();
     flow_contract();
+    uncapped_flow_contract();
     draw_contract();
     retained_draw_contract();
     rmgui_font_fini(&font);

@@ -394,6 +394,8 @@ static rmgui_native_result_t preflight(rmgui_native_t *g,
         if (command->op>=RMGUI_CMD_COUNT || command->op>=RMGUI_NATIVE_OPCODE_CAPACITY)
             return RMGUI_NATIVE_INVALID;
         const rmgui__native_op_hooks_t *hooks=&rmgui__native_op_table[command->op];
+        if (hooks->preflight==NULL || hooks->encode==NULL)
+            return RMGUI_NATIVE_REFUSED;
         rmgui__native_context_t context={.native=g,.store=g->store,.writer=&g->writer,
             .stream=s,.command=command,.resource_map=g->resource_map+first,
             .command_index=i,.scope=scope,.epoch=(uint32_t)i,

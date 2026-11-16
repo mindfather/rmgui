@@ -79,7 +79,10 @@ case $target in
                build/showcase-web/rmgui-showcase.wasm ;;
     showcase-src)
         lib=native make=showcase-native
-        set -- tools/bin2c.c assets/fonts/*.ttf assets/tycoon/*.glb ;;
+        set -- tools/bin2c.c assets/fonts/*.ttf assets/tycoon/*.glb \
+            tests/fixtures/image_jpeg_showcase.png tests/fixtures/image_jpeg_baseline.jpg \
+            tests/fixtures/image_jpeg_showcase_lossy.webp \
+            tests/fixtures/image_jpeg_showcase_lossless.webp ;;
     *) echo "package: unknown target '$target'; expected $targets" >&2; exit 2 ;;
 esac
 src=build/$lib
@@ -110,12 +113,16 @@ stage=$dist/$stem
 rm -rf "$dist"
 mkdir -p "$stage/licenses"
 if [ "$target" = showcase-src ]; then
-    mkdir -p "$stage/tools" "$stage/assets/fonts" "$stage/assets/tycoon"
+    mkdir -p "$stage/tools" "$stage/assets/fonts" "$stage/assets/tycoon" \
+        "$stage/tests/fixtures"
     cp -R showcase web "$stage/"
     cp rmgui/core/skin_art_internal.h "$stage/showcase/"
     cp tools/bin2c.c "$stage/tools/"
     cp assets/fonts/*.ttf "$stage/assets/fonts/"
     cp assets/tycoon/*.glb "$stage/assets/tycoon/"
+    cp tests/fixtures/image_jpeg_showcase.png tests/fixtures/image_jpeg_baseline.jpg \
+        tests/fixtures/image_jpeg_showcase_lossy.webp \
+        tests/fixtures/image_jpeg_showcase_lossless.webp "$stage/tests/fixtures/"
     cat > "$stage/build.sh" <<'EOF'
 #!/bin/sh
 # Usage: sh build.sh /path/to/extracted/rmgui-native-package
@@ -132,7 +139,10 @@ build/bin2c assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
     assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
     assets/fonts/NotoSansMono-Bold.ttf assets/tycoon/start.glb \
     assets/tycoon/volume.glb assets/tycoon/bell.glb assets/tycoon/bug.glb \
-    assets/tycoon/gear.glb > build/faces.c
+    assets/tycoon/gear.glb tests/fixtures/image_jpeg_showcase.png \
+    tests/fixtures/image_jpeg_baseline.jpg \
+    tests/fixtures/image_jpeg_showcase_lossy.webp \
+    tests/fixtures/image_jpeg_showcase_lossless.webp > build/faces.c
 ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
     -Wframe-larger-than=4096 ${CFLAGS:-} -I"$package/include" -I"$package/include/rmgui" \
     showcase/*.c build/faces.c -L"$package" -lrmgui -lckdl -lm \

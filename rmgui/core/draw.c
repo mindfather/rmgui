@@ -48,3 +48,273 @@ void rmgui__draw_fill_clip(rmgui_fb_t *fb, rmgui_rect_t clip,
         return;
     blend_rect(fb, left, top, right, bottom, color.r, color.g, color.b, color.a);
 }
+
+/* Sort only intersections: edge-group metadata stays in its fixed slots. */
+static void crossing_set(rmgui_draw_crossing_t *p, int64_t column, int delta, int exact)
+{
+    p->column = column;
+    p->delta = delta;
+    p->exact = exact;
+}
+
+static void crossing_swap(rmgui_draw_crossing_t *a, rmgui_draw_crossing_t *b)
+{
+    int64_t column = a->column;
+    int delta = a->delta, exact = a->exact;
+    crossing_set(a, b->column, b->delta, b->exact);
+    crossing_set(b, column, delta, exact);
+}
+
+static void crossing_sift(rmgui_draw_crossing_t *a, size_t n, size_t root)
+{
+    while (root < n / 2) {
+        size_t child = root * 2 + 1;
+        if (child + 1 < n && a[child].column < a[child + 1].column)
+            ++child;
+        if (a[root].column >= a[child].column)
+            return;
+        crossing_swap(&a[root], &a[child]);
+        root = child;
+    }
+}
+
+static void crossing_sort(rmgui_draw_crossing_t *a, size_t n)
+{
+    for (size_t i = n / 2; i != 0; --i)
+        crossing_sift(a, n, i - 1);
+    for (size_t i = n; i > 1; --i) {
+        crossing_swap(&a[0], &a[i - 1]);
+        crossing_sift(a, i - 1, 0);
+    }
+}
+
+static size_t contour_crossings(const rmgui_draw_vertex_t *v, size_t n,
+    int64_t y, rmgui_draw_crossing_t *out, size_t *horizontal)
+{
+    size_t first = 0, count = 0;
+    *horizontal = 0;
+    for (size_t i = 0; i < n;) {
+        if (i % 32 == 0) {
+            const rmgui_draw_crossing_t *block = &out[i / 32];
+            first = block->block_contour;
+            if (y < block->block_min_y || y > block->block_max_y) {
+                i += n - i < 32 ? n - i : 32;
+                continue;
+            }
+        }
+        if (v[i].move)
+            first = i;
+        size_t j = i + 1 < n && !v[i + 1].move ? i + 1 : first;
+        int64_t ax = cover_q8(v[i].point.x_q16);
+        int64_t ay = cover_q8(v[i].point.y_q16);
+        int64_t bx = cover_q8(v[j].point.x_q16);
+        int64_t by = cover_q8(v[j].point.y_q16);
+        ++i;
+        if (ay == by) {
+            if (y == ay && ax != bx) {
+                int64_t lo = ax < bx ? ax : bx, hi = ax > bx ? ax : bx;
+                crossing_set(&out[n - 1 - (*horizontal)++],
+                    ceil_div(lo - 8, 16), (int)floor_div(hi - 8, 16), 0);
+            }
+            continue;
+        }
+        int delta = by > ay ? 1 : -1;
+        if (ay > by) {
+            int64_t t = ax; ax = bx; bx = t;
+            t = ay; ay = by; by = t;
+        }
+        if (y < ay || y >= by)
+            continue;
+        int64_t d = (by - ay) * 16;
+        int64_t numerator = (ax - 8) * (by - ay) + (y - ay) * (bx - ax);
+        crossing_set(&out[count++], floor_div(numerator, d),
+            delta, numerator % d == 0);
+    }
+    crossing_sort(out, count);
+    return count;
+}
+
+static int64_t contour_boundary_winding(const rmgui_draw_vertex_t *v, size_t n,
+    int64_t x, int64_t y, const rmgui_draw_crossing_t *blocks)
+{
+    size_t first = 0;
+    int64_t total = 0, winding = 0;
+    int boundary = 0;
+    for (size_t i = 0; i < n;) {
+        if (i % 32 == 0 && (y < blocks[i / 32].block_min_y ||
+                y > blocks[i / 32].block_max_y)) {
+            size_t end = i + (n - i < 32 ? n - i : 32);
+            size_t next = end < n ? blocks[end / 32].block_contour : n;
+            if (next != first) {
+                if (!boundary) total += winding;
+                winding = 0;
+                boundary = 0;
+                first = next;
+            }
+            i = end;
+            continue;
+        }
+        if (v[i].move)
+            first = i;
+        size_t j = i + 1 < n && !v[i + 1].move ? i + 1 : first;
+        int64_t ax = cover_q8(v[i].point.x_q16), ay = cover_q8(v[i].point.y_q16);
+        int64_t bx = cover_q8(v[j].point.x_q16), by = cover_q8(v[j].point.y_q16);
+        ++i;
+        int64_t cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+        if (cross == 0 && x >= (ax < bx ? ax : bx) && x <= (ax > bx ? ax : bx) &&
+            y >= (ay < by ? ay : by) && y <= (ay > by ? ay : by))
+            boundary = 1;
+        if (ay <= y && by > y && cross > 0) ++winding;
+        if (by <= y && ay > y && cross < 0) --winding;
+        if (j == first) {
+            if (!boundary) total += winding;
+            winding = 0;
+            boundary = 0;
+        }
+    }
+    return total;
+}
+
+static int contour_filled(int64_t winding, rmgui_draw_fill_rule_t rule)
+{
+    return rule == RMGUI_DRAW_FILL_NONZERO ? winding != 0 : winding % 2 != 0;
+}
+
+static void contour_add_span(uint16_t *coverage, int first, int end)
+{
+    while (first < end) {
+        int pixel = first / 16;
+        int stop = (pixel + 1) * 16 < end ? (pixel + 1) * 16 : end;
+        coverage[pixel] = (uint16_t)(coverage[pixel] + stop - first);
+        first = stop;
+    }
+}
+
+static void contour_cover_spans(const rmgui_draw_vertex_t *v, size_t n,
+    rmgui_draw_crossing_t *crossings, size_t count, int64_t y,
+    int64_t first, int64_t end, rmgui_draw_fill_rule_t rule, uint16_t *coverage)
+{
+    size_t edge = 0;
+    int64_t winding = 0, cursor = first;
+    while (edge < count && crossings[edge].column < first)
+        winding += crossings[edge++].delta;
+    while (cursor < end) {
+        int64_t column = edge < count ? crossings[edge].column : end;
+        int64_t stop = column < end ? column : end;
+        if (cursor < stop) {
+            if (contour_filled(winding, rule))
+                contour_add_span(coverage, (int)(cursor - first), (int)(stop - first));
+            cursor = stop;
+        }
+        if (cursor == end)
+            break;
+        int exact = 0;
+        int64_t after = winding;
+        while (edge < count && crossings[edge].column == column) {
+            exact |= crossings[edge].exact;
+            after += crossings[edge++].delta;
+        }
+        int64_t sample = exact ?
+            contour_boundary_winding(v, n, cursor * 16 + 8, y, crossings) : winding;
+        if (contour_filled(sample, rule))
+            ++coverage[(size_t)(cursor - first) / 16];
+        winding = after;
+        ++cursor;
+    }
+}
+
+int rmgui_draw_aa_contours(rmgui_fb_t *fb, rmgui_rect_t clip,
+    const rmgui_draw_vertex_t *v, size_t n, rmgui_draw_fill_rule_t rule,
+    rmgui_color_t color, rmgui_draw_mode_t mode,
+    rmgui_draw_crossing_t *crossings, size_t capacity)
+{
+    if (fb == NULL || (n != 0 && (v == NULL || crossings == NULL || !v[0].move)) ||
+        capacity < n || (uint64_t)n > INT64_MAX ||
+        (rule != RMGUI_DRAW_FILL_NONZERO && rule != RMGUI_DRAW_FILL_EVEN_ODD) ||
+        (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD))
+        return -1;
+    if (n == 0 || color.a == 0 || fb->pixels == NULL)
+        return 0;
+    int64_t x0 = INT64_MAX, y0 = INT64_MAX, x1 = INT64_MIN, y1 = INT64_MIN;
+    size_t first = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int64_t x = cover_q8(v[i].point.x_q16), y = cover_q8(v[i].point.y_q16);
+        if (v[i].move) first = i;
+        size_t next = i + 1 < n && !v[i + 1].move ? i + 1 : first;
+        int64_t by = cover_q8(v[next].point.y_q16);
+        int32_t lo = (int32_t)(y < by ? y : by), hi = (int32_t)(y > by ? y : by);
+        rmgui_draw_crossing_t *block = &crossings[i / 32];
+        if (i % 32 == 0) {
+            block->block_min_y = lo;
+            block->block_max_y = hi;
+            block->block_contour = first;
+        } else {
+            if (lo < block->block_min_y) block->block_min_y = lo;
+            if (hi > block->block_max_y) block->block_max_y = hi;
+        }
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    int left, right, top, bottom;
+    if (!rmgui__clip_span(floor_div(x0, 256), floor_div(x1, 256) + 1,
+            clip.x, clip.w, fb->width, &left, &right) ||
+        !rmgui__clip_span(floor_div(y0, 256), floor_div(y1, 256) + 1,
+            clip.y, clip.h, fb->height, &top, &bottom))
+        return 0;
+    const uint8_t rgba[4] = {color.r, color.g, color.b, 255};
+    uint32_t opaque;
+    memcpy(&opaque, rgba, sizeof opaque);
+    for (int y = top; y < bottom; ++y) {
+        for (int tile = left; tile < right;) {
+            int width = right - tile < 256 ? right - tile : 256;
+            uint16_t coverage[256] = {0};
+            for (int sy = 0; sy < 16; ++sy) {
+                int64_t sample_y = (int64_t)y * 256 + 8 + 16 * sy;
+                size_t horizontal;
+                size_t count = contour_crossings(v, n, sample_y, crossings, &horizontal);
+                if (horizontal == 0) {
+                    contour_cover_spans(v, n, crossings, count, sample_y,
+                        (int64_t)tile * 16, (int64_t)(tile + width) * 16, rule, coverage);
+                    continue;
+                }
+                size_t edge = 0;
+                int64_t winding = 0;
+                for (int sx = 0; sx < width * 16; ++sx) {
+                    int64_t k = (int64_t)tile * 16 + sx;
+                    while (edge < count && crossings[edge].column < k)
+                        winding += crossings[edge++].delta;
+                    int boundary = 0;
+                    for (size_t e = edge; e < count && crossings[e].column == k; ++e)
+                        boundary |= crossings[e].exact;
+                    for (size_t e = 0; e < horizontal && !boundary; ++e) {
+                        const rmgui_draw_crossing_t *h = &crossings[n - 1 - e];
+                        boundary = k >= h->column && k <= h->delta;
+                    }
+                    int64_t sample_winding = boundary ?
+                        contour_boundary_winding(v, n, k * 16 + 8, sample_y, crossings) : winding;
+                    int inside = rule == RMGUI_DRAW_FILL_NONZERO ? sample_winding != 0 :
+                        sample_winding % 2 != 0;
+                    if (inside)
+                        ++coverage[sx / 16];
+                }
+            }
+            for (int x = 0; x < width; ++x) {
+                unsigned alpha = (color.a * coverage[x] + 128u) / 256u;
+                uint8_t *pixel = fb->pixels +
+                    ((size_t)y * (size_t)fb->width + (size_t)(tile + x)) * 4;
+                if (mode == RMGUI_DRAW_MODE_OVER) {
+                    blend_over(pixel, color.r, color.g, color.b, (uint8_t)alpha);
+                } else {
+                    uint32_t d;
+                    memcpy(&d, pixel, sizeof d);
+                    d = premul_add(d, premul_scale(opaque, alpha));
+                    memcpy(pixel, &d, sizeof d);
+                }
+            }
+            tile += width;
+        }
+    }
+    return 0;
+}

@@ -39,6 +39,9 @@ static const rmgui_particle_physics_t EMBER = {0, 1600, 768};
  * rects in four colours, two of them translucent. */
 static rmgui_particle_emitter_t confetti(int cx, int cy, int spread_w)
 {
+    static const rmgui_color_t colors[] = {
+        {230, 60, 40, 255}, {40, 200, 90, 220},
+        {60, 90, 240, 255}, {250, 220, 40, 160}};
     rmgui_particle_emitter_t e = {
         .x_q16 = cx * ONE, .y_q16 = cy * ONE,
         .spread_w = (uint16_t)spread_w, .spread_h = 4,
@@ -47,14 +50,14 @@ static rmgui_particle_emitter_t confetti(int cx, int cy, int spread_w)
         .life_min_ms = 1400, .life_max_ms = 2200,
         .spin_rate_max = 90, .w_min = 4, .w_max = 6, .h_min = 7, .h_max = 10,
         .shape = RMGUI_PARTICLE_SHAPE_RECT, .color_count = 4,
-        .colors = {{230, 60, 40, 255}, {40, 200, 90, 220},
-                   {60, 90, 240, 255}, {250, 220, 40, 160}}};
+        .colors = colors};
     return e;
 }
 
 /* Sparks in every direction from (cx, cy). */
 static rmgui_particle_emitter_t sparks(int cx, int cy)
 {
+    static const rmgui_color_t colors[] = {{255, 140, 40, 255}, {255, 214, 120, 255}};
     rmgui_particle_emitter_t e = {
         .x_q16 = cx * ONE, .y_q16 = cy * ONE,
         .angle_turns_q16 = 0, .angle_spread_q16 = 32768,
@@ -62,19 +65,19 @@ static rmgui_particle_emitter_t sparks(int cx, int cy)
         .life_min_ms = 250, .life_max_ms = 600,
         .w_min = 1, .w_max = 1, .h_min = 1, .h_max = 1,
         .shape = RMGUI_PARTICLE_SHAPE_STREAK, .color_count = 2,
-        .colors = {{255, 140, 40, 255}, {255, 214, 120, 255}}};
+        .colors = colors};
     return e;
 }
 
 /* One motionless particle of `shape` at (x_q16, y_q16). */
 static rmgui_particle_emitter_t still(int32_t x_q16, int32_t y_q16,
                                       rmgui_particle_shape_t shape,
-                                      uint8_t w, uint8_t h, rmgui_color_t c)
+                                      uint8_t w, uint8_t h, const rmgui_color_t *color)
 {
     rmgui_particle_emitter_t e = {
         .x_q16 = x_q16, .y_q16 = y_q16, .life_min_ms = 100,
         .life_max_ms = 100, .w_min = w, .w_max = w, .h_min = h, .h_max = h,
-        .shape = shape, .color_count = 1, .colors = {c}};
+        .shape = shape, .color_count = 1, .colors = color};
     return e;
 }
 
@@ -207,7 +210,7 @@ static void check_emit_refusals(void)
     bad[9].h_min = 11;
     bad[10].shape = (rmgui_particle_shape_t)3;
     bad[11].color_count = 0;
-    bad[12].color_count = RMGUI_PARTICLE_COLORS_MAX + 1;
+    bad[12].colors = NULL;
 
     rmgui_particle_t pool[CAP], before[CAP];
     memset(pool, 0, sizeof pool);
@@ -232,6 +235,17 @@ static void check_emit_refusals(void)
     expect(memcmp(before, pool, sizeof pool) == 0 &&
                rng.state == rng_before.state,
            "refusals leave the pool and generator unchanged", "all");
+    rmgui_color_t colors[300];
+    for (size_t i = 0; i < 300; ++i)
+        colors[i] = (rmgui_color_t){(uint8_t)i, (uint8_t)(i >> 8), 0, 255};
+    ok.colors = colors;
+    ok.color_count = 300;
+    expect(rmgui_particle_emit(pool, CAP, &ok, &rng, CAP) == CAP,
+           "a borrowed palette larger than both former byte and array bounds emits", "");
+    int beyond_eight = 0;
+    for (size_t i = 0; i < CAP; ++i)
+        beyond_eight |= pool[i].color.r > 7 || pool[i].color.g != 0;
+    expect(beyond_eight, "emission selects colors beyond the former palette bound", "");
 }
 
 /* Every drawn field lies in its inclusive range, a new particle starts at
@@ -249,7 +263,7 @@ static void check_emit_ranges(void)
     for (int i = 0; i < CAP; ++i) {
         const rmgui_particle_t *p = &pool[i];
         int color = 0;
-        for (int c = 0; c < e.color_count; ++c)
+        for (uint32_t c = 0; c < e.color_count; ++c)
             color |= memcmp(&p->color, &e.colors[c], sizeof p->color) == 0;
         in_range &= p->life_ms >= e.life_min_ms && p->life_ms <= e.life_max_ms &&
                     p->w >= e.w_min && p->w <= e.w_max && p->h >= e.h_min &&
@@ -263,7 +277,7 @@ static void check_emit_ranges(void)
     expect(in_range, "every emitted field lies in its range", "confetti");
 
     rmgui_particle_emitter_t down = still(0, 0, RMGUI_PARTICLE_SHAPE_DOT, 1, 1,
-                                          (rmgui_color_t){1, 2, 3, 255});
+                                          &(rmgui_color_t){1, 2, 3, 255});
     down.angle_turns_q16 = 16384;
     down.speed_min = down.speed_max = 500;
     rmgui_particle_t one;
@@ -473,7 +487,7 @@ static void check_reference(void)
 static void check_saturation(void)
 {
     rmgui_particle_emitter_t e = still(0, 0, RMGUI_PARTICLE_SHAPE_DOT, 1, 1,
-                                       (rmgui_color_t){9, 9, 9, 255});
+                                       &(rmgui_color_t){9, 9, 9, 255});
     e.life_min_ms = e.life_max_ms = 65535;
     e.spin_rate_max = 32767;
     rmgui_particle_t p;
@@ -658,7 +672,7 @@ static void check_paint_shapes(void)
     rmgui_color_t ink = {200, 40, 90, 255};
 
     rmgui_particle_emitter_t dot = still(10 * ONE + ONE / 2, 20 * ONE + ONE / 4,
-                                         RMGUI_PARTICLE_SHAPE_DOT, 5, 3, ink);
+                                         RMGUI_PARTICLE_SHAPE_DOT, 5, 3, &ink);
     paint_single(&got, &bg, &dot, all, 0, 0);
     memcpy(want.pixels, bg.pixels, fb_bytes(&bg));
     rmgui_draw_fill_rect(&want, (rmgui_rect_t){8, 19, 5, 3}, ink);
@@ -666,7 +680,7 @@ static void check_paint_shapes(void)
            "an opaque OVER dot equals rmgui_draw_fill_rect", "5x3 at 10,20");
 
     rmgui_particle_emitter_t rect = still(40 * ONE - ONE / 2, 30 * ONE,
-                                          RMGUI_PARTICLE_SHAPE_RECT, 6, 9, ink);
+                                          RMGUI_PARTICLE_SHAPE_RECT, 6, 9, &ink);
     paint_single(&got, &bg, &rect, all, 0, 0);
     memcpy(want.pixels, bg.pixels, fb_bytes(&bg));
     rmgui_draw_fill_rect(&want, (rmgui_rect_t){36, 26, 6, 9}, ink);
@@ -690,7 +704,7 @@ static void check_paint_shapes(void)
 
     rmgui_particle_emitter_t streak = still(70 * ONE + 1234, 60 * ONE + 999,
                                             RMGUI_PARTICLE_SHAPE_STREAK, 1, 1,
-                                            ink);
+                                            &ink);
     streak.angle_turns_q16 = 5000;
     streak.speed_min = streak.speed_max = 600;
     rmgui_particle_t s;
@@ -728,7 +742,7 @@ static void check_paint_shapes(void)
     alloc_fb(&clear, 8, 8);
     rmgui_particle_emitter_t faint = still(4 * ONE, 4 * ONE,
                                            RMGUI_PARTICLE_SHAPE_DOT, 1, 1,
-                                           (rmgui_color_t){255, 255, 255, 200});
+                                           &(rmgui_color_t){255, 255, 255, 200});
     rmgui_fb_t blank = {0};
     alloc_fb(&blank, 8, 8);
     paint_single(&clear, &blank, &faint, (rmgui_rect_t){0, 0, 8, 8}, 25, 0);
@@ -834,7 +848,7 @@ static int print_digest(void)
     rmgui_particle_emitter_t s = sparks(200, 80);
     rmgui_particle_emitter_t d = still(40 * ONE, 100 * ONE,
                                        RMGUI_PARTICLE_SHAPE_DOT, 3, 5,
-                                       (rmgui_color_t){80, 160, 255, 200});
+                                       &(rmgui_color_t){80, 160, 255, 200});
     d.angle_spread_q16 = 32768;
     d.speed_max = 30;
     d.life_min_ms = 350;

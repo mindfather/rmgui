@@ -62,15 +62,17 @@ static int main_margins(const rmgui_layout_entry_t *c, int horizontal)
 /* Removes `deficit` pixels from flexible children, never below their minimum
  * on the main axis; returns what could not be removed. Every round removes at
  * least one pixel or stops. */
-static int shrink_flex(const rmgui_layout_t *k, int first, int horizontal, int *sizes,
-                       int deficit)
+static int64_t shrink_flex(const rmgui_layout_t *k, int first, int horizontal, int *sizes,
+                           int64_t deficit)
 {
     while (deficit > 0) {
         int64_t flex_total = 0;
-        int assigned = 0, i, c;
+        int64_t assigned = 0;
+        int i, c;
         for (c = next_shown(k, first), i = 0; c >= 0; c = next_shown(k, k->nodes[c].next_sibling), ++i) {
             const rmgui_layout_entry_t *e = &k->nodes[c];
-            int minimum = (horizontal ? e->min_w : e->min_h) + main_margins(e, horizontal);
+            int64_t minimum = (int64_t)(horizontal ? e->min_w : e->min_h) +
+                              main_margins(e, horizontal);
             if (e->flex > 0 && sizes[i] > minimum)
                 flex_total += e->flex;
         }
@@ -78,20 +80,22 @@ static int shrink_flex(const rmgui_layout_t *k, int first, int horizontal, int *
             break;
         for (c = next_shown(k, first), i = 0; c >= 0; c = next_shown(k, k->nodes[c].next_sibling), ++i) {
             const rmgui_layout_entry_t *e = &k->nodes[c];
-            int capacity = sizes[i] - (horizontal ? e->min_w : e->min_h) - main_margins(e, horizontal);
-            int share;
+            int64_t capacity = (int64_t)sizes[i] - (horizontal ? e->min_w : e->min_h) -
+                               main_margins(e, horizontal);
+            int64_t share;
             if (e->flex == 0 || capacity <= 0)
                 continue;
-            share = (int)((int64_t)deficit * e->flex / flex_total);
+            share = deficit * e->flex / flex_total;
             if (share > capacity)
                 share = capacity;
-            sizes[i] -= share;
+            sizes[i] = rmgui__layout_int((int64_t)sizes[i] - share);
             assigned += share;
         }
         for (c = assigned == 0 ? next_shown(k, first) : -1, i = 0; c >= 0 && assigned < deficit;
              c = next_shown(k, k->nodes[c].next_sibling), ++i) {
             const rmgui_layout_entry_t *e = &k->nodes[c];
-            if (e->flex > 0 && sizes[i] > (horizontal ? e->min_w : e->min_h) + main_margins(e, horizontal)) {
+            if (e->flex > 0 && sizes[i] > (int64_t)(horizontal ? e->min_w : e->min_h) +
+                                           main_margins(e, horizontal)) {
                 --sizes[i];
                 ++assigned;
             }
@@ -166,14 +170,14 @@ static int arrange_wrap_rows(rmgui_layout_t *k, const rmgui_layout_entry_t *n,
     return 0;
 }
 
-static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+static int arrange_box_impl(rmgui_layout_t *k, size_t idx, rmgui_rect_t box,
+                             rmgui_rect_t clip, int *sizes, int *crosses)
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     int horizontal = n->kind == RMGUI_LAYOUT_NODE_KIND_HBOX;
     rmgui_rect_t in = inner_rect(n, box, k->scale_percent);
     int main_extent = horizontal ? in.w : in.h;
     int cross_extent = horizontal ? in.h : in.w;
-    int sizes[RMGUI_LAYOUT_MAX_CHILDREN], crosses[RMGUI_LAYOUT_MAX_CHILDREN];
     int count = 0, i, c, cursor, extra_gap = 0, leftover;
     int64_t total = 0, flex_total = 0;
     for (c = n->first_child; c >= 0; c = k->nodes[c].next_sibling) {
@@ -204,7 +208,8 @@ static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_re
             RMGUI_LAYOUT_AXIS_OVERFLOW_ASSERT_FITS)
         return -1;
     if (leftover < 0 && flex_total > 0) {
-        leftover = -shrink_flex(k, n->first_child, horizontal, sizes, -leftover);
+        leftover = rmgui__layout_int(-shrink_flex(k, n->first_child, horizontal, sizes,
+                                                 -(int64_t)leftover));
     } else if (leftover > 0 && flex_total > 0) {
         grow_flex(k, n->first_child, sizes, leftover, flex_total);
         leftover = 0;
@@ -246,13 +251,24 @@ static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_re
     return 0;
 }
 
-static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+{
+    size_t base = k->work_used, count = k->nodes[idx].child_count;
+    int *scratch = rmgui__layout_work(k, 2u * count);
+    int result;
+    if (!scratch)
+        return -1;
+    result = arrange_box_impl(k, idx, box, clip, scratch, scratch + count);
+    k->work_used = base;
+    return result;
+}
+
+static int arrange_grid_impl(rmgui_layout_t *k, size_t idx, rmgui_rect_t box,
+                              rmgui_rect_t clip, int *widths, int *heights)
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     const rmgui_layout_grid_t *grid = &k->grids[n->grid - 1u];
     rmgui_rect_t in = inner_rect(n, box, k->scale_percent);
-    int widths[RMGUI_LAYOUT_GRID_MAX_COLUMNS];
-    int heights[RMGUI_LAYOUT_MAX_CHILDREN];
     size_t columns = 0, col;
     int rows = 0, i = 0, row = 0, row_y = in.y, c;
     if (rmgui__layout_grid_columns(k, idx, in.w, widths, &columns) != 0 ||
@@ -285,6 +301,20 @@ static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
             return -1;
     }
     return 0;
+}
+
+static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+{
+    size_t base = k->work_used;
+    size_t columns = k->grids[k->nodes[idx].grid - 1u].column_count;
+    size_t rows = k->nodes[idx].child_count;
+    int *scratch = rmgui__layout_work(k, columns + rows);
+    int result;
+    if (!scratch)
+        return -1;
+    result = arrange_grid_impl(k, idx, box, clip, scratch, scratch + columns);
+    k->work_used = base;
+    return result;
 }
 
 /* The SCROLL content's natural extent on each scrolling axis and its extent
@@ -547,7 +577,7 @@ static int publish_text(rmgui_layout_t *k, const rmgui_layout_entry_t *n, rmgui_
     int width = 0, h = 0;
     out->text_x = box.x + n->pad_l;
     out->text_y = box.y + n->pad_t;
-    out->text_bytes = n->text ? (unsigned)strlen(n->text) : 0;
+    out->text_bytes = n->text ? strlen(n->text) : 0;
     if (rmgui__layout_is_text_leaf(n->kind) && x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP)
         out->flow_w = text_w;
     if (!n->text || !k->measure_text)
@@ -568,7 +598,7 @@ static int publish_text(rmgui_layout_t *k, const rmgui_layout_entry_t *n, rmgui_
         if (rmgui__layout_measure_text(k, n, n->text, 0, &width, &h) != 0)
             return -1;
         if (width > text_w) {
-            unsigned bytes = 0;
+            size_t bytes = 0;
             if (rmgui__layout_measure_ellipsis(k, n, text_w, h, &width, &h, &bytes,
                                                &out->text_ellipsis) != 0)
                 return -1;
@@ -616,6 +646,12 @@ static int arrange_children(rmgui_layout_t *k, size_t idx, rmgui_rect_t box,
                            box.w - rmgui__layout_reserve_w(n->overflow, k->scale_percent),
                            box.h - rmgui__layout_reserve_h(n->overflow, k->scale_percent)),
         n->overflow);
+    if (rmgui__layout_is_hidden(n)) {
+        int child;
+        for (child = n->first_child; child >= 0; child = k->nodes[child].next_sibling)
+            rmgui__layout_hide_subtree(k, (size_t)child);
+        return 0;
+    }
     switch (n->kind) {
     case RMGUI_LAYOUT_NODE_KIND_VBOX:
     case RMGUI_LAYOUT_NODE_KIND_HBOX:
@@ -641,11 +677,58 @@ static int fits(rmgui_layout_t *k, size_t idx, rmgui_rect_t box)
            w <= box.w && h <= box.h;
 }
 
-static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+static void clear_dirty_children(rmgui_layout_t *k, rmgui_layout_entry_t *n)
+{
+    int child = n->dirty_first;
+    while (child >= 0) {
+        int next = k->nodes[child].dirty_next;
+        k->nodes[child].dirty_next = -1;
+        k->nodes[child].flags &= (uint8_t)~RMGUI__LAYOUT_FLAG_DIRTY_LINK;
+        child = next;
+    }
+    n->dirty_first = -1;
+}
+
+static int arrange_dirty_children(rmgui_layout_t *k, rmgui_layout_entry_t *n)
+{
+    int child;
+    for (child = n->dirty_first; child >= 0; child = k->nodes[child].dirty_next) {
+        const rmgui_layout_snapshot_node_t *old = &rmgui__layout_back(k)->nodes[child];
+        if (arrange_node(k, (size_t)child, old->rect, old->clip) != 0)
+            return -1;
+    }
+    clear_dirty_children(k, n);
+    return 0;
+}
+
+static void publish_a11y(rmgui_layout_t *k, size_t index, rmgui_layout_snapshot_node_t *out)
+{
+    const rmgui_layout_entry_t *entry = &k->nodes[index];
+    const rmgui_layout_snapshot_t *front = &k->snapshots[k->front];
+    rmgui_a11y_record_t *record;
+    unsigned bank;
+    out->parent = index == rmgui__layout_back(k)->root ? -1 : entry->parent;
+    out->a11y = NULL;
+    if (!entry->a11y || !out->visible)
+        return;
+    bank = front->generation && index < front->node_count &&
+        front->nodes[index].a11y == &k->a11y_records[0][index] ? 1u : 0u;
+    record = &k->a11y_records[bank][index];
+    *record = *entry->a11y;
+    record->states &= ~(uint32_t)RMGUI_A11Y_STATE_FOCUSED;
+    if (k->focus_node == index + 1u)
+        record->states |= RMGUI_A11Y_STATE_FOCUSED;
+    if (entry->flags & RMGUI__LAYOUT_FLAG_FOCUSABLE)
+        record->states |= RMGUI_A11Y_STATE_FOCUSABLE;
+    out->a11y = record;
+}
+
+static int arrange_node_impl(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
 {
     rmgui_layout_entry_t *n = &k->nodes[idx];
     rmgui_layout_snapshot_node_t *out = &rmgui__layout_back(k)->nodes[idx];
     rmgui_rect_t seen;
+    int stable;
     if (box.w < n->min_w) box.w = n->min_w;
     if (box.h < n->min_h) box.h = n->min_h;
     if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) &&
@@ -657,9 +740,22 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     if (!n->dirty && !(n->flags & RMGUI__LAYOUT_FLAG_ANCHORS) &&
         rmgui__layout_rect_equal(out->rect, box) && rmgui__layout_rect_equal(out->clip, clip))
         return 0;
+    stable = !k->full_sync && !(n->dirty & RMGUI__LAYOUT_DIRTY_LAYOUT) &&
+             !(n->flags & RMGUI__LAYOUT_FLAG_ANCHORS) &&
+             n->kind != RMGUI_LAYOUT_NODE_KIND_SCROLL &&
+             rmgui__layout_rect_equal(out->rect, box) &&
+             rmgui__layout_rect_equal(out->clip, clip);
+    if (stable && !(n->dirty & RMGUI__LAYOUT_DIRTY_ARRANGE)) {
+        if (arrange_dirty_children(k, n) != 0)
+            return -1;
+        n->dirty = 0;
+        return 0;
+    }
     if (!fits(k, idx, box))
         return -1;
-    memset(out, 0, sizeof *out);
+    rmgui__layout_touch(k, idx);
+    if (!stable)
+        memset(out, 0, sizeof *out);
     out->id = n->id;
     out->rect = box;
     out->clip = clip;
@@ -673,22 +769,41 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     if (out->corner_radius > box.h / 2) out->corner_radius = (uint8_t)(box.h / 2);
     seen = rmgui__layout_rect_intersect(box, clip);
     out->visible = !rmgui__layout_is_hidden(n) && seen.w > 0 && seen.h > 0;
+    if (!k->snapshots[k->front].generation || idx >= k->snapshots[k->front].node_count ||
+        out->visible != k->snapshots[k->front].nodes[idx].visible)
+        k->order_dirty = 1;
     out->visual = n->visual;
-    out->visual.shadow.corner_radius = out->corner_radius;
+    out->visual.shadow.radii = rmgui_corner_radii_uniform(out->corner_radius);
     out->visual_bounds = !out->visible
         ? (rmgui_rect_t){0, 0, 0, 0}
         : n->visual.enabled
             ? rmgui_layer_bounds(box, &out->visual.transform,
                                  out->visual.shadow.color.a ? &out->visual.shadow : NULL,
-                                 k->scale_percent)
+                                 n->visual.shadow.blur_px)
             : box;
-    publish_image(n, box, out);
-    if (publish_text(k, n, box, out) != 0 || arrange_children(k, idx, box, clip) != 0)
+    publish_a11y(k, idx, out);
+    if (!stable)
+        publish_image(n, box, out);
+    if ((!stable && publish_text(k, n, box, out) != 0) ||
+        (stable ? arrange_dirty_children(k, n) : arrange_children(k, idx, box, clip)) != 0)
         return -1;
-    if (n->kind != RMGUI_LAYOUT_NODE_KIND_SCROLL || !n->scroll)
+    clear_dirty_children(k, n);
+    if (!stable && (n->kind != RMGUI_LAYOUT_NODE_KIND_SCROLL || !n->scroll)) {
         publish_extent(k, idx, box, out);
+    }
     n->dirty = 0;
     return 0;
+}
+
+static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
+{
+    size_t base = k->work_used;
+    int result;
+    if (!rmgui__layout_work(k, 1))
+        return -1;
+    result = arrange_node_impl(k, idx, box, clip);
+    k->work_used = base;
+    return result;
 }
 
 /* Marks every bound scroll viewport whose host-driven state differs from
@@ -725,15 +840,22 @@ int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, rmgui_rect_t box)
     scroll_changes(k);
     front = &k->snapshots[k->front];
     if (front->generation && front->root == root && front->node_count == k->node_count &&
-        rmgui__layout_rect_equal(front->bounds, box) && !k->nodes[root].dirty)
+        rmgui__layout_rect_equal(front->bounds, box) && !k->nodes[root].dirty) {
+        k->damage_count = 0;
+        k->damage_collapsed = 0;
         return 0;
-    if (front->root != root)
+    }
+    if (front->root != root) {
+        k->full_sync = k->order_dirty = 1;
         for (i = 0; i < k->node_count; ++i)
             k->nodes[i].dirty |= RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;
+    }
     rmgui__layout_snapshot_sync(k);
+    rmgui__layout_back(k)->root = root;
     if (arrange_node(k, root, box, box) == 0 &&
         rmgui__layout_publish(k, root, box) == 0)
         return 0;
+    k->full_sync = k->order_dirty = 1;
     for (i = 0; i < k->node_count; ++i) {
         k->nodes[i].dirty = RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;
         k->nodes[i].text_flow_valid = 0;

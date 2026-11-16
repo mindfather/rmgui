@@ -19,7 +19,7 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
         unsigned char mask[64 * 64 * 4];
         rmgui_layer_t layer = {0};
         layer.mask = (rmgui_fb_t){64, 64, mask};
-        layer.scale_percent = 400;
+        layer.max_blur_px = shadow != NULL ? shadow->blur_px : 0;
         return rmgui_layer_composite(&layer, parent->destination.cpu,
             child->destination.cpu, rect, clip, transform, shadow);
     }
@@ -39,7 +39,7 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
     rmgui_fb_t source = {child->width, child->height, &pixel}, destination = {0};
     rmgui_layer_t layer = {0};
     layer.mask = (rmgui_fb_t){64, 64, &mask_pixel};
-    layer.scale_percent = 400;
+    layer.max_blur_px = shadow != NULL ? shadow->blur_px : 0;
     rmgui_layer_transform_t probe = *transform;
     probe.opacity = 0;
     if (rmgui_layer_composite(&layer, &destination, &source,

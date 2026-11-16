@@ -14,9 +14,6 @@
 #include "geom.h"
 #include "mask.h"
 
-/* Stops a palette is built from. */
-#define RMGUI_BACKDROP_STOPS_MAX 8
-
 /* A palette stop: `color` (straight RGBA) sits at index `at`. */
 typedef struct {
     uint8_t at;
@@ -34,7 +31,7 @@ typedef struct {
  * colour, and entries between stops s0 and s1 take, per channel,
  * c0 + (c1 - c0) * (i - s0.at) / (s1.at - s0.at) (C truncation). Returns 0;
  * -1, leaving *out unchanged, when a pointer is NULL, count is 0 or above
- * RMGUI_BACKDROP_STOPS_MAX, or `at` does not increase.
+ * 256 (the uint8_t stop index domain), or `at` does not increase.
  */
 int rmgui_backdrop_palette(rmgui_backdrop_palette_t *out,
                            const rmgui_backdrop_stop_t *stops, size_t count);

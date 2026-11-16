@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 #include <rmgui/rmgui.h>
 #include "../rmgui/core/skin_internal.h"
 #include <math.h>
@@ -43,8 +44,11 @@ static int decode(const char *text, rmgui_style_snapshot_t *style,
     rmgui_skin_t *entries, rmgui_skin_set_t *set)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
-    int result = rmgui_style_decode_with_assets_kdl(text, strlen(text), NULL, style,
-        NULL, entries, 32, set, error, sizeof error);
+    static char names[2][RMGUI_STYLE_DEFAULT_MAX_BYTES];
+    static unsigned half;
+    half ^= 1u;
+    int result = rmgui_style_decode_with_assets_kdl(text, strlen(text), 0, NULL, style,
+        NULL, entries, 32, names[half], sizeof names[half], set, error, sizeof error);
     if (result != 0) fprintf(stderr, "skin-fidelity decode: %s\n", error);
     return result;
 }
@@ -502,7 +506,13 @@ static void axes(void)
     if (decode(text,&style,entries,&set) != 0) { ++failures; return; }
     expect(rmgui_style_encode_with_assets_kdl(&style,NULL,&set,encoded,sizeof encoded) > 0 &&
         decode(encoded,&copy,decoded,&roundtrip) == 0 && roundtrip.count == set.count &&
-        memcmp(entries,decoded,set.count*sizeof entries[0]) == 0, "horizontal vocabulary roundtrip");
+        roundtrip.entries[0].target == set.entries[0].target, "horizontal vocabulary roundtrip");
+    for (size_t i=0; i<set.count; ++i) {
+        rmgui_skin_t original=entries[i], restored=decoded[i];
+        expect(strcmp(original.sheet,restored.sheet)==0, "horizontal sheet name roundtrip");
+        restored.sheet=original.sheet;
+        expect(memcmp(&original,&restored,sizeof original)==0, "horizontal declaration roundtrip");
+    }
     expect(rmgui_skin_bind(&set,&image,1,bound,32,&binding,NULL,0) == 0,"axis bind");
     for (int scale=100; scale<=200; scale+=50) {
         rmgui_style_resolved_t rs;

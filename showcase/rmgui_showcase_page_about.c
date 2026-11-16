@@ -4,10 +4,10 @@
  * schema's census and sections, the vocabulary sizes and every public value
  * macro. Part of the showcase host; see rmgui_showcase_internal.h.
  *
- * Every row is a ROLE_EXHIBIT text node this file paints. A row records the
- * identifiers it names only when it is painted whole (visible, not clipped,
- * not cut to an ellipsis), so the exhibit record never claims a row nobody
- * could read. Calls are recorded where they run (SHOW), at build.
+ * Readout rows are ROLE_EXHIBIT text nodes. A row records the identifiers it
+ * names only when painted whole (visible, not clipped, not ellipsized).
+ * Directory buttons navigate to live demonstrations from the page table.
+ * Calls are recorded where they run (SHOW), at build.
  */
 #include "rmgui_showcase_internal.h"
 #include <rmgui/target_native_geometry.h>
@@ -25,13 +25,15 @@ typedef enum {
     ROW_VOCABULARY, /* VOCABULARY[arg] */
     ROW_FIELD_KIND, /* the rmgui_style_field_kind_t arg */
     ROW_SPRING,     /* named spring preset */
-    ROW_SECTION     /* the rmgui_style_section_t arg, and the class `served` */
+    ROW_SECTION,    /* the rmgui_style_section_t arg, and the class `served` */
+    ROW_LINK
 } row_kind_t;
 
 /* Cells are the rows in build order; containers take ids above them. */
-#define ABOUT_CELLS 128u
+#define ABOUT_CELLS 160u
 #define PANEL_GAP 16
 #define LIMIT_COLUMNS 3
+#define ABOUT_VIEWPORT_CELL (-1)
 
 #define SECTION_PREFIX (sizeof "RMGUI_STYLE_SECTION_" - 1u)
 #define CLASS_PREFIX (sizeof "RMGUI_STYLE_CLASS_" - 1u)
@@ -232,6 +234,25 @@ static struct {
 } rows[ABOUT_CELLS];
 static unsigned row_count;
 static unsigned box_count;
+static rmgui_button_t links[ABOUT_CELLS];
+static uint32_t about_scroll;
+static size_t about_viewport;
+
+static const struct {
+    const page_hooks_t *hooks;
+    const char *summary;
+} discoveries[] = {
+    {&INPUT_PAGE, "Clipboard, IME, gestures and large fields"},
+    {&IMAGE_FORMATS_PAGE, "PNG, JPEG, WebP and decode limits"},
+    {&LAYOUT_STORAGE_PAGE, "Caller storage, setters and damage"},
+    {&STYLE_CONFIG_PAGE, "KDL / JSON, palettes and runtime classes"},
+    {&A11Y_PAGE, "Semantic trees, focus and host actions"},
+    {&TRACKS_PAGE, "Interruptible game UI and track mixing"},
+    {&DRAW_PAGE, "PATHS: curves, dashes and advanced fills"},
+    {&MOTION_PAGE, "Rounded shadows, glow and drag lift"},
+    {&DOCKING_PAGE, "Caller-owned docking and aspect locks"},
+    {&TASKBAR_PAGE, "Measured mesh arenas and loader budgets"}
+};
 
 /* One text row under `parent`, formatted into a text slot. A heading opens
  * a panel, so it keeps a panel's distance from whatever is above it. */
@@ -259,6 +280,12 @@ static int add_row(int parent, row_kind_t kind, int arg, int served,
     /* ELLIPSIS publishes the truncation verdict the painter checks. */
     node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     node.min_w = 0;
+    if (kind == ROW_LINK) {
+        node.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON;
+        node.focusable = 1;
+        node.preferred_h = node.min_h = dpx(34);
+        memset(&links[row_count], 0, sizeof links[row_count]);
+    }
     if (kind == ROW_HEADING)
         node.mar_t = dpx(ROW_GAP);
     if (exhibit_node(&node, parent, (int)row_count, NULL) != 0)
@@ -320,7 +347,7 @@ static int add_version(int column)
 static int add_builtin(int column)
 {
     const rmgui_style_snapshot_t *builtin = SHOW(rmgui_style_builtin)();
-    static char document[RMGUI_STYLE_MAX_BYTES];
+    static char document[RMGUI_STYLE_DEFAULT_MAX_BYTES];
     static rmgui_style_snapshot_t decoded;
     rmgui_color_t comment;
     char error[RMGUI_STYLE_ERROR_CAP];
@@ -332,7 +359,7 @@ static int add_builtin(int column)
         &g.assets.palette, RMGUI_STYLE_SYNTAX_COMMENT, &comment);
 
     (void)rmgui_style_encode_kdl(builtin, document, sizeof document);
-    decoded_ok = SHOW(rmgui_style_decode_kdl)(document, bytes, &decoded, error, sizeof error);
+    decoded_ok = SHOW(rmgui_style_decode_kdl)(document, bytes, 0, &decoded, error, sizeof error);
 
     return add_row(column, ROW_HEADING, 0, -1,
                    "Builtin declaration: rmgui_style_builtin()") ||
@@ -479,6 +506,28 @@ static int add_limits(int about)
     return 0;
 }
 
+static int add_discoveries(int parent)
+{
+    size_t columns[2];
+    if (add_paragraph(parent,
+            "Explore the new capabilities in 0.10.0: choose a destination below, then try its live controls.",
+            -1, 0, 0, 0) != 0 ||
+        add_row(parent, ROW_HEADING, 0, -1, "New in 0.10.0 · click to explore") != 0 ||
+        add_columns(parent, columns, 2) != 0)
+        return -1;
+    for (size_t i = 0; i < NAMES_COUNT(discoveries); ++i) {
+        for (int page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+            if (PAGES[page].hooks != discoveries[i].hooks)
+                continue;
+            if (add_row((int)columns[i % 2], ROW_LINK, page, -1, "%s: %s",
+                    PAGES[page].name, discoveries[i].summary) != 0)
+                return -1;
+            break;
+        }
+    }
+    return 0;
+}
+
 static int build_about(int parent)
 {
     size_t about = 0;
@@ -495,7 +544,25 @@ static int build_about(int parent)
     (void)exhibit("RMGUI_TARGET_LAYER_DEPTH_MAX");
     row_count = 0;
     box_count = 0;
+    {
+        rmgui_layout_node_t viewport = node_new(node_id(TAG_EXHIBIT, 1024),
+            RMGUI_LAYOUT_NODE_KIND_SCROLL);
+        rmgui_scroll_t scroll = {0};
+        scroll.axes = RMGUI_SCROLL_AXES_Y;
+        scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+        if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
+                &about_scroll) != 0)
+            return -1;
+        viewport.scroll = about_scroll;
+        viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+        viewport.flex = 1;
+        viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+        if (exhibit_node(&viewport, parent, ABOUT_VIEWPORT_CELL, &about_viewport) != 0)
+            return -1;
+        parent = (int)about_viewport;
+    }
     if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP), 0, &about) != 0 ||
+        add_discoveries((int)about) != 0 ||
         add_columns((int)about, panels, 3) != 0 ||
         add_version((int)panels[0]) != 0 ||
         add_builtin((int)panels[0]) != 0 ||
@@ -551,9 +618,23 @@ static void paint_about(rmgui_target_t *target, int prepare, size_t index, const
                         int cell)
 {
     rmgui_layout_node_t declared = node_declared(index);
+    if (cell == ABOUT_VIEWPORT_CELL) {
+        paint_scroll_default(target, prepare,
+            rmgui_layout_scroll_state(&g.kernel, about_scroll), node->clip, &g.style);
+        return;
+    }
 
     if (cell < 0 || (unsigned)cell >= row_count || declared.text == NULL)
         return;
+    if (rows[cell].kind == ROW_LINK) {
+        rmgui_style_resolved_t style;
+        if (resolve(RMGUI_STYLE_CLASS_BUTTON, links[cell].states, &style) == 0) {
+            style.font_px = declared.font_px;
+            showcase_rmgui_button_paint(target, prepare, &g.font, &style,
+                node->rect, node->clip, declared.text);
+        }
+        return;
+    }
     showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, declared.text, declared.font_px,
                           rows[cell].kind == ROW_HEADING ? g.style.colors.text_muted
                                                          : g.style.colors.text);
@@ -562,5 +643,40 @@ static void paint_about(rmgui_target_t *target, int prepare, size_t index, const
         record_row((unsigned)cell);
 }
 
-const page_hooks_t ABOUT_PAGE = {build_about, paint_about, NULL, NULL, NULL, NULL, NULL,
-                                 NULL};
+static int about_event(size_t index, int cell, const rmgui_input_t *input)
+{
+    rmgui_input_result_t result;
+    if (cell == ABOUT_VIEWPORT_CELL || input->kind == RMGUI_INPUT_KIND_WHEEL) {
+        result = rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, about_scroll), input);
+        note_result("about-scroll", result);
+        return result.consumed;
+    }
+    if (cell < 0 || (unsigned)cell >= row_count || rows[cell].kind != ROW_LINK)
+        return 0;
+    result = rmgui_button_input(&links[cell], node_rect(index), input);
+    note_result("about-destination", result);
+    if (result.kind == RMGUI_INPUT_RESULT_ACTIVATE)
+        return rmgui_showcase_select_page(rows[cell].arg) == 0;
+    return result.consumed;
+}
+
+static int about_hotspots(void)
+{
+    static char names[ABOUT_CELLS][32];
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    for (size_t i = 0; i < snapshot->node_count; ++i) {
+        int cell = g.roles[i].cell;
+        if (g.roles[i].role != ROLE_EXHIBIT || cell < 0 ||
+            (unsigned)cell >= row_count || rows[cell].kind != ROW_LINK)
+            continue;
+        (void)snprintf(names[cell], sizeof names[cell], "about-page-%d", rows[cell].arg);
+        if (push_hotspot(names[cell], PAGES[rows[cell].arg].name, g.page,
+                snapshot->nodes[i].rect) != 0)
+            return -1;
+    }
+    return push_hotspot("about-scroll", "Explore the directory and library contracts", g.page,
+        node_rect(about_viewport));
+}
+
+const page_hooks_t ABOUT_PAGE = {build_about, paint_about, about_event, about_hotspots,
+                                 NULL, NULL, NULL, NULL};

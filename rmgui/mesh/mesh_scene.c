@@ -79,38 +79,33 @@ static int mesh_local_matrix(float matrix[16], const float t[3],
 
 static int mesh_world_matrices(const rmgui_mesh_node_t *nodes, uint32_t node_count,
                                const rmgui_mesh_channel_t *channels, uint32_t channel_count,
-                               float time, float world[RMGUI_MESH_MAX_NODES][16])
+                               float time, float (*world)[16])
 {
-    float translation[RMGUI_MESH_MAX_NODES][3];
-    float rotation[RMGUI_MESH_MAX_NODES][4];
-    float scale[RMGUI_MESH_MAX_NODES][3];
-    uint8_t ready[RMGUI_MESH_MAX_NODES] = {0};
     for (uint32_t n = 0; n < node_count; ++n) {
-        memcpy(translation[n], nodes[n].translation, sizeof translation[n]);
-        memcpy(rotation[n], nodes[n].rotation, sizeof rotation[n]);
-        mesh_quaternion(rotation[n]);
-        memcpy(scale[n], nodes[n].scale, sizeof scale[n]);
+        memcpy(world[n], nodes[n].translation, sizeof nodes[n].translation);
+        memcpy(world[n] + 3, nodes[n].rotation, sizeof nodes[n].rotation);
+        mesh_quaternion(world[n] + 3);
+        memcpy(world[n] + 7, nodes[n].scale, sizeof nodes[n].scale);
+        world[n][15] = 0;
     }
     if (time >= 0)
         for (uint32_t c = 0; c < channel_count; ++c) {
             const rmgui_mesh_channel_t *channel = &channels[c];
             float value[4] = {0};
             mesh_channel_value(channel, time, value);
-            if (channel->path == RMGUI_MESH_TRANSLATION)
-                memcpy(translation[channel->node], value, sizeof translation[0]);
-            else if (channel->path == RMGUI_MESH_SCALE)
-                memcpy(scale[channel->node], value, sizeof scale[0]);
-            else
-                memcpy(rotation[channel->node], value, sizeof rotation[0]);
+            unsigned offset = channel->path == RMGUI_MESH_TRANSLATION ? 0u :
+                              channel->path == RMGUI_MESH_SCALE ? 7u : 3u;
+            size_t count = channel->path == RMGUI_MESH_ROTATION ? 4u : 3u;
+            memcpy(world[channel->node] + offset, value, count * sizeof *value);
         }
     uint32_t complete = 0;
     for (uint32_t pass = 0; pass < node_count; ++pass) {
         for (uint32_t n = 0; n < node_count; ++n) {
             int parent = nodes[n].parent;
-            if (ready[n] || (parent >= 0 && !ready[parent]))
+            if (world[n][15] != 0 || (parent >= 0 && world[parent][15] == 0))
                 continue;
             float local[16];
-            if (!mesh_local_matrix(local, translation[n], rotation[n], scale[n]))
+            if (!mesh_local_matrix(local, world[n], world[n] + 3, world[n] + 7))
                 return 0;
             if (parent < 0) {
                 memcpy(world[n], local, sizeof local);
@@ -125,7 +120,6 @@ static int mesh_world_matrices(const rmgui_mesh_node_t *nodes, uint32_t node_cou
                         world[n][col*4+row] = (float)v;
                     }
             }
-            ready[n] = 1;
             ++complete;
         }
         if (complete == node_count)
@@ -134,22 +128,58 @@ static int mesh_world_matrices(const rmgui_mesh_node_t *nodes, uint32_t node_cou
     return 0;
 }
 
-rmgui_mesh_result_t rmgui_mesh_instance_init(rmgui_mesh_instance_t *out,
-                                             const rmgui_mesh_model_t *model)
+static void *instance_take(void *storage, size_t *offset, size_t count, size_t size)
 {
-    if (out == NULL || model == NULL || model->node_count == 0 ||
-        model->node_count > RMGUI_MESH_MAX_NODES ||
-        model->vertex_count > RMGUI_MESH_MAX_VERTICES)
+    size_t align = _Alignof(max_align_t);
+    size_t padding = (align - *offset % align) % align;
+    if (*offset > SIZE_MAX - padding || count > (SIZE_MAX - *offset - padding) / size) {
+        *offset = SIZE_MAX;
+        return NULL;
+    }
+    size_t start = *offset + padding;
+    *offset = start + count * size;
+    return storage ? (uint8_t *)storage + start : NULL;
+}
+
+static size_t instance_layout(void *storage, size_t header, uint32_t nodes,
+    uint32_t uv_count, float (**world)[16], float (**scratch)[16],
+    float (**uv)[2], uint8_t **visible)
+{
+    size_t offset = header;
+    *world = instance_take(storage, &offset, nodes, sizeof **world);
+    *scratch = instance_take(storage, &offset, nodes, sizeof **scratch);
+    *uv = instance_take(storage, &offset, uv_count, sizeof **uv);
+    *visible = instance_take(storage, &offset, nodes, sizeof **visible);
+    return offset == SIZE_MAX ? 0 : offset;
+}
+
+size_t rmgui_mesh_instance_size(const rmgui_mesh_model_t *model)
+{
+    if (!model) return 0;
+    rmgui_mesh_instance_t instance;
+    return instance_layout(NULL, sizeof instance, model->node_count, model->vertex_count,
+        &instance.world, &instance.scratch, &instance.uv, &instance.visible);
+}
+
+rmgui_mesh_result_t rmgui_mesh_instance_init(rmgui_mesh_instance_t *out,
+    size_t storage_size, const rmgui_mesh_model_t *model)
+{
+    if (!out || !model || !model->node_count ||
+        (uintptr_t)out % _Alignof(max_align_t))
         return RMGUI_MESH_ARGUMENT;
-    float world[RMGUI_MESH_MAX_NODES][16];
+    size_t needed = rmgui_mesh_instance_size(model);
+    if (!needed || storage_size < needed) return RMGUI_MESH_STORAGE;
+    rmgui_mesh_instance_t instance = {.model = model, .storage_size = needed};
+    (void)instance_layout(out, sizeof instance, model->node_count, model->vertex_count,
+        &instance.world, &instance.scratch, &instance.uv, &instance.visible);
     if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, -1, world))
+                            model->channel_count, -1, instance.scratch))
         return RMGUI_MESH_INVALID;
-    out->model = model;
-    memcpy(out->world, world, model->node_count * sizeof world[0]);
-    memset(out->visible, 1, sizeof out->visible);
+    memcpy(instance.world, instance.scratch, model->node_count * sizeof *instance.world);
+    memset(instance.visible, 1, model->node_count);
     for (uint32_t v = 0; v < model->vertex_count; ++v)
-        memcpy(out->uv[v], model->vertices[v].uv, sizeof out->uv[v]);
+        memcpy(instance.uv[v], model->vertices[v].uv, sizeof *instance.uv);
+    *out = instance;
     return RMGUI_MESH_OK;
 }
 
@@ -183,11 +213,10 @@ rmgui_mesh_result_t rmgui_mesh_sample(rmgui_mesh_instance_t *instance,
     } else if (time > model->duration) {
         time = model->duration;
     }
-    float world[RMGUI_MESH_MAX_NODES][16];
     if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, time, world))
+                             model->channel_count, time, instance->scratch))
         return RMGUI_MESH_INVALID;
-    memcpy(instance->world, world, model->node_count * sizeof world[0]);
+    memcpy(instance->world, instance->scratch, model->node_count * sizeof *instance->world);
     return RMGUI_MESH_OK;
 }
 
@@ -245,22 +274,32 @@ rmgui_mesh_result_t rmgui_mesh_badge(rmgui_mesh_instance_t *instance, int count)
     return RMGUI_MESH_OK;
 }
 
+size_t rmgui_mesh_large_instance_size(const rmgui_mesh_large_model_t *model)
+{
+    if (!model) return 0;
+    rmgui_mesh_large_instance_t instance;
+    return instance_layout(NULL, sizeof instance, model->node_count, model->primitive_count,
+        &instance.world, &instance.scratch, &instance.uv_offset, &instance.visible);
+}
+
 rmgui_mesh_result_t rmgui_mesh_large_instance_init(rmgui_mesh_large_instance_t *out,
-                                                  const rmgui_mesh_large_model_t *model)
+    size_t storage_size, const rmgui_mesh_large_model_t *model)
 {
     if (!out || !model || !model->node_count ||
-        model->node_count > RMGUI_MESH_MAX_NODES ||
-        model->channel_count > RMGUI_MESH_MAX_CHANNELS ||
-        model->vertex_count > RMGUI_MESH_LARGE_MAX_VERTICES)
+        (uintptr_t)out % _Alignof(max_align_t))
         return RMGUI_MESH_ARGUMENT;
-    float world[RMGUI_MESH_MAX_NODES][16];
+    size_t needed = rmgui_mesh_large_instance_size(model);
+    if (!needed || storage_size < needed) return RMGUI_MESH_STORAGE;
+    rmgui_mesh_large_instance_t instance = {.model = model, .storage_size = needed};
+    (void)instance_layout(out, sizeof instance, model->node_count, model->primitive_count,
+        &instance.world, &instance.scratch, &instance.uv_offset, &instance.visible);
     if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, -1, world))
+                            model->channel_count, -1, instance.scratch))
         return RMGUI_MESH_INVALID;
-    out->model = model;
-    memcpy(out->world, world, model->node_count * sizeof world[0]);
-    memset(out->visible, 1, sizeof out->visible);
-    memset(out->uv_offset, 0, sizeof out->uv_offset);
+    memcpy(instance.world, instance.scratch, model->node_count * sizeof *instance.world);
+    memset(instance.visible, 1, model->node_count);
+    memset(instance.uv_offset, 0, model->primitive_count * sizeof *instance.uv_offset);
+    *out = instance;
     return RMGUI_MESH_OK;
 }
 
@@ -285,11 +324,10 @@ rmgui_mesh_result_t rmgui_mesh_large_sample(rmgui_mesh_large_instance_t *instanc
         if (time < 0) time += model->duration;
     } else if (time < 0) time = 0;
     else if (time > model->duration) time = model->duration;
-    float world[RMGUI_MESH_MAX_NODES][16];
     if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, time, world))
+                             model->channel_count, time, instance->scratch))
         return RMGUI_MESH_INVALID;
-    memcpy(instance->world, world, model->node_count * sizeof world[0]);
+    memcpy(instance->world, instance->scratch, model->node_count * sizeof *instance->world);
     return RMGUI_MESH_OK;
 }
 

@@ -553,7 +553,7 @@ static void tiger_segment_dividers(void)
         fb = rmgui_showcase_framebuffer();
         for (i = 0; i < PANEL_TABS - 1; ++i)
             tiger_separator(fb, tabs[i], tabs[i + 1],
-                i == g.panel_tabs.selected || i + 1 == g.panel_tabs.selected, unit);
+                (size_t)i == g.panel_tabs.selected || (size_t)(i + 1) == g.panel_tabs.selected, unit);
         for (i = 0; i < PANEL_TABS; ++i) {
             int x, background = 0;
             for (y = tabs[i].y + 2 * unit; y < tabs[i].y + tabs[i].h - 2 * unit; ++y)
@@ -574,7 +574,7 @@ static void tiger_segment_dividers(void)
                 i == PANEL_TABS - 1 ? RMGUI_SKIN_PART_TAB_SEGMENT_LAST : RMGUI_SKIN_PART_FILL,
                 RMGUI_STYLE_STATE_SELECTED);
             int luminance = (54 * face[0] + 183 * face[1] + 19 * face[2]) / 256;
-            if (background || (i == g.panel_tabs.selected &&
+            if (background || ((size_t)i == g.panel_tabs.selected &&
                 (face[2] <= face[0] || face[2] <= face[1] || luminance < 175 || luminance > 215 ||
                     (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256 > 80))) {
                 fprintf(stderr, "skin-chrome: Aqua segment %d background=%d "
@@ -682,9 +682,9 @@ static void aqua_reference_surfaces(void)
             settings_view(1) != 0) {
             ++failures;
         } else {
-            rmgui_rect_t tabs[RMGUI_TAB_MAX];
-            part_rects(ROLE_GROUP_TAB, SPEC_STATIC, tabs, RMGUI_TAB_MAX);
-            for (part = 0; part + 1 < g.group_tabs.count; ++part)
+            rmgui_rect_t tabs[SHOWCASE_TAB_CAPACITY];
+            part_rects(ROLE_GROUP_TAB, SPEC_STATIC, tabs, SHOWCASE_TAB_CAPACITY);
+            for (part = 0; (size_t)(part + 1) < g.group_tabs.count; ++part)
                 if (tabs[part].x + tabs[part].w != tabs[part + 1].x) {
                     fprintf(stderr, "skin-chrome: Settings Aqua tabs have a layout gap scale=%d\n", scale);
                     ++failures;

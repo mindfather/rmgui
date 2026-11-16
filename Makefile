@@ -187,6 +187,11 @@ SHOWCASE_FACES = \
     assets/fonts/NotoSansMono-Bold.ttf
 SHOWCASE_GLBS = assets/tycoon/start.glb assets/tycoon/volume.glb \
     assets/tycoon/bell.glb assets/tycoon/bug.glb assets/tycoon/gear.glb
+SHOWCASE_IMAGES = tests/fixtures/image_jpeg_showcase.png \
+    tests/fixtures/image_jpeg_baseline.jpg \
+    tests/fixtures/image_jpeg_progressive.jpg \
+    tests/fixtures/image_jpeg_showcase_lossy.webp \
+    tests/fixtures/image_jpeg_showcase_lossless.webp
 SHOWCASE_SRCS = \
     showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
     showcase/rmgui_showcase_report.c \
@@ -199,10 +204,12 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_settings.c showcase/rmgui_showcase_kernel.c \
     showcase/rmgui_showcase_desktop.c showcase/rmgui_showcase_page_draw.c \
     showcase/rmgui_showcase_page_text.c showcase/rmgui_showcase_page_layout.c \
+    showcase/rmgui_showcase_page_input.c \
     showcase/rmgui_showcase_page_scroll.c \
     showcase/rmgui_showcase_page_overlay.c \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
+    showcase/rmgui_showcase_page_tracks.c \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
@@ -214,6 +221,10 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
     showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
+    showcase/rmgui_showcase_page_image_formats.c \
+    showcase/rmgui_showcase_page_layout_storage.c showcase/rmgui_showcase_page_paths.c \
+    showcase/rmgui_showcase_page_style_config.c \
+    showcase/rmgui_showcase_page_a11y.c \
     showcase/rmgui_showcase_page_taskbar.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
@@ -250,8 +261,8 @@ endif
 # STACK_SIZE: the library's 64 KiB frame budget (test-kernel) plus as much
 # again for the showcase's own frames, each under SHOWCASE_CFLAGS' 4 KiB.
 # wasm has no stack guard at -O2: an overflow writes into static data.
-# Bounded record scopes and hosted surfaces occupy less than 32 MiB of static
-# linear memory; framebuffer and cache allocations grow within the same cap.
+# The CPU starts with 64 MiB; the GPU's additional bounded record arenas need
+# 80 MiB. Framebuffer and cache allocations grow within the same 768 MiB cap.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=768MB \
@@ -490,6 +501,54 @@ $(M)/include/rmgui/%.h: rmgui/gpu/%.h
 	cp $< $@
 
 $(S)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(N)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/codecs/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(N)/include/rmgui/%.h: rmgui/paths/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/paths/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/paths/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/paths/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/paths/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/paths/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -903,8 +962,8 @@ $(GEN)/bin2c: tools/bin2c.c
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -o $@ tools/bin2c.c
 
-$(SHOWCASE_FACES_SRC): $(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS)
-	$(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS) > $@
+$(SHOWCASE_FACES_SRC): $(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS) $(SHOWCASE_IMAGES) Makefile
+	$(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS) $(SHOWCASE_IMAGES) > $@
 
 $(N)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
@@ -1067,7 +1126,7 @@ $(SHOWCASE_WEB)/rmgui-gpu.js: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
-	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=64MB \
+	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=80MB \
 	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
 	    -o $@ $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)

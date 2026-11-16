@@ -21,7 +21,7 @@ static const char SETTINGS_LABEL[] = "Settings";
 static size_t strip_capacity(const int *widths, int count, int available,
                              int gap, int step_w)
 {
-    int sorted[RMGUI_TAB_MAX];
+    int sorted[SHOWCASE_TAB_CAPACITY];
     int total = 0;
     int i;
     int k;
@@ -110,7 +110,7 @@ static int add_top_bar(int parent)
 {
     rmgui_layout_node_t bar, strip;
     rmgui_style_resolved_t rs;
-    int widths[RMGUI_TAB_MAX];
+    int widths[SHOWCASE_TAB_CAPACITY];
     int first_page = bank_first(bank_of(g.page));
     int count = bank_size(bank_of(g.page));
     int height = dpx(TAB_H);
@@ -177,7 +177,7 @@ static int add_top_bar(int parent)
         node_init(&node, node_id(TAG_TAB, (unsigned)page), RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         node.preferred_w = widths[tab];
         node.preferred_h = height;
-        node.focusable = tab == g.tabs.selected ? 1u : 0u;
+        node.focusable = (size_t)tab == g.tabs.selected ? 1u : 0u;
         if (node_append(&node, (int)strip_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_PAGE_TAB;
@@ -237,7 +237,7 @@ static int add_heading(int parent, int page)
 static int inside_settings(int index)
 {
     int depth;
-    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; index >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         if (g.roles[index].role == ROLE_SETTINGS)
             return 1;
         index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
@@ -254,10 +254,10 @@ static uint64_t popup_invoker_of(int index)
     size_t i;
     if (snapshot == NULL)
         return 0;
-    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+    for (depth = 0; index >= 0 && depth <= RMGUI_SHOWCASE_NODE_CAPACITY; ++depth) {
         for (i = 0; i < snapshot->overlay_count; ++i) {
             const rmgui_layout_overlay_layer_t *layer = &snapshot->overlay_layers[i];
-            if (layer->node == (uint16_t)index &&
+            if (layer->node == (uint32_t)index &&
                 (layer->mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP ||
                  layer->mode == RMGUI_LAYOUT_OVERLAY_MODE_MODAL))
                 return layer->invoker_id;

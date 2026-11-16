@@ -12,6 +12,7 @@
 #include "rmgui/draw.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,6 +27,10 @@
 #define GLB_CAP 32768
 #define FIXTURE_VERTICES 24
 #define FIXTURE_PRIMITIVES 6
+/* These are test-owned arena capacities, not library acceptance limits. */
+#define TEST_MODEL_BYTES (2u * 1024u * 1024u)
+#define TEST_INSTANCE_BYTES (1024u * 1024u)
+#define TEST_ORACLE_NODES 32
 
 static int failures;
 static uint32_t pixel_hash = 2166136261u;
@@ -49,6 +54,23 @@ static void *allocate(size_t bytes)
         exit(1);
     }
     return p;
+}
+
+static void copy_instance(rmgui_mesh_instance_t *out, const rmgui_mesh_instance_t *source)
+{
+    memcpy(out, source, source->storage_size);
+#define REBASE(field) out->field = (void *)((uint8_t *)out + ((const uint8_t *)source->field - (const uint8_t *)source))
+    REBASE(world); REBASE(scratch); REBASE(uv); REBASE(visible);
+#undef REBASE
+}
+
+static int same_instance(const rmgui_mesh_instance_t *a, const rmgui_mesh_instance_t *b)
+{
+    const rmgui_mesh_model_t *m = a->model;
+    return m == b->model && a->storage_size == b->storage_size &&
+        memcmp(a->world, b->world, m->node_count * sizeof *a->world) == 0 &&
+        memcmp(a->visible, b->visible, m->node_count) == 0 &&
+        memcmp(a->uv, b->uv, m->vertex_count * sizeof *a->uv) == 0;
 }
 
 static uint32_t hash_bytes(uint32_t hash, const void *data, size_t length)
@@ -301,7 +323,7 @@ static int load_fixture(rmgui_mesh_model_t *model, const geometry_t *g)
     glb_t glb;
     make_glb(&glb, g, VALID);
     memset(model, 0, sizeof *model);
-    int rc = rmgui_mesh_load(model, sizeof *model, glb.bytes, glb.length);
+    int rc = rmgui_mesh_load(model, TEST_MODEL_BYTES, glb.bytes, glb.length, NULL);
     expect(rc == RMGUI_MESH_OK, "synthetic GLB", "valid indexed geometry refused");
     return rc == RMGUI_MESH_OK;
 }
@@ -311,11 +333,11 @@ static void refuse(const uint8_t *bytes, size_t length, int wanted,
                    const rmgui_mesh_model_t *before)
 {
     size_t size = 0x12345678u;
-    int rc = rmgui_mesh_measure(bytes, length, &size);
+    int rc = rmgui_mesh_measure(bytes, length, NULL, &size);
     expect(wanted == 1 ? rc != RMGUI_MESH_OK : rc == wanted,
            name, "measure returned wrong refusal");
     expect(size == 0x12345678u, name, "measure wrote output on refusal");
-    rc = rmgui_mesh_load(out, sizeof *out, bytes, length);
+    rc = rmgui_mesh_load(out, TEST_MODEL_BYTES, bytes, length, NULL);
     expect(wanted == 1 ? rc != RMGUI_MESH_OK : rc == wanted,
            name, "load returned wrong refusal");
     expect(memcmp(out, before, sizeof *out) == 0, name,
@@ -345,8 +367,8 @@ static void check_loader(void)
     };
     geometry_t g = flat_geometry();
     glb_t glb;
-    rmgui_mesh_model_t *out = allocate(sizeof *out);
-    rmgui_mesh_model_t *before = allocate(sizeof *before);
+    rmgui_mesh_model_t *out = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_model_t *before = allocate(TEST_MODEL_BYTES);
     memset(out, 0xa5, sizeof *out);
     memcpy(before, out, sizeof *before);
     for (size_t i = 0; i < COUNT(cases); ++i) {
@@ -356,7 +378,7 @@ static void check_loader(void)
     static const fault_t safe_badges[] = {BADGE_ONES_VALID,BADGE_TENS_VALID};
     for (size_t i = 0; i < COUNT(safe_badges); ++i) {
         make_glb(&glb,&g,safe_badges[i]);
-        int result = rmgui_mesh_load(out,sizeof *out,glb.bytes,glb.length);
+        int result = rmgui_mesh_load(out,TEST_MODEL_BYTES,glb.bytes,glb.length, NULL);
         expect(result == RMGUI_MESH_OK,"safe partial badge",
                "unique digit mesh with U0..0.1 refused");
         if (result == RMGUI_MESH_OK)
@@ -379,18 +401,20 @@ static void check_loader(void)
     put32(glb.bytes+16, 0x004e4942u);
     refuse(glb.bytes, glb.length, RMGUI_MESH_INVALID, "missing JSON chunk", out, before);
     make_glb(&glb, &g, VALID);
-    expect(rmgui_mesh_load(out, sizeof *out-1, glb.bytes, glb.length) == RMGUI_MESH_STORAGE,
+    expect(rmgui_mesh_load(out, sizeof *out-1, glb.bytes, glb.length, NULL) == RMGUI_MESH_STORAGE,
            "short model storage", "wrong result");
     expect(memcmp(out, before, sizeof *out) == 0, "short model storage", "output changed");
     refuse(NULL, glb.length, RMGUI_MESH_ARGUMENT, "NULL GLB", out, before);
-    expect(rmgui_mesh_measure(glb.bytes, glb.length, NULL) == RMGUI_MESH_ARGUMENT,
+    expect(rmgui_mesh_measure(glb.bytes, glb.length, NULL, NULL) == RMGUI_MESH_ARGUMENT,
            "NULL measure output", "wrong result");
-    expect(rmgui_mesh_load(NULL, sizeof *out, glb.bytes, glb.length) == RMGUI_MESH_ARGUMENT,
+    expect(rmgui_mesh_load(NULL, TEST_MODEL_BYTES, glb.bytes, glb.length, NULL) == RMGUI_MESH_ARGUMENT,
            "NULL model output", "wrong result");
-    refuse(glb.bytes, RMGUI_MESH_MAX_BYTES+1u, 1, "GLB byte budget", out, before);
+    rmgui_mesh_limits_t limits = {.bytes = glb.length - 1};
+    expect(rmgui_mesh_load(out, TEST_MODEL_BYTES, glb.bytes, glb.length, &limits) == RMGUI_MESH_LIMIT,
+           "caller GLB byte budget", "configured budget ignored");
     size_t size = 0;
-    expect(rmgui_mesh_measure(glb.bytes, glb.length, &size) == RMGUI_MESH_OK &&
-           size == sizeof *out, "measure", "wrong model size");
+    expect(rmgui_mesh_measure(glb.bytes, glb.length, NULL, &size) == RMGUI_MESH_OK &&
+           size > sizeof *out && size <= TEST_MODEL_BYTES, "measure", "wrong model size");
     if (load_fixture(out, &g)) {
         expect(out->triangle_count == 2 && out->index_count == 6 &&
                out->vertex_count == 4 && out->draw_count == 1,
@@ -432,7 +456,7 @@ static int render(rmgui_fb_t *fb, const rmgui_mesh_instance_t *instance,
                   const rmgui_mesh_camera_t *camera,
                   const rmgui_mesh_style_t *style)
 {
-    size_t size = rmgui_mesh_scratch_size(fb->width, fb->height, style->supersample);
+    size_t size = rmgui_mesh_scratch_size(instance->model, fb->width, fb->height, style->supersample);
     void *scratch = allocate(size ? size : 1);
     size_t bytes=(size_t)fb->width*(size_t)fb->height*4;
     unsigned char *surface_pixels=allocate(bytes ? bytes : 1);
@@ -480,8 +504,8 @@ static void check_flat(void)
     static const float dot[] = {0,0.25f,0.5f,0.75f,1};
     static const unsigned selected[] = {0,1,1,2,2};
     static const float tint[] = {0,0.25f,1};
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = front_camera();
     rmgui_mesh_style_t style = flat_style();
     rmgui_fb_t fb = {0};
@@ -497,7 +521,7 @@ static void check_flat(void)
         }
         if (!load_fixture(model, &g))
             continue;
-        if (rmgui_mesh_instance_init(instance, model) != RMGUI_MESH_OK) {
+        if (rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) != RMGUI_MESH_OK) {
             expect(0, "flat instance", "initialization refused");
             rmgui_mesh_release(model);
             continue;
@@ -526,8 +550,8 @@ static void check_orb(void)
     static const float xy[][2] = {{0.8f,-0.4f},{0.5f,0},{0,0},
                                   {-0.34f,0.40f},{-0.06f,0.60f}};
     static const int band[] = {0,1,2,3,3};
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = front_camera();
     rmgui_fb_t fb = {0};
     expect(rmgui_fb_alloc(&fb,48,48) == 0,"orb framebuffer","allocation failed");
@@ -545,7 +569,7 @@ static void check_orb(void)
             }
             if (!load_fixture(model,&g))
                 continue;
-            expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+            expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
                    "orb instance","initialization failed");
             if (fb.pixels != NULL && render(&fb,instance,&camera,&style)) {
                 const uint8_t *pixel = fb.pixels+(24*48+24)*4;
@@ -591,13 +615,13 @@ static geometry_t cube_geometry(void)
 static void check_outline(void)
 {
     geometry_t g = cube_geometry();
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = front_camera();
     rmgui_mesh_style_t style = flat_style();
     style.outline = (rmgui_color_t){0,0,0,255};
     if (load_fixture(model, &g) &&
-        rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK) {
+        rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK) {
         for (int size = 64; size <= 128; size *= 2) {
             rmgui_fb_t fb = {0};
             if (rmgui_fb_alloc(&fb, size, size) != 0) {
@@ -635,8 +659,8 @@ static void check_outline(void)
 
 static void check_alpha(void)
 {
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = front_camera();
     rmgui_mesh_style_t style = flat_style();
     rmgui_fb_t fb = {0};
@@ -650,7 +674,7 @@ static void check_alpha(void)
         g.primitives = 2;
         if (!load_fixture(model, &g))
             continue;
-        expect(rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
                "alpha instance", "initialization failed");
         if (fb.pixels != NULL) {
             rmgui_fb_clear(&fb, (rmgui_color_t){0,0,0,0});
@@ -673,7 +697,7 @@ static void check_alpha(void)
     quad(&g, 0, 0.5f, 0,1,0,1);
     quad(&g, 1, -0.5f, 1,0,0,0.5f);
     if (load_fixture(model, &g)) {
-        expect(rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
                "opaque instance", "initialization failed");
         if (fb.pixels != NULL) {
             rmgui_fb_clear(&fb, (rmgui_color_t){0,0,0,0});
@@ -692,13 +716,13 @@ static void check_alpha(void)
 static void check_paint_refusals(void)
 {
     geometry_t g = flat_geometry();
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
-    rmgui_mesh_instance_t *saved = allocate(sizeof *saved);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_instance_t *saved = allocate(TEST_INSTANCE_BYTES);
     rmgui_fb_t fb = {0};
     if (!load_fixture(model, &g))
         goto done;
-    expect(rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK,
+    expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
            "refusal instance", "initialization failed");
     if (rmgui_fb_alloc(&fb, 32, 32) != 0) {
         expect(0, "refusal framebuffer", "allocation failed");
@@ -711,7 +735,7 @@ static void check_paint_refusals(void)
     rmgui_mesh_camera_t camera = front_camera();
     rmgui_mesh_style_t style = flat_style();
     rmgui_rect_t rect = {0,0,32,32};
-    size_t size = rmgui_mesh_scratch_size(32,32,1);
+    size_t size = rmgui_mesh_scratch_size(model, 32,32,1);
     void *scratch = allocate(size+16);
     for (int fault = 0; fault < 13; ++fault) {
         rmgui_mesh_camera_t c = camera;
@@ -746,10 +770,10 @@ static void check_paint_refusals(void)
            "overlapping scratch", "framebuffer scratch accepted");
     expect(memcmp(before,fb.pixels,bytes) == 0,
            "overlapping scratch", "destination changed");
-    expect(rmgui_mesh_scratch_size(0,32,1) == 0 &&
-           rmgui_mesh_scratch_size(32,-1,1) == 0 &&
-           rmgui_mesh_scratch_size(32,32,3) == 0 &&
-           rmgui_mesh_scratch_size(RMGUI_MESH_MAX_DIMENSION+1,32,1) == 0,
+    expect(rmgui_mesh_scratch_size(model, 0,32,1) == 0 &&
+           rmgui_mesh_scratch_size(model, 32,-1,1) == 0 &&
+           rmgui_mesh_scratch_size(model, 32,32,3) == 0 &&
+           rmgui_mesh_scratch_size(model, INT_MAX,32,4) == 0,
            "scratch limits", "invalid dimensions or sample count accepted");
     /* A nontrivial rect/clip must preserve every byte outside the intersection. */
     rect = (rmgui_rect_t){4,5,24,20};
@@ -761,19 +785,19 @@ static void check_paint_refusals(void)
             if (x < 12 || x >= 17 || y < 8 || y >= 17)
                 expect(memcmp(fb.pixels+(y*32+x)*4,before+(y*32+x)*4,4) == 0,
                        "paint clip", "outside intersection changed");
-    memcpy(saved,instance,sizeof *saved);
+    copy_instance(saved, instance);
     expect(rmgui_mesh_sample(instance,NAN,0) != RMGUI_MESH_OK &&
-           memcmp(saved,instance,sizeof *saved) == 0,
+           same_instance(saved, instance),
            "NaN sample", "instance changed on refusal");
     expect(rmgui_mesh_visible(instance,(int)model->node_count,0) != RMGUI_MESH_OK &&
-           memcmp(saved,instance,sizeof *saved) == 0,
+           same_instance(saved, instance),
            "invalid visibility", "instance changed on refusal");
     expect(rmgui_mesh_badge(instance,12) != RMGUI_MESH_OK &&
-           memcmp(saved,instance,sizeof *saved) == 0,
+           same_instance(saved, instance),
            "missing badge", "instance changed on refusal");
     memset(saved,0xa5,sizeof *saved);
     memcpy(instance,saved,sizeof *instance);
-    expect(rmgui_mesh_instance_init(instance,NULL) != RMGUI_MESH_OK &&
+    expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, NULL) != RMGUI_MESH_OK &&
            memcmp(saved,instance,sizeof *saved) == 0,
            "NULL instance model", "instance changed on refusal");
     free(scratch);
@@ -845,9 +869,9 @@ static void channel_value(const rmgui_mesh_channel_t *channel, double time,
 }
 
 static void reference_pose(const rmgui_mesh_model_t *model, double time,
-                           double world[RMGUI_MESH_MAX_NODES][16])
+                           double world[TEST_ORACLE_NODES][16])
 {
-    double local[RMGUI_MESH_MAX_NODES][16];
+    double local[TEST_ORACLE_NODES][16];
     for (uint32_t n = 0; n < model->node_count; ++n) {
         const rmgui_mesh_node_t *node = model->nodes+n;
         double t[4] = {node->translation[0],node->translation[1],node->translation[2],0};
@@ -884,14 +908,14 @@ static void reference_pose(const rmgui_mesh_model_t *model, double time,
 
 static void check_animation(const char *name, const rmgui_mesh_model_t *model)
 {
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
-    rmgui_mesh_instance_t *start = allocate(sizeof *start);
-    double reference[RMGUI_MESH_MAX_NODES][16];
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_instance_t *start = allocate(TEST_INSTANCE_BYTES);
+    double reference[TEST_ORACLE_NODES][16];
     expect(model->duration > 0 && model->channel_count > 0,
            name, "expected Hover animation missing");
     if (model->duration <= 0 || model->channel_count == 0)
         goto done;
-    expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+    expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
            name, "instance initialization failed");
     float times[] = {0,model->duration*0.5f,model->duration,-1,model->duration+1,
                      model->duration*0.137f,model->duration*0.731f};
@@ -908,16 +932,16 @@ static void check_animation(const char *name, const rmgui_mesh_model_t *model)
                        name, "sample differs from independent TRS/slerp oracle");
     }
     expect(rmgui_mesh_sample(instance,0,1) == RMGUI_MESH_OK,name,"start sample refused");
-    memcpy(start,instance,sizeof *start);
+    copy_instance(start, instance);
     for (unsigned loop = 1; loop <= 4; loop *= 2) {
         expect(rmgui_mesh_sample(instance,model->duration*(float)loop,1) == RMGUI_MESH_OK,
                name,"loop seam sample refused");
-        expect(memcmp(start->world,instance->world,sizeof start->world) == 0,
+        expect(memcmp(start->world,instance->world,model->node_count * sizeof *start->world) == 0,
                name,"loop seam is not exactly start pose");
     }
     expect(rmgui_mesh_sample(instance,model->duration*0.5f,1) == RMGUI_MESH_OK,
            name,"middle loop sample refused");
-    memcpy(start,instance,sizeof *start);
+    copy_instance(start, instance);
     expect(rmgui_mesh_sample(instance,-model->duration*0.5f,1) == RMGUI_MESH_OK,
            name,"negative loop sample refused");
     for (uint32_t n = 0; n < model->node_count; ++n)
@@ -933,10 +957,10 @@ static void check_single_key(const rmgui_mesh_model_t *model)
 {
     static const float expected[16] = {1,0,0,0,0,1,0,0,0,0,1,0,1,2,3,1};
     static const float times[] = {0,-1,17};
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     expect(model->duration == 0 && model->channel_count == 1,
            "single-key Hover","zero-duration channel missing");
-    int result = rmgui_mesh_instance_init(instance,model);
+    int result = rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model);
     expect(result == RMGUI_MESH_OK,"single-key Hover","initialization failed");
     if (result == RMGUI_MESH_OK) {
         expect(instance->world[0][12] == 0 && instance->world[0][13] == 0 &&
@@ -957,13 +981,13 @@ static void check_synthetic_animation(void)
 {
     geometry_t g = flat_geometry();
     glb_t glb;
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
     for (unsigned kind = 0; kind < 3; ++kind) {
         fault_t fault = kind == 0 ? ANIMATION_LINEAR :
                         kind == 1 ? ANIMATION_STEP : ANIMATION_SINGLE;
         make_glb(&glb,&g,fault);
         memset(model,0,sizeof *model);
-        int result = rmgui_mesh_load(model,sizeof *model,glb.bytes,glb.length);
+        int result = rmgui_mesh_load(model,TEST_MODEL_BYTES,glb.bytes,glb.length, NULL);
         expect(result == RMGUI_MESH_OK,"synthetic Hover","valid animation refused");
         if (result == RMGUI_MESH_OK) {
             if (fault == ANIMATION_SINGLE)
@@ -1010,19 +1034,19 @@ static void check_digit(const rmgui_mesh_model_t *model,
 static void check_badge(const rmgui_mesh_model_t *model)
 {
     static const int counts[] = {0,1,9,10,12,99,100,-1};
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
-    rmgui_mesh_instance_t *other = allocate(sizeof *other);
-    rmgui_mesh_instance_t *saved = allocate(sizeof *saved);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_instance_t *other = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_instance_t *saved = allocate(TEST_INSTANCE_BYTES);
     int badge = rmgui_mesh_node_find(model,"NotificationBadge");
     int ones = rmgui_mesh_node_find(model,"BadgeDigitOnes");
     int tens = rmgui_mesh_node_find(model,"BadgeDigitTens");
     expect(badge >= 0 && ones >= 0 && tens >= 0,"badge nodes","named nodes missing");
     if (badge < 0 || ones < 0 || tens < 0)
         goto done;
-    expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK &&
-           rmgui_mesh_instance_init(other,model) == RMGUI_MESH_OK,
+    expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK &&
+           rmgui_mesh_instance_init(other, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
            "badge instances","initialization failed");
-    memcpy(saved,other,sizeof *saved);
+    copy_instance(saved, other);
     for (size_t i = 0; i < COUNT(counts); ++i) {
         int count = counts[i] < 0 ? 0 : counts[i] > 99 ? 99 : counts[i];
         expect(rmgui_mesh_badge(instance,counts[i]) == RMGUI_MESH_OK,
@@ -1035,18 +1059,18 @@ static void check_badge(const rmgui_mesh_model_t *model)
             if (count >= 10)
                 check_digit(model,instance,tens,count/10);
         }
-        expect(memcmp(saved,other,sizeof *saved) == 0,
+        expect(same_instance(saved, other),
                "independent badge instance","another instance changed");
-        memcpy(saved,instance,sizeof *saved);
+        copy_instance(saved, instance);
         expect(rmgui_mesh_badge(instance,counts[i]) == RMGUI_MESH_OK &&
-               memcmp(saved,instance,sizeof *saved) == 0,
+               same_instance(saved, instance),
                "badge idempotence","repeated count accumulates UV changes");
         expect(rmgui_mesh_sample(instance,model->duration*0.5f,0) == RMGUI_MESH_OK,
                "badge animation","sample refused");
-        expect(memcmp(saved->uv,instance->uv,sizeof saved->uv) == 0 &&
-               memcmp(saved->visible,instance->visible,sizeof saved->visible) == 0,
+        expect(memcmp(saved->uv,instance->uv,model->vertex_count * sizeof *saved->uv) == 0 &&
+               memcmp(saved->visible,instance->visible,model->node_count) == 0,
                "badge animation","sample reset private UV or visibility");
-        memcpy(saved,other,sizeof *saved);
+        copy_instance(saved, other);
     }
 done:
     free(saved);
@@ -1173,7 +1197,7 @@ static uint8_t *read_asset(const char *name, size_t *length)
         return NULL;
     }
     long size = ftell(file);
-    if (size <= 0 || size > RMGUI_MESH_LARGE_MAX_BYTES || fseek(file,0,SEEK_SET) != 0) {
+    if (size <= 0 || (uint64_t)size > UINT32_MAX || fseek(file,0,SEEK_SET) != 0) {
         expect(0,path,"invalid asset size or seek failure");
         if (fclose(file) != 0) expect(0,path,"close failed");
         return NULL;
@@ -1231,11 +1255,11 @@ static void print_bytes(const char *name, size_t length,
     rmgui_mesh_style_t style = rmgui_mesh_style_default();
     printf("bytes %s input=%zu model=%zu instance=%zu atlas=%zu "
            "scratch48=%zu scratch64=%zu scratch256=%zu ss=%d\n",
-           name,length,sizeof *model,sizeof(rmgui_mesh_instance_t),
+           name,length,model->storage_size,rmgui_mesh_instance_size(model),
            (size_t)model->atlas.width*(size_t)model->atlas.height*4,
-           rmgui_mesh_scratch_size(48,48,style.supersample),
-           rmgui_mesh_scratch_size(64,64,style.supersample),
-           rmgui_mesh_scratch_size(256,256,style.supersample),style.supersample);
+           rmgui_mesh_scratch_size(model, 48,48,style.supersample),
+           rmgui_mesh_scratch_size(model, 64,64,style.supersample),
+           rmgui_mesh_scratch_size(model, 256,256,style.supersample),style.supersample);
 }
 
 static double image_delta(const rmgui_fb_t *a, const rmgui_fb_t *b)
@@ -1280,7 +1304,7 @@ static void baseline_png(const char *directory, const char *name)
     long length = -1;
     if (fseek(file,0,SEEK_END) == 0)
         length = ftell(file);
-    int okay = length > 0 && length <= RMGUI_MESH_MAX_BYTES &&
+    int okay = length > 0 && (uint64_t)length <= UINT32_MAX &&
                fseek(file,0,SEEK_SET) == 0;
     uint8_t *bytes = allocate(okay ? (size_t)length : 1);
     if (okay)
@@ -1289,7 +1313,7 @@ static void baseline_png(const char *directory, const char *name)
         okay = 0;
     rmgui_fb_t fb = {0};
     if (okay)
-        okay = rmgui_image_decode_png(&fb,bytes,(size_t)length) == 0;
+        okay = rmgui_image_decode_png(&fb,bytes,(size_t)length,NULL) == 0;
     expect(okay,path,"baseline PNG read/decode failed");
     if (okay) {
         n = snprintf(output,sizeof output,"before_%s",name);
@@ -1355,9 +1379,9 @@ static void fix_evidence(const char *baseline)
     puts("icon,size,ss,outline_width,frame,coverage_pixels,white_ink_pixels,temporal_l1,ss4_l1,neutral_peak");
     static const int sizes[] = {48,64,256};
     static const int counts[] = {0,7,12,99};
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_model_t *saved = allocate(sizeof *saved);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_model_t *saved = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     for (size_t asset = 1; asset < COUNT(assets); ++asset) {
         const char *name = assets[asset].name;
@@ -1365,13 +1389,13 @@ static void fix_evidence(const char *baseline)
         uint8_t *bytes = read_asset(name,&length);
         if (bytes == NULL)
             continue;
-        int loaded = rmgui_mesh_load(model,sizeof *model,bytes,length) == RMGUI_MESH_OK;
+        int loaded = rmgui_mesh_load(model,TEST_MODEL_BYTES,bytes,length, NULL) == RMGUI_MESH_OK;
         expect(loaded,name,"evidence GLB refused");
         free(bytes);
         if (!loaded)
             continue;
-        memcpy(saved,model,sizeof *saved);
-        expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+        memcpy(saved,model,model->storage_size);
+        expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
                name,"evidence instance refused");
         if (strcmp(name,"bug") == 0 || strcmp(name,"gear") == 0) {
             for (size_t s = 0; s < COUNT(sizes); ++s) {
@@ -1420,7 +1444,7 @@ static void fix_evidence(const char *baseline)
                 }
                 rmgui_fb_free(&fb);
             }
-        expect(memcmp(saved,model,sizeof *model) == 0,
+        expect(memcmp(saved,model,model->storage_size) == 0,
                name,"visual treatment mutated immutable model");
         rmgui_mesh_release(model);
     }
@@ -1433,9 +1457,9 @@ static void check_assets(void)
 {
     static const int sizes[] = {48,64,256};
     static const int counts[] = {0,7,12,99};
-    rmgui_mesh_model_t *model = allocate(sizeof *model);
-    rmgui_mesh_model_t *saved = allocate(sizeof *saved);
-    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_model_t *model = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_model_t *saved = allocate(TEST_MODEL_BYTES);
+    rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     rmgui_mesh_style_t style = rmgui_mesh_style_default();
     for (size_t asset = 0; asset < COUNT(assets); ++asset) {
@@ -1445,16 +1469,16 @@ static void check_assets(void)
         if (bytes == NULL)
             continue;
         uint32_t input_hash = hash_bytes(2166136261u,bytes,length);
-        expect(rmgui_mesh_measure(bytes,length,&measured) == RMGUI_MESH_OK &&
-               measured == sizeof *model,manifest->name,"asset measure failed");
+        expect(rmgui_mesh_measure(bytes,length, NULL, &measured) == RMGUI_MESH_OK &&
+               measured > sizeof *model && measured <= TEST_MODEL_BYTES,manifest->name,"asset measure failed");
         memset(model,0,sizeof *model);
-        int result = rmgui_mesh_load(model,sizeof *model,bytes,length);
+        int result = rmgui_mesh_load(model,TEST_MODEL_BYTES,bytes,length, NULL);
         expect(result == RMGUI_MESH_OK,manifest->name,"real GLB refused");
         if (result != RMGUI_MESH_OK) {
             free(bytes);
             continue;
         }
-        memcpy(saved,model,sizeof *saved);
+        memcpy(saved,model,model->storage_size);
         uint32_t atlas_hash = hash_bytes(2166136261u,model->atlas.pixels,
             (size_t)model->atlas.width*(size_t)model->atlas.height*4);
         expect(model->triangle_count == manifest->triangles &&
@@ -1474,7 +1498,7 @@ static void check_assets(void)
         }
         if (strcmp(manifest->name,"gear") == 0)
             check_animation(manifest->name,model);
-        expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
                manifest->name,"instance initialization failed");
         style = rmgui_mesh_style_default();
         for (size_t s = 0; s < COUNT(sizes); ++s) {
@@ -1521,7 +1545,7 @@ static void check_assets(void)
         } else {
             expect(0,manifest->name,"hidden framebuffer allocation failed");
         }
-        expect(memcmp(model,saved,sizeof *model) == 0 &&
+        expect(memcmp(model,saved,model->storage_size) == 0 &&
                hash_bytes(2166136261u,model->atlas.pixels,
                    (size_t)model->atlas.width*(size_t)model->atlas.height*4) == atlas_hash,
                manifest->name,"pose/badge/paint mutated shared model or atlas");
@@ -1574,6 +1598,8 @@ int main(int argc, char **argv)
         check_alpha();
         check_paint_refusals();
         check_assets();
+        check_metadata_capacities();
+        check_u16_capacities();
         check_large_limits();
         check_large_globe();
     }

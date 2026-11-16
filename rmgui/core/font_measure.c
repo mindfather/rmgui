@@ -183,7 +183,7 @@ int rmgui_font_metrics_measure_layout(const void *ud, const char *text,
         rmgui_text_line_t line;
         if (rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
                 rmgui_font_metrics_measure_layout,
-                rmgui_font_metrics_measure_prefix, metrics, &line) != 0 ||
+                rmgui_font_metrics_measure_prefix, metrics, NULL, 0, &line) != 0 ||
             height > INT_MAX - line.height)
             return -1;
         if (line.width > widest)
@@ -218,7 +218,7 @@ int rmgui_font_measure_layout(const void *font, const char *text,
         if (rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
                                         rmgui_font_measure_layout,
                                         rmgui_font_measure_prefix, font,
-                                        &line) != 0 ||
+                                        NULL, 0, &line) != 0 ||
             height > INT_MAX - line.height)
             return -1;
         widest = line.width > widest ? line.width : widest;

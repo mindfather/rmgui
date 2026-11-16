@@ -13,13 +13,13 @@
 #include "style.h"
 #include "draw_target.h"
 
-/* The row-index value meaning "no row"; also one past the largest count. */
-#define RMGUI_LIST_ROW_NONE 0xFFFFu
+/* The row-index value meaning "no row"; never a valid index. */
+#define RMGUI_LIST_ROW_NONE UINT32_MAX
 
 /*
  * Retained selection state over a column of rows, built by
  * rmgui_list_row_init.
- * `count`    rows, 1..RMGUI_LIST_ROW_NONE - 1.
+ * `count`    rows, 1..INT_MAX (the input result index type ceiling).
  * `selected` selected row, or RMGUI_LIST_ROW_NONE.
  * `hover`    row under the pointer, or RMGUI_LIST_ROW_NONE (input-owned).
  * `pressed`  row a held press began on, or RMGUI_LIST_ROW_NONE (input-owned).
@@ -27,7 +27,7 @@
  * `states`   column FOCUSED (input-owned) and DISABLED (host-owned).
  */
 typedef struct {
-    uint16_t count, selected, hover, pressed, focus;
+    size_t count, selected, hover, pressed, focus;
     uint8_t states;
 } rmgui_list_row_t;
 
@@ -35,7 +35,7 @@ typedef struct {
  * Initializes `self` over `count` rows with `selected` selected (or
  * RMGUI_LIST_ROW_NONE), no hover/press, focus on the selected row (0 when
  * none) and an empty state set. Returns 0, or -1 with `self` unchanged when
- * `self` is NULL, `count` is 0 or not below RMGUI_LIST_ROW_NONE, or
+ * `self` is NULL, `count` is 0 or above INT_MAX, or
  * `selected` is neither below `count` nor RMGUI_LIST_ROW_NONE.
  */
 int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected);

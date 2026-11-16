@@ -227,7 +227,7 @@ rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
                                         rmgui_rect_t rect,
                                         const rmgui_input_t *in)
 {
-    rmgui_input_result_t res = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    rmgui_input_result_t res = {0};
     uint8_t before_states;
     int before_value;
     int enabled;

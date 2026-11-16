@@ -146,9 +146,10 @@ int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned 
 /*
  * The paint-only visual of the element painted from `rs`, the record
  * resolved for its class, at UI scale rs->scale_percent (clamped into
- * 1..400). The motion is rs->motion and the shadow's silhouette is the
- * face's own, rs->corner_radius, so a shadow or glow cannot disagree with
- * the corners the painter draws. Writes *t and *shadow:
+ * 1..400). The motion is rs->motion. Pass the SAME device-pixel `radii`
+ * value to this function and rmgui_draw_fill_rounded_corners; the transform
+ * scales both together. Built-in element painters use the uniform
+ * rmgui_corner_radii_uniform(rs->corner_radius). Writes *t and *shadow:
  *   t:      offset_x = shake + refusal, whole device px; scale_x = scale_y =
  *           the press pop (1 to press_pop_scale_q16) times the lift (1 to
  *           lift_scale_q16), each mixed by its spring's progress, clamped to
@@ -160,14 +161,15 @@ int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned 
  *           alpha 3/8 of hover_glow.a, mixed from 0 by hover progress and
  *           rounded; hover_glow_blur_px > 0 required, no offset; layer.h
  *           keeps a glow off the element's own face); otherwise color.a 0.
- *           Blur is clamped to layer.h's limit at scale_percent;
- *           corner_radius is rs->corner_radius, negative counting as 0.
+ *           Blur is the authored device-pixel value; callers allow it in their layer;
+ *           radii are the supplied face radii, negative components count as 0.
  * Returns the RMGUI_ELEMENT_MOTION_VISUAL_ flags; 0 means paint plainly. A
  * NULL m or rs writes the identity and a non-casting shadow and returns 0;
  * a NULL t or shadow writes nothing and returns 0.
  */
 unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
                                      const rmgui_style_resolved_t *rs,
+                                     rmgui_corner_radii_t radii,
                                      rmgui_layer_transform_t *t,
                                      rmgui_layer_shadow_t *shadow);
 

@@ -151,11 +151,11 @@ int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms)
 int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
                              uint16_t stiffness, uint16_t damping)
 {
-    if (spring == NULL || stiffness == 0 || damping == 0 ||
-        damping > RMGUI_MOTION_SPRING_DAMPING_MAX)
+    if (spring == NULL || stiffness == 0 || damping == 0)
         return -1;
     spring->position = (int64_t)value_q16 * SPRING_Q16_TO_STATE;
     spring->velocity = 0;
+    spring->damping_remainder = 0;
     spring->value_q16 = value_q16;
     spring->target_q16 = value_q16;
     spring->stiffness = stiffness;
@@ -167,11 +167,20 @@ int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
  * Returns 1 when the spring came to rest on the target. */
 static int spring_substep(rmgui_motion_spring_t *spring, int64_t target)
 {
-    int64_t accel = (int64_t)spring->stiffness * (target - spring->position) -
-                    (int64_t)SPRING_SUBSTEPS_PER_S * spring->damping *
-                        spring->velocity;
-    spring->velocity += div_round(accel, (int64_t)SPRING_SUBSTEPS_PER_S *
-                                             SPRING_SUBSTEPS_PER_S);
+    int64_t force = (int64_t)spring->stiffness * (target - spring->position);
+    int64_t rate_squared = (int64_t)SPRING_SUBSTEPS_PER_S * SPRING_SUBSTEPS_PER_S;
+    if (spring->damping <= SPRING_SUBSTEPS_PER_S) {
+        int64_t accel = force - (int64_t)SPRING_SUBSTEPS_PER_S *
+                                   spring->damping * spring->velocity;
+        spring->velocity += div_round(accel, rate_squared);
+        spring->damping_remainder = 0;
+    } else {
+        int64_t divisor = rate_squared + (int64_t)SPRING_SUBSTEPS_PER_S * spring->damping;
+        int64_t numerator = spring->velocity * rate_squared + force +
+                            spring->damping_remainder;
+        spring->velocity = div_round(numerator, divisor);
+        spring->damping_remainder = numerator - spring->velocity * divisor;
+    }
     spring->position += spring->velocity;
     int64_t offset = target - spring->position;
     int64_t speed = spring->velocity;
@@ -184,6 +193,7 @@ static int spring_substep(rmgui_motion_spring_t *spring, int64_t target)
         return 0;
     spring->position = target;
     spring->velocity = 0;
+    spring->damping_remainder = 0;
     return 1;
 }
 

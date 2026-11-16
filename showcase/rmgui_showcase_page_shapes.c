@@ -27,7 +27,7 @@ static struct {
     rmgui_button_t buttons[SHAPES + 2];
     size_t nodes[SHAPES + 2];
     size_t viewport_node;
-    uint16_t viewport_scroll;
+    uint32_t viewport_scroll;
     unsigned counters[SHAPES];
     int allocated, entered, rect_hits, disabled;
     char receipts[SHAPES][RMGUI_SHOWCASE_LINE_CAP];

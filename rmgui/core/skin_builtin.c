@@ -4,8 +4,9 @@
 #include <stdlib.h>
 
 struct rmgui_skin_builtin {
-    rmgui_skin_t declarations[RMGUI_SKIN_MAX_ENTRIES];
-    rmgui_skin_bound_t bound[RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_t *declarations;
+    rmgui_skin_bound_t *bound;
+    char *names[SK_TIERS];
     rmgui_skin_set_t set;
     rmgui_skin_binding_t binding;
     rmgui_fb_t storage;
@@ -56,9 +57,16 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
     int heights[SK_TIERS], height = 0;
     size_t i;
     int t;
+    for (t = 0; t < SK_TIERS; ++t) {
+        size_t length = strlen(name) + strlen(suffixes[t]) + 1;
+        owner->names[t] = malloc(length);
+        if (!owner->names[t]) return -1;
+        (void)snprintf(owner->names[t], length, "%s%s", name, suffixes[t]);
+        images[t].name = owner->names[t];
+    }
     for (i = 0; i < owner->set.count; ++i) {
         rmgui_skin_t *entry = &owner->declarations[i];
-        int w = entry->source.w, h = entry->source.h, length;
+        int w = entry->source.w, h = entry->source.h;
         for (t = 0; t < SK_TIERS; ++t)
             if (entry->tier_percent == owner->tiers[t]) break;
         if (t == SK_TIERS || w <= 0 || h <= 0 || w > sheet_width(owner->tiers[t]))
@@ -74,9 +82,7 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
         entry->source.y = cursors[t].y;
         cursors[t].x += w + 1;
         if (h > cursors[t].row) cursors[t].row = h;
-        length = snprintf(entry->sheet, sizeof entry->sheet, "%s%s", name, suffixes[t]);
-        if (length < 0 || (size_t)length >= sizeof entry->sheet) return -1;
-        if (!images[t].name) images[t].name = entry->sheet;
+        entry->sheet = owner->names[t];
     }
     for (t = 0; t < SK_TIERS; ++t) {
         int rows = sheet_width(owner->tiers[t]) / SK_GLOBAL_SHEET_W;
@@ -117,7 +123,7 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
     rmgui_skin_builtin_t *owner = NULL;
     rmgui__skin_build_t context = {0};
     rmgui_skin_image_t images[SK_TIERS] = {{0}};
-    size_t index, i;
+    size_t index, i, count;
     int height;
     if (error && error_cap) error[0] = '\0';
     for (index = 0; index < rmgui_skin_builtin_count(); ++index)
@@ -134,11 +140,15 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
     context.palette = sk_palette_roles(snapshot);
     owner = calloc(1, sizeof *owner);
     if (!owner) goto fail;
+    count = sk_global_count(builtin[index].kind);
+    owner->declarations = calloc(count, sizeof *owner->declarations);
+    owner->bound = calloc(count, sizeof *owner->bound);
+    if (!owner->declarations || !owner->bound) goto fail;
     memcpy(owner->tiers, SK_TIER_PERCENT, sizeof owner->tiers);
     if (scale_percent >= SK_NATIVE_MIN_PERCENT && scale_percent <= SK_NATIVE_MAX_PERCENT)
         owner->tiers[scale_percent < 125 ? 0 : scale_percent < 175 ? 1 : 2] = scale_percent;
     if (sk_global_set(&builtin[index].style->geometry, builtin[index].name,
-        builtin[index].kind, owner->tiers, owner->declarations, &owner->set, &height) != 0 ||
+        builtin[index].kind, owner->tiers, owner->declarations, count, &owner->set, &height) != 0 ||
         prepare_sheets(owner, builtin[index].name, images) != 0) goto fail;
     if (builtin[index].kind == SK_EXPERIENCE) {
         context.scratch = malloc((size_t)sk_px(96, owner->tiers[SK_TIERS - 1]) *
@@ -151,7 +161,7 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
             &owner->sheets[t], &owner->declarations[i]) != 0) goto fail;
     }
     if (rmgui_skin_bind(&owner->set, images, SK_TIERS, owner->bound,
-        RMGUI_SKIN_MAX_ENTRIES, &owner->binding, error, error_cap) != 0) goto fail;
+        count, &owner->binding, error, error_cap) != 0) goto fail;
     free(context.scratch);
     return owner;
 fail:
@@ -176,5 +186,8 @@ void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider)
 {
     if (!provider) return;
     rmgui_fb_free(&provider->storage);
+    free(provider->declarations);
+    free(provider->bound);
+    for (int t = 0; t < SK_TIERS; ++t) free(provider->names[t]);
     free(provider);
 }

@@ -670,8 +670,6 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     /* Each clipped pass preserves the painter's layout and label contrast. */
     rows = fixture_rows();
-    if (rows >= (int)SHOW(RMGUI_CHART_FLAME_MAX_DEPTH))
-        return;
     for (depth = 0; depth <= rows; ++depth) {
         rmgui_color_t original = rs.series[depth % 6];
         rmgui_color_t c = rs.series[0];

@@ -342,7 +342,7 @@ static void skins(void)
     sheet.pixels = pixels; sheet.width = 4; sheet.height = 1;
     memset(entries,0,sizeof entries);
     for (i=0;i<4;++i) {
-        (void)strcpy(entries[i].sheet,"caption");
+        entries[i].sheet = "caption";
         entries[i].source = (rmgui_rect_t){i,0,1,1};
         entries[i].tier_percent = 100;
         entries[i].target = RMGUI_SKIN_TARGET_WINDOW;

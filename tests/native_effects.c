@@ -1570,7 +1570,7 @@ static void effect_affine_layer_paint(rmgui_target_t *parent,int fault)
     if (!effect_affine_empty)
         child_paint(&child,s,0,fault==NATIVE_OMIT_ISOLATION ? 137 : 255);
     if (fault==NATIVE_OMIT_ISOLATION) transform.opacity=255;
-    rmgui_layer_shadow_t shadow={3*s,4*s,7*s,2*s,{131,53,211,157},
+    rmgui_layer_shadow_t shadow={3*s,4*s,{7*s,7*s,7*s,7*s},2*s,{131,53,211,157},
         effect_affine_shadow_kind==2 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER};
     CHECK(rmgui_layer_composite_to(parent,&child,(rmgui_rect_t){16*s,13*s,32*s,28*s},
         fixture_clip(f,-1),&transform,effect_affine_shadow_kind ? &shadow : NULL)==0);

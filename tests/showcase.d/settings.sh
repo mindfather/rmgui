@@ -3,7 +3,7 @@
 # by tests/showcase.sh with its helpers in scope.
 #
 # - Census: every tab of every page, opened through --group, arranges under
-#   RMGUI_LAYOUT_MAX_NODES; a schema tab holds one row per schema field of its
+#   RMGUI_SHOWCASE_NODE_CAPACITY; a schema tab holds one row per schema field of its
 #   group (rows = group-fields = controls: nothing is paged away), the last
 #   tab is INTERFACE with six choices by default, seven when offered, and
 #   choice controls are published on INTERFACE and on no other tab. Catches: a tab
@@ -124,7 +124,7 @@ done
 if grep -Eiq 'renderer|(^|[^[:alnum:]_-])(cpu|gpu)([^[:alnum:]_-]|$)' "$out/settings-renderer.kdl"; then
     fail "settings: renderer host configuration leaked into exported KDL"
 fi
-printf 'settings: offered renderer popup busiest %s of RMGUI_LAYOUT_MAX_NODES=%s nodes\n' \
+printf 'settings: offered renderer popup busiest %s of RMGUI_SHOWCASE_NODE_CAPACITY=%s nodes\n' \
     "$renderer_busiest" "$NODE_CAP"
 
 # - Schema 3 rows: the inspector enumerates the whole schema, 379 rows, and
@@ -629,7 +629,7 @@ show settings-dependent --page "$scroll_page" --click settings --group 1 --click
     [ "$(settings_field "$f" 3 scrollbar.grip-length enabled)" = 1 ] &&
     [ "$(settings_field "$f" 3 scrollbar.grip-length value)" != "$rest" ] ||
     fail "settings: grip-count 2 did not enable grip-length, or its track does not edit"
-printf 'settings: busiest tab %s of RMGUI_LAYOUT_MAX_NODES=%s nodes; every tab row reached by wheel and Tab at the minimum frame\n' \
+printf 'settings: busiest tab %s of RMGUI_SHOWCASE_NODE_CAPACITY=%s nodes; every tab row reached by wheel and Tab at the minimum frame\n' \
     "$settings_busiest" "$NODE_CAP"
 
 # The visible Skin menu follows the descriptor table used by skin_count.

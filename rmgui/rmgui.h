@@ -34,12 +34,13 @@
  * compiled private to the archive) is not hardened against hostile font data
  * and the byte length does not bound its reads (see font.h).
  *
- * Images are bytes-in too: rmgui_image_decode_png takes trusted PNG bytes
- * and returns a straight-alpha RGBA8 framebuffer. The decoder (stb_image,
- * compiled private to the archive) is not hardened against hostile data;
- * the width, height and pixel-count caps of image.h bound only the declared
- * image, not what a crafted compressed stream can make it allocate (see
- * image.h).
+ * Images are bytes-in too: a caller-owned codec registry (image.h) sniffs
+ * trusted PNG, JPEG or WebP bytes and returns a straight-alpha RGBA8
+ * framebuffer, within limits the caller passes per call (documented defaults
+ * apply to NULL). The decoders (stb_image for PNG and JPEG, compiled private
+ * to the archive, and the in-house WebP decoder) are not hardened against
+ * hostile data: the limits bound the declared image, not what a crafted
+ * compressed stream can make a decoder allocate (see image.h).
  */
 #ifndef RMGUI_H
 #define RMGUI_H
@@ -52,11 +53,23 @@
 #if __has_include("input.h")
 #include "input.h"
 #endif
+#if __has_include("gesture.h")
+#include "gesture.h"
+#endif
+#if __has_include("host.h")
+#include "host.h"
+#endif
 #if __has_include("fb.h")
 #include "fb.h"
 #endif
 #if __has_include("image.h")
 #include "image.h"
+#endif
+#if __has_include("image_jpeg.h")
+#include "image_jpeg.h"
+#endif
+#if __has_include("image_webp.h")
+#include "image_webp.h"
 #endif
 #if __has_include("draw.h")
 #include "draw.h"
@@ -69,6 +82,9 @@
 #endif
 #if __has_include("rounded.h")
 #include "rounded.h"
+#endif
+#if __has_include("path.h")
+#include "path.h"
 #endif
 #if __has_include("image_fill.h")
 #include "image_fill.h"
@@ -88,6 +104,15 @@
 #if __has_include("style_palette.h")
 #include "style_palette.h"
 #endif
+#if __has_include("style_kdl.h")
+#include "style_kdl.h"
+#endif
+#if __has_include("style_json.h")
+#include "style_json.h"
+#endif
+#if __has_include("style_ext.h")
+#include "style_ext.h"
+#endif
 #if __has_include("skin.h")
 #include "skin.h"
 #endif
@@ -99,6 +124,9 @@
 #endif
 #if __has_include("layout.h")
 #include "layout.h"
+#endif
+#if __has_include("a11y.h")
+#include "a11y.h"
 #endif
 #if __has_include("focus.h")
 #include "focus.h"
@@ -147,6 +175,9 @@
 #endif
 #if __has_include("motion.h")
 #include "motion.h"
+#endif
+#if __has_include("tracks.h")
+#include "tracks.h"
 #endif
 #if __has_include("layer.h")
 #include "layer.h"

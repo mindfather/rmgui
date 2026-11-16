@@ -12,9 +12,8 @@
  * file I/O, no float paths, no SIMD, no failure strings and no assert (a
  * damaged stream is a refusal, never an abort). STBI_NO_GIF is spelled out
  * because the header's declarations are filtered before STBI_ONLY_PNG takes
- * effect, and a declared-but-undefined static is an error under -Werror. stb
- * refuses a width or height above the cap itself, as a second line behind
- * the check in rmgui_image_decode_png. */
+ * effect, and a declared-but-undefined static is an error under -Werror.
+ * Per-call dimensions are validated before invoking the pixel decoder. */
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
 #define STBI_NO_GIF
@@ -23,7 +22,7 @@
 #define STBI_NO_HDR
 #define STBI_NO_SIMD
 #define STBI_NO_FAILURE_STRINGS
-#define STBI_MAX_DIMENSIONS RMGUI_IMAGE_MAX_DIMENSION
+#define STBI_MAX_DIMENSIONS INT_MAX
 #define STBI_ASSERT(condition) ((void)0)
 /* The transferred allocation must remain compatible with fb_free/resize,
  * regardless of allocator definitions supplied by a consumer's build. */
@@ -38,13 +37,77 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
-/* 1 when a width x height image is inside both caps. */
-static int dimensions_accepted(int width, int height)
+static int dimensions_fit(int width, int height)
 {
-    return width > 0 && height > 0 && width <= RMGUI_IMAGE_MAX_DIMENSION &&
-           height <= RMGUI_IMAGE_MAX_DIMENSION &&
-           (int64_t)width * height <= RMGUI_IMAGE_MAX_PIXELS;
+    return width > 0 && height > 0 &&
+           (uint64_t)width * (uint64_t)height <= SIZE_MAX / RMGUI_FB_BYTES_PER_PIXEL;
 }
+
+static int dimensions_accepted(int width, int height,
+    const rmgui_image_limits_t *limits)
+{
+    const rmgui_image_limits_t defaults = RMGUI_IMAGE_LIMITS_DEFAULT;
+    if (limits == NULL)
+        limits = &defaults;
+    return dimensions_fit(width, height) && limits->max_dimension > 0 &&
+           limits->max_pixels > 0 && width <= limits->max_dimension &&
+           height <= limits->max_dimension &&
+           (uint64_t)width * (uint64_t)height <= limits->max_pixels;
+}
+
+int rmgui_image_codecs_init(rmgui_image_codecs_t *out,
+    const rmgui_image_codec_t **storage, size_t capacity)
+{
+    if (out == NULL || (storage == NULL && capacity != 0) ||
+        capacity > SIZE_MAX / sizeof *storage)
+        return -1;
+    *out = (rmgui_image_codecs_t){storage, capacity, 0};
+    return 0;
+}
+
+static int valid_codec(const rmgui_image_codec_t *codec)
+{
+    return codec != NULL && codec->name != NULL && codec->name[0] != '\0' &&
+           codec->sniff != NULL && codec->decode != NULL;
+}
+
+int rmgui_image_codecs_add(rmgui_image_codecs_t *registry,
+    const rmgui_image_codec_t *codec)
+{
+    if (registry == NULL || registry->items == NULL ||
+        registry->count >= registry->capacity || !valid_codec(codec))
+        return -1;
+    registry->items[registry->count++] = codec;
+    return 0;
+}
+
+int rmgui_image_decode(const rmgui_image_codecs_t *registry, rmgui_fb_t *out,
+    const uint8_t *bytes, size_t length, const rmgui_image_limits_t *limits)
+{
+    if (registry == NULL || out == NULL || bytes == NULL || length == 0 ||
+        registry->count > registry->capacity ||
+        (registry->count != 0 && registry->items == NULL) ||
+        (limits != NULL && (limits->max_dimension <= 0 || limits->max_pixels == 0)))
+        return -1;
+    for (size_t i = 0; i < registry->count; ++i) {
+        const rmgui_image_codec_t *codec = registry->items[i];
+        if (!valid_codec(codec))
+            return -1;
+        if (codec->sniff(bytes, length))
+            return codec->decode(out, bytes, length, limits);
+    }
+    return -1;
+}
+
+static int png_sniff(const uint8_t *bytes, size_t length)
+{
+    return bytes != NULL && length >= 8 &&
+           memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) == 0;
+}
+
+const rmgui_image_codec_t rmgui_image_codec_png = {
+    "png", png_sniff, rmgui_image_decode_png
+};
 
 /* Check framing through IEND, not checksum values. Subtract before adding so
  * an untrusted chunk length cannot overflow a buffer offset. */
@@ -68,7 +131,8 @@ static int png_chunks_complete(const uint8_t *bytes, size_t length)
     return 0;
 }
 
-int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length)
+int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
+    const rmgui_image_limits_t *limits)
 {
     int width, height, channels;
     if (out == NULL || bytes == NULL || length > INT_MAX ||
@@ -76,7 +140,7 @@ int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length)
         return -1;
     /* Reads the header only: no pixel buffer exists yet. */
     if (!stbi_info_from_memory(bytes, (int)length, &width, &height, &channels) ||
-        !dimensions_accepted(width, height))
+        !dimensions_accepted(width, height, limits))
         return -1;
     stbi__context context;
     stbi__result_info info = {0};
@@ -85,7 +149,7 @@ int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length)
                                     RMGUI_FB_BYTES_PER_PIXEL, &info);
     if (decoded == NULL)
         return -1;
-    if (!dimensions_accepted(width, height) ||
+    if (!dimensions_accepted(width, height, limits) ||
         (info.bits_per_channel != 8 && info.bits_per_channel != 16)) {
         free(decoded);
         return -1;
@@ -113,8 +177,8 @@ int rmgui_image_prepare(rmgui_fb_t *out, const rmgui_fb_t *source,
     void *pixels, size_t capacity)
 {
     if (out == NULL || out == source || !valid_fb(source) || pixels == NULL ||
-        !dimensions_accepted(source->width, source->height) ||
-        !dimensions_accepted(width, height) ||
+        !dimensions_fit(source->width, source->height) ||
+        !dimensions_fit(width, height) ||
         source_rect.x < 0 || source_rect.y < 0 ||
         source_rect.w <= 0 || source_rect.h <= 0 ||
         (int64_t)source_rect.x + source_rect.w > source->width ||

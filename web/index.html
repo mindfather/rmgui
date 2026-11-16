@@ -20,6 +20,7 @@
   #rmgui-import { display: none; }
   #rmgui-error {
     position: fixed;
+    pointer-events: none; /* Keep canvas recovery controls reachable. */
     inset: 12px auto auto 12px;
     max-width: calc(100vw - 48px);
     padding: 12px;

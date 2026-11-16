@@ -226,16 +226,15 @@ static void refusals(void)
     rmgui_fb_t fb = {0}, empty = {0};
     rmgui_rect_t r = {0, 0, 8, 7};
     rmgui_draw_point_t a = {0, 0}, b = {ONE, ONE};
-    rmgui_gradient_stop_t bad[17];
+    rmgui_gradient_stop_t bad[2];
     uint8_t saved[8 * 7 * 4];
     assert(rmgui_fb_alloc(&fb, 8, 7) == 0);
     ground(&fb);
     memcpy(saved, fb.pixels, sizeof saved);
-    for (int i = 0; i < 17; ++i) bad[i] = (rmgui_gradient_stop_t){0, {1, 2, 3, 4}};
+    for (int i = 0; i < 2; ++i) bad[i] = (rmgui_gradient_stop_t){0, {1, 2, 3, 4}};
     assert(rmgui_gradient_linear(NULL, r, r, a, b, cap, 4, RMGUI_DRAW_MODE_OVER) == -1);
     assert(rmgui_gradient_radial(NULL, r, r, a, ONE, ONE, cap, 4, RMGUI_DRAW_MODE_OVER) == -1);
-    for (int count = -1; count <= 17; ++count) {
-        if (count >= 1 && count <= 16) continue;
+    for (int count = -1; count <= 0; ++count) {
         assert(rmgui_gradient_linear(&fb, r, r, a, b, bad, count, RMGUI_DRAW_MODE_OVER) == -1);
         assert(rmgui_gradient_radial(&fb, r, r, a, ONE, ONE, bad, count, RMGUI_DRAW_MODE_OVER) == -1);
         assert(rmgui_gradient_color(bad, count, 100).a == 0);

@@ -166,11 +166,9 @@ sw_shadow=$(sw_anim "$f" 1 settings shadow)
 # sw-7 scale: the same glow, refusal and lift at --scale 200, the pointer
 # moved twice as many device px: the glow blur, the refusal offset and the
 # lift shadow's drop are 2x within rounding, alphas and scales equal, and the
-# lift blur is 2x up to the resolver's RMGUI_LAYER_BLUR_MAX device px.
+# lift blur is 2x in device pixels, without a library blur clamp.
 # Catches a visual computed at scale 100 (half the motion at 200) and a
 # layer sized in logical px (refused: path=fallback).
-sw_blur_max=$(sed -n 's/^#define RMGUI_LAYER_BLUR_MAX \([0-9]*\).*/\1/p' rmgui/effects/layer.h)
-[ -n "$sw_blur_max" ] || fail "sw-scale: RMGUI_LAYER_BLUR_MAX not found in rmgui/effects/layer.h"
 for sw_pct in 100 200; do
     show "sw-scale-$sw_pct" --size "$((1180 * sw_pct / 100))x$((760 * sw_pct / 100))" \
         --scale "$sw_pct" --pointer "$sw_tab" --advance 120 --receipt --leave \
@@ -186,7 +184,6 @@ sw_la=$(sw_anim "$a" 3 settings shadow) sw_lb=$(sw_anim "$b" 3 settings shadow)
 sw_lift_blur=$(sw_anim "$a" 3 settings blur)
 [ -n "$sw_lift_blur" ] || fail "sw-scale: the scale-100 run lifted no Settings window"
 sw_lift_blur=$((2 * ${sw_lift_blur:-0}))
-[ "$sw_lift_blur" -le "$sw_blur_max" ] || sw_lift_blur=$sw_blur_max
 [ "${sw_ga#*:}" -gt 0 ] && [ "$sw_ga" = "$sw_gb" ] &&
     sw_2x "$(sw_anim "$a" 1 page-tab blur)" "$(sw_anim "$b" 1 page-tab blur)" &&
     [ "$(sw_anim "$a" 2 specimen dx)" != 0 ] &&

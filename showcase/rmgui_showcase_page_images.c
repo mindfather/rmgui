@@ -121,7 +121,7 @@ static struct {
     } last;
     int built[CELL_COUNT];
     size_t nodes[CELL_COUNT];
-    uint16_t viewport_scroll;
+    uint32_t viewport_scroll;
     unsigned serial;
 } im = {.cell_size = DEFAULT_CELL_SIZE};
 
@@ -191,9 +191,11 @@ void images_release(void)
     im.cell_size = DEFAULT_CELL_SIZE;
 }
 
+static const rmgui_image_limits_t IMAGE_LIMITS = RMGUI_IMAGE_LIMITS_DEFAULT;
+
 static int decode_bytes(rmgui_fb_t *out, const unsigned char *bytes, size_t length)
 {
-    return SHOW(rmgui_image_decode_png)(out, bytes, length);
+    return SHOW(rmgui_image_decode_png)(out, bytes, length, &IMAGE_LIMITS);
 }
 
 static int decode_asset(rmgui_fb_t *out, const showcase_asset_t *asset)
@@ -439,9 +441,9 @@ static int add_decode_section(int column)
                   text_slot(NULL,
                             "DECODE. rmgui_image_decode_png turns the three embedded PNG files into "
                             "straight-alpha RGBA8 framebuffers. It takes trusted bytes only and "
-                            "refuses a width or height above RMGUI_IMAGE_MAX_DIMENSION (%d) or a "
-                            "picture of more than RMGUI_IMAGE_MAX_PIXELS (%d) pixels.",
-                            SHOW(RMGUI_IMAGE_MAX_DIMENSION), SHOW(RMGUI_IMAGE_MAX_PIXELS))) != 0 ||
+                            "refuses a width or height above max_dimension (%d) or a "
+                            "picture of more than max_pixels (%d) pixels.",
+                            IMAGE_LIMITS.max_dimension, (int)IMAGE_LIMITS.max_pixels)) != 0 ||
         add_container(column, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN),
                       RMGUI_LAYOUT_ALIGN_START, &row) != 0)
         return -1;
@@ -763,8 +765,8 @@ static void paint_asset_info(rmgui_target_t *target, int prepare, const rmgui_la
                            i == 0 ? "opaque" : "RGBA");
         paint_line(target, prepare, node, i, line, 0);
     }
-    (void)snprintf(line, sizeof line, "caps %d px a side, %d px in all", RMGUI_IMAGE_MAX_DIMENSION,
-                   RMGUI_IMAGE_MAX_PIXELS);
+    (void)snprintf(line, sizeof line, "caps %d px a side, %d px in all", IMAGE_LIMITS.max_dimension,
+                   (int)IMAGE_LIMITS.max_pixels);
     paint_line(target, prepare, node, 3, line, 1);
 }
 
@@ -1126,7 +1128,7 @@ static int images_hotspots(void)
                    "attempts=%d result=%d untouched=%d intact=%d photo=%dx%d fnv=%08x caps=%d,%d",
                    im.attempts, im.last.status, im.last.untouched, im.last.intact,
                    im.photo.width, im.photo.height, (unsigned)im.photo_fnv,
-                   RMGUI_IMAGE_MAX_DIMENSION, RMGUI_IMAGE_MAX_PIXELS);
+                   IMAGE_LIMITS.max_dimension, (int)IMAGE_LIMITS.max_pixels);
     return push_cell("images-decode", decode, CELL_CORRUPT_INFO);
 }
 

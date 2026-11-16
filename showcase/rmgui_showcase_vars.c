@@ -887,7 +887,7 @@ int install_preset(void)
     char error[RMGUI_STYLE_ERROR_CAP];
 
     error[0] = '\0';
-    if (rmgui_style_decode_kdl(PRESET_KDL, sizeof PRESET_KDL - 1u, &preset, error,
+    if (rmgui_style_decode_kdl(PRESET_KDL, sizeof PRESET_KDL - 1u, 0, &preset, error,
                                sizeof error) != 0 ||
         rmgui_style_validate(&preset, error, sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "the preset declaration was rejected");
@@ -990,8 +990,9 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     stage = g.assets.declaration_half ^ 1u;
     error[0] = '\0';
     if (SHOW(rmgui_style_decode_with_assets_kdl)(
-            text, length, &g.assets.palette, &decoded, &refs,
-            g.assets.declarations[stage], RMGUI_SKIN_MAX_ENTRIES, &set, error,
+            text, length, 0, &g.assets.palette, &decoded, &refs,
+            g.assets.declarations[stage], SHOWCASE_SKIN_CAPACITY,
+            g.assets.names[stage], sizeof g.assets.names[stage], &set, error,
             sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
         return -1;
@@ -1043,9 +1044,11 @@ int style_text_decodes(const char *text, size_t length)
 
     return g.ready &&
            rmgui_style_decode_with_assets_kdl(
-               text, length, &g.assets.palette, &staged_style, &refs,
+               text, length, 0, &g.assets.palette, &staged_style, &refs,
                g.assets.declarations[g.assets.declaration_half ^ 1u],
-               RMGUI_SKIN_MAX_ENTRIES, &set, error, sizeof error) == 0;
+               SHOWCASE_SKIN_CAPACITY,
+               g.assets.names[g.assets.declaration_half ^ 1u],
+               sizeof g.assets.names[0], &set, error, sizeof error) == 0;
 }
 
 int rmgui_showcase_install_palette_text(const char *text, size_t length)
@@ -1056,7 +1059,7 @@ int rmgui_showcase_install_palette_text(const char *text, size_t length)
     if (!g.ready)
         return -1;
     error[0] = '\0';
-    if (SHOW(rmgui_style_palette_decode_kdl)(text, length, &palette, error,
+    if (SHOW(rmgui_style_palette_decode_kdl)(text, length, 0, &palette, error,
                                              sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "palette text was rejected");
         return -1;
@@ -1113,14 +1116,13 @@ int assets_active(void)
     return assets_ref_count(&g.assets.refs) != 0 || g.assets.set.count != 0;
 }
 
-/* Sheet names are the skin grammar's: [a-z][a-z0-9-]{0,38}. */
+/* Sheet names are lowercase ASCII kebab-case without a length ceiling. */
 static int sheet_name_valid(const char *name)
 {
     size_t length = strlen(name);
     size_t i;
 
-    if (length == 0 || length >= RMGUI_SKIN_NAME_CAP ||
-        name[0] < 'a' || name[0] > 'z')
+    if (length == 0 || name[0] < 'a' || name[0] > 'z')
         return 0;
     for (i = 1; i < length; ++i) {
         if (!((name[i] >= 'a' && name[i] <= 'z') ||
@@ -1164,7 +1166,7 @@ int assets_bind(void)
     error[0] = '\0';
     if (SHOW(rmgui_skin_bind)(&assets->set, assets->images,
                               assets->image_count, assets->bound_entries[half],
-                              RMGUI_SKIN_MAX_ENTRIES, &assets->binding, error,
+                              SHOWCASE_SKIN_CAPACITY, &assets->binding, error,
                               sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error
                                          : "skins could not be bound to sheets");

@@ -30,9 +30,8 @@ typedef struct {
  * `max_w - 2 * inset.x` (unbounded when `max_w <= 0`), plus the
  * rmgui_paint_face_inset on both sides. The height is at least `rs->min_height`
  * and the width at least `rs->min_width`. `rs` is resolved for BUTTON; a NULL
- * `rs` yields {0, 0}. A label of RMGUI_TEXT_MEASURE_CAP bytes or more, or
- * one `font` cannot measure (NULL, or holding no face), measures as an
- * empty label.
+ * `rs` yields {0, 0}. A label `font` cannot measure (NULL, or holding no
+ * face) measures as an empty label. There is no label byte-length cap.
  */
 rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
                                   const rmgui_style_resolved_t *rs,

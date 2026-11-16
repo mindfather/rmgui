@@ -14,12 +14,29 @@ int rmgui_gradient_radial_to(rmgui_target_t *, rmgui_rect_t clip,
     rmgui_rect_t rect, rmgui_draw_point_t centre, int32_t radius_x_q16,
     int32_t radius_y_q16, const rmgui_gradient_stop_t *, int n_stops,
     rmgui_draw_mode_t);
+/* Clockwise conic gradient; signed Q16 turns and any positive stop count. */
+int rmgui_gradient_conic_to(rmgui_target_t *, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_draw_point_t centre, int32_t angle_q16,
+    const rmgui_gradient_stop_t *, int n_stops, rmgui_draw_mode_t);
+/* Independently rounded fill and checked independent-side border; snapshot
+ * all values, preserve clip-relative sampling, return 0 or -1 atomically. */
+int rmgui_draw_fill_rounded_corners_to(rmgui_target_t *, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_corner_radii_t, rmgui_color_t, rmgui_draw_mode_t);
+int rmgui_draw_border_rect_to(rmgui_target_t *, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_insets_t, rmgui_color_t, rmgui_draw_mode_t);
+/* Alpha-weighted bilinear fills. RECORD pins sheet and snapshots values. */
+int rmgui_draw_nine_patch_filtered_to(rmgui_target_t *, rmgui_rect_t clip,
+    rmgui_rect_t dst, const rmgui_fb_t *, rmgui_rect_t src,
+    const rmgui_nine_patch_t *, int scale_percent, rmgui_color_t tint);
+int rmgui_draw_tile_filtered_to(rmgui_target_t *, rmgui_rect_t clip,
+    rmgui_rect_t dst, const rmgui_fb_t *, rmgui_rect_t src,
+    int origin_x, int origin_y, int scale_percent, rmgui_color_t tint);
 /* CPU rounded-stroke semantics and validation; return 0 or -1, latching
  * failures on RECORD. No allocation. */
 int rmgui_draw_stroke_rounded_to(rmgui_target_t *, rmgui_rect_t clip,
     rmgui_rect_t rect, rmgui_corner_radii_t, int32_t width_q16,
     rmgui_color_t, rmgui_draw_mode_t);
-/* CPU rounded-glow semantics, blur in 1..64; return 0 or -1, latching
+/* CPU rounded-glow semantics, any positive blur; return 0 or -1, latching
  * failures on RECORD. No allocation. */
 int rmgui_draw_glow_rounded_to(rmgui_target_t *, rmgui_rect_t clip,
     rmgui_rect_t rect, rmgui_corner_radii_t, int blur,

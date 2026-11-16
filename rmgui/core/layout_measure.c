@@ -181,12 +181,10 @@ static unsigned measure_reads(const rmgui_layout_t *k, const rmgui_layout_entry_
     return reads;
 }
 
-static int measure_grid(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
-                        int *out_w, int *out_h)
+static int measure_grid_impl(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
+                             int *out_w, int *out_h, int *widths, int *heights)
 {
     const rmgui_layout_grid_t *grid = &k->grids[k->nodes[idx].grid - 1u];
-    int widths[RMGUI_LAYOUT_GRID_MAX_COLUMNS];
-    int heights[RMGUI_LAYOUT_MAX_CHILDREN];
     size_t columns = 0, col;
     int rows = 0, i;
     int64_t w = 0, h = 0;
@@ -201,6 +199,22 @@ static int measure_grid(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
     *out_w = rmgui__layout_int(w);
     *out_h = rmgui__layout_int(h);
     return 0;
+}
+
+static int measure_grid(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
+                         int *out_w, int *out_h)
+{
+    size_t base = k->work_used;
+    size_t columns = k->grids[k->nodes[idx].grid - 1u].column_count;
+    size_t rows = k->nodes[idx].child_count;
+    int *scratch = rmgui__layout_work(k, columns + rows);
+    int result;
+    if (!scratch)
+        return -1;
+    result = measure_grid_impl(k, idx, inner_w, inner_h, out_w, out_h,
+                               scratch, scratch + columns);
+    k->work_used = base;
+    return result;
 }
 
 /* Boxes and layers: children measured at the inner size less their margins. */
@@ -347,8 +361,8 @@ static void inner_box(const rmgui_layout_entry_t *n, int avail_w, int avail_h,
     *inner_h = h;
 }
 
-int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
-                               int *out_w, int *out_h)
+static int measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
+                         int *out_w, int *out_h)
 {
     rmgui_layout_entry_t *n = &k->nodes[idx];
     unsigned reads = measure_reads(k, n);
@@ -392,4 +406,16 @@ int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int a
     n->measured_w = *out_w;
     n->measured_h = *out_h;
     return 0;
+}
+
+int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
+                               int *out_w, int *out_h)
+{
+    size_t base = k->work_used;
+    int result;
+    if (!rmgui__layout_work(k, 1))
+        return -1;
+    result = measure_node(k, idx, avail_w, avail_h, out_w, out_h);
+    k->work_used = base;
+    return result;
 }

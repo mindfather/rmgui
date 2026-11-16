@@ -194,8 +194,12 @@ const char *showcase_native_op_name(unsigned opcode)
         "STROKE_ROUNDED", "GLOW_ROUNDED", "FRAME_SHADOW", "LAYER_SHADOW",
         "BACKDROP_RADIAL", "BACKDROP_NOISE", "BACKDROP_TILE", "EMBOSS", "PARTICLES",
         "MASK_FILL", "INVERT", "CAPTURE", "NINE_SHADE", "TILE_SHADE", "AA_ELLIPSE",
-        "IMAGE_BLUR", "BACKDROP_BLUR"
+        "IMAGE_BLUR", "BACKDROP_BLUR", "PATH_FILL", "PATH_STROKE",
+        "CONIC_GRADIENT", "FILL_ROUNDED_CORNERS", "RECT_BORDER",
+        "NINE_FILTERED", "TILE_FILTERED"
     };
+    _Static_assert(sizeof names / sizeof names[0] == RMGUI_CMD_COUNT,
+        "showcase native opcode names must cover the IR");
     return opcode < sizeof names / sizeof names[0] ? names[opcode] : "unknown";
 }
 

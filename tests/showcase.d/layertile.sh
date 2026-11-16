@@ -1,8 +1,7 @@
 # shellcheck shell=sh
 # Oversized desktop clients translate without a transform scratch or a
 # resampled layer. Every row spanning the desktop is identical held and settled.
-lt_max=$(sed -n 's/^#define RMGUI_LAYER_MAX_PX \([0-9]*\).*/\1/p' rmgui/effects/layer.h)
-[ -n "$lt_max" ] || fail "rigid-oversized: missing layer cap"
+lt_max=1024
 lt_drag="--size 4000x3000 --page 6 --pointer desk-title-mail --press --receipt
     --pointer @120,40 --advance 150 --pointer @-240,10 --advance 120"
 f=$out/rigid-oversized.txt
@@ -25,7 +24,7 @@ lt_frame() {
 set -- $(lt_frame 1) $(lt_frame 2)
 [ "$#" = 8 ] || fail "rigid-oversized: missing Mail frames"
 [ "$7" -gt "$lt_max" ] || [ "$8" -gt "$lt_max" ] ||
-    fail "rigid-oversized: ${7}x$8 does not exceed layer cap $lt_max"
+    fail "rigid-oversized: ${7}x$8 does not exceed former layer bound $lt_max"
 [ "$5" -eq $(($1 - 120)) ] && [ "$6" -eq $(($2 + 50)) ] &&
     [ "$7" = "$3" ] && [ "$8" = "$4" ] ||
     fail "rigid-oversized: pointer translation changed window geometry"

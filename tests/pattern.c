@@ -377,8 +377,8 @@ static void check_zellige_refusals(void)
 {
     rmgui_pattern_zellige_colors_t colors = opaque_colors();
     rmgui_fb_t tile = fb_make(40, 40), before = fb_make(40, 40);
-    rmgui_fb_t wide = fb_make(RMGUI_PATTERN_SIZE_MAX + 4, 4);
-    rmgui_fb_t wide_before = fb_make(RMGUI_PATTERN_SIZE_MAX + 4, 4);
+    rmgui_fb_t wide = fb_make(4100, 4);
+    rmgui_fb_t wide_before = fb_make(4100, 4);
     rmgui_fb_t empty = {0, 0, NULL};
     fb_noise(&tile);
     fb_noise(&before);
@@ -396,8 +396,12 @@ static void check_zellige_refusals(void)
     expect_refused(rmgui_pattern_zellige(&tile, 40, 2, NULL), &tile, &before, "NULL colours");
     expect_refused(rmgui_pattern_zellige(&empty, 40, 2, &colors), NULL, NULL, "empty tile");
     expect_refused(rmgui_pattern_zellige(NULL, 40, 2, &colors), NULL, NULL, "NULL tile");
-    expect_refused(rmgui_pattern_zellige(&wide, 4, 1, &colors), &wide, &wide_before,
-                   "tile over the size limit");
+    expect(rmgui_pattern_zellige(&wide, 4, 1, &colors) == 0,
+           "zellige accepts a tile wider than 4096", "4100 x 4");
+    memcpy(wide_before.pixels, wide.pixels, (size_t)4100 * 4 * 4);
+    rmgui_fb_t excessive = {32768, 4, wide.pixels};
+    expect_refused(rmgui_pattern_zellige(&excessive, 4, 1, &colors),
+                   &wide, &wide_before, "Q16 coordinate overflow");
     rmgui_fb_free(&before);
     rmgui_fb_free(&tile);
     rmgui_fb_free(&wide_before);
@@ -470,8 +474,8 @@ static void check_hatch_geometry(void)
 static void check_hatch_refusals(void)
 {
     rmgui_fb_t tile = fb_make(32, 32), before = fb_make(32, 32);
-    rmgui_fb_t wide = fb_make(RMGUI_PATTERN_SIZE_MAX + 4, 4);
-    rmgui_fb_t wide_before = fb_make(RMGUI_PATTERN_SIZE_MAX + 4, 4);
+    rmgui_fb_t wide = fb_make(4100, 4);
+    rmgui_fb_t wide_before = fb_make(4100, 4);
     rmgui_fb_t empty = {0, 0, NULL};
     fb_noise(&tile);
     fb_noise(&before);
@@ -486,8 +490,12 @@ static void check_hatch_refusals(void)
                    "tile not a whole number of periods");
     expect_refused(rmgui_pattern_hatch(&empty, 8, 2, BLACK, WHITE), NULL, NULL, "empty tile");
     expect_refused(rmgui_pattern_hatch(NULL, 8, 2, BLACK, WHITE), NULL, NULL, "NULL tile");
-    expect_refused(rmgui_pattern_hatch(&wide, 4, 1, BLACK, WHITE), &wide, &wide_before,
-                   "tile over the size limit");
+    expect(rmgui_pattern_hatch(&wide, 4, 1, BLACK, WHITE) == 0,
+           "hatch accepts a tile wider than 4096", "4100 x 4");
+    memcpy(wide_before.pixels, wide.pixels, (size_t)4100 * 4 * 4);
+    rmgui_fb_t excessive = {32768, 4, wide.pixels};
+    expect_refused(rmgui_pattern_hatch(&excessive, 4, 1, BLACK, WHITE),
+                   &wide, &wide_before, "Q16 coordinate overflow");
     expect(rmgui_pattern_hatch(&tile, 8, 5, BLACK, WHITE) == 0, "the widest lines that fit",
            "spacing 8, width 5");
     rmgui_fb_free(&before);

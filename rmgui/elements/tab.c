@@ -1,6 +1,8 @@
 /* tab.c — tab strip selection model, input, measure and painters. */
 #include "tab.h"
 
+#include <limits.h>
+
 #include <string.h>
 
 #include "font.h"
@@ -19,7 +21,7 @@ static int contains(rmgui_rect_t r, int x, int y)
 static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
                                    int consumed)
 {
-    rmgui_input_result_t r;
+    rmgui_input_result_t r = {0};
     r.kind = kind;
     r.value = value;
     r.consumed = (unsigned char)consumed;
@@ -30,8 +32,7 @@ static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
 
 static int tab_is_enabled(const rmgui_tab_t *self, size_t tab)
 {
-    return tab < RMGUI_TAB_MAX &&
-           (self->disabled & (UINT32_C(1) << tab)) == 0;
+    return tab < self->count && self->disabled[tab] == 0;
 }
 
 static int is_tab_id(const rmgui_tab_t *self, uint64_t id)
@@ -45,7 +46,7 @@ static int is_tab_id(const rmgui_tab_t *self, uint64_t id)
 
 static void show_selected(rmgui_tab_t *self, size_t index)
 {
-    self->selected = (uint8_t)index;
+    self->selected = index;
     rmgui_tab_viewport(self, self->visible_count);
 }
 
@@ -53,31 +54,34 @@ void rmgui_tab_viewport(rmgui_tab_t *self, size_t capacity)
 {
     size_t visible;
 
+    if (self == NULL || self->count == 0) return;
     if (capacity == 0)
         capacity = 1;
     visible = capacity < self->count ? capacity : self->count;
-    self->visible_count = (uint8_t)visible;
+    self->visible_count = visible;
     if (self->selected < self->first_visible)
         self->first_visible = self->selected;
     if (self->selected >= self->first_visible + visible)
-        self->first_visible = (uint8_t)(self->selected - visible + 1u);
+        self->first_visible = (self->selected - visible + 1u);
     if (self->first_visible > self->count - visible)
-        self->first_visible = (uint8_t)(self->count - visible);
+        self->first_visible = (self->count - visible);
 }
 
 int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
-                   size_t count, uint32_t disabled_mask, size_t selected)
+                   size_t count, uint64_t *saved_focus, uint8_t *disabled,
+                   size_t capacity, size_t selected)
 {
     size_t i;
     size_t j;
 
-    if (self == NULL || items == NULL || count == 0 || count > RMGUI_TAB_MAX ||
-        (count < 32 && (disabled_mask >> count) != 0) ||
-        selected >= count ||
-        (disabled_mask & (UINT32_C(1) << selected)) != 0)
+    if (self == NULL || items == NULL || saved_focus == NULL || disabled == NULL ||
+        count == 0 || count > INT_MAX || count > capacity ||
+        count > SIZE_MAX / sizeof *items ||
+        count > SIZE_MAX / sizeof *saved_focus ||
+        selected >= count || disabled[selected] != 0)
         return -1;
     for (i = 0; i < count; ++i) {
-        if (items[i].tab_id == 0 || items[i].panel_id == 0)
+        if (items[i].tab_id == 0 || items[i].panel_id == 0 || disabled[i] > 1)
             return -1;
         for (j = 0; j < i; ++j)
             if (items[i].tab_id == items[j].tab_id ||
@@ -85,10 +89,12 @@ int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
                 return -1;
     }
     memset(self, 0, sizeof *self);
-    memcpy(self->items, items, count * sizeof *items);
-    self->disabled = disabled_mask;
-    self->count = (uint8_t)count;
-    self->selected = (uint8_t)selected;
+    self->items = items;
+    self->saved_focus = saved_focus;
+    self->disabled = disabled;
+    memset(saved_focus, 0, count * sizeof *saved_focus);
+    self->count = count;
+    self->selected = selected;
     self->hover = self->pressed = RMGUI_TAB_NONE;
     rmgui_tab_viewport(self, count);
     return 0;
@@ -96,12 +102,14 @@ int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
 
 uint64_t rmgui_tab_panel(const rmgui_tab_t *self)
 {
-    return self->items[self->selected].panel_id;
+    return self && self->count ? self->items[self->selected].panel_id : 0;
 }
 
 uint64_t rmgui_tab_enter(const rmgui_tab_t *self)
 {
-    uint64_t saved = self->saved_focus[self->selected];
+    uint64_t saved;
+    if (self == NULL || self->count == 0) return 0;
+    saved = self->saved_focus[self->selected];
     return saved != 0 ? saved : self->items[self->selected].first_focus;
 }
 
@@ -166,22 +174,22 @@ static rmgui_input_result_t choose(rmgui_tab_t *self, size_t tab)
 }
 
 /* Visible tab under (x, y), or RMGUI_TAB_NONE. */
-static uint8_t tab_at(const rmgui_tab_t *self, const rmgui_rect_t *tabs,
+static size_t tab_at(const rmgui_tab_t *self, const rmgui_rect_t *tabs,
                       int x, int y)
 {
-    uint8_t i;
+    size_t i;
     if (tabs == NULL)
         return RMGUI_TAB_NONE;
     for (i = 0; i < self->visible_count; ++i)
         if (contains(tabs[i], x, y))
-            return (uint8_t)(self->first_visible + i);
+            return (self->first_visible + i);
     return RMGUI_TAB_NONE;
 }
 
 static rmgui_input_result_t pointer(rmgui_tab_t *self, const rmgui_rect_t *tabs,
                                     const rmgui_input_t *in)
 {
-    uint8_t pressed = self->pressed;
+    size_t pressed = self->pressed;
 
     self->hover = tab_at(self, tabs, in->u.pointer.x, in->u.pointer.y);
     switch (in->kind) {
@@ -248,9 +256,9 @@ rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
 {
     rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
     uint8_t before_states;
-    uint8_t before_hover;
-    uint8_t before_pressed;
-    uint8_t before_selected;
+    size_t before_hover;
+    size_t before_pressed;
+    size_t before_selected;
     size_t target;
 
     if (self == NULL || in == NULL)
@@ -285,6 +293,8 @@ rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
             break;
         case RMGUI_INPUT_KIND_WHEEL:
         case RMGUI_INPUT_KIND_TEXT:
+            break;
+        default:
             break;
         }
     }

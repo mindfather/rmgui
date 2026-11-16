@@ -1,7 +1,7 @@
 #!/bin/sh
 # showcase.sh — the showcase host (showcase/), driven through its CLI receipts.
 #
-#   1. every page renders under RMGUI_LAYOUT_MAX_NODES with the Settings
+#   1. every page renders under RMGUI_SHOWCASE_NODE_CAPACITY with the Settings
 #      window closed and open, every sampled specimen pixel of a class or
 #      kernel page is the colour the installed declaration assigns (face and
 #      stroke), no text leaves the box that bounds it, no control name or
@@ -166,7 +166,7 @@ STATES=$(sed -n '/const char \*const FLAGS\[RMGUI_STYLE_STATE_FLAG_COUNT\]/,/};/
 KINDS=$(sed -n '/typedef enum { RMGUI_LAYOUT_NODE_KIND_FIXED/,/RMGUI_LAYOUT_NODE_KIND_COUNT/p' \
     rmgui/core/layout.h | grep -o 'RMGUI_LAYOUT_NODE_KIND_[A-Z_]*' |
     sed 's/^RMGUI_LAYOUT_NODE_KIND_//' | grep -v '^COUNT$')
-NODE_CAP=$(sed -n 's/^#define RMGUI_LAYOUT_MAX_NODES \([0-9]*\).*/\1/p' rmgui/core/layout.h)
+NODE_CAP=$(sed -n 's/^#define RMGUI_SHOWCASE_NODE_CAPACITY \([0-9]*\).*/\1/p' showcase/rmgui_showcase.h)
 class_count=$(printf '%s\n' "$CLASSES" | wc -l | tr -d ' ')
 state_count=$(printf '%s\n' "$STATES" | wc -l | tr -d ' ')
 kind_count=$(printf '%s\n' "$KINDS" | wc -l | tr -d ' ')
@@ -231,7 +231,7 @@ page_of() {
         END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
         fail "no unique PAGE receipt for $1"
 }
-[ "$pages" = 24 ] || fail "expected 24 showcase pages, got $pages"
+[ "$pages" = 30 ] || fail "expected 30 showcase pages, got $pages"
 page=0
 while IFS= read -r label; do
     [ "$(page_of "$label")" = "$page" ] ||
@@ -262,12 +262,18 @@ EFFECTS
 BACKDROPS
 ABOUT
 Desktop Environment
+INPUT
+Image formats
+Layout storage / damage
+Style config
+Accessibility
+Motion tracks
 LABELS
 elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
-[ "$elements" = 15 ] && [ "$library" = 9 ] ||
-    fail "expected 15 ELEMENTS and 9 LIBRARY pages"
-selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
+[ "$elements" = 15 ] && [ "$library" = 15 ] ||
+    fail "expected 15 ELEMENTS and 15 LIBRARY pages"
+selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of DRAW):4 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
         for (i = 3; i <= NF; ++i) { split($i, kv, "="); v[kv[1]] = kv[2] }
@@ -286,10 +292,14 @@ awk '
         if (v["label"] == "SCROLL" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "SCROLLBAR")) bad = 1
         if (v["label"] == "SKINS" && (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
+        if ((v["label"] == "INPUT" || v["label"] == "Image formats" ||
+             v["label"] == "Layout storage / damage" || v["label"] == "Style config" ||
+             v["label"] == "Accessibility" || v["label"] == "Motion tracks") &&
+            (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
         if (v["label"] == "Desktop Environment" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "WINDOW")) bad = 1
     }
-    END { exit bad || classes != 8 || kernels != 1 || exhibits != 15 ? 1 : 0 }
+    END { exit bad || classes != 8 || kernels != 1 || exhibits != 21 ? 1 : 0 }
 ' "$out/receipt-boot.txt" ||
     fail "page kinds or exhibit style ownership changed"
 kind_of() {
@@ -321,6 +331,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
         "$(page_of DRAW):1") expected_view=GRADIENTS ;;
         "$(page_of DRAW):2") expected_view=STROKES ;;
         "$(page_of DRAW):3") expected_view='SKIN FILLS' ;;
+        "$(page_of DRAW):4") expected_view=PATHS ;;
         "$(page_of TEXT):1") expected_view=DOCUMENT ;;
         "$(page_of EFFECTS):1") expected_view=RELIEF ;;
         "$(page_of EFFECTS):2") expected_view=TARGET ;;
@@ -331,7 +342,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
     fi
     [ -n "$nodes" ] || fail "page $page emitted no node count"
     [ "$nodes" -lt "$NODE_CAP" ] ||
-        fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
+        fail "page $page arranged $nodes nodes, at or over RMGUI_SHOWCASE_NODE_CAPACITY=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
     if [ "$kind" != exhibit ] || grep -q '^rmgui-showcase: SPEC ' "$out/receipt-$run.txt"; then
         specs_agree "$out/receipt-$run.txt" "$page" ||
@@ -346,7 +357,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
     nodes=$(nodes_of "$out/settings-$run.txt")
     [ -n "$nodes" ] || fail "page/view $run with the Settings window emitted no node count"
     [ "$nodes" -lt "$NODE_CAP" ] ||
-        fail "page $page with the Settings window arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
+        fail "page $page with the Settings window arranged $nodes nodes, at or over RMGUI_SHOWCASE_NODE_CAPACITY=$NODE_CAP"
     [ "$nodes" -le "$max_open" ] || max_open=$nodes
     settings_inside "$out/settings-$run.txt" ||
         fail "page $page: the Settings window is not an open MODELESS layer inside the surface"
@@ -516,7 +527,7 @@ for label in BUTTON DRAW TEXT EFFECTS BACKDROPS; do
     page=$(page_of "$label")
     case $label in
     BUTTON) views='STYLE SHAPES IMAGE RELIEF' ;;
-    DRAW) views='BASICS GRADIENTS STROKES SKIN_FILLS' ;;
+    DRAW) views='BASICS GRADIENTS STROKES SKIN_FILLS PATHS' ;;
     TEXT) views='METRICS DOCUMENT' ;;
     EFFECTS) views='PARTICLES RELIEF TARGET' ;;
     BACKDROPS) views='SCENES TEXTURES' ;;
@@ -963,6 +974,18 @@ after=$(scratch "$f")
 [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ] &&
     receipt_has "$f" 1 '^rmgui-showcase: INPUT .*target=draw-resize result=ACTIVATE' ||
     fail "x-draw: the resize button did not resize the scratch framebuffer ($before -> $after)"
+
+f=$out/x-paths.txt
+show x-paths --damage-check --quiet-check --page "$(page_of DRAW)" --click page-view:4 \
+    --click path-cap --click path-join --click path-dash --click path-width --click path-fill-rule \
+    --drag path-control @60,20 --key right --receipt \
+    --pointer paths-scroll --wheel 5 --receipt --damage-counts ||
+    fail "x-paths: stroke controls, handle dragging or scrolling failed"
+receipt_has "$f" 1 '^rmgui-showcase: EMIT .*event=paths value=cap=RMGUI_PATH_CAP_ROUND join=RMGUI_PATH_JOIN_ROUND dash=1 width=10 fill=EVEN_ODD$' &&
+    receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=RIGHT .*target=path-control result=CHANGE ' &&
+    receipt_has "$f" 2 '^rmgui-showcase: INPUT event=WHEEL .*target=paths-scroll result=CHANGE ' &&
+    ! grep -Eq 'diagnostic="[^"]+"' "$f" ||
+    fail "x-paths: the playground did not retain its edits, move its control or scroll its swatches"
 
 f=$out/x-lifecycle.txt
 show x-lifecycle --page "$(page_of DRAW)" --page "$(page_of TEXT)" --page "$(page_of MOTION)" --page 0 --receipt || fail "x-lifecycle did not run"
@@ -1789,11 +1812,11 @@ after=$(awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: FONT
 # on the last page wraps to page 0; the pointer moved relatively
 # (@DX,DY) from one bank tab onto the other selects it (read as sheet pixels
 # it would land above the strip); at 720x520 the paged strip's `>` crosses
-# banks. Every receipt publishes both bank tabs and at most RMGUI_TAB_MAX
+# banks. Every receipt publishes both bank tabs and at most SHOWCASE_TAB_CAPACITY
 # page tabs, each of the live page's bank.
 f=$out/x-bank.txt
-tab_max=$(sed -n 's/^#define RMGUI_TAB_MAX \([0-9]*\).*/\1/p' rmgui/elements/tab.h)
-[ -n "$tab_max" ] || fail "x-bank: could not read RMGUI_TAB_MAX from rmgui/elements/tab.h"
+tab_max=$(sed -n 's/^#define SHOWCASE_TAB_CAPACITY \([0-9]*\).*/\1/p' showcase/rmgui_showcase_internal.h)
+[ -n "$tab_max" ] || fail "x-bank: could not read SHOWCASE_TAB_CAPACITY from showcase/rmgui_showcase_internal.h"
 # center_of <file> <ERE>: "x y" of the first HOT line of <file> matching <ERE>
 center_of() {
     sed -n "s/^rmgui-showcase: HOT $2 .*center=\([0-9]*\),\([0-9]*\)\$/\1 \2/p" "$1" |
@@ -3225,7 +3248,7 @@ enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
 surface=$(wc -l < "$out/exhibited.txt" | tr -d ' ')
 
-printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 missing; %s of %s swept pointer moves quiet\n' \
+printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_SHOWCASE_NODE_CAPACITY=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 missing; %s of %s swept pointer moves quiet\n' \
     "$pages" "$class_page_count" "$class_count" "$kind_count" "$state_count" \
     "$max_nodes" "$max_open" "$NODE_CAP" "$scripted" "$functions" "$enums" "$macros" \
     "$surface" "$quiet_skipped" "$quiet_moves"

@@ -375,9 +375,10 @@ int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     if (f == NULL || out == NULL || f->art == NULL || f->skin == NULL ||
         f->scale_percent <= 0 || f->window_count > DESKTOP_SHELL_MAX_WINDOWS ||
         f->desktop.w < px(f, 360) || f->desktop.h < px(f, 220)) return -1;
-    if (vista.menu_layer.scale_percent != f->scale_percent) {
+    if (vista.menu_layer.surface.width != px(f, 326) ||
+        vista.menu_layer.surface.height != px(f, 426)) {
         rmgui_layer_t replacement = {0};
-        if (rmgui_layer_alloc(&replacement, px(f, 326), px(f, 426), f->scale_percent) != 0) return -1;
+        if (rmgui_layer_alloc(&replacement, px(f, 326), px(f, 426), 0) != 0) return -1;
         rmgui_layer_free(&vista.menu_layer);
         vista.menu_layer = replacement;
     }

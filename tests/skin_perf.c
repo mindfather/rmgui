@@ -113,10 +113,10 @@ int __wrap_rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rec
 }
 static size_t layer_creations;
 int __real_rmgui_layer_alloc(rmgui_layer_t *, int, int, int);
-int __wrap_rmgui_layer_alloc(rmgui_layer_t *layer, int w, int h, int scale)
+int __wrap_rmgui_layer_alloc(rmgui_layer_t *layer, int w, int h, int max_blur_px)
 {
     ++layer_creations;
-    return __real_rmgui_layer_alloc(layer, w, h, scale);
+    return __real_rmgui_layer_alloc(layer, w, h, max_blur_px);
 }
 static double now_ms(void)
 {

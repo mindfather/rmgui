@@ -1,7 +1,7 @@
 /* chart_flame.c — the icicle (flame) graph layout, paint and hit test
  * (chart_flame.h). No allocation: a frame's cell is derived from the array
- * on demand, walking its ancestor chain (at most RMGUI_CHART_FLAME_MAX_DEPTH
- * links) and summing earlier siblings per link. */
+ * on demand, walking its ancestor chain (at most count links)
+ * and summing earlier siblings per link. */
 #include "chart_flame.h"
 
 #include "draw.h"
@@ -13,8 +13,7 @@ typedef struct {
 } flame_cell_t;
 
 /* Depth of frame `i`, or -1 when its parent chain is invalid (out of
- * range, itself, or a cycle) or reaches RMGUI_CHART_FLAME_MAX_DEPTH. The
- * walk is bounded: a cycle cannot pass the depth cap. */
+ * range, itself, or a cycle). The walk is bounded by the frame count. */
 static int frame_depth(const rmgui_chart_frame_t *frames, size_t count,
                        size_t i)
 {
@@ -24,7 +23,7 @@ static int frame_depth(const rmgui_chart_frame_t *frames, size_t count,
         if ((size_t)p >= count || (size_t)p == i)
             return -1;
         ++d;
-        if (d >= RMGUI_CHART_FLAME_MAX_DEPTH)
+        if ((size_t)d >= count)
             return -1;
         p = frames[p].parent;
     }
@@ -43,23 +42,6 @@ static int64_t sibling_offset(const rmgui_chart_frame_t *frames, size_t i,
     return off;
 }
 
-/* The ancestor chain of `i`, root first: path[0] is the root, path[*n - 1]
- * is `i`. Returns 0 when the chain is invalid or capped. */
-static int frame_path(const rmgui_chart_frame_t *frames, size_t count,
-                      size_t i, size_t *path, int *n)
-{
-    int d = frame_depth(frames, count, i);
-    if (d < 0)
-        return 0;
-    *n = d + 1;
-    size_t at = i;
-    for (int k = d; k >= 0; --k) {
-        path[k] = at;
-        at = (size_t)frames[at].parent; /* parent -1 ends at k == 0 */
-    }
-    return 1;
-}
-
 /* The cell of frame `i` over `rect` against `total`; empty when the frame
  * or any link in its chain has a non-positive value or is clamped away. */
 static flame_cell_t frame_cell(const rmgui_chart_frame_t *frames,
@@ -67,15 +49,15 @@ static flame_cell_t frame_cell(const rmgui_chart_frame_t *frames,
                                int32_t total)
 {
     flame_cell_t cell = {0, 0, -1};
-    size_t path[RMGUI_CHART_FLAME_MAX_DEPTH];
-    int n = 0;
-    if (!frame_path(frames, count, i, path, &n))
+    int depth = frame_depth(frames, count, i);
+    if (depth < 0)
         return cell;
-    cell.depth = n - 1;
+    cell.depth = depth;
     int64_t x0 = rect.x, x1 = rect.x + rect.w;
     int64_t pval = total;
-    for (int k = 0; k < n; ++k) {
-        size_t f = path[k];
+    for (int k = 0; k <= depth; ++k) {
+        size_t f = i;
+        for (int up = depth; up > k; --up) f = (size_t)frames[f].parent;
         int64_t v = frames[f].value;
         if (v <= 0 || pval <= 0) {
             cell.x0 = cell.x1 = (int)x0;
@@ -152,7 +134,7 @@ void rmgui_chart_flame_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
                              int32_t total)
 {
     if (fb == NULL || rs == NULL || frames == NULL ||
-        count == 0 || total <= 0 || rect.w <= 0 || rect.h <= 0)
+        count == 0 || count > INT32_MAX || total <= 0 || rect.w <= 0 || rect.h <= 0)
         return;
     int rows = max_depth(frames, count);
     if (rows < 0)
@@ -196,7 +178,7 @@ int rmgui_chart_flame_hit(const rmgui_rect_t *rect,
                           const rmgui_chart_frame_t *frames, size_t count,
                           int32_t total, int x, int y, size_t *idx)
 {
-    if (rect == NULL || frames == NULL || idx == NULL || count == 0 ||
+    if (rect == NULL || frames == NULL || idx == NULL || count == 0 || count > INT32_MAX ||
         total <= 0 || rect->w <= 0 || rect->h <= 0)
         return -1;
     if (x < rect->x || x >= rect->x + rect->w || y < rect->y ||

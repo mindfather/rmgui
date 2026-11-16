@@ -171,7 +171,7 @@ const char *rmgui_showcase_summary_line(void)
                    rmgui_showcase_width(), rmgui_showcase_height(),
                    RMGUI_SHOWCASE_PAGE_COUNT, g.page, page_label_of(g.page),
                    view[0] != '\0' ? " view=" : "", view,
-                   g.node_count, g.specimen_count, (int)RMGUI_LAYOUT_MAX_NODES,
+                   g.node_count, g.specimen_count, (int)RMGUI_SHOWCASE_NODE_CAPACITY,
                    (unsigned long long)rmgui_showcase_style_generation());
     return g.line;
 }
@@ -440,8 +440,8 @@ const char *rmgui_showcase_live_line(void)
                    "row=%d text=\"%s\" activations=%d",
                    g.page, page_label_of(g.page), g.live_specimen,
                    (unsigned)set, states, g.slider.value,
-                   (int)(g.check.selected & 1u),
-                   (g.density.selected & 2u) != 0 ? 1 : 0,
+                   (int)g.check.selected[0],
+                   g.density.selected[1] != 0 ? 1 : 0,
                    (int)g.dropdown.selected, (int)g.dropdown.open,
                    (int)g.list.selected, live_field_text(), g.activations);
     return g.line;
@@ -502,7 +502,7 @@ const char *rmgui_showcase_text_line(int index)
     slot = g.roles[node_index].slot;
     (void)snprintf(g.line, sizeof g.line,
                    "index=%d rect=%d,%d,%d,%d parent=%d,%d,%d,%d clip=%d,%d,"
-                   "%d,%d inside=%d truncated=%u bytes=%u ellipsis=%u "
+                   "%d,%d inside=%d truncated=%u bytes=%zu ellipsis=%u "
                    "flow=%d text=\"%s\"",
                    index, node->rect.x, node->rect.y, node->rect.w,
                    node->rect.h, parent->rect.x, parent->rect.y,
@@ -701,9 +701,11 @@ static int assets_roundtrip_check(const char *text, size_t length, char *error,
     size_t i;
 
     if (SHOW(rmgui_style_decode_with_assets_kdl)(
-            text, length, &g.assets.palette, &decoded, &refs,
+            text, length, 0, &g.assets.palette, &decoded, &refs,
             g.assets.declarations[g.assets.declaration_half ^ 1u],
-            RMGUI_SKIN_MAX_ENTRIES, &set, error, error_cap) != 0)
+            SHOWCASE_SKIN_CAPACITY,
+            g.assets.names[g.assets.declaration_half ^ 1u],
+            sizeof g.assets.names[0], &set, error, error_cap) != 0)
         return -1;
     if (declarations_differ(&g.style, &decoded, detail, sizeof detail) != 0) {
         (void)snprintf(error, error_cap, "round trip changed %.120s", detail);
@@ -767,7 +769,7 @@ int rmgui_showcase_export(void)
     error[0] = '\0';
     if ((assets ? assets_roundtrip_check(g.export_text, needed, error,
                                          sizeof error)
-                : SHOW(rmgui_style_roundtrip_check)(g.export_text, needed, style,
+                : SHOW(rmgui_style_roundtrip_check)(g.export_text, needed, 0, style,
                                                     error, sizeof error)) != 0) {
         (void)snprintf(g.export_status, sizeof g.export_status,
                        "EXPORT FAILED: %s", error);

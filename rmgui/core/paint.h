@@ -112,10 +112,9 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
  *     With the built-in font metrics measure provider, glyph placement
  *     shares node->text_metrics with measurement; cache collisions recompute
  *     exact advances. Painting owns that mutable context for the call.
- * `text` must be the node's NUL-terminated text (strlen <
- * RMGUI_TEXT_MEASURE_CAP; longer text paints nothing on the wrapped path)
- * and `font` and `font_px` the face and pixel size the kernel measured it
- * with. NULL `fb`, `font`, `node` or `text` paints nothing.
+ * `text` must be the node's NUL-terminated text, and `font` and `font_px`
+ * the face and pixel size the kernel measured it with. There is no text
+ * length cap. NULL `fb`, `font`, `node` or `text` paints nothing.
  */
 void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,

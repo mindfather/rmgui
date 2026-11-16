@@ -17,17 +17,14 @@
  * exactly one option selected. */
 typedef enum { RMGUI_CHOICE_KIND_CHECK, RMGUI_CHOICE_KIND_RADIO } rmgui_choice_kind_t;
 
-/* Most options one group holds. */
-#define RMGUI_CHOICE_MAX_OPTIONS 8u
-
 /* The `hover`/`pressed` value meaning "no option". */
-#define RMGUI_CHOICE_NONE 0xFFu
+#define RMGUI_CHOICE_NONE UINT32_MAX
 
 /*
  * Retained group state, built by rmgui_choice_init.
  * `kind`     rmgui_choice_kind_t.
- * `count`    options, 1..RMGUI_CHOICE_MAX_OPTIONS.
- * `selected` bit i set: option i selected; RADIO keeps exactly one bit.
+ * `count`    options, 1..INT_MAX (input result index ceiling).
+ * `selected` caller-owned bytes: 1 selects an option; RADIO keeps exactly one.
  * `hover`    option under the pointer, or RMGUI_CHOICE_NONE (input-owned).
  * `pressed`  option a held press began on, or RMGUI_CHOICE_NONE (input-owned).
  * `focus`    option keyboard input acts on, < count (input-owned).
@@ -35,24 +32,24 @@ typedef enum { RMGUI_CHOICE_KIND_CHECK, RMGUI_CHOICE_KIND_RADIO } rmgui_choice_k
  */
 typedef struct {
     uint8_t kind;
-    uint8_t count;
-    uint8_t selected;
-    uint8_t hover;
-    uint8_t pressed;
-    uint8_t focus;
+    size_t count;
+    uint8_t *selected;
+    size_t hover;
+    size_t pressed;
+    size_t focus;
     uint8_t states;
 } rmgui_choice_t;
 
 /*
- * Initializes `self` as a `kind` group of `count` options with the options
- * in `selected_mask` selected, no hover/press, focus on the lowest selected
- * option (0 when none) and an empty state set. Returns 0, or -1 with `self`
- * unchanged when `self` is NULL, `kind` is not a rmgui_choice_kind_t, `count`
- * is 0 or above RMGUI_CHOICE_MAX_OPTIONS, the mask has a bit at or above
- * `count`, or a RADIO mask does not have exactly one bit.
+ * Borrows selected[0..count), with capacity bytes, each 0 or 1, until the
+ * group is retired. Focus starts at the lowest selected option, or zero.
+ * Returns 0, or -1 leaving self and storage unchanged for NULL, invalid
+ * kind, count outside 1..INT_MAX or above capacity, invalid selection bytes,
+ * or a RADIO selection without exactly one selected option. The array must
+ * not alias self. Input mutates only the selected bytes that change.
  */
 int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
-                      size_t count, unsigned selected_mask);
+                      size_t count, uint8_t *selected, size_t capacity);
 
 /*
  * Minimum outer size of ONE option showing `label` (NULL = empty) in `font`.

@@ -149,7 +149,7 @@ static void layer_paint(rmgui_fb_t *cpu, int shadowed, int empty)
     transform.scale_y_q16 = Q - Q / 7;
     transform.rotation_turns_q16 = 2700;
     transform.opacity = 173;
-    rmgui_layer_shadow_t shadow = {3, 2, 4, 3, {171, 42, 112, 159}, RMGUI_DRAW_MODE_OVER};
+    rmgui_layer_shadow_t shadow = {3, 2, {4, 4, 4, 4}, 3, {171, 42, 112, 159}, RMGUI_DRAW_MODE_OVER};
     rmgui_rect_t destination = {11, 9, 17, 13};
     rmgui_rect_t child_rect = {0, 0, 17, 13};
     rmgui_color_t color = {230, 90, 40, 181};
@@ -161,7 +161,7 @@ static void layer_paint(rmgui_fb_t *cpu, int shadowed, int empty)
         if (!empty)
             rmgui_draw_fill_rect(&child, child_rect, color);
         layer.mask = (rmgui_fb_t){64, 64, mask};
-        layer.scale_percent = 400;
+        layer.max_blur_px = 64;
         CHECK(rmgui_layer_composite(&layer, cpu, &child, destination, clip,
             &transform, shadowed ? &shadow : NULL) == 0);
     } else {

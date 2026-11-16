@@ -180,8 +180,17 @@ static desktop_state_t desks[4];
 /* Static: the catalog alone is tens of KiB, far past the stack guard. The
  * arrangement of the last arrange() call; slot k of the catalog is window
  * slot_window[k], and window_slot[i] is -1 while window i is closed. */
+static rmgui_window_frame_window_decl_t declared_windows[MAX_WINDOWS];
 static rmgui_window_frame_decl_t decl;
-static rmgui_window_frame_catalog_t catalog;
+static rmgui_window_frame_window_t arranged_windows[MAX_WINDOWS];
+static rmgui_rect_t taskbar_cells[MAX_WINDOWS], taskbar_labels[MAX_WINDOWS];
+static rmgui_rect_t taskbar_separators[MAX_WINDOWS], catalog_tray_cells[4];
+static rmgui_window_frame_catalog_t catalog = {
+    .windows = arranged_windows, .window_capacity = MAX_WINDOWS,
+    .taskbar_cells = taskbar_cells, .taskbar_labels = taskbar_labels,
+    .taskbar_separators = taskbar_separators, .taskbar_capacity = MAX_WINDOWS,
+    .tray_cells = catalog_tray_cells, .tray_capacity = 4
+};
 static int slot_window[MAX_WINDOWS];
 static int window_slot[MAX_WINDOWS];
 static int title_width[MAX_WINDOWS];
@@ -611,6 +620,8 @@ static int declare(const rmgui_style_resolved_t *window,
         area.h = desk_rect.h - taskbar_h - dpx(71);
     }
     memset(&decl, 0, sizeof decl);
+    memset(declared_windows, 0, sizeof declared_windows);
+    decl.windows = declared_windows;
     decl.desktop = desk_rect;
     SHOW(rmgui_window_frame_metrics)(window, desktop, taskbar_h,
                                      text_w(CLOCK, window->font_px),
@@ -2193,7 +2204,6 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
     rmgui_rect_t visible = rmgui_rect_intersect(content, clip);
     rmgui_rect_t strips[4];
     int active = id == active_window() && !settings_is_open();
-    int allocation_scale = g.scale_percent;
     if (prepare || target->kind != RMGUI_TARGET_CPU || clients_uncached ||
         WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD ||
         !rect_inside(content, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) ||
@@ -2213,11 +2223,7 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
         int height = (content.h + quantum - 1) / quantum * quantum;
         if (width < client->layer.surface.width) width = client->layer.surface.width;
         if (height < client->layer.surface.height) height = client->layer.surface.height;
-        while (allocation_scale < 400 &&
-            (width > RMGUI_LAYER_MAX_PX * allocation_scale / 100 ||
-             height > RMGUI_LAYER_MAX_PX * allocation_scale / 100))
-            ++allocation_scale;
-        if (rmgui_layer_alloc(&replacement, width, height, allocation_scale) != 0) {
+        if (rmgui_layer_alloc(&replacement, width, height, 0) != 0) {
             note_diagnostic("desktop client surface allocation failed");
             paint_window_uncached(target, prepare, id, clip, 0);
             return;

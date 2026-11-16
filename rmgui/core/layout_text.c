@@ -19,37 +19,48 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
 
 /* Binary search over byte offsets, each snapped down to a UTF-8 boundary:
  * the largest boundary whose prefix width plus the U+2026 width fits wins.
- * Candidate prefixes are NUL-terminated in the kernel's text scratch. */
+ * Prefix providers avoid copies; fallback uses the caller's text scratch. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
-                                   unsigned *out_bytes, uint8_t *out_ellipsis)
+                                   size_t *out_bytes, uint8_t *out_ellipsis)
 {
     static const char ellipsis[] = "\xe2\x80\xa6";
     const char *text = e->text ? e->text : "";
     size_t len = strlen(text), lo = 0, hi, best = 0;
     int ellipsis_w = 0, ellipsis_h = 0, best_w, best_h;
-    if (len >= RMGUI_TEXT_MEASURE_CAP ||
-        rmgui__layout_measure_text(k, e, ellipsis, 0, &ellipsis_w, &ellipsis_h) != 0)
+    if (rmgui__layout_measure_text(k, e, ellipsis, 0, &ellipsis_w, &ellipsis_h) != 0)
         return -1;
     best_w = ellipsis_w;
     best_h = ellipsis_h;
-    *out_bytes = 0;
-    *out_ellipsis = 0;
     if (max_w <= 0 || best_w > max_w) {
         *out_w = rmgui__layout_nonneg(max_w);
         *out_h = best_h > 0 ? best_h : natural_h;
+        *out_bytes = 0;
+        *out_ellipsis = 0;
         return 0;
     }
+    if (!k->measure_prefix &&
+        (!k->text_scratch || len >= k->text_scratch_capacity))
+        return -1;
     hi = len;
     while (lo <= hi) {
         size_t mid = lo + (hi - lo) / 2, bytes = mid;
         int w = 0, h = 0;
         while (bytes > 0 && bytes < len && ((unsigned char)text[bytes] & 0xc0u) == 0x80u)
             --bytes;
-        memcpy(k->text_scratch, text, bytes);
-        k->text_scratch[bytes] = '\0';
-        if (rmgui__layout_measure_text(k, e, k->text_scratch, 0, &w, &h) != 0)
-            return -1;
+        if (k->measure_prefix) {
+            rmgui_text_prefix_cursor_t cursor = {0};
+            const void *ud = e->text_measure_userdata ?
+                e->text_measure_userdata : k->measure_text_ud;
+            if (k->measure_prefix(ud, text, len, 0, bytes, e->font_px,
+                    cursor.bytes, &w, &h) != 0 || w < 0 || h < 0)
+                return -1;
+        } else {
+            memcpy(k->text_scratch, text, bytes);
+            k->text_scratch[bytes] = '\0';
+            if (rmgui__layout_measure_text(k, e, k->text_scratch, 0, &w, &h) != 0)
+                return -1;
+        }
         if ((int64_t)w + ellipsis_w <= max_w) {
             if (bytes >= best) {
                 best = bytes;
@@ -65,7 +76,7 @@ int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t
     }
     *out_w = best_w;
     *out_h = best_h > 0 ? best_h : natural_h;
-    *out_bytes = (unsigned)best;
+    *out_bytes = best;
     *out_ellipsis = 1;
     return 0;
 }
@@ -81,14 +92,18 @@ static int measure_retained(rmgui_layout_t *k, rmgui_layout_entry_t *e,
     const char *text = e->text ? e->text : "";
     const void *ud = e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
     size_t length = strlen(text), count = 0;
-    unsigned bank = 1u - k->front;
+    size_t index = (size_t)(e - k->nodes);
+    const rmgui_layout_snapshot_t *published = &k->snapshots[k->front];
+    unsigned bank = published->generation && index < published->node_count &&
+        published->nodes[index].text_lines == e->text_lines[0] ? 1u : 0u;
     int widest = 0, height = 0;
     e->text_flow_valid = 0;
     for (size_t offset = 0;;) {
         rmgui_text_line_t line;
         if (count == e->text_line_capacity ||
             rmgui_text_flow_line_prefix(text, length, offset, e->font_px,
-                max_w, k->measure_text, k->measure_prefix, ud, &line) != 0 ||
+                max_w, k->measure_text, k->measure_prefix, ud,
+                k->text_scratch, k->text_scratch_capacity, &line) != 0 ||
             height > INT_MAX - line.height)
             return -1;
         e->text_lines[bank][count++] = line;
@@ -116,7 +131,7 @@ int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_
     const char *text = e->text ? e->text : "";
     rmgui_layout_axis_overflow_t x = rmgui__layout_axis_policy(e->overflow, RMGUI_LAYOUT_AXIS_X);
     int natural_w = 0, natural_h = 0;
-    unsigned bytes;
+    size_t bytes;
     uint8_t shown;
     if (e->text_lines[0] && x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP &&
         max_w > 0 && max_w != RMGUI__LAYOUT_UNBOUNDED)

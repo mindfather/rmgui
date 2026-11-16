@@ -6,6 +6,7 @@
 #include "target_shade.h"
 #include "target_native_geometry.h"
 #include "target_native_effects_internal.h"
+#include "target_contours.h"
 #include "fb_internal.h"
 
 #include <string.h>
@@ -73,7 +74,7 @@ static int layer_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *
     rmgui_fb_t src={r->width,r->height,&pixel},dst={0};
     rmgui_layer_t layer={0};
     layer.mask=(rmgui_fb_t){64,64,&mask_pixel};
-    layer.scale_percent=400;
+    layer.max_blur_px=c->op==RMGUI_CMD_LAYER_SHADOW ? p.shadow.blur_px : 0;
     p.transform.opacity=0;
     return rmgui__layer_composite_valid(&layer,&dst,&src,c->rect,&p.transform,
         c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL);
@@ -104,6 +105,8 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     case RMGUI_CMD_AA_POLYGON:
         return array.count >= 3 && c->flags <= 1 && array_span(s,array.offset,
             (size_t)array.count,sizeof(rmgui_draw_point_t),_Alignof(rmgui_draw_point_t));
+    case RMGUI_CMD_PATH_FILL: case RMGUI_CMD_PATH_STROKE:
+        return rmgui__target_contours_valid(s,c);
     case RMGUI_CMD_BLIT: case RMGUI_CMD_BLIT_SCALED: case RMGUI_CMD_BLIT_STRETCH:
     case RMGUI_CMD_BLIT_FILTERED:
         return source_kind(s,c->resource);
@@ -113,22 +116,24 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     case RMGUI_CMD_BLIT_SHAPED:
         return source_kind(s,c->resource) && blit.extra < s->resource_count &&
             s->resources[blit.extra].kind==RMGUI_RESOURCE_PINNED_MASK;
-    case RMGUI_CMD_NINE: {
-        if (!source_kind(s,c->resource) || !array_span(s,blit.extra,1,
+    case RMGUI_CMD_NINE: case RMGUI_CMD_NINE_FILTERED: {
+        if (c->flags!=0 || !source_kind(s,c->resource) || !array_span(s,blit.extra,1,
             sizeof(rmgui_target_nine_args_t),_Alignof(rmgui_target_nine_args_t))) return 0;
         rmgui_target_nine_args_t p;
         memcpy(&p,s->payload+blit.extra,sizeof p);
         rmgui_fb_t empty={0},view;
-        return rmgui_draw_nine_patch(&empty,c->clip,c->rect,
+        return (c->op==RMGUI_CMD_NINE_FILTERED ? rmgui_draw_nine_patch_filtered :
+            rmgui_draw_nine_patch)(&empty,c->clip,c->rect,
             source(s,c->resource,&view),blit.src,&p.patch,p.scale,blit.tint)==0;
     }
-    case RMGUI_CMD_TILE: {
-        if (!source_kind(s,c->resource) || !array_span(s,blit.extra,1,
+    case RMGUI_CMD_TILE: case RMGUI_CMD_TILE_FILTERED: {
+        if (c->flags!=0 || !source_kind(s,c->resource) || !array_span(s,blit.extra,1,
             sizeof(rmgui_target_tile_args_t),_Alignof(rmgui_target_tile_args_t))) return 0;
         rmgui_target_tile_args_t p;
         memcpy(&p,s->payload+blit.extra,sizeof p);
         rmgui_fb_t empty={0},view;
-        return rmgui_draw_tile(&empty,c->clip,c->rect,source(s,c->resource,&view),
+        return (c->op==RMGUI_CMD_TILE_FILTERED ? rmgui_draw_tile_filtered :
+            rmgui_draw_tile)(&empty,c->clip,c->rect,source(s,c->resource,&view),
             blit.src,p.origin_x,p.origin_y,p.scale,blit.tint)==0;
     }
     case RMGUI_CMD_GLYPH:
@@ -191,6 +196,8 @@ size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *s)
         const rmgui_draw_command_t *c=&s->commands[i];
         size_t work=(c->op == RMGUI_CMD_IMAGE_BLUR || c->op == RMGUI_CMD_BACKDROP_BLUR) ?
             rmgui__target_blur_scratch(s,c) : 0;
+        if (c->op == RMGUI_CMD_PATH_FILL || c->op == RMGUI_CMD_PATH_STROKE)
+            work=rmgui__target_contours_scratch(c);
         if (work == SIZE_MAX) return SIZE_MAX;
         if (work > need) need=work;
         if (!substream_command(s,c)) continue;
@@ -293,7 +300,8 @@ static int replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *dst,
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
         if (c->op==RMGUI_CMD_NINE || c->op==RMGUI_CMD_TILE ||
-            c->op==RMGUI_CMD_NINE_SHADE || c->op==RMGUI_CMD_TILE_SHADE) {
+            c->op==RMGUI_CMD_NINE_SHADE || c->op==RMGUI_CMD_TILE_SHADE ||
+            c->op==RMGUI_CMD_NINE_FILTERED || c->op==RMGUI_CMD_TILE_FILTERED) {
             rmgui_fb_t view;
             const rmgui_fb_t *src=source(s,c->resource,&view);
             if (dst==src || (dst->pixels!=NULL && dst->pixels==src->pixels))
@@ -341,11 +349,14 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     rmgui_fb_t view;
     const rmgui_fb_t *src=NULL;
     if ((c->op>=RMGUI_CMD_BLIT && c->op<=RMGUI_CMD_TILE) ||
+        c->op==RMGUI_CMD_NINE_FILTERED || c->op==RMGUI_CMD_TILE_FILTERED ||
         (c->op==RMGUI_CMD_COMPOSITE && !substream_command(s,c)))
         src=source(s,c->resource,&view);
     switch ((rmgui_target_op_t)c->op) {
     case RMGUI_CMD_IMAGE_BLUR: case RMGUI_CMD_BACKDROP_BLUR:
         return rmgui__target_blur_replay(s,c,dst,scratch,capacity);
+    case RMGUI_CMD_PATH_FILL: case RMGUI_CMD_PATH_STROKE:
+        return rmgui__target_contours_replay(s,c,dst,scratch,capacity);
     case RMGUI_CMD_REPLACE: rmgui_fb_fill_rect(dst,r,a.color); break;
     case RMGUI_CMD_RECT: rmgui_draw_fill_rect(dst,r,a.color); break;
     case RMGUI_CMD_PIXEL: rmgui_draw_pixel(dst,r.x,r.y,a.color); break;
@@ -395,16 +406,18 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     }
     case RMGUI_CMD_BLIT_SHAPED:
         rmgui_fb_blit_shaped(dst,src,b.src,r,c->clip,s->resources[b.extra].borrowed,b.tint); break;
-    case RMGUI_CMD_NINE: {
+    case RMGUI_CMD_NINE: case RMGUI_CMD_NINE_FILTERED: {
         rmgui_target_nine_args_t p;
         memcpy(&p,s->payload+b.extra,sizeof p);
-        if (rmgui_draw_nine_patch(dst,c->clip,r,src,b.src,&p.patch,p.scale,b.tint)!=0) return -1;
+        if ((c->op==RMGUI_CMD_NINE_FILTERED ? rmgui_draw_nine_patch_filtered :
+            rmgui_draw_nine_patch)(dst,c->clip,r,src,b.src,&p.patch,p.scale,b.tint)!=0) return -1;
         break;
     }
-    case RMGUI_CMD_TILE: {
+    case RMGUI_CMD_TILE: case RMGUI_CMD_TILE_FILTERED: {
         rmgui_target_tile_args_t p;
         memcpy(&p,s->payload+b.extra,sizeof p);
-        if (rmgui_draw_tile(dst,c->clip,r,src,b.src,p.origin_x,p.origin_y,p.scale,b.tint)!=0) return -1;
+        if ((c->op==RMGUI_CMD_TILE_FILTERED ? rmgui_draw_tile_filtered :
+            rmgui_draw_tile)(dst,c->clip,r,src,b.src,p.origin_x,p.origin_y,p.scale,b.tint)!=0) return -1;
         break;
     }
     case RMGUI_CMD_GLYPH: {
@@ -419,7 +432,7 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
             memcpy(&p,s->payload+array.offset,sizeof p);
             rmgui_layer_t layer={0};
             layer.mask=(rmgui_fb_t){64,64,scratch};
-            layer.scale_percent=400;
+            layer.max_blur_px=p.shadow.blur_px;
             return rmgui__layer_shadow(&layer,dst,r,c->clip,&p.transform,&p.shadow);
         }
         size_t bytes=(size_t)g->width*(size_t)g->height*4;
@@ -436,7 +449,7 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
         rmgui_layer_t layer={0};
         if (mask_bytes!=0)
             layer.mask=(rmgui_fb_t){64,64,(unsigned char *)scratch+bytes};
-        layer.scale_percent=400;
+        layer.max_blur_px=c->op==RMGUI_CMD_LAYER_SHADOW ? p.shadow.blur_px : 0;
         if (rmgui_layer_composite(&layer,dst,&surface,r,c->clip,&p.transform,
             c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL)!=0) return -1;
         break;

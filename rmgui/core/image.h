@@ -1,8 +1,7 @@
 /*
- * image.h — decoding of encoded images into framebuffers: PNG bytes in, a
- * straight-alpha RGBA8 rmgui_fb_t out, and painting a decoded image the way
- * the layout kernel placed its IMAGE (or GRAPHIC) node. The library has no
- * filesystem loader; the caller supplies the bytes.
+ * image.h — caller-owned image decoder registry, PNG decoding into
+ * straight-alpha RGBA8 framebuffers, and painting decoded IMAGE artwork.
+ * The library has no filesystem loader; the caller supplies the bytes.
  */
 #ifndef RMGUI_IMAGE_H
 #define RMGUI_IMAGE_H
@@ -14,12 +13,57 @@
 #include "layout.h"
 #include "draw_target.h"
 
-/* The largest accepted width or height of a decoded image, in pixels. */
-#define RMGUI_IMAGE_MAX_DIMENSION 16384
+/* Per-decode hostile-input safety limits, checked before pixel allocation.
+ * Both fields must be positive. NULL limits select RMGUI_IMAGE_LIMITS_DEFAULT.
+ * A caller may raise either limit; integer and allocation size limits remain. */
+typedef struct {
+    int max_dimension;
+    uint64_t max_pixels;
+} rmgui_image_limits_t;
 
-/* The largest accepted width * height of a decoded image, in pixels (a 64
- * MiB framebuffer). */
-#define RMGUI_IMAGE_MAX_PIXELS 16777216
+/* Default limits: 16,384 pixels per side and 16,777,216 pixels (64 MiB RGBA8).
+ * This initializer is a policy default, not a library-imposed upper bound. */
+#define RMGUI_IMAGE_LIMITS_DEFAULT {16384, UINT64_C(16777216)}
+
+/* Immutable decoder descriptor. sniff returns 1 for matching magic, 0 otherwise;
+ * it must tolerate NULL and arbitrary lengths without reading outside bytes.
+ * decode follows rmgui_image_decode_png's ownership and refusal contract.
+ * The descriptor and its name must outlive every registry holding it. */
+typedef struct {
+    const char *name;
+    int (*sniff)(const uint8_t *bytes, size_t length);
+    int (*decode)(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
+                  const rmgui_image_limits_t *limits);
+} rmgui_image_codec_t;
+
+/* Caller-owned ordered registry. items borrows capacity descriptor-pointer
+ * slots; count is maintained by init/add. Do not mutate it during decoding. */
+typedef struct {
+    const rmgui_image_codec_t **items;
+    size_t capacity;
+    size_t count;
+} rmgui_image_codecs_t;
+
+/* Initialize an empty registry borrowing storage. NULL storage is valid only
+ * for zero capacity. Returns 0, or -1 leaving *out unchanged on invalid input. */
+int rmgui_image_codecs_init(rmgui_image_codecs_t *out,
+    const rmgui_image_codec_t **storage, size_t capacity);
+
+/* Append a descriptor with a nonempty name and non-NULL callbacks. Returns 0,
+ * or -1 without mutation for NULL/invalid arguments or exhausted capacity.
+ * Duplicate descriptors are permitted; dispatch uses registration order. */
+int rmgui_image_codecs_add(rmgui_image_codecs_t *registry,
+    const rmgui_image_codec_t *codec);
+
+/* Dispatch to the first registered codec whose sniff matches. No allocation
+ * occurs in the registry itself. Returns the decoder's result; -1 leaves *out
+ * unchanged for invalid arguments, invalid limits, no match or decode refusal.
+ * No later codec is tried after a matching decoder refuses. */
+int rmgui_image_decode(const rmgui_image_codecs_t *registry, rmgui_fb_t *out,
+    const uint8_t *bytes, size_t length, const rmgui_image_limits_t *limits);
+
+/* PNG descriptor for explicit registration; no automatic/global registration. */
+extern const rmgui_image_codec_t rmgui_image_codec_png;
 
 /*
  * Decode the PNG in bytes[0, length) into *out: an allocated framebuffer
@@ -49,25 +93,25 @@
  *
  * Returns 0. Returns -1, leaving *out unchanged, when out or bytes is NULL,
  * length is 0 or above INT_MAX, the bytes are not a PNG, the PNG is
- * truncated, corrupt or unsupported, its width or height exceeds
- * RMGUI_IMAGE_MAX_DIMENSION or its width * height exceeds
- * RMGUI_IMAGE_MAX_PIXELS (checked from the header, before any pixel buffer
- * is allocated), or an allocation fails.
+ * truncated, corrupt or unsupported, its dimensions exceed the per-call
+ * limits (checked from the header before any pixel buffer is allocated),
+ * its allocation sizes exceed stb's signed int representation or size_t,
+ * or an allocation fails.
  *
- * The bytes MUST be trusted: the decoder (stb_image, compiled private to the
- * archive) is not hardened against hostile data. The two caps bound the
- * declared image, not the memory or time a crafted compressed stream can make
- * the decoder use.
+ * NULL limits select RMGUI_IMAGE_LIMITS_DEFAULT; otherwise both fields must be
+ * positive. Limits bound declared dimensions, not crafted-stream work or
+ * intermediate allocations. The private stb decoder is not a security sandbox;
+ * callers must establish a suitable trust boundary for compressed inputs.
  */
 int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes,
-                           size_t length);
+    size_t length, const rmgui_image_limits_t *limits);
 
 /*
  * Prepare an immutable-size RGBA8 snapshot of source_rect from source at
  * width x height. nearest != 0 selects corner-anchored nearest-neighbour;
  * otherwise sampling is exactly rmgui_fb_blit_filtered. Writes into the
  * caller's pixels[0, capacity), requiring width * height * 4 bytes. Source
- * and output dimensions obey RMGUI_IMAGE_MAX_DIMENSION / RMGUI_IMAGE_MAX_PIXELS.
+ * and output dimensions must be positive ints with byte counts fitting size_t.
  * No allocation, eviction, source reference or implicit refresh. Reprepare
  * explicitly when source pixels, source_rect, size or filter change.
  *

@@ -34,9 +34,15 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
     float *edge_depths = depths + count;
     rmgui_mesh_render_model_t model = rmgui_mesh_render_large(item.instance->model);
     rmgui_mesh_render_instance_t pose = {
-        .world = item.instance->world, .uv_offset = item.instance->uv_offset,
+        .world = (const float (*)[16])item.instance->world, .uv_offset = (const float (*)[2])item.instance->uv_offset,
         .visible = item.instance->visible, .owner = item.instance,
         .owner_size = sizeof *item.instance};
+    size_t scratch_bytes = paint_layout(&model, item.rect.w, item.rect.h, samples, NULL, NULL);
+    void *scratch = scratch_bytes ? malloc(scratch_bytes) : NULL;
+    if (!scratch) { free(depths); return -1; }
+    (void)paint_layout(&model, item.rect.w, item.rect.h, samples, scratch, &context);
+    context.projected = NULL;
+    context.projected_node = -1;
     context.model = &model; context.instance = &pose;
     context.camera = &item.camera; context.style = &item.style;
     context.width = item.rect.w * samples; context.height = item.rect.h * samples;
@@ -93,9 +99,9 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
             out[pixel] |= (unsigned char)(isfinite(edge_depths[i]) &&
                 edge_depths[i] <= depths[i] + 8.0f * FLT_EPSILON * fmaxf(1.0f, depths[i]));
         }
-    free(depths);
+    free(scratch); free(depths);
     return 0;
 fail:
-    free(depths);
+    free(scratch); free(depths);
     return -1;
 }

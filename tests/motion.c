@@ -39,6 +39,7 @@ static int springs_equal(const rmgui_motion_spring_t *a,
                          const rmgui_motion_spring_t *b)
 {
     return a->position == b->position && a->velocity == b->velocity &&
+           a->damping_remainder == b->damping_remainder &&
            a->value_q16 == b->value_q16 && a->target_q16 == b->target_q16 &&
            a->stiffness == b->stiffness && a->damping == b->damping;
 }
@@ -235,8 +236,7 @@ static void check_noise(void)
 static void check_spring_init(void)
 {
     static const uint16_t BAD[][2] = {
-        {0, 10}, {10, 0}, {10, RMGUI_MOTION_SPRING_DAMPING_MAX + 1},
-        {10, UINT16_MAX},
+        {0, 10}, {10, 0},
     };
     rmgui_motion_spring_t s, sentinel;
     memset(&sentinel, 0x5a, sizeof sentinel);
@@ -251,12 +251,33 @@ static void check_spring_init(void)
     expect(rmgui_motion_spring_step(NULL, 10) == 0,
            "spring step ignores NULL", "");
     expect(rmgui_motion_spring_init(&s, -3 * ONE, 1,
-                                    RMGUI_MOTION_SPRING_DAMPING_MAX) == 0 &&
+                                    UINT16_MAX) == 0 &&
                s.value_q16 == -3 * ONE && s.target_q16 == -3 * ONE &&
                s.stiffness == 1 &&
-               s.damping == RMGUI_MOTION_SPRING_DAMPING_MAX &&
+               s.damping == UINT16_MAX &&
                rmgui_motion_spring_step(&s, 100) == 0,
            "an initialised spring rests at its value", "");
+    expect(rmgui_motion_spring_init(&s, 0, UINT16_MAX, UINT16_MAX) == 0,
+           "spring accepts both uint16_t coefficient ceilings", "");
+    s.target_q16 = ONE;
+    int monotone = 1;
+    for (int ms = 0; ms < 1000; ++ms) {
+        int32_t before = s.value_q16;
+        (void)rmgui_motion_spring_step(&s, 1);
+        monotone &= s.value_q16 >= before && s.value_q16 <= ONE;
+    }
+    expect(monotone && s.value_q16 > 0,
+           "maximum damping advances stably without overshoot", "");
+    rmgui_motion_spring_t whole, split;
+    expect(rmgui_motion_spring_init(&whole, 0, 1, UINT16_MAX) == 0,
+           "slow heavily damped spring initializes", "");
+    whole.target_q16 = ONE / 32;
+    split = whole;
+    (void)rmgui_motion_spring_step(&whole, UINT16_MAX);
+    for (unsigned ms = 0; ms < UINT16_MAX; ++ms)
+        (void)rmgui_motion_spring_step(&split, 1);
+    expect(whole.position > 0 && springs_equal(&whole, &split),
+           "implicit damping carries sub-unit motion and preserves step partitioning", "");
 }
 
 /*
@@ -324,7 +345,7 @@ static void check_spring_grid(void)
 static void check_spring_range(void)
 {
     static const uint16_t C[] = {1, 2, 3, 10, 60, 200, 525, 526,
-                                 RMGUI_MOTION_SPRING_DAMPING_MAX};
+                                 1000};
     static const int32_t FROM_PX[] = {0, -32767};
     static const int32_t TO_PX[] = {1, 32767};
     char detail[64];

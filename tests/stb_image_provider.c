@@ -51,7 +51,7 @@ int main(void)
     stbi_image_free(own);
 
     rmgui_fb_t fb = {0, 0, NULL};
-    if (rmgui_image_decode_png(&fb, png_2x2, sizeof png_2x2) != 0 ||
+    if (rmgui_image_decode_png(&fb, png_2x2, sizeof png_2x2, NULL) != 0 ||
         fb.width != 2 || fb.height != 2 ||
         memcmp(fb.pixels, rgba_2x2, sizeof rgba_2x2) != 0) {
         printf("FAIL rmgui_image_decode_png did not decode the PNG beside "
@@ -68,7 +68,7 @@ int main(void)
         return 1;
     }
     stbi_image_free(own);
-    if (rmgui_image_decode_png(&fb, ppm_2x1, sizeof ppm_2x1) != -1 ||
+    if (rmgui_image_decode_png(&fb, ppm_2x1, sizeof ppm_2x1, NULL) != -1 ||
         fb.pixels != NULL) {
         printf("FAIL rmgui_image_decode_png accepted a PPM\n");
         return 1;

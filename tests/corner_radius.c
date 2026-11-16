@@ -249,11 +249,14 @@ static void check_visual(void)
     (void)rmgui_element_motion_set_levels(&motion, RMGUI_ELEMENT_MOTION_HOVER);
     for (step = 0; step < 40; ++step)
         (void)rmgui_element_motion_step(&motion, &rs.motion, 16);
-    expect((rmgui_element_motion_visual(&motion, &rs, &t, &shadow) &
+    expect((rmgui_element_motion_visual(&motion, &rs, rmgui_corner_radii_uniform(rs.corner_radius),
+                                       &t, &shadow) &
             RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 &&
                shadow.mode == RMGUI_DRAW_MODE_ADD && shadow.color.a > 0,
            "the hovered button casts a glow", "lion BUTTON");
-    expect(rs.corner_radius >= 6 && shadow.corner_radius == rs.corner_radius,
+    expect(rs.corner_radius >= 6 && shadow.radii.top_left == rs.corner_radius &&
+               shadow.radii.top_right == rs.corner_radius &&
+               shadow.radii.bottom_right == rs.corner_radius && shadow.radii.bottom_left == rs.corner_radius,
            "the glow takes the face's radius", "lion BUTTON at 200%");
     rmgui_skin_builtin_destroy(owner);
 }

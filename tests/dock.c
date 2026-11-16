@@ -6,8 +6,39 @@
 #include <stdio.h>
 #include <string.h>
 
+enum { TEST_WINDOWS = 32, TEST_NODES = 63 };
+static rmgui_dock_node_t node_storage[TEST_NODES];
+static uint64_t id_storage[TEST_NODES * TEST_WINDOWS];
+static rmgui_dock_aspect_t aspect_storage[TEST_WINDOWS];
 static rmgui_dock_t d, before;
+static rmgui_dock_node_t before_nodes[TEST_NODES];
+static uint64_t before_ids[TEST_NODES * TEST_WINDOWS];
+static rmgui_dock_aspect_t before_aspects[TEST_WINDOWS];
+
+static void snapshot_model(void)
+{
+    before = d;
+    memcpy(before_nodes, d.nodes, sizeof before_nodes);
+    memcpy(before_ids, id_storage, sizeof before_ids);
+    memcpy(before_aspects, d.aspects, sizeof before_aspects);
+}
+
+static int same_tree(void)
+{
+    return memcmp(d.nodes, before_nodes, sizeof before_nodes) == 0 &&
+           memcmp(id_storage, before_ids, sizeof before_ids) == 0;
+}
 static int failures;
+
+static void reset_dock(void)
+{
+    if (rmgui_dock_init(&d, node_storage, TEST_NODES, id_storage,
+                         TEST_NODES * TEST_WINDOWS, aspect_storage,
+                         TEST_WINDOWS) != 0) {
+        fprintf(stderr, "FAIL dock: storage initialization\n");
+        ++failures;
+    }
+}
 static const rmgui_rect_t FRAME = {40, 30, 250, 180};
 
 static void check(int ok, const char *what)
@@ -25,7 +56,8 @@ static rmgui_dock_window_t window(uint64_t id)
 static int same_model(void)
 {
     /* A rejected operation changes neither structure nor drag token. */
-    return memcmp(&d, &before, sizeof d) == 0;
+    return memcmp(&d, &before, sizeof d) == 0 && same_tree() &&
+           memcmp(d.aspects, before_aspects, sizeof before_aspects) == 0;
 }
 
 static void layout(int w, int h)
@@ -41,7 +73,7 @@ static void placement_and_collapse(void)
     static const rmgui_dock_placement_t directions[] = {
         RMGUI_DOCK_LEFT, RMGUI_DOCK_RIGHT, RMGUI_DOCK_TOP, RMGUI_DOCK_BOTTOM};
     for (i = 0; i < 4; ++i) {
-        rmgui_dock_init(&d);
+        reset_dock();
         check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "empty root");
         check(rmgui_dock_add(&d, 2, 1, directions[i], 0, FRAME) == 0,
               "directional placement");
@@ -58,7 +90,7 @@ static void placement_and_collapse(void)
         check(rmgui_dock_remove(&d, 1) == 0 && d.root == RMGUI_DOCK_NONE,
               "last docked window empties root");
     }
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "root");
     check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0, "right");
     check(rmgui_dock_add(&d, 3, 2, RMGUI_DOCK_BOTTOM, 0, FRAME) == 0, "nested");
@@ -72,7 +104,7 @@ static void order_and_failure(void)
 {
     rmgui_dock_node_t n;
     int i;
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 11, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "first tab");
     check(rmgui_dock_add(&d, 12, 11, RMGUI_DOCK_TAB, 1, FRAME) == 0, "second tab");
     check(rmgui_dock_add(&d, 13, 11, RMGUI_DOCK_TAB, 1, FRAME) == 0, "middle tab");
@@ -86,29 +118,29 @@ static void order_and_failure(void)
     check(rmgui_dock_activate(&d, 12) == 0, "activate tab");
     check(rmgui_dock_remove(&d, 12) == 0 && window(13).active,
           "removing active chooses next tab");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_add(&d, 11, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == -1 &&
           same_model(), "duplicate unchanged");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_move(&d, 13, 999, RMGUI_DOCK_TAB, 0, FRAME) == -1 &&
           same_model(), "missing destination unchanged");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_add(&d, 14, 11, RMGUI_DOCK_TAB, 3, FRAME) == -1 &&
           same_model(), "invalid insertion unchanged");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_add(&d, 14, 0, RMGUI_DOCK_FLOAT, 0,
                          (rmgui_rect_t){INT_MAX, 0, 2, 20}) == -1 &&
           same_model(), "invalid frame unchanged");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_add(&d, 14, 11, (rmgui_dock_placement_t)-1,
                          0, FRAME) == -1 && same_model(),
           "invalid placement unchanged");
-    rmgui_dock_init(&d);
-    for (i = 0; i < RMGUI_DOCK_MAX_WINDOWS; ++i)
+    reset_dock();
+    for (i = 0; i < TEST_WINDOWS; ++i)
         check(rmgui_dock_add(&d, (uint64_t)i + 1, i ? (uint64_t)i : 0,
               i ? RMGUI_DOCK_RIGHT : RMGUI_DOCK_TAB, 0, FRAME) == 0,
               "full split capacity");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_add(&d, 500, 1, RMGUI_DOCK_LEFT, 0, FRAME) == -1 &&
           same_model(), "full capacity unchanged");
     check(rmgui_dock_move(&d, 32, 1, RMGUI_DOCK_TAB, 0, FRAME) == 0,
@@ -119,16 +151,16 @@ static void drag_and_float(void)
 {
     rmgui_dock_preview_t p;
     rmgui_dock_node_t n;
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "root");
     check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0, "right");
     layout(400, 260);
     check(rmgui_dock_drag_begin(&d, 2) == 0, "drag begins");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_drag_hover(&d, d.nodes[window(1).group].strip.x + 20,
           d.nodes[window(1).group].strip.y + 5, &p) == 0 && p.placement == RMGUI_DOCK_TAB &&
           p.target == 1, "tab hover classifies");
-    check(memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0,
+    check(same_tree(),
           "hover does not mutate tree");
     rmgui_dock_drag_cancel(&d);
     check(window(2).group != window(1).group &&
@@ -140,9 +172,9 @@ static void drag_and_float(void)
           "drag preview");
     check(rmgui_dock_activate(&d, 1) == 0, "activate current");
     check(rmgui_dock_remove(&d, 1) == 0, "mutation invalidates drag");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_drag_commit(&d) == -1 &&
-          memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0,
+          same_tree(),
           "stale drag cannot commit");
     check(rmgui_dock_add(&d, 3, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0,
           "floating membership");
@@ -164,7 +196,7 @@ static void drag_and_float(void)
           "redock last float and collapse it");
     check(rmgui_dock_move(&d, 2, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
           window(2).floating, "detach back to float");
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 7, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
           d.root == RMGUI_DOCK_NONE, "floating-only root stays empty");
     layout(400, 260);
@@ -174,7 +206,7 @@ static void drag_and_float(void)
           rmgui_dock_drag_commit(&d) == 0 &&
           !window(7).floating && d.root == window(7).group,
           "floating-only workspace redocks through blank viewport");
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0,
           "preview fixture");
@@ -212,9 +244,9 @@ static void drag_and_float(void)
           rmgui_dock_drag_hover(&d, n.strip.x + n.strip.w/2, n.strip.y+2, &p) == 0,
           "pre-resize preview");
     layout(401, 260);
-    before = d;
+    snapshot_model();
     check(rmgui_dock_drag_commit(&d) == -1 &&
-          memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0,
+          same_tree(),
           "viewport change invalidates old destination preview");
     layout(400, 260);
     check(rmgui_dock_drag_begin(&d, 2) == 0 &&
@@ -228,13 +260,13 @@ static void geometry(void)
 {
     rmgui_dock_node_t split, a, b;
     rmgui_dock_window_t w;
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "root");
     check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0, "split");
     layout(400, 240);
     check(rmgui_dock_split_ratio(&d, d.root, 630) == 0,
           "set exact splitter ratio");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_split_ratio(&d, d.root, 1001) == -1 && same_model(),
           "invalid ratio leaves model untouched");
     check(rmgui_dock_split_ratio(&d, d.root, 500) == 0,
@@ -268,11 +300,11 @@ static void geometry(void)
     check(w.content.x >= INT_MAX - 1000 && w.content.w >= 0 &&
           (int64_t)w.content.x + w.content.w <= INT_MAX,
           "representable far edge");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_arrange(&d, (rmgui_rect_t){INT_MAX, 0, 3, 4},
           18, 24, 6, (rmgui_size_t){80, 60}) == -1 && same_model(),
           "unrepresentable viewport unchanged");
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 5, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 6, 5, RMGUI_DOCK_BOTTOM, 0, FRAME) == 0,
           "vertical split");
@@ -293,7 +325,7 @@ static void group_move(void)
     rmgui_dock_node_t g;
     int i;
     for (i = 0; i < 4; ++i) {
-        rmgui_dock_init(&d);
+        reset_dock();
         check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
               rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
               rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
@@ -323,7 +355,7 @@ static void group_move(void)
               g.ids[2] == 2 && g.ids[3] == 4 && g.active == 1 &&
               window(2).aspect_width == 1,
               "merge inserts ordered group and preserves source active");
-        before = d;
+        snapshot_model();
         check(rmgui_dock_move_group(&d, 2, 4, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
               same_model(), "self TAB leaves generation and model untouched");
         check(rmgui_dock_move_group(&d, 2, 4, RMGUI_DOCK_LEFT, 0, FRAME) == -1 &&
@@ -336,7 +368,7 @@ static void group_move(void)
                                     (rmgui_rect_t){INT_MAX, 0, 2, 5}) == -1 &&
               same_model(), "invalid float frame refuses atomically");
     }
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0,
           "floating-only group fixture");
@@ -349,8 +381,8 @@ static void group_move(void)
 static void group_reparenting(void)
 {
     rmgui_dock_node_t group, root;
-    uint8_t collapsed, grand;
-    rmgui_dock_init(&d);
+    size_t collapsed, grand;
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
           rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
@@ -371,7 +403,7 @@ static void group_reparenting(void)
           window(3).group == root.second,
           "floating whole group splits against docked target");
 
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
           rmgui_dock_add(&d, 3, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
@@ -387,7 +419,7 @@ static void group_reparenting(void)
           window(2).aspect_width == 1,
           "TAB merge into floating target preserves frame and source active");
 
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 4, 3, RMGUI_DOCK_BOTTOM, 0, FRAME) == 0 &&
@@ -416,7 +448,7 @@ static void aspect_fit(void)
     rmgui_rect_t result = {9, 9, 9, 9};
     const rmgui_rect_t client = {10, 20, 300, 160};
     rmgui_dock_node_t group;
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0,
           "aspect fixture");
     layout(300, 200);
@@ -454,7 +486,7 @@ static void aspect_fit(void)
           result.x == 54 && result.y == 20,
           "large rational reduces before fitting without overflow");
     check(rmgui_dock_aspect(&d, 1, 3, 4) == 0, "restore portrait");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_aspect(&d, 1, 1, 0) == -1 && same_model() &&
           rmgui_dock_aspect(&d, 99, 1, 1) == -1 && same_model(),
           "invalid ratio and ID leave model unchanged");
@@ -490,7 +522,7 @@ static void group_drag(void)
 {
     rmgui_dock_preview_t p;
     rmgui_dock_node_t source, dest;
-    rmgui_dock_init(&d);
+    reset_dock();
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
           rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0,
@@ -509,9 +541,9 @@ static void group_drag(void)
           p.placement == RMGUI_DOCK_TAB && p.target == 3,
           "group drag previews destination");
     check(rmgui_dock_aspect(&d, 2, 1, 1) == 0, "intervening aspect mutation");
-    before = d;
+    snapshot_model();
     check(rmgui_dock_drag_commit(&d) == -1 &&
-          memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0 &&
+          same_tree() &&
           d.generation == before.generation &&
           window(1).group != window(3).group,
           "stale group preview leaves membership unchanged");
@@ -544,10 +576,35 @@ static void group_drag(void)
           "whole-group drag redocks into blank root");
 }
 
+static void large_capacity(void)
+{
+    static rmgui_dock_node_t nodes[1];
+    static uint64_t ids[1000], saved_ids[1000];
+    static rmgui_dock_aspect_t aspects[1000];
+    rmgui_dock_t model, saved;
+    check(rmgui_dock_init(&model, nodes, 1, ids, 999, aspects, 1000) == -1,
+          "short caller ID storage refused");
+    check(rmgui_dock_init(&model, nodes, 1, ids, 1000, aspects, 1000) == 0,
+          "large caller storage initialized");
+    for (size_t i = 0; i < 1000; ++i)
+        check(rmgui_dock_add(&model, i + 1, i ? 1 : 0, RMGUI_DOCK_TAB,
+                             RMGUI_DOCK_NONE, FRAME) == 0, "1000 windows");
+    check(model.window_count == 1000 && nodes[model.root].count == 1000,
+          "window and tab indices exceed byte ceiling");
+    saved = model;
+    memcpy(saved_ids, ids, sizeof ids);
+    check(rmgui_dock_add(&model, 1001, 1, RMGUI_DOCK_TAB, RMGUI_DOCK_NONE,
+                         FRAME) == -1 && memcmp(&model, &saved, sizeof model) == 0 &&
+          memcmp(ids, saved_ids, sizeof ids) == 0, "exhaustion preserves storage");
+    check(rmgui_dock_move(&model, 1000, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == -1 &&
+          memcmp(ids, saved_ids, sizeof ids) == 0, "node exhaustion preserves tabs");
+}
+
 int main(int argc, char **argv)
 {
     uint32_t h = 2166136261u;
     int i;
+    large_capacity();
     placement_and_collapse();
     order_and_failure();
     drag_and_float();
@@ -557,7 +614,7 @@ int main(int argc, char **argv)
     aspect_fit();
     group_drag();
     if (failures) return 1;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < TEST_NODES; ++i) {
         const rmgui_dock_node_t *n = &d.nodes[i];
         if (!n->used) continue;
         h = (h ^ n->kind) * 16777619u;

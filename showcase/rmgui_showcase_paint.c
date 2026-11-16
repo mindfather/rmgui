@@ -405,7 +405,7 @@ static void paint_status(rmgui_target_t *target, int prepare, const rmgui_layout
         if (rmgui_text_flow_line_prefix(line, length, offset, body_px(),
                                         node->rect.w, rmgui_font_measure_layout,
                                         rmgui_font_measure_prefix, &g.font,
-                                        &row) != 0)
+                                        NULL, 0, &row) != 0)
             break;
         showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                          y, line + offset, row.end - offset, body_px(), dim);
@@ -571,7 +571,7 @@ static void record_shelf(const node_role_t *role, const rmgui_layout_snapshot_no
 
 /* While a paint repaints part of the sheet: every published clip before it
  * was narrowed to the damage. */
-static rmgui_rect_t arranged_clips[RMGUI_LAYOUT_MAX_NODES];
+static rmgui_rect_t arranged_clips[RMGUI_SHOWCASE_NODE_CAPACITY];
 static int clips_narrowed;
 
 rmgui_rect_t node_clip(size_t index)
@@ -593,7 +593,7 @@ static void narrow_clips(const rmgui_layout_snapshot_t *published, rmgui_rect_t 
     rmgui_layout_snapshot_t *snapshot = (rmgui_layout_snapshot_t *)published;
     size_t i;
 
-    for (i = 0; i < snapshot->node_count && i < RMGUI_LAYOUT_MAX_NODES; ++i) {
+    for (i = 0; i < snapshot->node_count && i < RMGUI_SHOWCASE_NODE_CAPACITY; ++i) {
         if (narrow) {
             arranged_clips[i] = snapshot->nodes[i].clip;
             snapshot->nodes[i].clip = rmgui_rect_intersect(arranged_clips[i], damage);
@@ -973,7 +973,7 @@ enum { LIVE_KEY_BYTES = 0 LIVE_KEYS(KEY_BYTES), FULL_KEY_BYTES = 0 FULL_KEYS(KEY
 /* The keys the last paint read (`was`) and the keys of the frame under way. */
 static unsigned char live_was[LIVE_KEY_BYTES], live_now[LIVE_KEY_BYTES];
 static unsigned char full_was[FULL_KEY_BYTES], full_now[FULL_KEY_BYTES];
-static uint32_t text_now[RMGUI_LAYOUT_MAX_NODES];
+static uint32_t text_now[RMGUI_SHOWCASE_NODE_CAPACITY];
 static uint32_t arranged_now;
 /* The live field's glyph motion the last paint read: the TEXT_FIELD page's
  * clock moves it, and only the live field paints it. */

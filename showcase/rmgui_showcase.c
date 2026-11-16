@@ -129,7 +129,19 @@ const page_row_t PAGES[] = {
     {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, BANK_LIBRARY, &ABOUT_PAGE},
     {"Desktop Environment", 1, {RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_CLASS_WINDOW}, 0,
-     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &TASKBAR_PAGE}
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &TASKBAR_PAGE},
+    {"INPUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &INPUT_PAGE},
+    {"Image formats", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &IMAGE_FORMATS_PAGE},
+    {"Layout storage / damage", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &LAYOUT_STORAGE_PAGE},
+    {"Style config", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &STYLE_CONFIG_PAGE},
+    {"Accessibility", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &A11Y_PAGE},
+    {"Motion tracks", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &TRACKS_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -138,6 +150,10 @@ typedef char rmgui_page_table_matches_header[
 
 /* The page's state record; its type is in rmgui_showcase_internal.h. */
 struct showcase_state g;
+static RMGUI_LAYOUT_STORAGE(layout_storage, RMGUI_SHOWCASE_NODE_CAPACITY,
+    SHOWCASE_GRID_CAPACITY, SHOWCASE_SCROLL_CAPACITY, SHOWCASE_OVERLAY_CAPACITY,
+    32768, 65536, 128);
+static rmgui_a11y_record_t a11y_records[2][RMGUI_SHOWCASE_NODE_CAPACITY];
 
 /* ------------------------------------------------------------- utilities */
 
@@ -576,16 +592,25 @@ static int sheet_h(int height, int scale_percent)
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
                size_t selected)
 {
-    rmgui_tab_item_t items[RMGUI_TAB_MAX];
+    static rmgui_tab_item_t storage[5][SHOWCASE_TAB_CAPACITY];
+    static uint64_t saved[5][SHOWCASE_TAB_CAPACITY];
+    static uint8_t disabled[5][SHOWCASE_TAB_CAPACITY];
+    size_t slot = strip == &g.bank_tabs ? 1 : strip == &g.group_tabs ? 2 :
+                  strip == &g.live_tab ? 3 :
+                  strip == &g.tabs || tag == TAG_TAB ?
+                  (g.tabs.items == storage[0] ? 4 : 0) : 5;
+    rmgui_tab_item_t *items;
     size_t i;
-    if (count > RMGUI_TAB_MAX)
-        return -1;
+    if (slot == 5 || count > SHOWCASE_TAB_CAPACITY) return -1;
+    items = storage[slot];
+    memset(disabled[slot], 0, sizeof disabled[slot]);
     for (i = 0; i < count; ++i) {
         items[i].tab_id = node_id(tag, base + (unsigned)i);
         items[i].panel_id = node_id(TAG_PANEL, base + (unsigned)i);
         items[i].first_focus = 0;
     }
-    return SHOW(rmgui_tab_init)(strip, items, count, 0, selected);
+    return SHOW(rmgui_tab_init)(strip, items, count, saved[slot],
+                                 disabled[slot], SHOWCASE_TAB_CAPACITY, selected);
 }
 
 /* The inspector's group strip over the current page's groups. */
@@ -929,7 +954,10 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
         return -1;
     g.fb_capacity = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
     paint_pattern();
-    rmgui_layout_init(&g.kernel);
+    layout_storage.storage.a11y_records[0] = a11y_records[0];
+    layout_storage.storage.a11y_records[1] = a11y_records[1];
+    if (rmgui_layout_init(&g.kernel, &layout_storage.storage) != 0)
+        return -1;
     rmgui_layout_set_text_measure(&g.kernel, rmgui_font_metrics_measure_layout,
                                    &layout_metrics);
     /* The declaration the page boots with, which is also what RESET
@@ -966,6 +994,7 @@ void rmgui_showcase_shutdown(void)
     desktop_reset();
     shapes_shutdown();
     images_release();
+    image_formats_release();
     taskbar_shutdown();
     skins_shutdown();
     rmgui_font_fini(&g.font);
@@ -1162,7 +1191,7 @@ int rmgui_showcase_frame(void)
     {
         size_t i;
         for (i = 0; i < g.kernel.scroll_count; ++i) {
-            rmgui_scroll_t *scroll = rmgui_layout_scroll_state(&g.kernel, (uint16_t)(i + 1));
+            rmgui_scroll_t *scroll = rmgui_layout_scroll_state(&g.kernel, (uint32_t)(i + 1));
             if (scroll != NULL)
                 scroll->style = showcase_scroll_style(scroll->style);
         }

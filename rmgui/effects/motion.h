@@ -22,9 +22,6 @@
 /* 1.0 in the 16.16 fixed point every `_q16` quantity uses. */
 #define RMGUI_MOTION_ONE 65536
 
-/* Largest spring damping rmgui_motion_spring_init accepts, 1/s. */
-#define RMGUI_MOTION_SPRING_DAMPING_MAX 1000
-
 /* An easing curve: progress over normalised time p in [0, 1]. */
 typedef enum {
     RMGUI_MOTION_EASE_LINEAR,      /* p */
@@ -75,8 +72,8 @@ int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms);
 /*
  * A damped spring pulling value toward target: acceleration =
  * stiffness * (target - position) - damping * velocity, integrated in 1 ms
- * semi-implicit Euler substeps on 2^-26 px state; each substep moves the
- * position by exactly the velocity, so no sub-unit motion is lost. It comes
+ * semi-implicit Euler substeps on 2^-26 px state. Damping above 1000/s
+ * uses implicit damping with carried division residue for stability. It comes
  * to rest (position = target exactly, velocity 0) at the first substep
  * where it lies within 1/64 px of the target and moves slower than
  * 1/4 px/s, and it does so for every stiffness and damping init accepts.
@@ -85,16 +82,17 @@ int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms);
 typedef struct {
     int64_t position;   /* private: px in 2^-26 units */
     int64_t velocity;   /* private: px per 1 ms substep in 2^-26 units */
+    int64_t damping_remainder; /* private: carried implicit-damping division residue */
     int32_t value_q16;  /* the position rounded to Q16 (saturated); written by init and step */
     int32_t target_q16; /* rest position; the host writes it at any time */
     uint16_t stiffness; /* 1/s^2, >= 1; written by init */
-    uint16_t damping;   /* 1/s, 1..RMGUI_MOTION_SPRING_DAMPING_MAX; written by init */
+    uint16_t damping;   /* 1/s, 1..UINT16_MAX; written by init */
 } rmgui_motion_spring_t;
 
 /*
  * Puts `spring` at rest at `value_q16` (target = value) with the given
  * constants. Returns 0; -1, leaving *spring unchanged, when spring is NULL,
- * stiffness is 0, or damping is 0 or above RMGUI_MOTION_SPRING_DAMPING_MAX.
+ * stiffness is 0, or damping is 0. Both constants accept 1..UINT16_MAX.
  */
 int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
                              uint16_t stiffness, uint16_t damping);

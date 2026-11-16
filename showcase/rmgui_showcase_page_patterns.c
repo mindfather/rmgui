@@ -726,7 +726,7 @@ static int add_relief_card(int parent)
     return 0;
 }
 
-static uint16_t viewport_handle;
+static uint32_t viewport_handle;
 
 /* Each topic scrolls independently at a small sheet. */
 static int build_topic(int parent, int topic)
@@ -850,8 +850,8 @@ static void paint_panel_readout(rmgui_target_t *target, int prepare, const rmgui
                    pt.tile_key.grout_px, SETS[selection[PG_COLORS]].name);
     put_text(target, prepare, node, node->rect.x, y, line, g.style.colors.text_muted);
     y += line_h();
-    (void)snprintf(line, sizeof line, "tile %dx%d px, limit %d px", pt.tile.width, pt.tile.height,
-                   SHOW(RMGUI_PATTERN_SIZE_MAX));
+    (void)snprintf(line, sizeof line, "caller tile %dx%d px; int32 Q16 drawing", pt.tile.width,
+                   pt.tile.height);
     put_text(target, prepare, node, node->rect.x, y, line, g.style.colors.text_muted);
     y += line_h();
     (void)snprintf(line, sizeof line, "tile (0,0) = #%08lx premultiplied",

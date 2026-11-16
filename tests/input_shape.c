@@ -53,7 +53,7 @@ static void test_button_and_choice(void)
     /* Choice stores the held option index rather than a Boolean capture;
      * treating a filtered release as LEAVE would incorrectly drop capture
      * during the move, and rect-only release would toggle the option. */
-    assert(rmgui_choice_init(&choice, RMGUI_CHOICE_KIND_CHECK, 1, 0) == 0);
+    assert(rmgui_choice_init(&choice, RMGUI_CHOICE_KIND_CHECK, 1, (uint8_t[1]){0}, 1) == 0);
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
     in.u.pointer.x = 10;
     in.u.pointer.y = 20;
@@ -62,7 +62,7 @@ static void test_button_and_choice(void)
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
     rmgui_input_shape(&mask, rect, &in, &out);
     assert(rmgui_choice_input(&choice, &rect, &out).kind == RMGUI_INPUT_RESULT_NONE);
-    assert(choice.selected == 0 && choice.hover == RMGUI_CHOICE_NONE);
+    assert(choice.selected[0] == 0 && choice.hover == RMGUI_CHOICE_NONE);
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
     in.u.pointer.x = 15;
     in.u.pointer.y = 25;
@@ -78,13 +78,13 @@ static void test_button_and_choice(void)
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
     rmgui_input_shape(&mask, rect, &in, &out);
     result = rmgui_choice_input(&choice, &rect, &out);
-    assert(!result.captured && result.kind == RMGUI_INPUT_RESULT_NONE && choice.selected == 0);
+    assert(!result.captured && result.kind == RMGUI_INPUT_RESULT_NONE && choice.selected[0] == 0);
     /* The unfiltered consumer really does toggle this corner. */
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
     assert(rmgui_choice_input(&choice, &rect, &in).captured);
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
     assert(rmgui_choice_input(&choice, &rect, &in).kind == RMGUI_INPUT_RESULT_CHANGE);
-    assert(choice.selected == 1);
+    assert(choice.selected[0] == 1);
     rmgui_mask_free(&mask);
 }
 

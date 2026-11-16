@@ -22,7 +22,12 @@ const declarations = [...fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*
   /(?:^|\n)\s*([\w\s*]+?)\s*\b(rmgui_showcase_\w+)\s*\(((?:[^()]|\([^()]*\))*)\)\s*;/g
 )].map(([, result, name, args]) => ({result: result.trim(), name, args: args.trim()}));
 assert(declarations.length > 100, 'cannot enumerate showcase header exports');
-const labels = ['BUTTON', 'DROPDOWN', 'SLIDER', 'CHOICE', 'TEXT_FIELD', 'TAB', 'WINDOW', 'CONTEXT_MENU', 'CHARTS', 'DOCKING', 'IMAGES', 'SCROLL', 'OVERLAY', 'PROGRESS', 'SKINS', 'KERNEL', 'DRAW', 'TEXT', 'LAYOUT', 'MOTION', 'EFFECTS', 'BACKDROPS', 'ABOUT', 'Desktop Environment'];
+const pageSource = fs.readFileSync(path.join(path.dirname(header), 'rmgui_showcase.c'), 'utf8');
+const pageTable = /const page_row_t PAGES\[\] = \{([\s\S]*?)\n\};/.exec(pageSource);
+assert(pageTable, 'cannot enumerate showcase page table');
+const labels = [...pageTable[1].matchAll(/\{\s*"([^"]+)"\s*,/g)].map(match => match[1]);
+const declaredCount = /^\s*#define RMGUI_SHOWCASE_PAGE_COUNT\s+(\d+)/m.exec(fs.readFileSync(header, 'utf8'));
+assert(declaredCount && labels.length === +declaredCount[1], 'showcase page table/header count disagree');
 function check(condition, message) { assert(condition, message); }
 function same(a, b, message) { assert.deepEqual(a, b, message); }
 function takeoverMask(width, height, regions) {
@@ -783,15 +788,53 @@ async function rendererNavigation(origin) {
   console.log('PASS Settings INTERFACE renderer: cpu -> gpu.html?page=9 -> index.html?page=9; active choices and request serials agree');
 }
 
+async function diagnosticPassThrough(page,label) {
+  const warning=await page.eval(`(()=>{const e=document.getElementById('rmgui-error');
+    const style=getComputedStyle(e);
+    return {visible:!e.hidden&&style.display!=='none',pointerEvents:style.pointerEvents,text:e.textContent};})()`);
+  check(warning.visible&&warning.pointerEvents==='none'&&/native: unsupported/.test(warning.text),
+    `${label}: diagnostic must stay visible without blocking canvas recovery ${JSON.stringify(warning)}`);
+}
+
 async function exerciseApi(page) {
+  const traceSettings=async phase=>{
+    if(process.env.RMGUI_API_ONLY!=='1')return;
+    const state=await page.snapshot();
+    const point=await page.hot('settings');
+    const dom=await page.run(point=>{
+      const canvas=document.getElementById('rmgui-canvas'),box=canvas.getBoundingClientRect();
+      const x=box.left+point.x*box.width/canvas.width,y=box.top+point.y*box.height/canvas.height;
+      const hit=document.elementFromPoint(x,y),warning=document.getElementById('rmgui-error');
+      return {point:{x,y},hit:hit&&hit.id,warningHidden:warning.hidden,
+        warning:warning.textContent,warningRect:warning.getBoundingClientRect().toJSON()};
+    },point);
+    console.log('API-SETTINGS '+JSON.stringify({phase,renderer:state.info.renderer,dom,
+      heap:await page.eval('__rmguiShowcase.module.HEAPU8.buffer.byteLength'),
+      style:state.receipt.rmgui_showcase_style_line,font:state.receipt.rmgui_showcase_font_line,
+      settings:await page.textCall('settings_line'),
+      input:state.receipt.rmgui_showcase_input_line,
+      hotspots:state.receipt.rmgui_showcase_hotspot_line.filter(line=>/hotspot=settings/.test(line))}));
+  };
   await page.call('select_page',0);
   await page.call('reset');
   check(await page.call('frame')===0,'direct showcase frame refused');
+  await page.render(0);
+  const settingsBefore=await page.textCall('settings_line');
+  if(/^open=1 /.test(settingsBefore)) {
+    if(/^open=1 minimized=1 /.test(settingsBefore))await page.click('settings');
+    await page.click('settings-close');await page.render(1000);
+  }
+  check(/^open=0 /.test(await page.textCall('settings_line')),'API exercise must start with Settings closed');
   for(const [name,value] of [['select_scheme','default'],['select_skin','none'],
     ['select_interface_font','sans-serif']])
     check(await page.textCall(name,value)===0,`${name} refused valid input`);
   check(await page.textCall('assign_font','sans-serif','noto-sans')===0,'assign_font refused valid input');
+  await page.render(0);
+  await traceSettings('before-open');
   await page.click('settings');await page.render(1000);
+  await traceSettings('after-open');
+  check(/^open=1 minimized=0 /.test(await page.textCall('settings_line')),
+    'API exercise did not open the fresh Settings window');
   check(await page.call('select_group',0)===0,'select_group refused SHARED');
   check(await page.textCall('group_label',0)==='SHARED','group_label did not name SHARED');
   await page.render();
@@ -848,6 +891,100 @@ async function apiCoverage(cpu,gpu,failures) {
     if((!a||!b)&&role!=='host-presenter')failures.push(`unwired API ${entry.name}: CPU=${a} GPU=${b}`);
   }
   fs.writeFileSync(path.join(work,'coverage.json'),JSON.stringify({api:rows},null,2)+'\n');
+}
+
+async function newCapabilityGate(page) {
+  const observations = [];
+  const emissions = state => state.receipt.rmgui_showcase_emit_line || [];
+  const hotspots = state => state.receipt.rmgui_showcase_hotspot_line || [];
+  async function select(label) {
+    const index = labels.indexOf(label);
+    check(index >= 0, `missing capability destination ${label}`);
+    check(await page.call('select_page', index) === 0, `select capability ${label}`);
+    await page.call('pointer_leave');
+    await page.render(0);
+  }
+  async function clickLabel(kind, label) {
+    const state = await page.snapshot();
+    const rows = hotspots(state).filter(line => line.startsWith(`hotspot=${kind} `));
+    const index = rows.findIndex(line => line.includes(` label="${label}"`));
+    check(index >= 0, `missing ${kind} control ${label}`);
+    await page.click(kind, index);
+  }
+  async function exercise(label, action, verify) {
+    await select(label);
+    const before = await page.snapshot(), image = await page.png();
+    await action();
+    await page.render(160);
+    const after = await page.snapshot(), painted = await page.png();
+    verify(before, after);
+    check(!image.equals(painted), `${label}: interactive state painted no change`);
+    const name = label.replace(/[^A-Za-z0-9_-]/g, '_');
+    fs.writeFileSync(path.join(work, `web-${name}-interactive.png`), painted);
+    observations.push({page: label, emissions: emissions(after), hotspots: hotspots(after)});
+    console.log(`PASS web capability ${label}: live state and changed canvas`);
+  }
+  await exercise('INPUT', () => page.click('input-preedit'), (before, after) =>
+    check(emissions(after).some(line => /event=input-state .*preedit=9 /.test(line)),
+      'INPUT: composition simulator did not publish a real preedit span'));
+  await exercise('Image formats', async () => {
+    await page.click('image-decode-jpeg');
+    await page.click('image-limits');
+    await page.click('image-decode-webp-lossy');
+    await page.click('image-generation');
+    for (let orientation = 1; orientation <= 5; ++orientation)
+      await page.click('image-jpeg-next');
+  }, (before, after) => {
+    check(hotspots(after).some(line =>
+      /^hotspot=image-state .*selected=2 rc=-1 dimension=1 refused=4 generation=2 preserved=1/.test(line)),
+      'Image formats: decoder refusal or retained source generation did not update');
+    check(hotspots(after).some(line =>
+      /^hotspot=image-jpeg-state .*orientation=5 dimensions=24x32/.test(line)),
+      'Image formats: EXIF transpose did not change decoded image geometry');
+  });
+  await exercise('Layout storage / damage', async () => {
+    await page.click('storage-append');
+    await page.click('storage-collapse');
+  }, (before, after) => check(hotspots(after).some(line =>
+    /^hotspot=storage-state .*capacity=3 damage=1 collapsed=1 rc=0 /.test(line)),
+    'Layout storage: separated mutations did not collapse the one-slot damage union'));
+  await exercise('Style config', async () => {
+    await page.click('style-accent');
+    await page.click('style-apply-kdl');
+  }, (before, after) => check(emissions(after).some(line => /event=style-config value=KDL applied:/.test(line)),
+    'Style config: editable KDL did not install the shared snapshot'));
+  await exercise('Accessibility', async () => {
+    await page.click('a11y-perform');
+    await page.click('a11y-snapshot');
+  }, (before, after) => {
+    const value = state => {
+      const line = hotspots(state).find(line => line.startsWith('hotspot=a11y-readout '));
+      const match = line && / slider=(\d+) /.exec(line);
+      check(match, 'Accessibility: missing numeric value observer');
+      return +match[1];
+    };
+    same(value(after), value(before) + 1, 'Accessibility: INCREMENT did not mutate the real slider');
+    check(hotspots(after).some(line =>
+      /^hotspot=a11y-snapshot-state .*inspect=1 captured=[1-9]\d* slider=36/.test(line)),
+      'Accessibility: snapshot did not preserve the operated slider semantics');
+  });
+  await exercise('Motion tracks', () => clickLabel('tracks', 'Impact / -17 HP'), (before, after) =>
+    check(emissions(after).some(line => /event=tracks value=hp=83 score=\d+ combo=1 .*rc=0$/.test(line)),
+      'Motion tracks: impact did not change health and start real tracks'));
+  await exercise('DRAW', async () => {
+    await page.click('page-view', 4);
+    await page.click('path-cap');
+    await page.click('path-fill-rule');
+  }, (before, after) => check(emissions(after).some(line =>
+    /event=paths .*cap=RMGUI_PATH_CAP_ROUND .*fill=EVEN_ODD$/.test(line)),
+    'DRAW PATHS: cap and winding controls did not change the path model'));
+  for (const destination of ['INPUT', 'Image formats', 'Layout storage / damage', 'Style config',
+    'Accessibility', 'Motion tracks', 'DRAW', 'MOTION', 'DOCKING', 'Desktop Environment']) {
+    await select('ABOUT');
+    await page.click(`about-page-${labels.indexOf(destination)}`);
+    same(await page.call('page'), labels.indexOf(destination), `ABOUT destination ${destination}`);
+  }
+  fs.writeFileSync(path.join(work, 'web-capabilities.json'), JSON.stringify(observations, null, 2) + '\n');
 }
 
 
@@ -1185,18 +1322,28 @@ async function nativeGate(origin) {
       const reference=decodePNG(await cpu.png()),candidate=decodePNG(await nat.png());
       if(verdict.kind==='expected-refused') {
         const attemptBefore=info.frames;
-        await each(async page=>{await page.call('repaint');await page.render(0);});
+        // Native refusal queues a full repaint. Animated CPU scenes already
+        // paint on render(0); a resting reference needs one explicit paint.
+        const paintBefore=BigInt(await cpu.call('paint_generation'));
+        await each(page=>page.render(0));
+        const cpuPaints=BigInt(await cpu.call('paint_generation'))-paintBefore;
+        same(BigInt(await nat.call('paint_generation'))-paintBefore,1n,
+          `${label}: refused native retry must record exactly once`);
+        check(cpuPaints===0n||cpuPaints===1n,`${label}: CPU retry painted ${cpuPaints} times`);
+        if(cpuPaints===0n)await cpu.call('repaint');
         const retried=await nativeFrame(label+' refusal-retry');
         nativeReceipt(retried.info,label+' refusal-retry');
         check(retried.info.refused&&retried.info.opcode===info.opcode&&retried.info.frames===attemptBefore,
           `${label}: refused repaint advanced native frames ${attemptBefore}->${retried.info.frames}`);
+        same(retried.info.refusalKind,info.refusalKind,`${label}: refused repaint changed refusal kind`);
+        same(retried.info.shadowRadii,info.shadowRadii,`${label}: refused repaint changed corner evidence`);
         check(!reference.rgba.equals(candidate.rgba),`${label}: refused native page presents the CPU raster`);
         check(diagnostic.includes(info.unsupported)||/unsupported/i.test(diagnostic),`${label}: refusal diagnostic ${diagnostic}`);
         const kind=verdict.entry.refusalKind||'registry';
         refused.push({label,slice:verdict.entry.slice,unsupported:info.unsupported,kind,command:info.command,meshItems});
         fs.appendFileSync(path.join(work,'native.jsonl'),JSON.stringify({label,verdict:'EXPECTED-REFUSED',...refused[refused.length-1],diagnostic})+'\n');
         console.log(`EXPECTED-REFUSED ${label}: slice=${verdict.entry.slice} unsupported=${info.unsupported} kind=${kind} command=${info.command} meshItems=${meshItems} (not a pass)`);
-        return;
+        return verdict;
       }
       check(info.frames>before,`${label}: supported page presented no new native frame`);
       const counters={commands:info.commands,draws:info.draws,instances:info.instances,uploadBytes:info.uploadBytes,
@@ -1275,6 +1422,21 @@ async function nativeGate(origin) {
         await checkScenario(topicLabel,topicBefore,scale,page==='Desktop Environment',applied,entries);
       }
     }
+    const asymmetricLabel=`Motion-tracks-asymmetric-layer-shadow-native-${scale}`;
+    const asymmetricBefore=await nat.eval('__rmguiShowcase.rendererInfo().frames');
+    await each(async view=>{
+      check(await view.call('select_page',pageNames.indexOf('Motion tracks'))===0,'select asymmetric Motion tracks');
+      await view.render(2000);await view.click('tracks-corners');await view.render(400);
+      const card=await view.hot('tracks',0);
+      await view.mouse('mouseMoved',card);
+      await view.mouse('mousePressed',card,'left',1);await view.render(120);
+    });
+    const asymmetricVerdict=await checkScenario(asymmetricLabel,asymmetricBefore,scale,false,applied,entries);
+    check(asymmetricVerdict&&asymmetricVerdict.entry.refusalKind==='asymmetric-layer-shadow',
+      `${asymmetricLabel}: asymmetric cast was not explicitly refused`);
+    await diagnosticPassThrough(nat,asymmetricLabel);
+    scenarios.push({page:'Motion tracks',view:null,interaction:'asymmetric-layer-shadow',scale,label:asymmetricLabel});
+    await each(async view=>{await view.mouse('mouseReleased',await view.hot('tracks',0),'left',0);});
     for(const topic of ['SHAPES','GRADIENTS','STROKES'])
       check(topics.has(topic),`declared-topic coverage missing ${topic} at ${scale}%`);
     for(const [control,name] of policy.controls)
@@ -1284,6 +1446,7 @@ async function nativeGate(origin) {
     if(entries.length)writeSheet(`native-${scale}`,entries,2);
   }
   fs.writeFileSync(path.join(work,'native-scenarios.json'),JSON.stringify(scenarios,null,2)+'\n');
+  await newCapabilityGate(cpu);
   await apiCoverage(cpu,nat,failures);
   check(!cpuBrowser.errors.length&&!nativeBrowser.errors.length,
     `browser JS/wasm/GL errors ${JSON.stringify([...cpuBrowser.errors,...nativeBrowser.errors])}`);
@@ -1381,6 +1544,32 @@ async function main() {
   try {
     if(process.env.RMGUI_REPORT_ONLY==='1')
       await reportGate(`http://127.0.0.1:${server.address().port}`);
+    else if(process.env.RMGUI_API_ONLY==='1') {
+      for(const file of ['index.html','gpu.html']) {
+        const browser=new Browser([],`api-${file}`);
+        const page=await browser.page(`http://127.0.0.1:${server.address().port}/${file}`);
+        await page.run(installGate,declarations);
+        for(const scale of [200]) {
+          await page.activate();
+          await page.send('Emulation.setDeviceMetricsOverride',
+            {width:1180,height:760,deviceScaleFactor:scale/100,mobile:false});
+          await page.eval(`__ratioQueries.slice().filter(query=>!query.matches).forEach(query=>
+            query.dispatchEvent(new MediaQueryListEvent('change',{matches:query.matches,media:query.media})))`);
+          await page.render(0);
+          console.log(`API-ONLY ${file} scale=${scale}`);
+          if(file==='index.html')await newCapabilityGate(page);
+          else {
+            await page.call('select_page',labels.indexOf('Motion tracks'));await page.render(2000);
+            await page.click('tracks-corners');await page.render(400);
+            const card=await page.hot('tracks',0);
+            await page.mouse('mouseMoved',card);await page.mouse('mousePressed',card,'left',1);
+            await page.render(120);await page.mouse('mouseReleased',card,'left',0);
+            await diagnosticPassThrough(page,'API-only native refusal');
+          }
+          await exerciseApi(page);
+        }
+      }
+    }
     else {
       await rendererNavigation(`http://127.0.0.1:${server.address().port}`);
       await nativeGate(`http://127.0.0.1:${server.address().port}`);

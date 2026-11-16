@@ -58,7 +58,8 @@ static visual_t visual_of(const rmgui_element_motion_t *m,
     rs.scale_percent = scale_percent;
     rs.corner_radius = CORNER_PX;
     memset(&v, 0, sizeof v);
-    v.flags = rmgui_element_motion_visual(m, &rs, &v.t, &v.shadow);
+    v.flags = rmgui_element_motion_visual(m, &rs, rmgui_corner_radii_uniform(rs.corner_radius),
+                                        &v.t, &v.shadow);
     return v;
 }
 
@@ -72,7 +73,10 @@ static int visuals_equal(const visual_t *a, const visual_t *b)
            a->t.pivot_x_q16 == b->t.pivot_x_q16 && a->t.pivot_y_q16 == b->t.pivot_y_q16 &&
            a->t.opacity == b->t.opacity && a->t.filter == b->t.filter &&
            a->shadow.offset_x == b->shadow.offset_x && a->shadow.offset_y == b->shadow.offset_y &&
-           a->shadow.corner_radius == b->shadow.corner_radius &&
+           a->shadow.radii.top_left == b->shadow.radii.top_left &&
+           a->shadow.radii.top_right == b->shadow.radii.top_right &&
+           a->shadow.radii.bottom_right == b->shadow.radii.bottom_right &&
+           a->shadow.radii.bottom_left == b->shadow.radii.bottom_left &&
            a->shadow.blur_px == b->shadow.blur_px && a->shadow.color.r == b->shadow.color.r &&
            a->shadow.color.g == b->shadow.color.g && a->shadow.color.b == b->shadow.color.b &&
            a->shadow.color.a == b->shadow.color.a && a->shadow.mode == b->shadow.mode;
@@ -81,6 +85,7 @@ static int visuals_equal(const visual_t *a, const visual_t *b)
 static int springs_equal(const rmgui_motion_spring_t *a, const rmgui_motion_spring_t *b)
 {
     return a->position == b->position && a->velocity == b->velocity &&
+           a->damping_remainder == b->damping_remainder &&
            a->value_q16 == b->value_q16 && a->target_q16 == b->target_q16 &&
            a->stiffness == b->stiffness && a->damping == b->damping;
 }
@@ -491,7 +496,8 @@ static void check_shadow_precedence(void)
     expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.mode == RMGUI_DRAW_MODE_ADD &&
                v.shadow.color.r == style.hover_glow.r && v.shadow.offset_y == 0 &&
                v.shadow.blur_px == style.hover_glow_blur_px &&
-               v.shadow.corner_radius == CORNER_PX,
+               v.shadow.radii.top_left == CORNER_PX && v.shadow.radii.top_right == CORNER_PX &&
+               v.shadow.radii.bottom_right == CORNER_PX && v.shadow.radii.bottom_left == CORNER_PX,
            "hover alone casts the ADD glow", "");
     expect(rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER) == ONE &&
                v.shadow.color.a == (3 * style.hover_glow.a + 4) / 8,
@@ -512,6 +518,77 @@ static void check_shadow_precedence(void)
     v = visual_of(&m, &no_blur, 100);
     expect(!(v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.color.a == 0,
            "a zero glow blur casts no glow", "");
+    style.hover_glow_blur_px = 80;
+    style.spring_damping = UINT16_MAX;
+    rmgui_element_motion_init(&m, &style);
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    (void)rmgui_element_motion_step(&m, &style, 10000);
+    v = visual_of(&m, &style, 100);
+    expect(m.hover.damping == UINT16_MAX && v.shadow.blur_px == 80 &&
+               (v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0,
+           "element motion preserves full damping and authored blur ranges", "");
+}
+
+/* Device-pixel radii are independent of both the resolved style radius and
+ * its scale percent. A sharp silhouette probe checks that the returned
+ * transform scales each result's shadow exactly like the painted fill. */
+static void check_asymmetric_shadow_radii(void)
+{
+    enum { W = 96, H = 80, EW = 48, EH = 40 };
+    const rmgui_corner_radii_t radii = {1, 4, 9, 13};
+    const rmgui_rect_t rect = {24, 20, EW, EH}, clip = {0, 0, W, H};
+    const rmgui_color_t white = {255, 255, 255, 255};
+    uint8_t actual_pixels[W * H * 4], expected_pixels[W * H * 4], source_pixels[EW * EH * 4];
+    rmgui_fb_t actual = {W, H, actual_pixels}, expected = {W, H, expected_pixels};
+    rmgui_fb_t source = {EW, EH, source_pixels};
+    rmgui_layer_t layer = {0};
+    rmgui_style_resolved_t rs;
+    if (rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_BUTTON,
+                            RMGUI_STYLE_STATE_NORMAL, 13, 200, &rs) != 0) {
+        expect(0, "asymmetric radii: builtin BUTTON resolves at 200%", "");
+        return;
+    }
+    rs.corner_radius = 19;
+    rs.motion.press_pop_scale_q16 = rs.motion.lift_scale_q16 = 3 * ONE / 2;
+    rs.motion.hover_glow = rs.motion.lift_shadow = white;
+    rs.motion.hover_glow_blur_px = 4;
+    if (rmgui_layer_alloc(&layer, EW, EH, 0) != 0) {
+        expect(0, "asymmetric radii: layer allocates", "");
+        return;
+    }
+    for (int lift = 0; lift < 2; ++lift) {
+        rmgui_element_motion_t motion;
+        visual_t v;
+        rmgui_element_motion_init(&motion, &rs.motion);
+        (void)rmgui_element_motion_set_levels(&motion, lift ? RMGUI_ELEMENT_MOTION_LIFTED :
+            RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_PRESSED);
+        run(&motion, &rs.motion, 3000);
+        v.flags = rmgui_element_motion_visual(&motion, &rs, radii, &v.t, &v.shadow);
+        expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 &&
+                   v.shadow.mode == (lift ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD) &&
+                   v.shadow.radii.top_left == radii.top_left &&
+                   v.shadow.radii.top_right == radii.top_right &&
+                   v.shadow.radii.bottom_right == radii.bottom_right &&
+                   v.shadow.radii.bottom_left == radii.bottom_left,
+               "glow and lift preserve all four device-pixel radii at 200%", lift ? "lift" : "glow");
+        expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM) != 0 &&
+                   v.t.scale_x_q16 == 3 * ONE / 2 && v.t.scale_y_q16 == 3 * ONE / 2,
+               "the visual returns its layer scale without scaling corner radii", lift ? "lift" : "glow");
+        rmgui_layer_shadow_t probe = v.shadow;
+        probe.offset_x = probe.offset_y = probe.blur_px = 0;
+        probe.color = white;
+        probe.mode = RMGUI_DRAW_MODE_OVER;
+        memset(actual_pixels, 0, sizeof actual_pixels);
+        memset(expected_pixels, 0, sizeof expected_pixels);
+        memset(source_pixels, 0, sizeof source_pixels);
+        int ok = rmgui_layer_composite(&layer, &actual, &source, rect, clip, &v.t, &probe) == 0;
+        ok &= rmgui_draw_fill_rounded_corners(&source, (rmgui_rect_t){0, 0, EW, EH},
+            (rmgui_rect_t){0, 0, EW, EH}, radii, white, RMGUI_DRAW_MODE_OVER) == 0;
+        ok &= rmgui_layer_composite(&layer, &expected, &source, rect, clip, &v.t, NULL) == 0;
+        expect(ok && memcmp(actual_pixels, expected_pixels, sizeof actual_pixels) == 0,
+               "one layer transform scales the asymmetric shadow and fill identically", lift ? "lift" : "glow");
+    }
+    rmgui_layer_free(&layer);
 }
 
 /* ------------------------------------------------------------- constants */
@@ -1243,6 +1320,7 @@ int main(int argc, char **argv)
     check_shake_envelope();
     check_shake_retime();
     check_shadow_precedence();
+    check_asymmetric_shadow_radii();
     check_live_constants();
     check_levels_never_shake();
     check_progress();
@@ -1257,7 +1335,7 @@ int main(int argc, char **argv)
     if (failures != 0)
         return 1;
     printf("element_motion: split invariance, rest, zero motion, direct shake, "
-           "shake envelope, shake retime, shadow precedence, live constants, level "
+           "shake envelope, shake retime, shadow precedence, asymmetric radii, live constants, level "
            "contract, progress, sway lean, sway timing, sway rest, sway impulse "
            "swing, rest, split, add and drag PASS\n");
     return 0;

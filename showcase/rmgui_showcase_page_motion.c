@@ -4,13 +4,10 @@
  * elements painted through layer.h transforms. Part of the showcase host;
  * see rmgui_showcase_internal.h.
  *
- * Three columns: the curves (every rmgui_motion_ease_t plotted per pixel,
- * with a dot where each running tween is on its curve, two spring step
- * responses, the wave and the noise), the stage (a press shake, a refusal
- * shake on a DISABLED button, a pop-in badge, a hover pulse with an ADD
- * glow, a count-up, a sheet flash, the card that lifts, sways with the
- * pointer's velocity, rocks when kicked and springs into the slot it is
- * dropped on, and an identity pair), and a readout of every value.
+ * Three scrollable columns: the interactive rounded stage first, followed
+ * by the easing/spring/wave/noise curves and the live numeric readout.
+ * Radius, Corners and Cast change the same four-corner geometry used by
+ * the caller-painted card/Pulse face and the motion driver's shadow/glow.
  *
  * The Shake, Locked and Pulse buttons and the card's lift take their
  * interaction motion (shake, refusal, hover glow, lift scale and shadow)
@@ -45,6 +42,9 @@ enum {
     CELL_PIXEL,
     CELL_BOUNDS,
     CELL_KICK,
+    CELL_RADIUS,
+    CELL_CORNERS,
+    CELL_CAST,
     CELL_BUTTON_COUNT,
     CELL_CARD = CELL_BUTTON_COUNT,
     CELL_SLOT_A,
@@ -61,6 +61,7 @@ enum {
     /* Paints last in the page body: the card, above every neighbour, then
      * the sheet flash. */
     CELL_TOP,
+    CELL_VIEWPORT,
     CELL_COUNT,
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
@@ -72,14 +73,16 @@ typedef char rmgui_motion_curve_per_ease[
 static const char *const CELL_NAMES[CELL_COUNT] = {
     "shake",        "locked",         "pulse",        "score",
     "pop",          "flash",          "pixel",        "bounds",
-    "kick",         "card",           "slot-a",       "slot-b",
+    "kick",         "radius",         "corners",      "cast",
+    "card",         "slot-a",         "slot-b",
     "badge",        "score-value",    "identity-plain", "identity-layer",
     "curve-linear", "curve-in-quad",  "curve-out-quad", "curve-in-out-quad",
     "curve-out-back", "spring-plot",  "sine",         "noise",
-    "readout",      "top"};
+    "readout",      "top",            "motion-scroll"};
 
 static const char *const BUTTON_LABELS[CELL_BUTTON_COUNT] = {
-    "Shake", "Locked", "Pulse", "Score", "Pop", "Flash", "Pixel", "Bounds", "Kick"};
+    "Shake", "Locked", "Pulse", "Score", "Pop", "Flash", "Pixel", "Bounds", "Kick",
+    "Radius", "Corners", "Cast"};
 
 static const char CARD_LABEL[] = "Grab me";
 static const char BADGE_LABEL[] = "+1";
@@ -90,7 +93,7 @@ static const char IDENTITY_LABEL[] = "Same";
 #define FILTER_PREFIX (sizeof "RMGUI_LAYER_FILTER_" - 1u)
 
 /* Geometry, logical px: every use goes through dpx(). */
-#define BUTTON_W 88
+#define BUTTON_W 76
 #define PLOT_W 112
 /* The noise plot: one noise lattice step per NOISE_CELL_PX logical px. */
 #define NOISE_CELL_PX 14
@@ -107,16 +110,6 @@ static const char IDENTITY_LABEL[] = "Same";
 #define IDENTITY_W 88
 #define PLOT_PAD 2
 #define MARKER 5
-
-/* Every allocated layer's extent (the card, the badge, the pulse button)
- * fits RMGUI_LAYER_MAX_PX at the largest scale, so an allocation is never
- * refused for size. */
-_Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
-                   (BUTTON_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
-                   (BADGE_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
-                   (CARD_H * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
-                   (TOGGLE_H * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX,
-               "a motion layer outgrows RMGUI_LAYER_MAX_PX at the largest scale");
 
 /* Exhibit-only tween lifetimes and the pulse wave's period. */
 #define POP_IN_MS 380u
@@ -155,6 +148,8 @@ static struct {
     uint64_t motion_generation;
     int pop_shown, score_started, hovered, nearest, show_bounds;
     rmgui_motion_rng_t rng;
+    unsigned radius;
+    int asymmetric, no_cast;
     uint32_t rng_from; /* the g.seed the generator was seeded with */
     uint32_t refuse_seed;
     /* The interaction motion of the Shake, Locked and Pulse buttons and the
@@ -175,6 +170,7 @@ static struct {
     size_t nodes[CELL_COUNT];
     int built[CELL_COUNT];
     size_t root;
+    uint32_t scroll;
 } mo;
 
 static const rmgui_layer_transform_t IDENTITY = RMGUI_LAYER_IDENTITY;
@@ -199,27 +195,37 @@ static int spring_moving(const rmgui_motion_spring_t *spring)
     return rmgui_motion_spring_step(&probe, 1);
 }
 
-/* The corner radius the BUTTON painter gives its face, and so the page's
- * shadows and glows. */
+/* These caller-painted faces deliberately differ from the installed skin.
+ * The same device-pixel radius feeds their face and their motion cast. */
 static int face_radius(void)
 {
-    rmgui_style_resolved_t rs;
-    return resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0
-               ? rs.corner_radius : 0;
+    static const int radii[] = {0, 8, 18, 28};
+    return dpx(radii[mo.radius]);
 }
 
-/* The visual the driver gives `m` under the BUTTON record, whose corner
- * radius the shadow and glow take from the same record that paints the
- * buttons and the card. mo.motion is the record's motion until the style
- * is next edited. */
+static rmgui_corner_radii_t face_radii(int card)
+{
+    int r = card ? face_radius() : face_radius() * 2 / 3;
+    return mo.asymmetric ? (rmgui_corner_radii_t){r, r / 8, r * 2 / 3, 0} :
+                           SHOW(rmgui_corner_radii_uniform)(r);
+}
+
+/* Motion uses the installed BUTTON timing, with caller-owned face geometry
+ * passed explicitly so the cast and the painted corners cannot diverge. */
 static unsigned element_visual(const rmgui_element_motion_t *m, rmgui_layer_transform_t *t,
                                rmgui_layer_shadow_t *shadow)
 {
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
-        return SHOW(rmgui_element_motion_visual)(m, NULL, t, shadow);
+        return SHOW(rmgui_element_motion_visual)(m, NULL, face_radii(m == &mo.card_motion), t, shadow);
     rs.motion = mo.motion;
-    return SHOW(rmgui_element_motion_visual)(m, &rs, t, shadow);
+    unsigned flags = SHOW(rmgui_element_motion_visual)(m, &rs,
+        face_radii(m == &mo.card_motion), t, shadow);
+    if (mo.no_cast) {
+        shadow->color.a = 0;
+        flags &= ~RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
+    }
+    return flags;
 }
 
 /* `m`'s whole-pixel shake offset: its attention shake plus its refusal. */
@@ -329,7 +335,8 @@ static rmgui_rect_t card_bounds(rmgui_rect_t r)
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     int casts = card_transform(r, &t, &shadow);
-    return SHOW(rmgui_layer_bounds)(r, &t, casts ? &shadow : NULL, g.scale_percent);
+    return SHOW(rmgui_layer_bounds)(r, &t, casts ? &shadow : NULL,
+                                     casts ? shadow.blur_px : 0);
 }
 
 /* ------------------------------------------------------------- lifetime */
@@ -425,11 +432,11 @@ static int enter_motion(void)
     rmgui_style_resolved_t rs;
     memset(&mo, 0, sizeof mo);
     if (SHOW(rmgui_layer_alloc)(&mo.card_layer, dpx(CARD_W), dpx(CARD_H),
-                                g.scale_percent) != 0 ||
+                                dpx(16)) != 0 ||
         rmgui_layer_alloc(&mo.badge_layer, dpx(BADGE_W), dpx(TOGGLE_H),
-                          g.scale_percent) != 0 ||
+                          dpx(16)) != 0 ||
         rmgui_layer_alloc(&mo.pulse_layer, dpx(BUTTON_W), dpx(TOGGLE_H),
-                          g.scale_percent) != 0) {
+                          dpx(16)) != 0) {
         leave_motion();
         note_diagnostic("the motion page's layers could not be allocated");
         return -1;
@@ -458,6 +465,8 @@ static int enter_motion(void)
     finish(&mo.score, SCORE_MS, RMGUI_MOTION_EASE_LINEAR);
     finish(&mo.flash, FLASH_MS, RMGUI_MOTION_EASE_OUT_QUAD);
     mo.buttons[CELL_LOCKED].states = RMGUI_STYLE_STATE_DISABLED;
+    mo.radius = 2;
+    mo.asymmetric = 0;
     mo.slot = SLOT_A;
     mo.grab_x = dpx(CARD_W) / 2;
     mo.grab_y = dpx(CARD_H);
@@ -548,7 +557,7 @@ static int build_curves(int parent)
                      text_slot(NULL,
                                "A dot is a running tween. ONE=%d damping<=%d",
                                SHOW(RMGUI_MOTION_ONE),
-                               SHOW(RMGUI_MOTION_SPRING_DAMPING_MAX)));
+                               (int)UINT16_MAX));
 }
 
 static int build_stage(int parent)
@@ -559,13 +568,9 @@ static int build_stage(int parent)
      * badge with the five gaps between them. */
     int stage_w = 5 * dpx(BUTTON_W) + dpx(BADGE_W) + 5 * dpx(MARGIN);
 
-    if (add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, stage_w, 1, &column) != 0 ||
+    if (add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, stage_w, 0, &column) != 0 ||
         add_prose((int)column,
-                  "Shake shakes on activate; Locked is DISABLED, so a press "
-                  "is refused with a jitter; hover Pulse; Pop toggles the "
-                  "badge. Grab the card and throw it: it lifts, sways with "
-                  "the pointer's speed and springs into the slot it lands on; "
-                  "Kick rocks it with a sway impulse.") != 0 ||
+                  "Hover Pulse; drag Grab me; change Radius, Corners or Cast.") != 0 ||
         add_box((int)column, 3, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_button((int)row, CELL_SHAKE) != 0 || add_button((int)row, CELL_LOCKED) != 0 ||
         add_button((int)row, CELL_PULSE) != 0 || add_button((int)row, CELL_SCORE) != 0 ||
@@ -579,16 +584,13 @@ static int build_stage(int parent)
         add_slot((int)row, CELL_SLOT_A, SLOT_A) != 0 ||
         add_slot((int)row, CELL_SLOT_B, SLOT_B) != 0)
         return -1;
+    if (add_box((int)column, 8, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
+        add_button((int)row, CELL_RADIUS) != 0 ||
+        add_button((int)row, CELL_CORNERS) != 0 ||
+        add_button((int)row, CELL_CAST) != 0)
+        return -1;
     if (add_prose((int)column,
-                  text_slot(NULL,
-                            "The card's layer is %dx%d (RMGUI_LAYER_MAX_PX=%d), "
-                            "its shadow blur %d (RMGUI_LAYER_BLUR_MAX=%d) and its "
-                            "shadow's corner radius %d, the BUTTON face's own. "
-                            "Below: one button painted plainly, then through "
-                            "RMGUI_LAYER_IDENTITY.",
-                            dpx(CARD_W), dpx(CARD_H), SHOW(RMGUI_LAYER_MAX_PX),
-                            mo.motion.lift_shadow_blur_px,
-                            SHOW(RMGUI_LAYER_BLUR_MAX), face_radius())) != 0 ||
+                  "Radius 0/8/18/28; Corners equal/mixed. Plain / identity pair below.") != 0 ||
         add_box((int)column, 6, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_fixed((int)row, CELL_IDENTITY_PLAIN, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0 ||
         add_fixed((int)row, CELL_IDENTITY_LAYER, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0)
@@ -603,6 +605,10 @@ static int build_motion(int parent)
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t row =
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 7), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t viewport =
+        node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_scroll_t scroll = {0};
+    size_t viewport_index;
 
     if (!mo.entered && enter_motion() != 0)
         return -1;
@@ -612,16 +618,27 @@ static int build_motion(int parent)
     root.flex = 1;
     root.min_w = 0;
     root.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    /* The columns take the body's height, so a column's wrapped prose never
-     * outgrows the height it was measured at; a sheet too narrow for all
-     * three moves the readout under the others. */
+    /* Keep the interactive stage first; narrow/high-DPI sheets scroll the
+     * same exhibits instead of leaving the card below the sheet. */
     row.gap = dpx(MARGIN);
     row.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
-    row.flex = 1;
+    row.flex = 0;
     row.min_w = 0;
-    row.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&root, parent, &mo.root) != 0 || node_append(&row, (int)mo.root, &columns) != 0 ||
-        build_curves((int)columns) != 0 || build_stage((int)columns) != 0 ||
+    row.align = RMGUI_LAYOUT_ALIGN_START;
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll, &mo.scroll) != 0)
+        return -1;
+    viewport.scroll = mo.scroll;
+    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    viewport.flex = 1;
+    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&root, parent, &mo.root) != 0 ||
+        add_cell(&viewport, (int)mo.root, CELL_VIEWPORT) != 0)
+        return -1;
+    viewport_index = mo.nodes[CELL_VIEWPORT];
+    if (node_append(&row, (int)viewport_index, &columns) != 0 ||
+        build_stage((int)columns) != 0 || build_curves((int)columns) != 0 ||
         add_fixed((int)columns, CELL_READOUT, dpx(READOUT_W),
                   READOUT_LINES * rmgui_font_line_height(body_px())) != 0)
         return -1;
@@ -835,24 +852,63 @@ static void fixture_background(rmgui_fb_t *fixture, rmgui_rect_t original)
             rs.skin_origin_x - original.x, rs.skin_origin_y - original.y);
 }
 
+static void rounded_face(rmgui_target_t *target, int prepare,
+                         const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                         rmgui_rect_t clip, const char *label)
+{
+    if (label != CARD_LABEL && label != BUTTON_LABELS[CELL_PULSE]) {
+        showcase_rmgui_button_paint(target, prepare, &g.font, rs, rect, clip, label);
+        return;
+    }
+    rmgui_corner_radii_t radii = face_radii(label == CARD_LABEL);
+    rmgui_color_t color = rs->background;
+    if (rs->states & RMGUI_STYLE_STATE_PRESSED)
+        color = rmgui_motion_mix_color(color, rs->border, RMGUI_MOTION_ONE / 3);
+    if (radii.top_left == radii.top_right && radii.top_left == radii.bottom_right &&
+        radii.top_left == radii.bottom_left)
+        showcase_rmgui_draw_fill_rounded(target, prepare, rect, radii.top_left, color);
+    else if (!prepare)
+        (void)SHOW(rmgui_draw_fill_rounded_corners_to)(target,
+            show_scope_clip(target, clip), show_local_rect(target, rect),
+            radii, color, RMGUI_DRAW_MODE_OVER);
+    (void)showcase_rmgui_draw_stroke_rounded(target, prepare, clip, rect, radii,
+        dpx_q16(65536), rs->states & RMGUI_STYLE_STATE_FOCUSED ?
+        g.style.colors.focus : rs->border, RMGUI_DRAW_MODE_OVER);
+    int width = rmgui_font_measure(&g.font, label, strlen(label), rs->font_px);
+    showcase_rmgui_paint_text(target, prepare, &g.font, rect, clip,
+        rect.x + (rect.w - width) / 2,
+        rect.y + (rect.h - rmgui_font_line_height(rs->font_px)) / 2,
+        label, strlen(label), rs->font_px, rs->text);
+}
+
 static int paint_layer_button(rmgui_target_t *target, int prepare, rmgui_layer_t *layer,
     rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
     const rmgui_layer_shadow_t *shadow, const rmgui_style_resolved_t *rs, const char *label)
 {
     if (prepare) {
-        showcase_rmgui_button_paint(target, prepare, &g.font, rs, rect, clip, label);
+        rounded_face(target, prepare, rs, rect, clip, label);
         return 0;
     }
     if (target->kind == RMGUI_TARGET_RECORD) {
         if (show_scope_begin(target, rect, clip, transform, shadow) != 0)
             return -1;
-        showcase_rmgui_button_paint(target, 0, &g.font, rs, rect, clip, label);
+        rounded_face(target, 0, rs, rect, clip, label);
         show_scope_end(target);
     } else {
         rmgui_layer_target_t out;
+        if (shadow != NULL && shadow->blur_px > layer->max_blur_px) {
+            rmgui_layer_t replacement = {0};
+            int w = layer->surface.width > rect.w ? layer->surface.width : rect.w;
+            int h = layer->surface.height > rect.h ? layer->surface.height : rect.h;
+            if (rmgui_layer_alloc(&replacement, w, h, shadow->blur_px) != 0)
+                return -1;
+            rmgui_layer_free(layer);
+            *layer = replacement;
+        }
         if (rmgui_layer_begin(layer, target->destination.cpu, rect, clip, transform, shadow, &out) != 0)
             return -1;
-        rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, label);
+        rmgui_target_t local = rmgui_target_cpu(out.fb);
+        rounded_face(&local, 0, rs, out.rect, out.clip, label);
         rmgui_layer_end(layer);
     }
     return 0;
@@ -898,6 +954,7 @@ static void paint_pulse(rmgui_target_t *target, int prepare, const rmgui_layout_
     (void)prepare;
 
     pulse_glow(&glow);
+    rs->corner_radius = face_radii(0).top_left;
     rs->background = pulse_face(rs->background);
     /* The glow spills past the button's row, inside the page body. */
     (void)paint_layer_button(target, prepare, &mo.pulse_layer, node->rect, body_clip(), &IDENTITY,
@@ -1056,6 +1113,7 @@ static void paint_card(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
         states |= RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED;
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)states, &rs) != 0)
         return;
+    rs.corner_radius = face_radius();
     casts = card_transform(r, &t, &shadow);
     if (paint_layer_button(target, prepare, &mo.card_layer, r, clip, &t,
         casts ? &shadow : NULL, &rs, CARD_LABEL) != 0)
@@ -1219,6 +1277,10 @@ static void paint_motion(rmgui_target_t *target, int prepare, size_t index, cons
         return;
     }
     switch (cell) {
+    case CELL_VIEWPORT:
+        paint_scroll_default(target, prepare,
+            rmgui_layout_scroll_state(&g.kernel, mo.scroll), node->clip, &g.style);
+        break;
     case CELL_SPRING_PLOT:
     case CELL_SINE:
     case CELL_NOISE:
@@ -1291,6 +1353,15 @@ static void start(rmgui_motion_tween_t *t, uint32_t duration_ms, rmgui_motion_ea
 static void activate(int cell)
 {
     switch (cell) {
+    case CELL_RADIUS:
+        mo.radius = (mo.radius + 1) % 4;
+        break;
+    case CELL_CORNERS:
+        mo.asymmetric = !mo.asymmetric;
+        break;
+    case CELL_CAST:
+        mo.no_cast = !mo.no_cast;
+        break;
     case CELL_SHAKE:
         (void)SHOW(rmgui_element_motion_shake)(&mo.shake_motion, &mo.motion);
         break;
@@ -1436,6 +1507,12 @@ static int event_motion(size_t index, int cell, const rmgui_input_t *in)
         return 0;
     if (sync_style_motion() != 0)
         return 0;
+    if (cell == CELL_VIEWPORT || in->kind == RMGUI_INPUT_KIND_WHEEL) {
+        rmgui_input_result_t result = rmgui_scroll_input(
+            rmgui_layout_scroll_state(&g.kernel, mo.scroll), in);
+        note_result("motion-scroll", result);
+        return result.consumed;
+    }
     if (cell == CELL_CARD)
         return card_event(r, in);
     if (cell < 0 || cell >= CELL_BUTTON_COUNT)
@@ -1474,7 +1551,7 @@ static int hotspots_motion(void)
     for (cell = 0; cell <= CELL_SLOT_B; ++cell)
         if (push_cell(cell) != 0)
             return -1;
-    return 0;
+    return push_cell(CELL_VIEWPORT);
 }
 
 /* ------------------------------------------------------------- receipt */
@@ -1534,7 +1611,8 @@ const char *rmgui_showcase_motion_line(void)
         "clock=%lu moving=%d wake=%u shake=dx:%d,digest:%08lx refuse=dx:%d "
         "pop=scale:%ld,opacity:%d score=%d/%d flash=alpha:%d pulse=face:#%06lx "
         "card=rect:%d,%d,%d,%d,slot:%c,held:%d,offset:%ld,%ld,scale:%ld,rotation:%ld,"
-        "shadow:%d bounds=%d,%d,%d,%d hit_visual:%s identity_equal=%d filter=%s kicks=%u",
+        "shadow:%d bounds=%d,%d,%d,%d hit_visual:%s identity_equal=%d filter=%s kicks=%u "
+        "radii=%d,%d,%d,%d casts=%d",
         (unsigned long)g.clock_ms, motion_moving(), wake, shake_px(&mo.shake_motion),
         (unsigned long)mo.shake_digest, shake_px(&mo.locked_motion), (long)pop_scale(),
         pop_opacity(), score_shown(), SCORE_TO, flash_alpha(), (unsigned long)packed(face),
@@ -1543,7 +1621,8 @@ const char *rmgui_showcase_motion_line(void)
         casts ? shadow.color.a : 0, b.x, b.y, b.w, b.h, hit_visual(r, b), mo.identity_equal,
         name_tail(name_of(LAYER_FILTER_NAMES, NAMES_COUNT(LAYER_FILTER_NAMES), (int)t.filter),
                   FILTER_PREFIX),
-        mo.kicks);
+        mo.kicks, shadow.radii.top_left, shadow.radii.top_right,
+        shadow.radii.bottom_right, shadow.radii.bottom_left, !mo.no_cast);
     return g.line;
 }
 

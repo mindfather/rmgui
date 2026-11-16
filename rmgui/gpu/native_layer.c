@@ -315,6 +315,11 @@ static rmgui_native_result_t layer(rmgui__native_context_t *c)
     if (a.offset>c->stream->payload_bytes || bytes>c->stream->payload_bytes-a.offset)
         return RMGUI_NATIVE_INVALID;
     memcpy(&args,c->stream->payload+a.offset,bytes);
+    if (c->command->op==RMGUI_CMD_LAYER_SHADOW && args.shadow.color.a &&
+        (args.shadow.radii.top_left!=args.shadow.radii.top_right ||
+         args.shadow.radii.top_left!=args.shadow.radii.bottom_right ||
+         args.shadow.radii.top_left!=args.shadow.radii.bottom_left))
+        return RMGUI_NATIVE_REFUSED;
     if (!args.transform.opacity) return RMGUI_NATIVE_OK;
     rmgui__gpu_slot_id source=c->writer->counting ? RMGUI_GPU_SLOT_WHITE :
         c->resource_map[c->command->resource];
@@ -322,7 +327,7 @@ static rmgui_native_result_t layer(rmgui__native_context_t *c)
     if (c->command->op==RMGUI_CMD_LAYER_SHADOW && args.shadow.color.a) {
         rmgui_rect_t silhouette={0,0,c->command->rect.w,c->command->rect.h},bounds;
         rmgui__gpu_slot_id shadow;
-        result=rmgui__native_blur_layer_shadow(c,silhouette,args.shadow.corner_radius,
+        result=rmgui__native_blur_layer_shadow(c,silhouette,args.shadow.radii.top_left,
             args.shadow.blur_px,args.shadow.mode==RMGUI_DRAW_MODE_ADD,&shadow,&bounds);
         if (result!=RMGUI_NATIVE_OK) return result;
         result=rmgui__native_surface_shadow(c,shadow,bounds,c->command->rect,c->command->clip,

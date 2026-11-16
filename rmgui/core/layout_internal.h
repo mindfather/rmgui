@@ -2,7 +2,7 @@
  *
  * Tree invariants every unit relies on, established by rmgui_layout_add_*:
  * links index existing nodes; a node's children are all added after it;
- * depth <= RMGUI_LAYOUT_MAX_DEPTH; child_count <= RMGUI_LAYOUT_MAX_CHILDREN;
+ * depth is bounded by caller work storage;
  * leaves have no children and a SCROLL at most one; a GRID has a declared
  * grid; bound scroll/overlay handles name declared slots; resolved overlay
  * and fitted anchors index earlier nodes.
@@ -23,12 +23,16 @@
 
 #define RMGUI__LAYOUT_DIRTY_ARRANGE 1u
 #define RMGUI__LAYOUT_DIRTY_DESCENDANT 2u
+#define RMGUI__LAYOUT_DIRTY_LAYOUT 4u
 
 #define RMGUI__LAYOUT_FLAG_FOCUSABLE 1u
 #define RMGUI__LAYOUT_FLAG_HIDDEN 2u
 /* A LAYER with an anchored or fitted child: always re-arranged when reached,
  * because its children's placement reads other nodes' geometry. */
 #define RMGUI__LAYOUT_FLAG_ANCHORS 4u
+#define RMGUI__LAYOUT_FLAG_QUEUED 8u
+#define RMGUI__LAYOUT_FLAG_DAMAGE 16u
+#define RMGUI__LAYOUT_FLAG_DIRTY_LINK 32u
 
 #define RMGUI__LAYOUT_NO_KEY INT32_MIN
 
@@ -187,10 +191,27 @@ static inline rmgui_layout_snapshot_t *rmgui__layout_back(rmgui_layout_t *k)
     return &k->snapshots[k->front ^ 1u];
 }
 
+/* Reserves caller-owned scratch slots for one synchronous traversal frame.
+ * The caller restores work_used to its saved value on every return. */
+static inline int *rmgui__layout_work(rmgui_layout_t *k, size_t count)
+{
+    int *result;
+    if (count > k->work_capacity - k->work_used)
+        return NULL;
+    result = k->work + k->work_used;
+    k->work_used += count;
+    return result;
+}
+
+/* Adds one node to the current snapshot write set at most once. */
+void rmgui__layout_touch(rmgui_layout_t *k, size_t index);
+
 /* Records that node `index` must be arranged again and, when
  * `measure_changed`, that its measurement and every ancestor's must be
  * recomputed; ancestors learn that a descendant needs arranging. */
 void rmgui__layout_mark(rmgui_layout_t *k, size_t index, int measure_changed);
+/* Invalidates one attached semantic record after layout focus changes. */
+void rmgui__layout_a11y_focus(rmgui_layout_t *k, size_t index);
 /* Index of the node with `id`, or -1. */
 int rmgui__layout_find(const rmgui_layout_t *k, uint64_t id);
 
@@ -203,12 +224,10 @@ int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e, int scale_percent);
  * RMGUI__LAYOUT_UNBOUNDED axis does not limit it; with neither axis limiting
  * (max_bound included) it is 1. */
 int rmgui__layout_image_scale(const rmgui_layout_entry_t *e, int box_w, int box_h);
-/* Grid column widths for one inner width; widths has
- * RMGUI_LAYOUT_GRID_MAX_COLUMNS slots. */
+/* Grid column widths; widths has the declared column_count slots. */
 int rmgui__layout_grid_columns(rmgui_layout_t *k, size_t idx, int inner_w,
                                int *widths, size_t *out_count);
-/* Grid row heights (tallest cell per row) for resolved column widths;
- * heights has RMGUI_LAYOUT_MAX_CHILDREN slots. */
+/* Grid row heights; heights has at least the node's child_count slots. */
 int rmgui__layout_grid_rows(rmgui_layout_t *k, size_t idx, const int *widths,
                             size_t columns, int inner_h, int *heights, int *out_rows);
 /* Outer size of node `idx` under an (avail_w, avail_h) constraint, cached
@@ -240,9 +259,9 @@ int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_
  * both 0 when U+2026 alone does not fit. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
-                                   unsigned *out_bytes, uint8_t *out_ellipsis);
-/* Prepares the back snapshot for a pass: entries of nodes whose front entry
- * is valid are copied, all others reset to their id alone. */
+                                   size_t *out_bytes, uint8_t *out_ellipsis);
+/* Restores writes from a refused pass, or initializes the back snapshot
+ * for a structural change. Successful passes synchronize only their writes. */
 void rmgui__layout_snapshot_sync(rmgui_layout_t *k);
 /* Resets the back entries of the subtree at `idx` to their ids alone and
  * marks each node's own arrangement invalid. */

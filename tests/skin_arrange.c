@@ -225,7 +225,7 @@ static rmgui_rect_t expected_probe(const rmgui_window_frame_window_t *window,
     }
     return grip;
 }
-static struct { rmgui_rect_t rect; int axis; } expected_thumbs[2 * RMGUI_LAYOUT_MAX_SCROLLS + 3];
+static struct { rmgui_rect_t rect; int axis; } expected_thumbs[2 * SHOWCASE_SCROLL_CAPACITY + 3];
 static size_t expected_thumb_count;
 
 static void remember_thumb(rmgui_rect_t rect, int axis)
@@ -1158,8 +1158,9 @@ static void opaque_sheets(void)
         }
         rmgui_showcase_shutdown();
       }
-    printf("OPAQUE skins=3 pages=24 scales=100,200 settings=closed,open cases=%d "
-        "cpu_record_replay=byte-equal verdict=%s\n", checked, failures == before ? "PASS" : "FAIL");
+    printf("OPAQUE skins=3 pages=%d scales=100,200 settings=closed,open cases=%d "
+        "cpu_record_replay=byte-equal verdict=%s\n", RMGUI_SHOWCASE_PAGE_COUNT,
+        checked, failures == before ? "PASS" : "FAIL");
 cleanup:
     rmgui_target_discard(&stream);
     free(stream.commands); free(stream.payload); free(stream.resources);

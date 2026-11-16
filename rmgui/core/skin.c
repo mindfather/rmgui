@@ -25,13 +25,12 @@ static int image_valid(const rmgui_skin_image_t *image)
         image->sheet->width <= 0 || image->sheet->height <= 0 ||
         (uint64_t)image->sheet->width * (uint64_t)image->sheet->height > SIZE_MAX / 4)
         return 0;
-    for (i = 1; i < RMGUI_SKIN_NAME_CAP; ++i) {
+    for (i = 1; ; ++i) {
         unsigned char c = (unsigned char)image->name[i];
         if (c == 0) return 1;
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
             return 0;
     }
-    return 0;
 }
 
 int rmgui_skin_bind(const rmgui_skin_set_t *set,

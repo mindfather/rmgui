@@ -700,6 +700,7 @@ static const char *const LISTING[] = {
     "\t((rmgui_color_t){(r), (g), (b), 255})",
     "",
     "static rmgui_layout_t kernel;",
+    "static RMGUI_LAYOUT_STORAGE(storage, 3, 0, 0, 0, 128, 256, 8);",
     "static rmgui_font_t font;",
     "",
     "_Static_assert(PANEL_W > 0 && PANEL_H > 0, \"a panel needs an area\");",
@@ -726,7 +727,9 @@ static const char *const LISTING[] = {
     "",
     "\tif (rmgui_font_init(&font, ttf, bytes) != 0)",
     "\t\treturn -1;",
-    "\trmgui_layout_init(&kernel);",
+    "\t/* storage is owned alongside the retained kernel */",
+    "\tif (rmgui_layout_init(&kernel, &storage.storage) != 0)",
+    "\t\treturn -1;",
     "\trmgui_layout_set_text_measure(&kernel, rmgui_font_measure_layout, &font);",
     "",
     "\tcolumn.id = 1u;",
@@ -759,7 +762,7 @@ static const char *const LISTING[] = {
     "\t\t}",
     "\t}",
     "\tprintf(\"%zu nodes, %.1f%% of the cap\\n\", shot->node_count,",
-    "\t       100.0 * (double)shot->node_count / RMGUI_LAYOUT_MAX_NODES);",
+    "\t       100.0 * (double)shot->node_count / storage.storage.node_capacity);",
     "\treturn 0;",
     "}"};
 #define LISTING_LINES NAMES_COUNT(LISTING)
@@ -1414,7 +1417,7 @@ static int add_layer(rmgui_layout_node_t *node, int cell,
                      rmgui_layout_place_t placement, uint64_t anchor_id)
 {
     rmgui_layout_overlay_t overlay;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
 
     memset(&overlay, 0, sizeof overlay);
     overlay.anchor_id = anchor_id;

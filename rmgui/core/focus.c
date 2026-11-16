@@ -21,27 +21,47 @@ static int focusable(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, 
            (k->nodes[idx].flags & RMGUI__LAYOUT_FLAG_FOCUSABLE);
 }
 
-static void walk(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int idx,
+static void walk(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int root,
                  focus_walk_t *w)
 {
-    int child;
-    if (!shown(k, s, (size_t)idx))
-        return;
-    if (focusable(k, s, (size_t)idx)) {
-        if (w->first < 0)
-            w->first = idx;
-        w->last = idx;
-        if (w->found && w->after < 0)
-            w->after = idx;
-        if (!w->found && w->current && k->nodes[idx].id == w->current) {
-            w->found = 1;
-            w->before = w->previous;
+    int node = root;
+    while (node >= 0) {
+        int child = -1;
+        if (shown(k, s, (size_t)node)) {
+            if (focusable(k, s, (size_t)node)) {
+                if (w->first < 0)
+                    w->first = node;
+                w->last = node;
+                if (w->found && w->after < 0)
+                    w->after = node;
+                if (!w->found && w->current && k->nodes[node].id == w->current) {
+                    w->found = 1;
+                    w->before = w->previous;
+                }
+                w->previous = node;
+            }
+            child = k->nodes[node].first_child;
+            while (child >= 0 && k->nodes[child].overlay)
+                child = k->nodes[child].next_sibling;
         }
-        w->previous = idx;
+        if (child >= 0) {
+            node = child;
+            continue;
+        }
+        for (;;) {
+            int next;
+            if (node == root)
+                return;
+            next = k->nodes[node].next_sibling;
+            while (next >= 0 && k->nodes[next].overlay)
+                next = k->nodes[next].next_sibling;
+            if (next >= 0) {
+                node = next;
+                break;
+            }
+            node = k->nodes[node].parent;
+        }
     }
-    for (child = k->nodes[idx].first_child; child >= 0; child = k->nodes[child].next_sibling)
-        if (!k->nodes[child].overlay)
-            walk(k, s, child, w);
 }
 
 /* The scope under `root`: the frontmost POPUP or MODAL layer when one is
@@ -79,6 +99,7 @@ int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, rmgui_focus_direction_t
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
     focus_walk_t w = {0, -1, -1, -1, -1, -1, 0};
     size_t scope, i;
+    size_t previous = k ? k->focus_node : 0;
     int with_modeless, target;
     if (!s || root >= k->node_count ||
         (direction != RMGUI_FOCUS_DIRECTION_NEXT && direction != RMGUI_FOCUS_DIRECTION_PREVIOUS) ||
@@ -100,6 +121,11 @@ int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, rmgui_focus_direction_t
     if (target < 0)
         return -1;
     k->focus_node = (size_t)target + 1u;
+    if (previous != k->focus_node) {
+        if (previous)
+            rmgui__layout_a11y_focus(k, previous - 1u);
+        rmgui__layout_a11y_focus(k, (size_t)target);
+    }
     if (out_index)
         *out_index = (size_t)target;
     return 0;
@@ -117,11 +143,17 @@ int rmgui_focus_set(rmgui_layout_t *k, size_t index)
 {
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
     size_t scope;
+    size_t previous = k ? k->focus_node : 0;
     int with_modeless;
     if (!s || index >= k->node_count || scope_of(k, s, s->root, &scope, &with_modeless) != 0 ||
         !focusable(k, s, index) || !in_scope(k, s, index, scope, with_modeless))
         return -1;
     k->focus_node = index + 1u;
+    if (previous != k->focus_node) {
+        if (previous)
+            rmgui__layout_a11y_focus(k, previous - 1u);
+        rmgui__layout_a11y_focus(k, index);
+    }
     return 0;
 }
 
@@ -129,6 +161,8 @@ int rmgui_focus_clear(rmgui_layout_t *k)
 {
     if (!k)
         return -1;
+    if (k->focus_node)
+        rmgui__layout_a11y_focus(k, k->focus_node - 1u);
     k->focus_node = 0;
     return 0;
 }

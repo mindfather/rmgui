@@ -4,7 +4,7 @@
 
 #include "rmgui_showcase_internal.h"
 
-#define TOPIC_VIEW_MAX 4
+#define TOPIC_VIEW_MAX 5
 #define TOPIC_VIEW_CELL_BASE 4096
 #define TAG_BUTTON_VIEWS 32u
 #define TAG_TEXT_VIEWS 33u
@@ -72,6 +72,6 @@ int backdrops_scenes_live(void);
 extern const page_hooks_t BUTTON_PAGE, SHAPES_TOPIC, IMAGE_BUTTON_TOPIC;
 extern const page_hooks_t TEXTURES_TOPIC, RELIEF_TOPIC, RELIEF_BUTTON_TOPIC;
 extern const page_hooks_t DOCUMENT_TOPIC, TARGET_TOPIC;
-extern const page_hooks_t GRADIENTS_TOPIC, STROKES_TOPIC, SKINFILL_TOPIC;
+extern const page_hooks_t GRADIENTS_TOPIC, STROKES_TOPIC, SKINFILL_TOPIC, PATHS_TOPIC;
 
 #endif

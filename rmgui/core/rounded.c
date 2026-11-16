@@ -1,5 +1,7 @@
 #include "rounded.h"
 
+#include <limits.h>
+
 #include "draw_math.h"
 
 /* Unsigned 128-bit squares of coordinates smaller than 2^41. */
@@ -28,6 +30,27 @@ static int rmgui__compare(rmgui__wide_t a, rmgui__wide_t b)
     if (a.hi != b.hi)
         return a.hi > b.hi ? 1 : -1;
     return (a.lo > b.lo) - (a.lo < b.lo);
+}
+
+/* Portable 64 x 64 multiplication, and multiplication modulo 2^128.
+ * Glow polynomials and their rounding comparisons fit in 126 bits. */
+static rmgui__wide_t rmgui__product(uint64_t a, uint64_t b)
+{
+    uint64_t a0 = a & UINT32_MAX, a1 = a >> 32;
+    uint64_t b0 = b & UINT32_MAX, b1 = b >> 32;
+    uint64_t t = a0 * b0, w0 = t & UINT32_MAX;
+    t = a1 * b0 + (t >> 32);
+    uint64_t w1 = t & UINT32_MAX, w2 = t >> 32;
+    t = a0 * b1 + w1;
+    rmgui__wide_t out = {a1 * b1 + w2 + (t >> 32), (t << 32) + w0};
+    return out;
+}
+
+static rmgui__wide_t rmgui__scale(rmgui__wide_t value, uint64_t factor)
+{
+    rmgui__wide_t out = rmgui__product(value.lo, factor);
+    out.hi += value.hi * factor;
+    return out;
 }
 
 typedef struct {
@@ -116,6 +139,79 @@ static void rmgui__paint(rmgui_fb_t *fb, int x, int y, rmgui_color_t color,
     }
 }
 
+int rmgui_rect_inset(rmgui_rect_t rect, rmgui_insets_t insets,
+                      rmgui_rect_t *out)
+{
+    int64_t horizontal = (int64_t)insets.left + insets.right;
+    int64_t vertical = (int64_t)insets.top + insets.bottom;
+    int64_t x = (int64_t)rect.x + insets.left;
+    int64_t y = (int64_t)rect.y + insets.top;
+    if (out == NULL || rect.w < 0 || rect.h < 0 ||
+        insets.top < 0 || insets.right < 0 ||
+        insets.bottom < 0 || insets.left < 0 ||
+        horizontal > rect.w || vertical > rect.h ||
+        x < INT_MIN || x > INT_MAX || y < INT_MIN || y > INT_MAX)
+        return -1;
+    *out = (rmgui_rect_t){(int)x, (int)y, rect.w - (int)horizontal,
+                          rect.h - (int)vertical};
+    return 0;
+}
+
+int rmgui_draw_fill_rounded_corners(rmgui_fb_t *fb, rmgui_rect_t clip,
+                                     rmgui_rect_t rect,
+                                     rmgui_corner_radii_t radii,
+                                     rmgui_color_t color,
+                                     rmgui_draw_mode_t mode)
+{
+    int x0, y0, x1, y1;
+    if (fb == NULL ||
+        (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD))
+        return -1;
+    if (color.a == 0 || !rmgui__bounds(fb, clip, rect, 0, &x0, &y0, &x1, &y1))
+        return 0;
+    rmgui__rounded_t shape = rmgui__geometry(rect, radii);
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            int64_t sx = (int64_t)x * 256, sy = (int64_t)y * 256;
+            unsigned coverage = 256;
+            if (!rmgui__whole_pixel(&shape, sx, sy)) {
+                coverage = 0;
+                for (int j = 0; j < 16; ++j)
+                    for (int i = 0; i < 16; ++i)
+                        coverage += (unsigned)rmgui__inside(&shape,
+                            sx + 16 * i + 8, sy + 16 * j + 8);
+            }
+            rmgui__paint(fb, x, y, color, (color.a * coverage + 128) / 256, mode);
+        }
+    }
+    return 0;
+}
+
+int rmgui_draw_border_rect(rmgui_fb_t *fb, rmgui_rect_t clip,
+                             rmgui_rect_t rect, rmgui_insets_t widths,
+                             rmgui_color_t color, rmgui_draw_mode_t mode)
+{
+    int x0, y0, x1, y1;
+    rmgui_rect_t inner;
+    if (fb == NULL ||
+        (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD) ||
+        rmgui_rect_inset(rect, widths, &inner) != 0)
+        return -1;
+    if (color.a == 0 || !rmgui__bounds(fb, clip, rect, 0, &x0, &y0, &x1, &y1))
+        return 0;
+    int64_t right = (int64_t)inner.x + inner.w;
+    int64_t bottom = (int64_t)inner.y + inner.h;
+    for (int y = y0; y < y1; ++y) {
+        int middle = y >= inner.y && y < bottom;
+        for (int x = x0; x < x1; ++x) {
+            if (middle && x >= inner.x && x < right)
+                continue;
+            rmgui__paint(fb, x, y, color, color.a, mode);
+        }
+    }
+    return 0;
+}
+
 int rmgui_draw_stroke_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
                                rmgui_rect_t rect, rmgui_corner_radii_t radii,
                                int32_t width_q16, rmgui_color_t color,
@@ -156,21 +252,22 @@ int rmgui_draw_stroke_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
 }
 
 /* Outside distance rounded to Q8; -1 for interior/boundary or beyond B. */
-static int rmgui__distance(const rmgui__rounded_t *s, int64_t x, int64_t y, int b)
+static int64_t rmgui__distance(const rmgui__rounded_t *s,
+                               int64_t x, int64_t y, int64_t b)
 {
     int64_t qx, qy;
     int64_t radius = rmgui__corner(s, x, y, &qx, &qy);
     if (qx <= 0 || qy <= 0) {
         int64_t d = (qx > qy ? qx : qy) - radius;
-        return d > 0 && d < b ? (int)d : -1;
+        return d > 0 && d < b ? d : -1;
     }
     rmgui__wide_t sum = rmgui__squares(qx, qy);
     if (rmgui__compare(sum, rmgui__square((uint64_t)radius)) <= 0 ||
         rmgui__compare(sum, rmgui__square((uint64_t)(radius + b))) >= 0)
         return -1;
-    int low = 0, high = b;
+    int64_t low = 0, high = b;
     while (low + 1 < high) {
-        int mid = low + (high - low) / 2;
+        int64_t mid = low + (high - low) / 2;
         if (rmgui__compare(rmgui__square((uint64_t)(radius + mid)), sum) <= 0)
             low = mid;
         else
@@ -182,28 +279,50 @@ static int rmgui__distance(const rmgui__rounded_t *s, int64_t x, int64_t y, int 
     return low;
 }
 
+static unsigned rmgui__glow_alpha(uint64_t b, uint64_t d, unsigned alpha,
+                                  rmgui__wide_t denominator)
+{
+    if (b <= 64 * 256) {
+        uint64_t divisor = b * b * b;
+        uint64_t numerator = alpha * (b - d) * (b - d) * (b + 2 * d);
+        return (unsigned)((numerator + divisor / 2) / divisor);
+    }
+    rmgui__wide_t numerator = rmgui__scale(
+        rmgui__scale(rmgui__square(b - d), b + 2 * d), 2 * alpha);
+    unsigned low = 0, high = alpha;
+    while (low < high) {
+        unsigned mid = low + (high - low) / 2;
+        if (rmgui__compare(numerator,
+            rmgui__scale(denominator, 2 * mid + 1)) >= 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return low;
+}
+
 int rmgui_draw_glow_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
                              rmgui_rect_t rect, rmgui_corner_radii_t radii,
                              int blur, rmgui_color_t color,
                              rmgui_draw_mode_t mode)
 {
     int x0, y0, x1, y1;
-    if (fb == NULL || blur < 1 || blur > 64 ||
+    if (fb == NULL || blur < 1 ||
         (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD))
         return -1;
     if (color.a == 0 || !rmgui__bounds(fb, clip, rect, blur, &x0, &y0, &x1, &y1))
         return 0;
     rmgui__rounded_t shape = rmgui__geometry(rect, radii);
-    int64_t b = blur * 256, denominator = b * b * b;
+    int64_t b = (int64_t)blur * 256;
+    rmgui__wide_t denominator = rmgui__scale(rmgui__square((uint64_t)b), (uint64_t)b);
     for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
-            int d = rmgui__distance(&shape, (int64_t)x * 256 + 128,
-                                     (int64_t)y * 256 + 128, (int)b);
+            int64_t d = rmgui__distance(&shape, (int64_t)x * 256 + 128,
+                                         (int64_t)y * 256 + 128, b);
             if (d < 0 || d >= b)
                 continue;
-            int64_t numerator = (int64_t)color.a * (b - d) * (b - d) * (b + 2 * d);
             rmgui__paint(fb, x, y, color,
-                           (unsigned)((numerator + denominator / 2) / denominator), mode);
+                rmgui__glow_alpha((uint64_t)b, (uint64_t)d, color.a, denominator), mode);
         }
     return 0;
 }

@@ -13,10 +13,8 @@
 #include "style.h"
 #include "draw_target.h"
 
-/* Largest tab count of one strip; `disabled` has one bit per tab. */
-#define RMGUI_TAB_MAX 32
 /* The `hover` / `pressed` value meaning "no tab". */
-#define RMGUI_TAB_NONE 0xFFu
+#define RMGUI_TAB_NONE UINT32_MAX
 
 /*
  * One tab: nonzero ids, unique within the strip, of the tab's own focus
@@ -45,39 +43,42 @@ typedef enum {
  * Retained strip state, caller-owned, written by rmgui_tab_init,
  * rmgui_tab_viewport, rmgui_tab_select and rmgui_tab_input; the host reads
  * `selected`, `first_visible`, `visible_count`, sets or clears
- * RMGUI_STYLE_STATE_DISABLED in `states`, and may set or clear bits of
+ * RMGUI_STYLE_STATE_DISABLED in `states`, and may set or clear bytes of
  * `disabled` (disabling the selected tab leaves it selected).
  *
- * Invariants after a successful init: 1 <= count <= RMGUI_TAB_MAX;
+ * Invariants after a successful init: 1 <= count <= INT_MAX (input result index ceiling);
  * selected < count; 1 <= visible_count <= count;
  * first_visible <= selected < first_visible + visible_count and
  * first_visible + visible_count <= count; hover and pressed are a tab index
  * or RMGUI_TAB_NONE.
  */
 typedef struct {
-    rmgui_tab_item_t items[RMGUI_TAB_MAX];
-    uint64_t saved_focus[RMGUI_TAB_MAX]; /* focus to restore per panel, 0 none */
-    uint32_t disabled;                   /* bit i: tab i disabled */
-    uint8_t count, selected, first_visible, visible_count;
-    uint8_t hover;   /* tab under the pointer */
-    uint8_t pressed; /* tab the held press began on */
+    const rmgui_tab_item_t *items; /* borrowed identity array */
+    uint64_t *saved_focus; /* focus to restore per panel, 0 none */
+    uint8_t *disabled;                   /* byte i: tab i disabled */
+    size_t count, selected, first_visible, visible_count;
+    size_t hover;   /* tab under the pointer */
+    size_t pressed; /* tab the held press began on */
     uint8_t states;  /* strip FOCUSED (input), DISABLED (host) */
 } rmgui_tab_t;
 
 /*
- * Resets `self` to `count` tabs copied from `items`, `disabled_mask` bit i
- * disabling tab i, `selected` selected, every tab visible. Returns 0, or -1
- * (self unchanged) when self or items is NULL, count is 0 or above
- * RMGUI_TAB_MAX, disabled_mask has a bit >= count, selected >= count or is
- * disabled, or an id is 0 or repeated.
+ * Borrows count identities and caller-owned saved_focus/disabled arrays with
+ * capacity entries. Items and arrays must remain alive until the strip is
+ * retired; arrays must not alias one another or self. Disabled bytes are
+ * 0 or 1 and retained; saved_focus is cleared on success. Every tab starts
+ * visible. Returns 0, or -1 leaving self and storage unchanged for NULL,
+ * count outside 1..INT_MAX or above capacity, invalid disabled bytes,
+ * selected outside count or disabled, or zero/repeated tab/panel IDs.
  */
 int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
-                   size_t count, uint32_t disabled_mask, size_t selected);
+                   size_t count, uint64_t *saved_focus, uint8_t *disabled,
+                   size_t capacity, size_t selected);
 
 /*
  * Shows at most `capacity` tabs (0 counts as 1), moving first_visible the
  * least distance that keeps the selected tab visible. Precondition: self
- * initialized.
+ * initialized; NULL or an empty zeroed strip is a no-op.
  */
 void rmgui_tab_viewport(rmgui_tab_t *self, size_t capacity);
 
@@ -92,12 +93,12 @@ void rmgui_tab_viewport(rmgui_tab_t *self, size_t capacity);
 int rmgui_tab_select(rmgui_tab_t *self, size_t index, uint64_t leaving_focus,
                      rmgui_tab_focus_t focus, uint64_t *out_focus);
 
-/* Panel id of the selected tab. Precondition: self initialized. */
+/* Panel id of the selected tab; NULL or an empty strip returns zero. */
 uint64_t rmgui_tab_panel(const rmgui_tab_t *self);
 
 /*
  * Focus target to enter the selected panel with: its remembered focus, else
- * its first_focus (0: none). Precondition: self initialized.
+ * its first_focus (0: none). NULL or an empty strip returns zero.
  */
 uint64_t rmgui_tab_enter(const rmgui_tab_t *self);
 

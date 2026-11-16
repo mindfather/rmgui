@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 static rmgui_layout_t kernel;
+static RMGUI_LAYOUT_STORAGE(storage, 1, 0, 0, 0, 64, 0, 4);
 
 int main(int argc, char **argv)
 {
@@ -31,7 +32,8 @@ int main(int argc, char **argv)
         rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_BUTTON, 0, 16, 100, &rs) != 0)
         return 1;
     size = rmgui_button_measure(&font, &rs, "OK", 0);
-    rmgui_layout_init(&kernel);
+    if (rmgui_layout_init(&kernel, &storage.storage) != 0)
+        return 1;
     node.id = 1;
     node.kind = RMGUI_LAYOUT_NODE_KIND_FIXED;
     node.preferred_w = size.w;

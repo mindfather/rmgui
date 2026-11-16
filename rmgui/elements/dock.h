@@ -1,4 +1,4 @@
-/* Caller-owned, fixed-capacity docking tree. Rectangles are logical pixels. */
+/* Caller-owned, capacity-defined docking tree. Rectangles are logical pixels. */
 #ifndef RMGUI_DOCK_H
 #define RMGUI_DOCK_H
 
@@ -6,12 +6,8 @@
 #include <stdint.h>
 #include "geom.h"
 
-/* Maximum distinct window IDs in one dock. */
-#define RMGUI_DOCK_MAX_WINDOWS 32
-/* Maximum simultaneous split and group nodes. */
-#define RMGUI_DOCK_MAX_NODES 63
 /* No node, or append when passed as a tab insertion index. */
-#define RMGUI_DOCK_NONE 255u
+#define RMGUI_DOCK_NONE UINT32_MAX
 
 /* A window's destination; split directions are relative to target's group. */
 typedef enum {
@@ -27,18 +23,22 @@ typedef enum {
 /* A node's retained identity and latest arranged geometry. Read with node(). */
 typedef struct {
     rmgui_dock_kind_t kind;
-    uint8_t used, parent, first, second, floating, count, active;
+    uint8_t used, floating;
+    size_t parent, first, second, count, active;
     uint16_t ratio; /* First child's share, in thousandths (0..1000). */
-    uint64_t ids[RMGUI_DOCK_MAX_WINDOWS];
+    uint64_t *ids; /* borrowed node-local tab storage */
     uint32_t z; /* Floating stacking order; greatest is frontmost. */
     rmgui_rect_t frame; /* Exact floating frame, unaffected by clipping. */
     rmgui_rect_t rect, strip, content, splitter; /* Arranged, viewport-clipped. */
+    rmgui_rect_t allocation; /* Unclipped traversal geometry. */
+    rmgui_size_t minimum; /* Arranged subtree minimum. */
 } rmgui_dock_node_t;
 
 /* One window's membership, allocated content before chrome, per-ID aspect
  * lock, and latest arranged tab (zero rectangle for a singleton). */
 typedef struct {
-    uint8_t group, index, active, floating;
+    size_t group, index;
+    uint8_t active, floating;
     uint32_t z;
     rmgui_rect_t frame, tab, content;
     uint32_t aspect_width, aspect_height; /* Zero/zero means unlocked. */
@@ -48,24 +48,27 @@ typedef struct {
 typedef struct {
     uint64_t target;
     rmgui_dock_placement_t placement;
-    uint8_t index;
+    size_t index;
     rmgui_rect_t rect;
 } rmgui_dock_preview_t;
 
-/* Retained model and geometry, caller-owned; fields are read-only to callers.
- * Initialize before any other operation and mutate only through this API. */
+/* Caller-owned per-window aspect-lock storage, initialized by dock_init. */
 typedef struct {
-    rmgui_dock_node_t nodes[RMGUI_DOCK_MAX_NODES];
-    uint8_t root;
-    uint8_t window_count;
+    uint64_t id;
+    uint32_t width, height;
+} rmgui_dock_aspect_t;
+
+/* Retained model and geometry; fields are read-only to callers. Initialize
+ * before any other operation and mutate only through this API. */
+typedef struct {
+    rmgui_dock_node_t *nodes;
+    size_t node_capacity, window_capacity;
+    size_t root, window_count;
     uint32_t generation, z_top;
     rmgui_rect_t viewport;
     int title_height, tab_height, splitter_width;
     rmgui_size_t minimum;
-    struct {
-        uint64_t id;
-        uint32_t width, height;
-    } aspects[RMGUI_DOCK_MAX_WINDOWS];
+    rmgui_dock_aspect_t *aspects;
     struct {
         uint64_t id;
         uint32_t generation;
@@ -74,19 +77,27 @@ typedef struct {
     } drag;
 } rmgui_dock_t;
 
-/* Reset to an empty root. self must be non-NULL. */
-void rmgui_dock_init(rmgui_dock_t *self);
+/* Reset an empty root using caller-owned nodes, aspects[window_capacity],
+ * and ids[id_capacity]. Each node borrows window_capacity IDs from ids, so
+ * id_capacity must be at least node_capacity * window_capacity. All storage
+ * must remain alive, nonoverlapping, and unmodified until model retirement.
+ * Capacities are 1..INT_MAX (internal integer index ceiling). Returns 0, or
+ * -1 leaving model and storage unchanged for NULL, invalid capacities or
+ * insufficient ID storage. Add/move refuse unchanged on storage exhaustion. */
+int rmgui_dock_init(rmgui_dock_t *self, rmgui_dock_node_t *nodes,
+                    size_t node_capacity, uint64_t *ids, size_t id_capacity,
+                    rmgui_dock_aspect_t *aspects, size_t window_capacity);
 /* Add a nonzero unique ID. For an empty root use TAB with target 0; FLOAT
  * ignores target/index and requires positive frame. For other placements target
  * must identify a docked or floating group. Index is 0..count for TAB, or
  * RMGUI_DOCK_NONE to append. Return 0, or -1 with model unchanged. */
 int rmgui_dock_add(rmgui_dock_t *self, uint64_t id, uint64_t target,
-                   rmgui_dock_placement_t placement, uint8_t index,
+                   rmgui_dock_placement_t placement, size_t index,
                    rmgui_rect_t frame);
 /* Reposition an existing ID using add's destination rules; same-group TAB
  * index is interpreted after removing that ID. 0, or -1 unchanged. */
 int rmgui_dock_move(rmgui_dock_t *self, uint64_t id, uint64_t target,
-                    rmgui_dock_placement_t placement, uint8_t index,
+                    rmgui_dock_placement_t placement, size_t index,
                     rmgui_rect_t frame);
 /* Move the entire group containing source_id, preserving member order and
  * active selection. TAB merges at index (or appends at NONE); self TAB
@@ -95,7 +106,7 @@ int rmgui_dock_move(rmgui_dock_t *self, uint64_t id, uint64_t target,
  * leave the entire model unchanged. */
 int rmgui_dock_move_group(rmgui_dock_t *self, uint64_t source_id,
                           uint64_t target, rmgui_dock_placement_t placement,
-                          uint8_t index, rmgui_rect_t frame);
+                          size_t index, rmgui_rect_t frame);
 /* Remove ID, collapsing empty groups and their parent splits. 0, or -1 unchanged. */
 int rmgui_dock_remove(rmgui_dock_t *self, uint64_t id);
 /* Make ID its group's active tab. 0, or -1 unchanged for missing ID. */
@@ -127,8 +138,10 @@ int rmgui_dock_content_fit(const rmgui_dock_t *self, uint64_t id,
 int rmgui_dock_arrange(rmgui_dock_t *self, rmgui_rect_t viewport,
                        int title_height, int tab_height, int splitter_width,
                        rmgui_size_t minimum);
-/* Copy occupied node at slot; 0 on success, -1 for unused/out-of-range. */
-int rmgui_dock_node(const rmgui_dock_t *self, uint8_t slot, rmgui_dock_node_t *out);
+/* Copy occupied node at slot; ids borrows model storage and is valid only
+ * until the next model mutation. Return 0, or -1 with out unchanged for
+ * NULL, unused or out-of-range. */
+int rmgui_dock_node(const rmgui_dock_t *self, size_t slot, rmgui_dock_node_t *out);
 /* Resolve ID's membership/geometry; 0 on success, -1 for missing ID. */
 int rmgui_dock_window(const rmgui_dock_t *self, uint64_t id, rmgui_dock_window_t *out);
 /* Start a drag of this ID alone without changing membership; -1 for missing ID. */
@@ -152,10 +165,10 @@ void rmgui_dock_drag_cancel(rmgui_dock_t *self);
 /* Resize a split to pointer coordinate along its axis, respecting recursive
  * content minima; in undersized viewports both children remain nonnegative.
  * 0 on success, -1 unchanged on a non-split/unused slot. */
-int rmgui_dock_resize_split(rmgui_dock_t *self, uint8_t slot, int coordinate);
+int rmgui_dock_resize_split(rmgui_dock_t *self, size_t slot, int coordinate);
 /* Restore an exact saved split ratio (0..1000), for canceling a live splitter
  * gesture or applying caller-owned workspace state. Arrangement still enforces
  * content minima. 0 on success, -1 unchanged for invalid slot or ratio. */
-int rmgui_dock_split_ratio(rmgui_dock_t *self, uint8_t slot, uint16_t ratio);
+int rmgui_dock_split_ratio(rmgui_dock_t *self, size_t slot, uint16_t ratio);
 
 #endif /* RMGUI_DOCK_H */

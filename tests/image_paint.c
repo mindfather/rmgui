@@ -7,6 +7,7 @@
  * not cut, or a tint that is not applied each changes the bytes. */
 #include "rmgui/rmgui.h"
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -174,7 +175,8 @@ static void test_padded_cutouts(void)
         rmgui_layout_node_t decl = {0};
         const rmgui_layout_snapshot_node_t *node;
         size_t root;
-        rmgui_layout_init(&kernel);
+        RMGUI_LAYOUT_STORAGE(storage, 1, 0, 0, 0, 64, 0, 4);
+        assert(rmgui_layout_init(&kernel, &storage.storage) == 0);
         decl.id = 1; decl.kind = RMGUI_LAYOUT_NODE_KIND_IMAGE;
         decl.pad_l = decl.pad_r = 2; decl.pad_t = decl.pad_b = 1;
         decl.image_w = image.width; decl.image_h = image.height;
@@ -528,7 +530,8 @@ static void test_kernel_fits(void)
         rmgui_layout_node_t decl;
         const rmgui_layout_snapshot_node_t *node;
         size_t root = 0;
-        rmgui_layout_init(&kernel);
+        RMGUI_LAYOUT_STORAGE(storage, 1, 0, 0, 0, 64, 0, 4);
+        assert(rmgui_layout_init(&kernel, &storage.storage) == 0);
         memset(&decl, 0, sizeof decl);
         decl.id = 1;
         decl.kind = RMGUI_LAYOUT_NODE_KIND_IMAGE;
@@ -571,7 +574,8 @@ static void test_kernel_hidden_roots(void)
         rmgui_layout_node_t decl = {0};
         const rmgui_layout_snapshot_node_t *node;
         size_t root;
-        rmgui_layout_init(&kernel);
+        RMGUI_LAYOUT_STORAGE(storage, 1, 0, 0, 0, 64, 0, 4);
+        assert(rmgui_layout_init(&kernel, &storage.storage) == 0);
         decl.id = 1;
         decl.kind = kinds[i];
         decl.image_w = image.width;
@@ -723,7 +727,7 @@ static void test_prepared(void)
             invalid == 4 ? (rmgui_rect_t){0, 0, 84, 71} : sr;
         assert(rmgui_image_prepare(invalid == 8 ? NULL : &prepared,
             invalid == 9 ? NULL : &other, crop,
-            invalid == 1 ? 0 : invalid == 2 ? RMGUI_IMAGE_MAX_DIMENSION + 1 : 13,
+            invalid == 1 ? 0 : invalid == 2 ? INT_MAX : 13,
             11, 0, invalid == 5 ? NULL : invalid == 6 ? other.pixels + 1 :
             invalid == 7 ? other.pixels : storage + 1,
             invalid == 0 ? sizeof saved - 1 : sizeof storage - 2) == -1);
@@ -737,6 +741,19 @@ static void test_prepared(void)
     rmgui_fb_free(&expected);
 }
 
+static void test_prepare_without_default_caps(void)
+{
+    static uint8_t storage[16385 * 4];
+    uint8_t pixel_bytes[4] = {17, 39, 61, 83};
+    rmgui_fb_t source = {1, 1, pixel_bytes}, prepared = {0};
+    assert(rmgui_image_prepare(&prepared, &source, (rmgui_rect_t){0, 0, 1, 1},
+        16385, 1, 1, storage, sizeof storage) == 0);
+    assert(prepared.width == 16385 && prepared.height == 1 &&
+        prepared.pixels == storage);
+    for (size_t i = 0; i < sizeof storage; i += 4)
+        assert(memcmp(storage + i, pixel_bytes, 4) == 0);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--digest") == 0) {
@@ -746,6 +763,7 @@ int main(int argc, char **argv)
     test_nearest();
     test_filtered();
     test_clips();
+    test_prepare_without_default_caps();
     test_tint();
     test_corner_radius();
     test_shape();

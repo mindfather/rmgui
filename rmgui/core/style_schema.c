@@ -237,3 +237,171 @@ int rmgui_style_field_set_color(rmgui_style_snapshot_t *style,
     style->token_ref[row_index(field)]=0;
     return changed;
 }
+
+static int name_equal(const char *a, const char *b)
+{
+    if (!a || !b) return 0;
+    while (*a && *b && (*a == *b || (*a == '_' && *b == '-'))) {
+        ++a;
+        ++b;
+    }
+    return !*a && !*b;
+}
+
+const rmgui_style_field_t *rmgui_style_schema_find(const char *section,
+                                                  const char *name)
+{
+    size_t i;
+    for (i = 0; i < RMGUI_STYLE_SECTION_COUNT; ++i)
+        if (name_equal(section, SECTIONS[i].name))
+            return rmgui__style_schema_find((rmgui_style_section_t)i, name);
+    return NULL;
+}
+
+const rmgui_style_field_t *rmgui_style_schema_path(const char *path)
+{
+    const char *dot;
+    size_t i, length;
+    if (!path || !(dot = strchr(path, '.')) || strchr(dot + 1, '.')) return NULL;
+    length = (size_t)(dot - path);
+    for (i = 0; i < RMGUI_STYLE_SECTION_COUNT; ++i) {
+        size_t j;
+        const char *name = SECTIONS[i].name;
+        if (strlen(name) != length) continue;
+        for (j = 0; j < length; ++j)
+            if (path[j] != name[j] && !(path[j] == '_' && name[j] == '-')) break;
+        if (j == length)
+            return rmgui__style_schema_find((rmgui_style_section_t)i, dot + 1);
+    }
+    return NULL;
+}
+
+static int valid_row(const rmgui_style_field_t *row)
+{
+    uintptr_t address = (uintptr_t)(const void *)row;
+    uintptr_t first = (uintptr_t)(const void *)SCHEMA;
+    return address >= first && address - first < sizeof SCHEMA &&
+           (address - first) % sizeof SCHEMA[0] == 0;
+}
+
+static int value_error(char *error, size_t cap, const char *message)
+{
+    rmgui__style_copy_error(error, cap, message);
+    return -1;
+}
+
+int rmgui_style_value_get(const rmgui_style_snapshot_t *snapshot,
+                          const rmgui_style_field_t *row,
+                          rmgui_style_value_t *out, char *error, size_t error_cap)
+{
+    rmgui_style_value_t value = {0};
+    if (!snapshot || !out || (row && !valid_row(row)))
+        return value_error(error, error_cap, "invalid style value arguments");
+    if (!row) {
+        value.kind = RMGUI_STYLE_VALUE_SCHEME;
+        value.name = rmgui_style_scheme_name((rmgui_style_scheme_t)snapshot->scheme);
+        if (!value.name) return value_error(error, error_cap, "invalid scheme");
+    } else if ((value.reference = rmgui_style_field_reference(snapshot, row)) != NULL) {
+        if (!token_compatible(row, value.reference) ||
+            (row->kind == RMGUI_STYLE_FIELD_KIND_INT &&
+             (literal_int(snapshot, value.reference) < row->min ||
+              literal_int(snapshot, value.reference) > row->max)))
+            return value_error(error, error_cap, "invalid style token reference");
+        value.kind = RMGUI_STYLE_VALUE_REFERENCE;
+    } else if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        value.kind = RMGUI_STYLE_VALUE_COLOR;
+        value.color = rmgui_style_field_color(snapshot, row);
+    } else {
+        value.integer = rmgui_style_field_int(snapshot, row);
+        if (value.integer < row->min || value.integer > row->max)
+            return value_error(error, error_cap, "style integer outside schema range");
+        if (row->kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE) {
+            value.kind = RMGUI_STYLE_VALUE_TEXT_STYLE;
+            value.name = rmgui__style_text_names[value.integer];
+        } else if (row->kind == RMGUI_STYLE_FIELD_KIND_SPRING) {
+            value.kind = RMGUI_STYLE_VALUE_SPRING;
+            value.name = rmgui__style_spring_names[value.integer];
+        } else value.kind = RMGUI_STYLE_VALUE_INT;
+    }
+    *out = value;
+    rmgui__style_copy_error(error, error_cap, "");
+    return 0;
+}
+
+int rmgui_style_value_set(rmgui_style_snapshot_t *snapshot,
+                          const rmgui_style_field_t *row,
+                          const rmgui_style_value_t *value,
+                          char *error, size_t error_cap)
+{
+    int integer = 0;
+    size_t i;
+    if (!snapshot || !value || (row && !valid_row(row)))
+        return value_error(error, error_cap, "invalid style value arguments");
+    if (!row) {
+        rmgui_style_scheme_t scheme;
+        if (value->kind != RMGUI_STYLE_VALUE_SCHEME || !value->name)
+            return value_error(error, error_cap, "expected scheme name");
+        for (i = 0; i < RMGUI_STYLE_SCHEME_COUNT; ++i)
+            if (name_equal(value->name, rmgui_style_scheme_name((rmgui_style_scheme_t)i))) break;
+        scheme = (rmgui_style_scheme_t)i;
+        if (i == RMGUI_STYLE_SCHEME_COUNT || rmgui_style_scheme_apply(snapshot, scheme) != 0)
+            return value_error(error, error_cap, "unknown scheme name");
+    } else if (value->kind == RMGUI_STYLE_VALUE_REFERENCE) {
+        if (!valid_row(value->reference) ||
+            rmgui_style_field_set_reference(snapshot, row, value->reference) != 0)
+            return value_error(error, error_cap, "incompatible style token reference");
+    } else if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        if (value->kind != RMGUI_STYLE_VALUE_COLOR)
+            return value_error(error, error_cap, "expected colour value");
+        (void)rmgui_style_field_set_color(snapshot, row, value->color);
+    } else {
+        if (row->kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE) {
+            if (value->kind != RMGUI_STYLE_VALUE_TEXT_STYLE || !value->name)
+                return value_error(error, error_cap, "expected text-style name");
+            for (i = 0; i < RMGUI_STYLE_TEXT_COUNT; ++i)
+                if (name_equal(value->name, rmgui__style_text_names[i])) break;
+            if (i == RMGUI_STYLE_TEXT_COUNT)
+                return value_error(error, error_cap, "unknown text-style name");
+            integer = (int)i;
+        } else if (row->kind == RMGUI_STYLE_FIELD_KIND_SPRING) {
+            if (value->kind != RMGUI_STYLE_VALUE_SPRING || !value->name)
+                return value_error(error, error_cap, "expected spring name");
+            for (i = 0; i < RMGUI_STYLE_SPRING_COUNT; ++i)
+                if (name_equal(value->name, rmgui__style_spring_names[i])) break;
+            if (i == RMGUI_STYLE_SPRING_COUNT)
+                return value_error(error, error_cap, "unknown spring name");
+            integer = (int)i;
+        } else {
+            if (value->kind != RMGUI_STYLE_VALUE_INT)
+                return value_error(error, error_cap, "expected integer value");
+            integer = value->integer;
+        }
+        if (integer < row->min || integer > row->max)
+            return value_error(error, error_cap, "style integer outside schema range; clamping refused");
+        (void)rmgui_style_field_set_int(snapshot, row, integer);
+    }
+    rmgui__style_copy_error(error, error_cap, "");
+    return 0;
+}
+
+int rmgui_style_walk(const rmgui_style_snapshot_t *snapshot,
+                     rmgui_style_visit_fn visitor, void *user,
+                     char *error, size_t error_cap)
+{
+    size_t i;
+    rmgui_style_value_t value;
+    if (!visitor || rmgui_style_validate(snapshot, error, error_cap) != 0)
+        return value_error(error, error_cap, "invalid style walk arguments");
+    if (rmgui_style_value_get(snapshot, NULL, &value, error, error_cap) != 0) return -1;
+    if (visitor(user, "", "scheme", NULL, &value))
+        return value_error(error, error_cap, "style visitor refused value");
+    for (i = 0; i < STYLE_ROW_COUNT; ++i) {
+        const rmgui_style_field_t *row = &SCHEMA[i];
+        if (rmgui_style_value_get(snapshot, row, &value, error, error_cap) != 0) return -1;
+        if (visitor(user, SECTIONS[row->section].name,
+                    rmgui_style_field_name(row), row, &value))
+            return value_error(error, error_cap, "style visitor refused value");
+    }
+    rmgui__style_copy_error(error, error_cap, "");
+    return 0;
+}

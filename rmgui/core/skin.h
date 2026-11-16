@@ -7,10 +7,6 @@
 #include "geom.h"
 #include "draw_target.h"
 
-/* Sheet identifiers occupy at most 39 lowercase ASCII kebab-case bytes. */
-#define RMGUI_SKIN_NAME_CAP 40u
-/** Maximum declarations in a set; caller-provided capacities remain binding. */
-#define RMGUI_SKIN_MAX_ENTRIES 1280u
 /* Independent skin targets; values do not index style classes. */
 typedef enum {
     RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_DROPDOWN,
@@ -70,7 +66,7 @@ typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
  * layout that rounds the same logical length puts it, not exactly on it.
  * Art that must meet layout edges needs a tier at the painted scale. */
 typedef struct {
-    char sheet[RMGUI_SKIN_NAME_CAP];
+    const char *sheet; /* Borrowed NUL-terminated lowercase ASCII kebab-case. */
     rmgui_rect_t source;
     uint16_t left, top, right, bottom;
     uint16_t tier_percent;
@@ -79,7 +75,8 @@ typedef struct {
     uint8_t tint_kind, tint_role;
     rmgui_color_t tint;
 } rmgui_skin_t;
-/* Borrowed declarations sorted uniquely by target,part,states,tier_percent. */
+/* Borrowed declarations sorted uniquely by target,part,states,tier_percent.
+ * Sheet names have no library length limit; keep their storage alive too. */
 typedef struct { const rmgui_skin_t *entries; size_t count; } rmgui_skin_set_t;
 /* Named borrowed tight RGBA sheet; neither header nor pixels are modified. */
 typedef struct {
@@ -117,9 +114,11 @@ void rmgui_skin_cache_clear(rmgui_skin_cache_t *cache);
 rmgui_skin_cache_t *rmgui_skin_cache_scope(rmgui_skin_cache_t *cache);
 
 /* Validate sorted declarations, unique image names and source bounds, then
- * bind without allocation. Returns 0/-1; out is unchanged on error, scratch
- * unspecified. Scratch must not alias a published binding. Sheets are borrowed
- * read-only and must not alias painting destination storage. */
+ * bind without allocation. Only caller capacity limits the entry count.
+ * Returns 0/-1; out is unchanged on error, scratch unspecified. NULL storage
+ * is permitted only for empty tables. Scratch must not alias a published
+ * binding. Names, declarations and sheets are borrowed read-only and must
+ * remain alive; sheets must not alias painting destination storage. */
 int rmgui_skin_bind(const rmgui_skin_set_t *set,
                     const rmgui_skin_image_t *images, size_t image_count,
                     rmgui_skin_bound_t *scratch, size_t capacity,
@@ -165,15 +164,19 @@ int rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
                          rmgui_skin_target_t, rmgui_skin_part_t,
                          rmgui_style_states_t, rmgui_rect_t, rmgui_rect_t,
                          int, int);
-/* Unified schema-2/3 decode. Palette requires refs_out. Skin output and scratch
- * are required together to accept skins; empty skins permits zero capacity.
- * Returns 0/-1; snapshot/refs/set unchanged on failure, scratch unspecified.
- * Scratch must not alias an active declaration set. No sheets are loaded. */
-int rmgui_style_decode_with_assets_kdl(const char *text, size_t length,
+/* Unified schema-2/3 decode. Palette requires refs_out. Skin declarations and
+ * NUL-terminated sheet names are copied into caller scratch and name storage;
+ * keep both alive until the returned set and its bindings are retired.
+ * Empty skins permits NULL storage and zero capacities. Returns 0/-1 on
+ * invalid input or exhausted caller capacity; snapshot/refs/set unchanged on
+ * failure, both scratch areas unspecified. Neither may alias an active set.
+ * No sheets are loaded. max_bytes=0 selects RMGUI_STYLE_DEFAULT_MAX_BYTES. */
+int rmgui_style_decode_with_assets_kdl(const char *text, size_t length, size_t max_bytes,
                     const rmgui_style_palette_t *palette,
                     rmgui_style_snapshot_t *out,
                     rmgui_style_palette_refs_t *refs_out,
                     rmgui_skin_t *skin_scratch, size_t skin_capacity,
+                    char *skin_names, size_t skin_names_capacity,
                     rmgui_skin_set_t *skins_out,
                     char *error, size_t error_cap);
 /* Canonical schema-3 export preserving role identities and sorted declarations.

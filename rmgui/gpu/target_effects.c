@@ -53,6 +53,9 @@ static int gradient_call(rmgui_fb_t *fb, rmgui_target_op_t op,
     if (op == RMGUI_CMD_GRADIENT_LINEAR)
         return rmgui_gradient_linear(fb, clip, rect, p->from, p->to,
             stops, p->count, mode);
+    if (op == RMGUI_CMD_CONIC_GRADIENT)
+        return rmgui_gradient_conic(fb, clip, rect, p->from, p->to.x_q16,
+            stops, p->count, mode);
     return rmgui_gradient_radial(fb, clip, rect, p->from,
         p->to.x_q16, p->to.y_q16, stops, p->count, mode);
 }
@@ -68,7 +71,8 @@ static int gradient_to(rmgui_target_t *t, rmgui_target_op_t op,
     if (t->kind == RMGUI_TARGET_CPU)
         return gradient_call(t->destination.cpu, op, clip, rect, &p, stops, mode);
     rmgui_fb_t empty = {0};
-    if (gradient_call(&empty, op, clip, rect, &p, stops, mode) != 0)
+    if (gradient_call(&empty, op, clip, rect, &p, stops, mode) != 0 ||
+        (size_t)count > SIZE_MAX / sizeof *stops)
         return invalid(t, "gradient arguments");
     size_t offset = rmgui_target_payload(t, stops, (size_t)count * sizeof *stops,
         _Alignof(rmgui_gradient_stop_t));
@@ -96,6 +100,14 @@ int rmgui_gradient_radial_to(rmgui_target_t *t, rmgui_rect_t clip,
         (rmgui_draw_point_t){radius_x_q16, radius_y_q16}, stops, count, mode);
 }
 
+int rmgui_gradient_conic_to(rmgui_target_t *t, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_draw_point_t centre, int32_t angle_q16,
+    const rmgui_gradient_stop_t *stops, int count, rmgui_draw_mode_t mode)
+{
+    return gradient_to(t, RMGUI_CMD_CONIC_GRADIENT, clip, rect, centre,
+        (rmgui_draw_point_t){angle_q16, 0}, stops, count, mode);
+}
+
 static int rounded_call(rmgui_fb_t *fb, rmgui_target_op_t op,
     rmgui_rect_t clip, rmgui_rect_t rect, const rmgui_target_rounded_args_t *p,
     rmgui_draw_mode_t mode)
@@ -103,6 +115,9 @@ static int rounded_call(rmgui_fb_t *fb, rmgui_target_op_t op,
     if (op == RMGUI_CMD_STROKE_ROUNDED)
         return rmgui_draw_stroke_rounded(fb, clip, rect, p->radii,
             p->value, p->color, mode);
+    if (op == RMGUI_CMD_FILL_ROUNDED_CORNERS)
+        return rmgui_draw_fill_rounded_corners(fb, clip, rect, p->radii,
+            p->color, mode);
     return rmgui_draw_glow_rounded(fb, clip, rect, p->radii,
         p->value, p->color, mode);
 }
@@ -137,6 +152,81 @@ int rmgui_draw_glow_rounded_to(rmgui_target_t *t, rmgui_rect_t clip,
 {
     return rounded_to(t, RMGUI_CMD_GLOW_ROUNDED, clip, rect, radii,
         blur, color, mode);
+}
+
+int rmgui_draw_fill_rounded_corners_to(rmgui_target_t *t, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_corner_radii_t radii,
+    rmgui_color_t color, rmgui_draw_mode_t mode)
+{
+    return rounded_to(t, RMGUI_CMD_FILL_ROUNDED_CORNERS, clip, rect, radii,
+        0, color, mode);
+}
+
+int rmgui_draw_border_rect_to(rmgui_target_t *t, rmgui_rect_t clip,
+    rmgui_rect_t rect, rmgui_insets_t widths,
+    rmgui_color_t color, rmgui_draw_mode_t mode)
+{
+    if (t == NULL) return -1;
+    if (t->kind == RMGUI_TARGET_CPU)
+        return rmgui_draw_border_rect(t->destination.cpu, clip, rect, widths, color, mode);
+    rmgui_fb_t empty = {0};
+    if (rmgui_draw_border_rect(&empty, clip, rect, widths, color, mode) != 0)
+        return invalid(t, "border arguments");
+    rmgui_target_border_args_t p = {widths, color};
+    return record_value(t, RMGUI_CMD_RECT_BORDER, rect, clip, UINT32_MAX,
+        (unsigned)mode, &p, sizeof p, _Alignof(rmgui_target_border_args_t));
+}
+
+static int filtered_record(rmgui_target_t *t, rmgui_target_op_t op,
+    rmgui_rect_t clip, rmgui_rect_t dst, const rmgui_fb_t *sheet,
+    rmgui_rect_t src, rmgui_color_t tint, const void *value,
+    size_t bytes, size_t alignment)
+{
+    size_t offset = rmgui_target_payload(t, value, bytes, alignment);
+    if (offset == SIZE_MAX) return -1;
+    uint32_t id = rmgui_target_source(t, sheet, 0);
+    if (id == UINT32_MAX) return -1;
+    rmgui_draw_command_t *c = rmgui_target_command(t, op);
+    if (c == NULL) return -1;
+    rmgui_target_blit_args_t p = {src, tint, (uint32_t)offset};
+    c->resource = id;
+    c->rect = dst;
+    c->clip = clip;
+    memcpy(c->data, &p, sizeof p);
+    return 0;
+}
+
+int rmgui_draw_nine_patch_filtered_to(rmgui_target_t *t, rmgui_rect_t clip,
+    rmgui_rect_t dst, const rmgui_fb_t *sheet, rmgui_rect_t src,
+    const rmgui_nine_patch_t *patch, int scale, rmgui_color_t tint)
+{
+    if (t == NULL) return -1;
+    if (t->kind == RMGUI_TARGET_CPU)
+        return rmgui_draw_nine_patch_filtered(t->destination.cpu, clip, dst,
+            sheet, src, patch, scale, tint);
+    rmgui_fb_t empty = {0};
+    if (rmgui_draw_nine_patch_filtered(&empty, clip, dst, sheet, src, patch, scale, tint) != 0)
+        return invalid(t, "filtered nine-patch arguments");
+    rmgui_target_nine_args_t p = {*patch, scale};
+    return filtered_record(t, RMGUI_CMD_NINE_FILTERED, clip, dst, sheet, src,
+        tint, &p, sizeof p, _Alignof(rmgui_target_nine_args_t));
+}
+
+int rmgui_draw_tile_filtered_to(rmgui_target_t *t, rmgui_rect_t clip,
+    rmgui_rect_t dst, const rmgui_fb_t *sheet, rmgui_rect_t src,
+    int origin_x, int origin_y, int scale, rmgui_color_t tint)
+{
+    if (t == NULL) return -1;
+    if (t->kind == RMGUI_TARGET_CPU)
+        return rmgui_draw_tile_filtered(t->destination.cpu, clip, dst, sheet,
+            src, origin_x, origin_y, scale, tint);
+    rmgui_fb_t empty = {0};
+    if (rmgui_draw_tile_filtered(&empty, clip, dst, sheet, src,
+            origin_x, origin_y, scale, tint) != 0)
+        return invalid(t, "filtered tile arguments");
+    rmgui_target_tile_args_t p = {origin_x, origin_y, scale};
+    return filtered_record(t, RMGUI_CMD_TILE_FILTERED, clip, dst, sheet, src,
+        tint, &p, sizeof p, _Alignof(rmgui_target_tile_args_t));
 }
 
 static void backdrop_to(rmgui_target_t *t, rmgui_target_op_t op,
@@ -459,11 +549,13 @@ int rmgui__target_effect_valid(const rmgui_draw_stream_t *s,
         return 0;
     rmgui_fb_t empty = {0};
     switch ((rmgui_target_op_t)c->op) {
-    case RMGUI_CMD_GRADIENT_LINEAR: case RMGUI_CMD_GRADIENT_RADIAL: {
+    case RMGUI_CMD_GRADIENT_LINEAR: case RMGUI_CMD_GRADIENT_RADIAL:
+    case RMGUI_CMD_CONIC_GRADIENT: {
         rmgui_target_gradient_args_t p;
         if (c->flags > 1 || c->resource != UINT32_MAX ||
             !payload(s, c, &p, sizeof p, _Alignof(rmgui_target_gradient_args_t)) ||
-            p.count < 1 || p.count > 16 ||
+            p.count < 1 ||
+            (c->op == RMGUI_CMD_CONIC_GRADIENT && p.to.y_q16 != 0) ||
             !array_span(s, p.stops_offset, (size_t)p.count,
                 sizeof(rmgui_gradient_stop_t), _Alignof(rmgui_gradient_stop_t)))
             return 0;
@@ -471,12 +563,21 @@ int rmgui__target_effect_valid(const rmgui_draw_stream_t *s,
             &p, (const rmgui_gradient_stop_t *)(s->payload + p.stops_offset),
             (rmgui_draw_mode_t)c->flags) == 0;
     }
-    case RMGUI_CMD_STROKE_ROUNDED: case RMGUI_CMD_GLOW_ROUNDED: {
+    case RMGUI_CMD_STROKE_ROUNDED: case RMGUI_CMD_GLOW_ROUNDED:
+    case RMGUI_CMD_FILL_ROUNDED_CORNERS: {
         rmgui_target_rounded_args_t p;
         return c->flags <= 1 && c->resource == UINT32_MAX &&
             payload(s, c, &p, sizeof p, _Alignof(rmgui_target_rounded_args_t)) &&
+            (c->op != RMGUI_CMD_FILL_ROUNDED_CORNERS || p.value == 0) &&
             rounded_call(&empty, (rmgui_target_op_t)c->op, c->clip, c->rect,
                 &p, (rmgui_draw_mode_t)c->flags) == 0;
+    }
+    case RMGUI_CMD_RECT_BORDER: {
+        rmgui_target_border_args_t p;
+        return c->flags <= 1 && c->resource == UINT32_MAX &&
+            payload(s, c, &p, sizeof p, _Alignof(rmgui_target_border_args_t)) &&
+            rmgui_draw_border_rect(&empty, c->clip, c->rect, p.widths, p.color,
+                (rmgui_draw_mode_t)c->flags) == 0;
     }
     case RMGUI_CMD_BACKDROP_RADIAL: case RMGUI_CMD_BACKDROP_NOISE: {
         rmgui_target_backdrop_args_t p;
@@ -537,16 +638,23 @@ int rmgui__target_effect_replay(const rmgui_draw_stream_t *s,
     memcpy(&a, c->data, sizeof a);
     rmgui_draw_mode_t mode = (rmgui_draw_mode_t)c->flags;
     switch ((rmgui_target_op_t)c->op) {
-    case RMGUI_CMD_GRADIENT_LINEAR: case RMGUI_CMD_GRADIENT_RADIAL: {
+    case RMGUI_CMD_GRADIENT_LINEAR: case RMGUI_CMD_GRADIENT_RADIAL:
+    case RMGUI_CMD_CONIC_GRADIENT: {
         rmgui_target_gradient_args_t p;
         memcpy(&p, s->payload + a.offset, sizeof p);
         return gradient_call(dst, (rmgui_target_op_t)c->op, c->clip, c->rect, &p,
             (const rmgui_gradient_stop_t *)(s->payload + p.stops_offset), mode);
     }
-    case RMGUI_CMD_STROKE_ROUNDED: case RMGUI_CMD_GLOW_ROUNDED: {
+    case RMGUI_CMD_STROKE_ROUNDED: case RMGUI_CMD_GLOW_ROUNDED:
+    case RMGUI_CMD_FILL_ROUNDED_CORNERS: {
         rmgui_target_rounded_args_t p;
         memcpy(&p, s->payload + a.offset, sizeof p);
         return rounded_call(dst, (rmgui_target_op_t)c->op, c->clip, c->rect, &p, mode);
+    }
+    case RMGUI_CMD_RECT_BORDER: {
+        rmgui_target_border_args_t p;
+        memcpy(&p, s->payload + a.offset, sizeof p);
+        return rmgui_draw_border_rect(dst, c->clip, c->rect, p.widths, p.color, mode);
     }
     case RMGUI_CMD_BACKDROP_RADIAL: case RMGUI_CMD_BACKDROP_NOISE: {
         rmgui_target_backdrop_args_t p;

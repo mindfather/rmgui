@@ -6,9 +6,6 @@
 #include "draw.h"
 #include "paint.h"
 
-/* The most ticks the painter asks for per axis. */
-#define AXIS_MAX_TICKS 16
-
 static int64_t floor_div(int64_t a, int64_t d)
 {
     int64_t q = a / d;
@@ -137,15 +134,14 @@ static int to_int(int64_t v, int *out)
 
 static int64_t clamp_ticks(int64_t room)
 {
-    return room < 1 ? 1 : room > AXIS_MAX_TICKS ? AXIS_MAX_TICKS : room;
+    return room < 1 ? 1 : room > INT_MAX ? INT_MAX : room;
 }
 
 void rmgui_chart_axis_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                             const rmgui_chart_view_t *view, const rmgui_style_resolved_t *rs,
                             rmgui_font_t *font, int font_px)
 {
-    int32_t values[AXIS_MAX_TICKS];
-    uint32_t times[AXIS_MAX_TICKS];
+    int64_t value_first, value_step, time_first, time_step;
     size_t value_count, time_count;
     rmgui_rect_t target;
     int64_t span;
@@ -158,32 +154,32 @@ void rmgui_chart_axis_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect
         return;
     line_height = rmgui_font_line_height(font_px);
     span = (uint32_t)(view->t1 - view->t0);
-    value_count = rmgui_chart_ticks(view->v0, view->v1,
-                                    (int)clamp_ticks(rect.h / (2 * (int64_t)line_height)),
-                                    values, AXIS_MAX_TICKS);
-    time_count = rmgui_chart_time_ticks(view->t0, view->t1,
-                                        (int)clamp_ticks(rect.w / (6 * (int64_t)font_px)),
-                                        times, AXIS_MAX_TICKS);
+    value_count = (size_t)pick_step(view->v0, view->v1,
+        (int)clamp_ticks(rect.h / (2 * (int64_t)line_height)),
+        &value_first, &value_step);
+    time_count = (size_t)pick_step(view->t0, (int64_t)view->t0 + span,
+        (int)clamp_ticks(rect.w / (6 * (int64_t)font_px)),
+        &time_first, &time_step);
     for (size_t i = 0; i < value_count; ++i) {
         int y;
-        if (!to_int(axis_position(rect.y, (int64_t)view->v1 - values[i],
+        if (!to_int(axis_position(rect.y, (int64_t)view->v1 - (int32_t)(value_first + (int64_t)i * value_step),
                                   (int64_t)view->v1 - view->v0, rect.h), &y))
             continue;
         rmgui_draw_fill_rect_to(fb, rmgui_rect_intersect((rmgui_rect_t){rect.x, y, rect.w, 1}, target),
-                             values[i] == 0 ? rs->grid_strong : rs->grid);
+                             (int32_t)(value_first + (int64_t)i * value_step) == 0 ? rs->grid_strong : rs->grid);
     }
     for (size_t i = 0; i < time_count; ++i) {
         int x;
-        if (!to_int(axis_position(rect.x, (uint32_t)(times[i] - view->t0), span, rect.w), &x))
+        if (!to_int(axis_position(rect.x, (uint32_t)((uint32_t)(time_first + (int64_t)i * time_step) - view->t0), span, rect.w), &x))
             continue;
         rmgui_draw_fill_rect_to(fb, rmgui_rect_intersect((rmgui_rect_t){x, rect.y, 1, rect.h}, target),
                              rs->grid);
     }
     for (size_t i = 0; i < time_count; ++i) {
         char label[16];
-        size_t length = rmgui_chart_time_label(times[i], label, sizeof label);
+        size_t length = rmgui_chart_time_label((uint32_t)(time_first + (int64_t)i * time_step), label, sizeof label);
         int x, y;
-        if (!to_int(axis_position(rect.x, (uint32_t)(times[i] - view->t0), span, rect.w) + 2,
+        if (!to_int(axis_position(rect.x, (uint32_t)((uint32_t)(time_first + (int64_t)i * time_step) - view->t0), span, rect.w) + 2,
                     &x) ||
             !to_int((int64_t)rect.y + rect.h - line_height, &y))
             continue;

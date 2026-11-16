@@ -61,16 +61,6 @@ rmgui_color_t rmgui__style_palette_role(const rmgui_style_palette_t *palette, si
     memcpy(&color, (const unsigned char *)&palette->roles + role_offsets[role], sizeof color);
     return color;
 }
-int rmgui_style_palette_decode_kdl(const char *text, size_t length,
-                    rmgui_style_palette_t *out, char *error, size_t error_cap)
-{
-    return rmgui__style_palette_parse(text, length, out, error, error_cap);
-}
-size_t rmgui_style_palette_encode_kdl(const rmgui_style_palette_t *palette,
-                    char *out, size_t capacity)
-{
-    return rmgui__style_palette_write(palette, out, capacity);
-}
 int rmgui_style_palette_builtin(rmgui_style_scheme_t scheme, rmgui_style_palette_t *out)
 {
     rmgui_style_palette_t candidate;

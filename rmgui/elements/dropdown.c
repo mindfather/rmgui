@@ -1,6 +1,7 @@
 /* dropdown.c — dropdown state machine, measure and closed-row painter. */
 #include "dropdown.h"
 
+#include <limits.h>
 #include <string.h>
 
 #include "font.h"
@@ -24,7 +25,7 @@ static int contains(rmgui_rect_t r, int x, int y)
 static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
                                    int consumed)
 {
-    rmgui_input_result_t r;
+    rmgui_input_result_t r = {0};
     r.kind = kind;
     r.value = value;
     r.consumed = (unsigned char)consumed;
@@ -40,7 +41,7 @@ static void reveal(rmgui_dropdown_t *self)
         self->first_visible = self->highlighted;
     else if (self->highlighted - self->first_visible >= self->visible_rows)
         self->first_visible =
-            (uint16_t)(self->highlighted - self->visible_rows + 1u);
+            (size_t)(self->highlighted - self->visible_rows + 1u);
 }
 
 static void popup_open(rmgui_dropdown_t *self)
@@ -60,7 +61,7 @@ static void popup_close(rmgui_dropdown_t *self)
         self->capture = CAPTURE_NONE;
 }
 
-static rmgui_input_result_t pick(rmgui_dropdown_t *self, uint16_t option)
+static rmgui_input_result_t pick(rmgui_dropdown_t *self, size_t option)
 {
     self->selected = option;
     popup_close(self);
@@ -68,15 +69,15 @@ static rmgui_input_result_t pick(rmgui_dropdown_t *self, uint16_t option)
 }
 
 /* Popup option under (x, y), or RMGUI_DROPDOWN_NONE. */
-static uint16_t option_at(const rmgui_dropdown_t *self,
+static size_t option_at(const rmgui_dropdown_t *self,
                           const rmgui_rect_t *options, int x, int y)
 {
-    uint16_t row;
+    size_t row;
     if (!self->open || options == NULL)
         return RMGUI_DROPDOWN_NONE;
     for (row = 0; row < self->visible_rows; ++row)
         if (contains(options[row], x, y))
-            return (uint16_t)(self->first_visible + row);
+            return (size_t)(self->first_visible + row);
     return RMGUI_DROPDOWN_NONE;
 }
 
@@ -114,7 +115,7 @@ static rmgui_input_result_t press(rmgui_dropdown_t *self, int on_row)
 static rmgui_input_result_t release(rmgui_dropdown_t *self, int on_row)
 {
     uint8_t capture = self->capture;
-    uint16_t pressed = self->pressed;
+    size_t pressed = self->pressed;
 
     self->capture = CAPTURE_NONE;
     self->pressed = RMGUI_DROPDOWN_NONE;
@@ -170,8 +171,8 @@ static rmgui_input_result_t wheel(rmgui_dropdown_t *self, rmgui_rect_t row,
         first = 0;
     if (first > last_first)
         first = last_first;
-    if (first != self->first_visible) {
-        self->first_visible = (uint16_t)first;
+    if ((size_t)first != self->first_visible) {
+        self->first_visible = (size_t)first;
         self->hover = RMGUI_DROPDOWN_NONE;
     }
     return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
@@ -221,7 +222,7 @@ static rmgui_input_result_t key(rmgui_dropdown_t *self, rmgui_input_key_t key)
     target = highlight_target(self, key);
     if (target < 0)
         return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
-    self->highlighted = (uint16_t)target;
+    self->highlighted = (size_t)target;
     reveal(self);
     return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
 }
@@ -288,13 +289,13 @@ static int painted_differs(const rmgui_dropdown_t *a, const rmgui_dropdown_t *b)
 int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,
                         size_t visible_rows, size_t selected)
 {
-    if (self == NULL || count == 0 || count > RMGUI_DROPDOWN_MAX_OPTIONS ||
+    if (self == NULL || count == 0 || count > INT_MAX ||
         visible_rows == 0 || visible_rows > count || selected >= count)
         return -1;
     memset(self, 0, sizeof *self);
-    self->count = (uint16_t)count;
-    self->visible_rows = (uint16_t)visible_rows;
-    self->selected = self->highlighted = (uint16_t)selected;
+    self->count = (size_t)count;
+    self->visible_rows = (size_t)visible_rows;
+    self->selected = self->highlighted = (size_t)selected;
     self->hover = self->pressed = RMGUI_DROPDOWN_NONE;
     reveal(self);
     return 0;
@@ -336,6 +337,8 @@ rmgui_input_result_t rmgui_dropdown_input(rmgui_dropdown_t *self,
             r = focus(self, in->kind == RMGUI_INPUT_KIND_FOCUS_IN);
             break;
         case RMGUI_INPUT_KIND_TEXT:
+            break;
+        default:
             break;
         }
     }

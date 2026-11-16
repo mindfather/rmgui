@@ -1,3 +1,4 @@
+#include <rmgui/style_kdl.h>
 #include <rmgui/style_palette.h>
 #include <rmgui/skin.h>
 #include <rmgui/style_schema.h>
@@ -28,7 +29,7 @@ static void reject(const char *input)
     rmgui_style_palette_t p,before;
     char error[256];
     memset(&p,0xa5,sizeof p); before=p;
-    CHECK(rmgui_style_palette_decode_kdl(input,strlen(input),&p,error,sizeof error)==-1);
+    CHECK(rmgui_style_palette_decode_kdl(input,strlen(input), 0,&p,error,sizeof error)==-1);
     CHECK(memcmp(&p,&before,sizeof p)==0); CHECK(error[0]);
 }
 static void palette_codec(void)
@@ -36,7 +37,7 @@ static void palette_codec(void)
     rmgui_style_palette_t p,q;
     size_t n=palette_text("roles { panel 91 92 93 94; text \"#aabbccdd\"; }\nsyntax { keyword \"#123456\"; }",16);
     char error[256],tiny[5];
-    CHECK(rmgui_style_palette_decode_kdl(text,n,&p,error,sizeof error)==0);
+    CHECK(rmgui_style_palette_decode_kdl(text,n, 0,&p,error,sizeof error)==0);
     CHECK(p.base[0].r==1 && p.base[15].r==16 && p.base[15].a==31);
     CHECK(p.roles.panel.r==91 && p.roles.text.a==221 && p.syntax[1].a==255);
     CHECK(p.role_mask==((1u<<RMGUI_STYLE_ROLE_PANEL)|(1u<<RMGUI_STYLE_ROLE_TEXT)));
@@ -45,7 +46,7 @@ static void palette_codec(void)
     CHECK(n==strlen(encoded) && n>0 && strncmp(encoded,"schema 3\n",9)==0);
     CHECK(rmgui_style_palette_encode_kdl(&p,NULL,0)==n);
     CHECK(rmgui_style_palette_encode_kdl(&p,tiny,sizeof tiny)==n && tiny[4]==0);
-    CHECK(rmgui_style_palette_decode_kdl(encoded,n,&q,error,sizeof error)==0);
+    CHECK(rmgui_style_palette_decode_kdl(encoded,n, 0,&q,error,sizeof error)==0);
     CHECK(memcmp(p.base,q.base,sizeof p.base)==0 && p.role_mask==q.role_mask && p.syntax_mask==q.syntax_mask);
     CHECK(eq(p.roles.panel,q.roles.panel) && eq(p.roles.text,q.roles.text) && eq(p.syntax[1],q.syntax[1]));
     palette_text("base00 1 2 3 4",16); reject(text);
@@ -68,8 +69,8 @@ static void palette_codec(void)
     reject("schema 2\npalette {}\n"); reject("schema 4\npalette {}\n");
     reject("schema 3\nscheme default\npalette {}\n");
     reject("palette {}\n"); reject("schema 3\npalette x {}\n");
-    CHECK(rmgui_style_palette_decode_kdl(NULL,0,&p,NULL,0)==-1);
-    CHECK(rmgui_style_palette_decode_kdl("schema 3",8,NULL,NULL,0)==-1);
+    CHECK(rmgui_style_palette_decode_kdl(NULL,0, 0,&p,NULL,0)==-1);
+    CHECK(rmgui_style_palette_decode_kdl("schema 3",8, 0,NULL,NULL,0)==-1);
     p.role_mask=0x8000; CHECK(rmgui_style_palette_encode_kdl(&p,encoded,sizeof encoded)==0);
 }
 static void builtin_overlays(void)
@@ -124,10 +125,10 @@ static void bindings(void)
     p.base[0]=(rmgui_color_t){1,2,3,4}; p.roles.background=(rmgui_color_t){201,202,203,204};
     p.base[1]=(rmgui_color_t){5,6,7,8}; p.roles.panel=(rmgui_color_t){91,92,93,94};
     n=rmgui_style_palette_encode_kdl(&p,text,sizeof text);
-    CHECK(rmgui_style_palette_decode_kdl(text,n,&p,error,sizeof error)==0);
+    CHECK(rmgui_style_palette_decode_kdl(text,n, 0,&p,error,sizeof error)==0);
     n=rmgui_style_palette_encode_kdl(&q,text,sizeof text);
-    CHECK(rmgui_style_palette_decode_kdl(text,n,&q,error,sizeof error)==0);
-    CHECK(rmgui_style_decode_with_assets_kdl(interface,strlen(interface),&p,&a,&refs,NULL,0,NULL,error,sizeof error)==0);
+    CHECK(rmgui_style_palette_decode_kdl(text,n, 0,&q,error,sizeof error)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(interface,strlen(interface), 0,&p,&a,&refs,NULL,0,NULL,0,NULL,error,sizeof error)==0);
     CHECK(eq(a.colors.background,p.base[0]) && eq(a.colors.panel,p.roles.panel));
     CHECK(eq(a.colors.accent,p.base[13]) && a.colors.focus.a==10);
     CHECK(refs.roles[0].kind==RMGUI_STYLE_PALETTE_SLOT && refs.roles[1].kind==RMGUI_STYLE_PALETTE_ROLE);
@@ -138,9 +139,9 @@ static void bindings(void)
     CHECK(memcmp(a.token_ref,b.token_ref,sizeof a.token_ref)==0 && memcmp(&a.button,&b.button,sizeof a.button)==0);
     n=rmgui_style_encode_with_assets_kdl(&a,&refs,NULL,encoded,sizeof encoded);
     CHECK(n && strstr(encoded,"background base00") && strstr(encoded,"panel role-panel") && strstr(encoded,"accent base0d"));
-    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,&p,&b,&again,NULL,0,NULL,error,sizeof error)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n, 0,&p,&b,&again,NULL,0,NULL,0,NULL,error,sizeof error)==0);
     CHECK(memcmp(&refs,&again,sizeof refs)==0 && memcmp(&a,&b,sizeof a)==0);
-    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,&q,&b,&again,NULL,0,NULL,error,sizeof error)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n, 0,&q,&b,&again,NULL,0,NULL,0,NULL,error,sizeof error)==0);
     CHECK(eq(b.colors.background,q.base[0]) && eq(b.colors.panel,q.roles.panel) && memcmp(&refs,&again,sizeof refs)==0);
     before=b;
     for(i=0;i<4;++i) {
@@ -162,7 +163,7 @@ static void bindings(void)
     CHECK(rmgui_style_palette_syntax(&q,RMGUI_STYLE_SYNTAX_COUNT,&color)==-1);
     CHECK(rmgui_style_palette_apply(NULL,&p,&refs)==-1 && rmgui_style_palette_apply(&b,NULL,&refs)==-1 && rmgui_style_palette_apply(&b,&p,NULL)==-1);
     CHECK(rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_COUNT,&q)==-1 && rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_DEFAULT,NULL)==-1);
-    CHECK(rmgui_style_decode_kdl(interface,strlen(interface),&b,error,sizeof error)==-1 && strstr(error,"rmgui_style_decode_with_assets_kdl"));
+    CHECK(rmgui_style_decode_kdl(interface,strlen(interface), 0,&b,error,sizeof error)==-1 && strstr(error,"rmgui_style_decode_with_assets_kdl"));
 }
 static void fallback_and_failures(void)
 {
@@ -201,13 +202,13 @@ static void fallback_and_failures(void)
     CHECK(rmgui_style_palette_syntax(&p,RMGUI_STYLE_SYNTAX_PLAIN,&color)==0 && eq(color,p.roles.text));
     before=a; refs_before=refs; set=(rmgui_skin_set_t){NULL,17}; set_before=set;
     for(i=0;i<sizeof bad_text/sizeof bad_text[0];++i) {
-        CHECK(rmgui_style_decode_with_assets_kdl(bad_text[i],strlen(bad_text[i]),&p,&a,&refs,NULL,0,&set,error,sizeof error)==-1);
+        CHECK(rmgui_style_decode_with_assets_kdl(bad_text[i],strlen(bad_text[i]), 0,&p,&a,&refs,NULL,0,NULL,0,&set,error,sizeof error)==-1);
         CHECK(memcmp(&a,&before,sizeof a)==0 && memcmp(&refs,&refs_before,sizeof refs)==0 && set.count==set_before.count && set.entries==set_before.entries);
     }
-    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\n",9,&p,&a,NULL,NULL,0,NULL,error,sizeof error)==-1);
+    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\n",9, 0,&p,&a,NULL,NULL,0,NULL,0,NULL,error,sizeof error)==-1);
     CHECK(memcmp(&a,&before,sizeof a)==0);
     n=(size_t)snprintf(text,sizeof text,"scheme gruvbox-dark\ncolors { panel base01; raised panel; }\nschema 3\n");
-    CHECK(rmgui_style_decode_with_assets_kdl(text,n,&p,&a,&refs,NULL,0,NULL,error,sizeof error)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(text,n, 0,&p,&a,&refs,NULL,0,NULL,0,NULL,error,sizeof error)==0);
     CHECK(eq(a.colors.panel,p.base[1]) && eq(a.colors.raised,p.base[1]));
     CHECK(refs.roles[RMGUI_STYLE_ROLE_RAISED].kind==RMGUI_STYLE_PALETTE_LITERAL && a.scheme==RMGUI_STYLE_SCHEME_DEFAULT);
 }

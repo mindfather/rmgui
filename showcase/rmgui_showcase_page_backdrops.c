@@ -759,7 +759,7 @@ static const char *readout(int cell)
     case CELL_TILES:
         return text_slot(NULL, "tiles %d px at %s px/s", pattern_side(), rate(PATTERN_MS, 0));
     case CELL_RAMPS:
-        return text_slot(NULL, "3, 3 and 6 stops of %d", SHOW(RMGUI_BACKDROP_STOPS_MAX));
+        return text_slot(NULL, "3, 3 and 6 borrowed stops; uint8_t indices");
     default:
         return NULL;
     }
@@ -801,15 +801,17 @@ static int add_grid(int parent)
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE), RMGUI_LAYOUT_NODE_KIND_GRID);
     rmgui_layout_grid_t grid;
-    uint16_t handle = 0;
+    static const rmgui_layout_grid_column_t column = {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, 1};
+    static rmgui_layout_grid_column_t columns[GRID_COLUMNS];
+    uint32_t handle = 0;
     size_t index = 0;
     int i;
 
     memset(&grid, 0, sizeof grid);
     grid.column_count = GRID_COLUMNS;
+    grid.columns = columns;
     for (i = 0; i < GRID_COLUMNS; ++i) {
-        grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-        grid.columns[i].value = 1;
+        columns[i] = column;
     }
     grid.column_gap = dpx(MARGIN);
     grid.row_gap = dpx(ROW_GAP);

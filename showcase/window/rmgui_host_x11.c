@@ -424,7 +424,7 @@ static void receive_paste(const XSelectionEvent *event)
 
     if (event->property == None)
         return;
-    if (XGetWindowProperty(dpy, win, event->property, 0, RMGUI_STYLE_MAX_BYTES / 4, True,
+    if (XGetWindowProperty(dpy, win, event->property, 0, RMGUI_STYLE_DEFAULT_MAX_BYTES / 4, True,
                            AnyPropertyType, &type, &format, &count, &after, &data) != Success)
         return;
     if (data != NULL && type == atom_utf8 && format == 8) {
@@ -544,13 +544,13 @@ static void import_file(const char *path)
     }
     /* One byte past the cap, so the decoder refuses an oversized file with
      * its own diagnostic instead of reading a truncated one. */
-    text = malloc(RMGUI_STYLE_MAX_BYTES + 2u);
+    text = malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 2u);
     if (text == NULL) {
         (void)fclose(in);
         say("out of memory for the import");
         return;
     }
-    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES + 1u, in);
+    got = fread(text, 1, RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u, in);
     if (ferror(in)) {
         say("could not read the chosen file");
     } else {

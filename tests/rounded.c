@@ -191,6 +191,10 @@ static void check_oracles(rmgui_fb_t *fb)
             for (int blur = 1; blur <= 64; blur *= 4)
                 check_scene(fb, (rmgui_rect_t){-3, 8, 41, 33},
                     (rmgui_rect_t){2, 3, 91, 79}, cases[k], 0, blur, add);
+            const int large_blurs[] = {65, 256, 1024};
+            for (unsigned n = 0; n < sizeof large_blurs / sizeof large_blurs[0]; ++n)
+                check_scene(fb, (rmgui_rect_t){-3, 8, 41, 33},
+                    (rmgui_rect_t){2, 3, 91, 79}, cases[k], 0, large_blurs[n], add);
         }
     for (int scale = 1; scale <= 4; scale *= 2) {
         rmgui_corner_radii_t r = {scale, 2 * scale, 3 * scale, 4 * scale};
@@ -220,7 +224,7 @@ static void check_refusals(rmgui_fb_t *fb)
     int widths[] = {0, -1, INT_MIN, 10 * ONE + 1, INT_MAX};
     for (unsigned i = 0; i < sizeof widths / sizeof widths[0]; ++i)
         assert(rmgui_draw_stroke_rounded(fb, ALL, box, r, widths[i], INK, RMGUI_DRAW_MODE_OVER) == -1);
-    int blurs[] = {0, -1, INT_MIN, 65, INT_MAX};
+    int blurs[] = {0, -1, INT_MIN};
     for (unsigned i = 0; i < sizeof blurs / sizeof blurs[0]; ++i)
         assert(rmgui_draw_glow_rounded(fb, ALL, box, r, blurs[i], INK, RMGUI_DRAW_MODE_ADD) == -1);
     assert(rmgui_draw_stroke_rounded(fb, ALL, box, r, ONE, INK, (rmgui_draw_mode_t)99) == -1);

@@ -483,12 +483,12 @@ static int load_text(const char *path,
 
     if (in == NULL)
         return -1;
-    text = (char *)malloc(RMGUI_STYLE_MAX_BYTES + 1u);
+    text = (char *)malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 1u);
     if (text == NULL) {
         (void)fclose(in);
         return -1;
     }
-    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES, in);
+    got = fread(text, 1, RMGUI_STYLE_DEFAULT_MAX_BYTES, in);
     if (ferror(in)) {
         (void)fclose(in);
         free(text);

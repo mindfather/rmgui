@@ -1,4 +1,4 @@
-/* image_fill.h — allocation-free, nearest-neighbour RGBA8 sheet painters. */
+/* image_fill.h — allocation-free nearest and bilinear RGBA8 sheet painters. */
 #ifndef RMGUI_IMAGE_FILL_H
 #define RMGUI_IMAGE_FILL_H
 
@@ -80,5 +80,36 @@ int rmgui_draw_tile(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
                     const rmgui_fb_t *sheet, rmgui_rect_t src,
                     int origin_x, int origin_y, int scale_percent,
                     rmgui_color_t tint);
+
+/*
+ * Bilinear variants of the painters above: identical arguments, geometry,
+ * validation, ownership, tint, straight-over, clipping and return rules.
+ * No allocation or floating point; work is bounded by visible pixels.
+ *
+ * A stretched axis uses u = i*(S-1)/(D-1), or 0 when D == 1. A tiled axis
+ * uses u = floor_mod(position-origin, period)*S/period. Let j = floor(u)
+ * and f = floor((u-j)*65536). The near neighbor is j; the far neighbor
+ * is j+1, clamped to S-1 for stretching and wrapped to 0 for tiling.
+ * Each nine-patch region is filtered independently; neighbors never cross
+ * its source boundary. Thus repeated edges wrap, stretched borders clamp,
+ * and adjacent sheet sprites cannot bleed into the selected source.
+ *
+ * With Q16 fractions fx, fy, the four integer weights are products of
+ * {65536-fx, fx} and {65536-fy, fy}, summing to 2^32. Let A = sum(w*a)
+ * and C = sum(w*a*c) for each RGB channel. The straight sample is alpha
+ * round(A/2^32), RGB round(C/A), halves up; A == 0 is transparent black.
+ * Tint is applied after this premultiplied interpolation, then the sample
+ * composites once. Transparent source RGB cannot bleed into visible RGB.
+ */
+int rmgui_draw_nine_patch_filtered(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                                   const rmgui_fb_t *sheet, rmgui_rect_t src,
+                                   const rmgui_nine_patch_t *patch, int scale_percent,
+                                   rmgui_color_t tint);
+
+/* Repeated bilinear tiles, using the filtered sampling contract above. */
+int rmgui_draw_tile_filtered(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                             const rmgui_fb_t *sheet, rmgui_rect_t src,
+                             int origin_x, int origin_y, int scale_percent,
+                             rmgui_color_t tint);
 
 #endif /* RMGUI_IMAGE_FILL_H */

@@ -17,7 +17,7 @@ static const rmgui_color_t WHITE = {255,255,255,255};
 static struct {
     rmgui_fb_t sheets[SKIN_CELLS];
     size_t nodes[SKIN_CELLS], viewport;
-    uint16_t scroll;
+    uint32_t scroll;
     int entered;
 } sk;
 

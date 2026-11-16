@@ -516,7 +516,8 @@ static int globe_state(void)
 {
     rmgui_rect_t globe;
     rmgui_showcase_mesh_item_t item;
-    float rest[RMGUI_MESH_MAX_NODES][16];
+    float rest[32][16];
+    size_t rest_bytes;
     unsigned before;
     int x, y;
     if (rmgui_showcase_init(1180, 760, 100) != 0 ||
@@ -549,15 +550,17 @@ static int globe_state(void)
     rmgui_showcase_mesh_presenter(1);
     if (rmgui_showcase_repaint() != 0 || rmgui_showcase_mesh_item(4, &item) != 0)
         return globe_failure("presenter globe insertion");
-    memcpy(rest, item.instance->world, sizeof rest);
+    rest_bytes = item.instance->model->node_count * sizeof rest[0];
+    if (rest_bytes > sizeof rest) return globe_failure("fixture node capacity");
+    memcpy(rest, item.instance->world, rest_bytes);
     rmgui_showcase_pointer_move(x, y);
     if (rmgui_showcase_frame() != 0 || rmgui_showcase_advance(1000) != 1 ||
         rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||
-        memcmp(rest, item.instance->world, sizeof rest) == 0)
+        memcmp(rest, item.instance->world, rest_bytes) == 0)
         return globe_failure("one-second Hover changes pose");
     rmgui_showcase_advance(3000);
     if (rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||
-        memcmp(rest, item.instance->world, sizeof rest) != 0)
+        memcmp(rest, item.instance->world, rest_bytes) != 0)
         return globe_failure("four-second Hover wraps to rest");
     rmgui_showcase_pointer_button(x, y, 1);
     if (rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||

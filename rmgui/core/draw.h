@@ -205,4 +205,33 @@ void rmgui_draw_aa_polygon(rmgui_fb_t *fb, rmgui_rect_t clip,
                            const rmgui_draw_point_t *points, int count,
                            rmgui_color_t color, rmgui_draw_mode_t mode);
 
+/* General contours: nonzero move starts a contour; each closes implicitly.
+ * Coordinates have draw_aa's Q16 rounding. A point on a contour boundary
+ * contributes no winding from that contour; other containing contours count. */
+typedef struct {
+    rmgui_draw_point_t point;
+    unsigned move;
+} rmgui_draw_vertex_t;
+/* General contour winding rules. */
+typedef enum { RMGUI_DRAW_FILL_NONZERO, RMGUI_DRAW_FILL_EVEN_ODD }
+    rmgui_draw_fill_rule_t;
+/* Caller-owned scanline scratch, one element per vertex. Members are
+ * internal workspace; callers need not initialize or inspect them. */
+typedef struct {
+    int64_t column;
+    int delta, exact;
+    int32_t block_min_y, block_max_y;
+    size_t block_contour;
+} rmgui_draw_crossing_t;
+/* Paint arbitrary, possibly self-intersecting contours once at 16x16
+ * coverage. Scratch capacity must be >= count, including empty clips.
+ * No allocation; fixed stack coverage is 256 uint16_t values. Work is
+ * bounded by visible pixels and sorting active crossings per sample row;
+ * cached Y bounds skip edge groups that cannot meet that sample row.
+ * Returns -1 unchanged on NULL, missing initial MOVE, invalid rule/mode,
+ * or insufficient scratch; zero vertices paints nothing. */
+int rmgui_draw_aa_contours(rmgui_fb_t *, rmgui_rect_t,
+    const rmgui_draw_vertex_t *, size_t, rmgui_draw_fill_rule_t,
+    rmgui_color_t, rmgui_draw_mode_t, rmgui_draw_crossing_t *, size_t);
+
 #endif /* RMGUI_DRAW_H */

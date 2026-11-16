@@ -1199,9 +1199,6 @@ static void check_label_record(void)
                rmgui_label_glyphs_note(&g_label, &after, NULL) == -1,
            "a bad label note was accepted", "NULL");
     before = label_of("wxyzv", NULL, 0, INK);
-    after.length = RMGUI_TEXT_MEASURE_CAP;
-    expect(rmgui_label_glyphs_note(&g_label, &before, &after) == -1,
-           "a label note of RMGUI_TEXT_MEASURE_CAP bytes was accepted", "length");
     after = label_of("wxyzvu", NULL, 1, INK);
     expect(rmgui_label_glyphs_note(&g_label, &before, &after) == -1,
            "a label note with NULL runs was accepted", "runs");

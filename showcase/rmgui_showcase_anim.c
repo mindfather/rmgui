@@ -974,20 +974,21 @@ static void block_move(plane_t p, rmgui_rect_t from, int dx, int dy)
     }
 }
 
-/* A layer the size of `rect`, each axis at most the surface cap
- * round(RMGUI_LAYER_MAX_PX * scale / 100), at the sheet's scale; 0, or -1
- * when it cannot be had. A rect beyond the cap is composed: its layer
- * supplies only the shadow's mask. */
-static int layer_fit(rmgui_layer_t *layer, rmgui_rect_t rect)
+/* The showcase budgets each scratch surface to 1024 logical pixels per
+ * axis; larger elements use the caller-owned composite scratch. Blur is
+ * allowed explicitly in device pixels. */
+static int layer_fit(rmgui_layer_t *layer, rmgui_rect_t rect, int blur_px)
 {
-    int cap = (RMGUI_LAYER_MAX_PX * g.scale_percent + 50) / 100;
+    int cap = (1024 * g.scale_percent + 50) / 100;
     int w = rect.w < cap ? rect.w : cap, h = rect.h < cap ? rect.h : cap;
+    int allowance = (16 * g.scale_percent + 50) / 100;
+    if (blur_px > allowance) allowance = blur_px;
 
-    if (layer->scale_percent == g.scale_percent && layer->surface.width == w &&
+    if (layer->max_blur_px >= allowance && layer->surface.width == w &&
         layer->surface.height == h)
         return 0;
     rmgui_layer_free(layer);
-    return SHOW(rmgui_layer_alloc)(layer, w, h, g.scale_percent);
+    return SHOW(rmgui_layer_alloc)(layer, w, h, allowance);
 }
 
 /* The scratch as `w` x `h` pixels (both > 0) in *out; 0, or -1 when it
@@ -1017,7 +1018,8 @@ static rmgui_rect_t visual_bounds(rmgui_rect_t rect, rmgui_rect_t clip,
                                   const rmgui_layer_transform_t *t,
                                   const rmgui_layer_shadow_t *shadow)
 {
-    rmgui_rect_t bounds = rect_join(rmgui_layer_bounds(rect, t, shadow, g.scale_percent), rect);
+    rmgui_rect_t bounds = rect_join(rmgui_layer_bounds(rect, t, shadow,
+        shadow != NULL ? shadow->blur_px : 0), rect);
     return rmgui_rect_intersect(rmgui_rect_intersect(bounds, clip), sheet_rect());
 }
 
@@ -1056,7 +1058,9 @@ static void seen_put(seen_t s)
 static int shadow_same(const rmgui_layer_shadow_t *a, const rmgui_layer_shadow_t *b)
 {
     return a->offset_x == b->offset_x && a->offset_y == b->offset_y &&
-           a->corner_radius == b->corner_radius && a->blur_px == b->blur_px &&
+           a->radii.top_left == b->radii.top_left && a->radii.top_right == b->radii.top_right &&
+           a->radii.bottom_right == b->radii.bottom_right &&
+           a->radii.bottom_left == b->radii.bottom_left && a->blur_px == b->blur_px &&
            a->color.r == b->color.r && a->color.g == b->color.g && a->color.b == b->color.b &&
            a->color.a == b->color.a && a->mode == b->mode;
 }
@@ -1160,8 +1164,8 @@ static size_t visual_root(const rmgui_layout_snapshot_t *snapshot, size_t index)
 }
 
 /*
- * The rect node `index`'s glow is cast from, the glow's corner radius in
- * shadow->corner_radius, and *clip narrowed to where the glow may land: a
+ * The rect node `index`'s glow is cast from, the glow's corner radii in
+ * shadow->radii, and *clip narrowed to where the glow may land: a
  * choice glows around its indicator and stops where its label begins; a
  * tab glows above its bottom edge (never into the panel under the strip);
  * any other element glows around its arranged rect.
@@ -1185,7 +1189,7 @@ static rmgui_rect_t glow_source(size_t index, const rmgui_layout_snapshot_node_t
                                        ? g.density.kind
                                        : g.check.kind;
         source = SHOW(rmgui_choice_indicator_rect)(&rs, g.scale_percent, node->rect);
-        shadow->corner_radius = kind == RMGUI_CHOICE_KIND_RADIO ? source.w / 2 : 0;
+        shadow->radii = rmgui_corner_radii_uniform(kind == RMGUI_CHOICE_KIND_RADIO ? source.w / 2 : 0);
         /* The label's line box starts the scaled 6 px gap past the box. */
         edge = source.x + source.w + (6 * g.scale_percent + 50) / 100;
         if (clip->x + clip->w > edge)
@@ -1218,7 +1222,7 @@ static int cast_glow(rmgui_target_t *target, int i, size_t index, const rmgui_la
     /* Cast inside a staged paint, it writes only the pixels that holds. */
     if (an.staged)
         clip = rmgui_rect_intersect(clip, an.held);
-    if (layer_fit(&an.slots[i].layer, node->rect) != 0 ||
+    if (layer_fit(&an.slots[i].layer, node->rect, shadow.blur_px) != 0 ||
         SHOW(rmgui_layer_begin)(&an.slots[i].layer, &g.fb, source,
                                 rmgui_rect_intersect(clip, g.paint_damage), &identity, &shadow,
                                 &out) != 0)
@@ -1241,8 +1245,8 @@ static int cast_glow(rmgui_target_t *target, int i, size_t index, const rmgui_la
  * rect until its close. p->bounds is bounded by `clip` alone. 0, or -1
  * (p->mode PAINT_NONE: paint plainly) when it would stage inside a staged
  * paint, the scratch cannot be had, the layer cannot be allocated, or the
- * layer refuses the element (for a composed one: it exceeds
- * RMGUI_LAYER_SOURCE_MAX_PX, or rmgui_layer_bounds refuses t or shadow).
+ * layer refuses the element (for a composed one: its sampling coordinates
+ * cannot be represented, or rmgui_layer_bounds refuses t or shadow).
  */
 static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *t,
@@ -1254,7 +1258,6 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
     int surface = t->scale_x_q16 != RMGUI_MOTION_ONE || t->scale_y_q16 != RMGUI_MOTION_ONE ||
                   t->rotation_turns_q16 != 0 || t->opacity != 255;
     int stages;
-    int source_max = SHOW(RMGUI_LAYER_SOURCE_MAX_PX);
 
     memset(p, 0, sizeof *p);
     p->layer = layer;
@@ -1276,12 +1279,12 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
         return -1;
     if (stages && !surface && !rect_empty(held) && scratch_fit(held.w, held.h, &scratch) != 0)
         return -1;
-    if ((surface || shadow != NULL) && layer_fit(layer, rect) != 0)
+    if ((surface || shadow != NULL) &&
+        layer_fit(layer, rect, shadow != NULL ? shadow->blur_px : 0) != 0)
         return -1;
     p->composed = surface && (rect.w > layer->surface.width || rect.h > layer->surface.height);
-    if (p->composed && (rect.w > source_max ||
-                        rect.h > source_max ||
-                        rmgui_layer_bounds(rect, t, shadow, g.scale_percent).w == 0 ||
+    if (p->composed && (rmgui_layer_bounds(rect, t, shadow,
+                        shadow != NULL ? shadow->blur_px : 0).w == 0 ||
                         scratch_fit(rect.w, rect.h, &scratch) != 0))
         return -1;
     /* Direct inside a staged paint, it writes only the pixels that holds. */
@@ -1348,7 +1351,7 @@ static unsigned visual_of(int i, rmgui_layer_transform_t *t, rmgui_layer_shadow_
     if (resolved_of(slot_class(i), &rs) != 0)
         return 0;
     flags = SHOW(rmgui_element_motion_visual)(SHOW(rmgui_motion_store_motion)(&an.store, i),
-                                              &rs, t, shadow);
+                                              &rs, rmgui_corner_radii_uniform(rs.corner_radius), t, shadow);
     if (lean_apply(&an.slots[i].lean, t))
         flags |= SHOW(RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM);
     return flags;
@@ -1562,7 +1565,8 @@ unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
     memset(shadow, 0, sizeof *shadow);
     if (!lift->live || resolved_of(class_id, &rs) != 0)
         return 0;
-    flags = rmgui_element_motion_visual(&lift->motion, &rs, t, shadow);
+    flags = rmgui_element_motion_visual(&lift->motion, &rs,
+                                       rmgui_corner_radii_uniform(rs.corner_radius), t, shadow);
     if (lean_apply(&lift->lean, t))
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
     return flags;
@@ -1791,7 +1795,7 @@ const char *rmgui_showcase_anim_line(int n)
     }
     found = snapshot != NULL && rmgui_layout_find(&g.kernel, id, &index) == 0 &&
             index < snapshot->node_count;
-    (void)rmgui_element_motion_visual(motion, &rs, &t, &shadow);
+    (void)rmgui_element_motion_visual(motion, &rs, rmgui_corner_radii_uniform(rs.corner_radius), &t, &shadow);
     (void)snprintf(g.line, sizeof g.line,
                    "node=%u.%u role=%s class=%s levels=%c%c%c hover=%ld press=%ld lift=%ld "
                    "rest=%d moving=%d dx=%ld scale=%ld shadow=%s:%u blur=%d dy=%d path=%s "
@@ -1813,7 +1817,7 @@ const char *rmgui_showcase_anim_line(int n)
                    (unsigned)shadow.color.a, shadow.color.a == 0 ? 0 : shadow.blur_px,
                    shadow.color.a == 0 ? 0 : shadow.offset_y, PATH_NAMES[slot->path],
                    (long)lean_turns(&slot->lean),
-                   rmgui_element_sway_is_moving(&slot->lean.sway), shadow.corner_radius);
+                   rmgui_element_sway_is_moving(&slot->lean.sway), shadow.radii.top_left);
     return g.line;
 }
 

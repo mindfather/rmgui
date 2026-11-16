@@ -1,4 +1,4 @@
-/* Caller-owned style declarations, resolved paint data, and versioned KDL codec. */
+/* Caller-owned style declarations and resolved paint data. */
 #ifndef RMGUI_STYLE_H
 #define RMGUI_STYLE_H
 
@@ -9,7 +9,8 @@
 /* Output schema version; the decoder also accepts schema-2 input. */
 #define RMGUI_STYLE_SCHEMA_VERSION 3u
 #define RMGUI_STYLE_ERROR_CAP 160u
-#define RMGUI_STYLE_MAX_BYTES 262144u
+/* Zero per-call codec limit selects this default; callers may choose larger. */
+#define RMGUI_STYLE_DEFAULT_MAX_BYTES 262144u
 
 /* Twelve paintable template classes, in schema section order. */
 typedef enum {
@@ -339,18 +340,4 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *snapshot,
 int rmgui_style_resolve_desktop(const rmgui_style_snapshot_t *snapshot,
                                 int scale_percent,
                                 rmgui_desktop_style_resolved_t *out);
-/* Encode schema-3 KDL. snprintf-shaped length excluding NUL; NULL snapshot
- * returns 0; truncated output is always terminated when cap is nonzero. */
-size_t rmgui_style_encode_kdl(const rmgui_style_snapshot_t *snapshot, char *out,
-                              size_t out_cap);
-/* Decode at most MAX_BYTES of schema-2/3 KDL, preserving authored references.
- * On any error returns -1, leaves out untouched, writes bounded diagnostic. */
-int rmgui_style_decode_kdl(const char *text, size_t length,
-                           rmgui_style_snapshot_t *out,
-                           char *error, size_t error_cap);
-/* Check decode against expected including references/scheme; mismatch returns
- * -1 and writes bounded diagnostic. */
-int rmgui_style_roundtrip_check(const char *text, size_t length,
-                                const rmgui_style_snapshot_t *expected,
-                                char *error, size_t error_cap);
 #endif

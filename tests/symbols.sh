@@ -17,6 +17,7 @@ defined=$(printf '%s\n' "$listing" | awk 'NF == 3 && $2 ~ /^[A-Z]$/ { print $3 }
 [ -n "$defined" ] || { echo "symbols: FAIL $archive defines no global symbol" >&2; exit 1; }
 for symbol in rmgui_mesh_large_measure rmgui_mesh_large_load \
     rmgui_mesh_large_release rmgui_mesh_large_instance_init \
+    rmgui_mesh_instance_size rmgui_mesh_large_instance_size \
     rmgui_mesh_large_node_find rmgui_mesh_large_sample \
     rmgui_mesh_large_visible rmgui_mesh_large_badge \
     rmgui_mesh_large_scratch_size rmgui_mesh_large_paint \

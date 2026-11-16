@@ -63,14 +63,24 @@ static void fault_free(void *pointer)
 #define realloc fault_realloc
 #define free fault_free
 #define rmgui_image_decode_png rmgui_fault_decode_png
+#define rmgui_image_codec_png rmgui_fault_codec_png
+#define rmgui_image_codecs_init rmgui_fault_codecs_init
+#define rmgui_image_codecs_add rmgui_fault_codecs_add
+#define rmgui_image_decode rmgui_fault_decode
 #define rmgui_image_paint rmgui_fault_image_paint
 #define rmgui_image_paint_to rmgui_fault_image_paint_to
 #define rmgui_image_prepare rmgui_fault_image_prepare
+int rmgui_fault_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
+    const rmgui_image_limits_t *limits);
 #ifndef PNG_DECODER_SOURCE
 #define PNG_DECODER_SOURCE "../rmgui/core/image.c"
 #endif
 #include PNG_DECODER_SOURCE
 #undef rmgui_image_decode_png
+#undef rmgui_image_codec_png
+#undef rmgui_image_codecs_init
+#undef rmgui_image_codecs_add
+#undef rmgui_image_decode
 #undef rmgui_image_paint
 #undef rmgui_image_paint_to
 #undef rmgui_image_prepare
@@ -90,7 +100,7 @@ static void check_allocations(const accepted_t *fixture, int depth)
     allocation_calls = 0;
     fail_at = 0;
     rmgui_fb_t fb = sentinel();
-    int rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length);
+    int rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length, NULL);
     size_t calls = allocation_calls;
     expect(rc == 0, fixture->name, "allocation baseline refused");
     if (rc == 0) {
@@ -115,7 +125,7 @@ static void check_allocations(const accepted_t *fixture, int depth)
         allocation_calls = 0;
         fail_at = n;
         fb = sentinel();
-        rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length);
+        rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length, NULL);
         expect(rc == -1 && is_sentinel(&fb), fixture->name,
                "failed allocation accepted or changed populated output");
         if (live_allocations != 0)
@@ -174,7 +184,7 @@ int main(void)
         allocation_calls = 0;
         fail_at = 0;
         rmgui_fb_t fb = sentinel();
-        int rc = rmgui_fault_decode_png(&fb, refused[i].png, refused[i].length);
+        int rc = rmgui_fault_decode_png(&fb, refused[i].png, refused[i].length, NULL);
         size_t calls = allocation_calls;
         expect(rc == -1 && is_sentinel(&fb) && live_allocations == 0,
                refused[i].name, "invalid input changed output or leaked");
@@ -183,7 +193,7 @@ int main(void)
             allocation_calls = 0;
             fail_at = n;
             fb = sentinel();
-            rc = rmgui_fault_decode_png(&fb, refused[i].png, refused[i].length);
+            rc = rmgui_fault_decode_png(&fb, refused[i].png, refused[i].length, NULL);
             expect(rc == -1 && is_sentinel(&fb) && live_allocations == 0,
                    refused[i].name, "invalid input allocation failure leaked");
             release_live_allocations();

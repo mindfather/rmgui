@@ -20,9 +20,6 @@
 #include "fb.h"
 #include "geom.h"
 
-/* The largest tile width or height a renderer accepts, in px. */
-#define RMGUI_PATTERN_SIZE_MAX 4096
-
 /* The four colours of a zellige. */
 typedef struct {
     rmgui_color_t grout; /* the line between pieces */
@@ -48,9 +45,9 @@ typedef struct {
  * 16 x 16 sample grid before rounding to 0..255; their overlap counts once.
  * Rendering uses bounded row scratch, independent of tile size.
  *
- * tile.width and tile.height must each be a positive multiple of cell_px, at
- * most RMGUI_PATTERN_SIZE_MAX, so the tile is a whole number of cells and
- * tiles without a seam. Pieces are placed on the cell grid from the tile's
+ * tile.width and tile.height must each be a positive multiple of cell_px.
+ * Each extent plus cell_px must fit the positive int32_t Q16 coordinate
+ * domain (INT32_MAX / 65536 pixels). Pieces are placed on the cell grid from the tile's
  * top-left corner, so the pattern is mirror-symmetric about the tile's
  * vertical and horizontal axes, byte for byte.
  *
@@ -69,8 +66,9 @@ int rmgui_pattern_zellige(rmgui_fb_t *tile, int cell_px, int grout_px,
  * across it. The line through the tile's top-left corner is the first of
  * the family.
  *
- * tile.width and tile.height must each be a positive multiple of spacing_px,
- * at most RMGUI_PATTERN_SIZE_MAX.
+ * tile.width and tile.height must each be a positive multiple of spacing_px.
+ * width + height + 2 * spacing_px + width_px + 1 must not exceed
+ * INT32_MAX / 65536, the positive int32_t Q16 drawing coordinate domain.
  *
  * Returns 0. Returns -1, leaving the tile unchanged, when tile is NULL or
  * empty, spacing_px or width_px is below 1, width_px * sqrt(2) is not less

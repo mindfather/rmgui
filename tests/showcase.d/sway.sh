@@ -44,3 +44,19 @@ show x-sway-kick-split --page "$sway_page" --click kick --leave --advance 16 --a
     fail "x-sway-kick: four 16 ms advances after a kick read or paint otherwise than one 64 ms advance"
 rm -f "$out"/sway-kick-*.raw
 echo "sway: Kick rocks the card, swings it back and settles it asleep; kicks add; the frame split changes nothing PASS"
+
+# Fractional DPI preserves the four real corners while the card rotates;
+# equal corners change the geometry, not the sway's deterministic angle.
+show x-sway-rounded-250 --size 2950x1900 --scale 250 --page "$sway_page" \
+    --click corners --click kick --leave --advance 64 --receipt ||
+    fail "sway rounded card did not run at 250%"
+show x-sway-equal-250 --size 2950x1900 --scale 250 --page "$sway_page" \
+    --click kick --leave --advance 64 --receipt ||
+    fail "sway equal-corner card did not run at 250%"
+[ "$(motion "$out/x-sway-rounded-250.txt" 1 radii)" = 45,5,30,0 ] &&
+    [ "$(motion "$out/x-sway-equal-250.txt" 1 radii)" = 45,45,45,45 ] &&
+    [ "$(motion "$out/x-sway-rounded-250.txt" 1 card rotation)" -gt 0 ] &&
+    [ "$(motion "$out/x-sway-rounded-250.txt" 1 card rotation)" = \
+      "$(motion "$out/x-sway-equal-250.txt" 1 card rotation)" ] ||
+    fail "sway rounded geometry changed the angle or lost fractional-DPI corners"
+echo "sway: mixed/equal real corners retain identical rotation at 250% PASS"

@@ -5,20 +5,30 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* Kernels are large; tests share one static instance. */
+/* This consumer chooses its own record and scratch capacities. */
+enum { TEST_NODES = 512, TEST_SCROLLS = 32 };
+static RMGUI_LAYOUT_STORAGE(storage, TEST_NODES, 64, TEST_SCROLLS, 32, 32768, 32768, 128);
 static rmgui_layout_t g_k;
 static unsigned g_measures;
-static const char *g_stack_top;
+static uintptr_t g_stack_top;
 static size_t g_stack_depth;
 
 /* Fixed-pitch fake font: every byte is px/2+1 wide, a line is px+2 tall;
  * max_w > 0 wraps into ceil(w / max_w) lines. */
 static int fake_measure(const void *ud, const char *text, int px, int max_w, int *w, int *h)
 {
-    char here;
-    size_t depth = g_stack_top ? (size_t)(g_stack_top - &here) : 0;
+#if defined(__GNUC__) && !defined(__wasm__)
+    /* ASan may move automatic objects to a fake stack; measure real frames. */
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+#else
+    char marker;
+    uintptr_t here = (uintptr_t)&marker;
+#endif
+    size_t depth = !g_stack_top ? 0 :
+        (size_t)(g_stack_top > here ? g_stack_top - here : here - g_stack_top);
     int width = (int)strlen(text) * (px / 2 + 1), lines = 1;
     (void)ud;
     if (depth > g_stack_depth)
@@ -71,7 +81,7 @@ static int rect_is(rmgui_rect_t r, int x, int y, int w, int h);
 
 static void fresh(void)
 {
-    rmgui_layout_init(&g_k);
+    assert(rmgui_layout_init(&g_k, &storage.storage) == 0);
     rmgui_layout_set_text_measure(&g_k, fake_measure, NULL);
     g_measures = 0;
 }
@@ -80,7 +90,9 @@ static void test_layout_determinism_and_hit(void)
 {
     rmgui_layout_node_t n;
     const rmgui_layout_snapshot_t *s;
-    static rmgui_layout_snapshot_t first;
+    rmgui_layout_snapshot_t first;
+    rmgui_layout_snapshot_node_t first_nodes[3];
+    uint32_t first_paint[3];
     size_t root, a, b, hit;
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
@@ -98,11 +110,14 @@ static void test_layout_determinism_and_hit(void)
     s = rmgui_layout_snapshot(&g_k);
     assert(s->node_count == 3 && s->paint_count == 3 && s->root == root);
     first = *s;
+    memcpy(first_nodes, s->nodes, sizeof first_nodes);
+    memcpy(first_paint, s->paint_order, sizeof first_paint);
     /* Nothing changed: no new generation, identical publication. */
     assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 101, 30}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == first.generation);
-    assert(memcmp(rmgui_layout_snapshot(&g_k)->nodes, first.nodes,
-                  3 * sizeof first.nodes[0]) == 0);
+    assert(memcmp(rmgui_layout_snapshot(&g_k)->nodes, first_nodes,
+                  sizeof first_nodes) == 0);
+    assert(memcmp(rmgui_layout_snapshot(&g_k)->paint_order, first_paint, sizeof first_paint) == 0);
     /* A new box publishes a new generation. */
     assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 111, 30}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == first.generation + 1);
@@ -117,9 +132,8 @@ static void test_build_refusals(void)
     rmgui_layout_node_t n, got;
     rmgui_layout_links_t links;
     rmgui_layout_grid_t grid;
-    uint16_t handle;
+    uint32_t handle;
     size_t root, leaf, scroll, index, i;
-    int parent;
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
     root = add(-1, &n);
@@ -138,8 +152,6 @@ static void test_build_refusals(void)
     assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* duplicate id */
     n = fixed(0, 1, 1);
     assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* id 0 */
-    n = fixed(3, 1, 1); n.flex = RMGUI_LAYOUT_MAX_FLEX + 1u;
-    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* flex bound */
     n = fixed(3, 1, 1); n.pad_l = INT16_MAX + 1;
     assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* inset range */
     n = decl(3, RMGUI_LAYOUT_NODE_KIND_GRID);
@@ -149,8 +161,8 @@ static void test_build_refusals(void)
 
     memset(&grid, 0, sizeof grid);
     grid.column_count = 1;
-    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-    grid.columns[0].value = (int)RMGUI_LAYOUT_MAX_FLEX + 1;
+    const rmgui_layout_grid_column_t invalid_column = {RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE, -1};
+    grid.columns = &invalid_column;
     assert(rmgui_layout_grid_declare(&g_k, &grid, &handle) == -1);
 
     n = decl(3, RMGUI_LAYOUT_NODE_KIND_SCROLL);
@@ -159,31 +171,6 @@ static void test_build_refusals(void)
     add((int)scroll, &n);
     n = fixed(5, 1, 1);
     assert(rmgui_layout_add_child(&g_k, scroll, &n, &index) == -1);   /* second scroll child */
-
-    for (i = 0; i + 2 < RMGUI_LAYOUT_MAX_CHILDREN; ++i) {             /* fill root to the cap */
-        n = fixed(100 + i, 1, 1);
-        add((int)root, &n);
-    }
-    n = fixed(99, 1, 1);
-    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);
-
-    parent = (int)root;                                                /* depth cap */
-    for (i = 1; i <= RMGUI_LAYOUT_MAX_DEPTH; ++i) {
-        size_t next;
-        n = decl(1000 + i, RMGUI_LAYOUT_NODE_KIND_VBOX);
-        if (i == 1) {
-            assert(rmgui_layout_add_root(&g_k, &n, &next) == 0);
-        } else {
-            next = add(parent, &n);
-        }
-        parent = (int)next;
-    }
-    n = fixed(2000, 1, 1);
-    add(parent, &n);                                                   /* depth 32 */
-    n = decl(2001, RMGUI_LAYOUT_NODE_KIND_VBOX);
-    index = add(parent, &n);
-    n = fixed(2002, 1, 1);
-    assert(rmgui_layout_add_child(&g_k, index, &n, &i) == -1);        /* depth 33 */
 
     n = fixed(2, 9, 9);
     assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
@@ -194,19 +181,19 @@ static void test_build_refusals(void)
     assert(rmgui_layout_update(&g_k, leaf, &n) == -1);                /* id is fixed */
 
     rmgui_layout_reset(&g_k);                                          /* node cap + id index */
-    for (i = 0; i < RMGUI_LAYOUT_MAX_NODES; ++i) {
+    for (i = 0; i < TEST_NODES; ++i) {
         n = fixed((uint64_t)(i * 7919u + 1u), 1, 1);
         assert(rmgui_layout_add_root(&g_k, &n, &index) == 0 && index == i);
     }
     n = fixed(UINT64_MAX, 1, 1);
     assert(rmgui_layout_add_root(&g_k, &n, &index) == -1);
-    for (i = 0; i < RMGUI_LAYOUT_MAX_NODES; ++i)
+    for (i = 0; i < TEST_NODES; ++i)
         assert(rmgui_layout_find(&g_k, (uint64_t)(i * 7919u + 1u), &index) == 0 && index == i);
 }
 
 /* Scroll content: VBOX of `rows` 20-px FIXED rows under a SCROLL node that
  * takes the rest of a VBOX root. Returns the first row's index. */
-static size_t scroll_fixture(rmgui_scroll_visibility_t bar, uint16_t *handle, size_t *view,
+static size_t scroll_fixture(rmgui_scroll_visibility_t bar, uint32_t *handle, size_t *view,
                              int rows)
 {
     rmgui_layout_node_t n;
@@ -244,7 +231,7 @@ static size_t scroll_fixture(rmgui_scroll_visibility_t bar, uint16_t *handle, si
  * ancestor changed. */
 static void test_scroll_offset_rearranges(void)
 {
-    uint16_t handle;
+    uint32_t handle;
     size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_AUTOMATIC, &handle, &view, 10);
     rmgui_scroll_t *s;
     uint64_t generation;
@@ -266,7 +253,7 @@ static void test_scroll_offset_rearranges(void)
 /* A hidden scrollbar hides the bar, not the scrolling. */
 static void test_scroll_hidden_bar_keeps_offset(void)
 {
-    uint16_t handle;
+    uint32_t handle;
     size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_HIDDEN, &handle, &view, 10);
     rmgui_scroll_t *s;
     assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
@@ -287,7 +274,7 @@ static void test_scroll_content_measured_after_bar(void)
         "012345678901234567890123456789";
     rmgui_layout_node_t n;
     rmgui_scroll_t sd, *s;
-    uint16_t handle;
+    uint32_t handle;
     size_t view, leaf;
     rmgui_rect_t r;
     fresh();
@@ -317,7 +304,7 @@ static void test_scroll_content_measured_after_bar(void)
  * content, offsets 0, no bar or thumb left over from the last content. */
 static void test_scroll_hidden_content_empties_viewport(void)
 {
-    uint16_t handle;
+    uint32_t handle;
     size_t view, content;
     rmgui_layout_node_t n;
     rmgui_scroll_t *s;
@@ -352,7 +339,7 @@ static const char g_long_line[] =
 /* A SCROLL root on `axes` whose content is either a WRAP text leaf or an
  * HBOX of two flex children: that text (its basis is its natural width)
  * and a basis-0 spacer. Returns the content node. */
-static size_t scroll_x_fixture(rmgui_scroll_axes_t axes, int flex_row, uint16_t *handle)
+static size_t scroll_x_fixture(rmgui_scroll_axes_t axes, int flex_row, uint32_t *handle)
 {
     rmgui_layout_node_t n;
     rmgui_scroll_t sd;
@@ -387,7 +374,7 @@ static size_t scroll_x_fixture(rmgui_scroll_axes_t axes, int flex_row, uint16_t 
  * content displacement, not just the painted thumb. */
 static void test_scroll_x_bar_drag(void)
 {
-    uint16_t handle;
+    uint32_t handle;
     size_t content = scroll_x_fixture(RMGUI_SCROLL_AXES_X, 0, &handle);
     rmgui_scroll_t *s;
     rmgui_input_t input = {0};
@@ -505,7 +492,7 @@ static void test_scroll_x_gutter_remeasures_y(void)
 {
     rmgui_layout_node_t n;
     rmgui_scroll_t sd = {0}, *s;
-    uint16_t handle;
+    uint32_t handle;
     size_t view, image;
     fresh();
     sd.axes = RMGUI_SCROLL_AXES_X;
@@ -579,7 +566,7 @@ static void test_scroll_declaration_style_states(void)
     rmgui_scroll_t sd = {0};
     rmgui_style_snapshot_t style = *rmgui_style_builtin();
     rmgui_style_snapshot_t invalid = style;
-    uint16_t handle, again;
+    uint32_t handle, again;
     fresh();
     sd.axes = RMGUI_SCROLL_AXES_Y;
     sd.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
@@ -615,7 +602,7 @@ static void test_scroll_x_content_keeps_natural_width(void)
     int flex_row;
     for (a = 0; a < sizeof axes / sizeof axes[0]; ++a) {
         for (flex_row = 0; flex_row < 2; ++flex_row) {
-            uint16_t handle;
+            uint32_t handle;
             size_t content = scroll_x_fixture(axes[a], flex_row, &handle);
             rmgui_scroll_t *s;
             rmgui_rect_t r;
@@ -663,7 +650,7 @@ static void test_resize_and_hide_reflow(void)
     assert(rect_of(b).x == 80 && rmgui_layout_snapshot_node(&g_k, a)->visible);
 }
 
-/* Flex shares are 64-bit and flex is bounded, so every target agrees. */
+/* Full uint32_t flex weights use wide shares without an artificial cap. */
 static void test_flex_extremes(void)
 {
     rmgui_layout_node_t n;
@@ -671,15 +658,13 @@ static void test_flex_extremes(void)
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
     root = add(-1, &n);
-    n = decl(2, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = 2000000u;
-    assert(rmgui_layout_add_child(&g_k, root, &n, &a) == -1);
-    n.flex = RMGUI_LAYOUT_MAX_FLEX;
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = UINT32_MAX;
     a = add((int)root, &n);
     n = decl(3, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = 1;
     b = add((int)root, &n);
     assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 3000000, 10}) == 0);
-    /* 3,000,000 * 65,535 overflows 32 bits; the exact split is 2,999,955 + 45. */
-    assert(rect_of(a).w == 2999955 && rect_of(b).x == 2999955 && rect_of(b).w == 45);
+    /* Fractional pixels go to flexible children in declaration order. */
+    assert(rect_of(a).w == 3000000 && rect_of(b).x == 3000000 && rect_of(b).w == 0);
 }
 
 /* Each node is measured once per constraint: an 8-deep chain costs one text
@@ -880,12 +865,18 @@ static void test_node_text_faces_ellipsis(void)
  * pointer so no compiler folds it into a caller with large locals. */
 static int arrange_from_here(size_t root, int w, int h)
 {
+#if !defined(__GNUC__) || defined(__wasm__)
     char base;
+#endif
     int rc;
-    g_stack_top = &base;
+#if defined(__GNUC__) && !defined(__wasm__)
+    g_stack_top = (uintptr_t)__builtin_frame_address(0);
+#else
+    g_stack_top = (uintptr_t)&base;
+#endif
     g_stack_depth = 0;
     rc = rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, w, h});
-    g_stack_top = NULL;
+    g_stack_top = 0;
     return rc;
 }
 static int (*volatile g_arrange_from_here)(size_t, int, int) = arrange_from_here;
@@ -953,7 +944,7 @@ static void test_overlay_popup(void)
     rmgui_layout_overlay_t o;
     rmgui_layout_node_t n;
     const rmgui_layout_snapshot_t *s;
-    uint16_t handle;
+    uint32_t handle;
     size_t layer, page, anchor, popup, item, got;
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
@@ -1018,7 +1009,7 @@ static void test_overlay_gap(void)
     rmgui_layout_overlay_t o;
     rmgui_layout_node_t n;
     size_t layer, i;
-    uint16_t handle;
+    uint32_t handle;
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
     n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -1070,7 +1061,7 @@ static void test_overlay_corner(void)
     rmgui_layout_overlay_t o;
     rmgui_layout_node_t n;
     size_t layer, anchor, i;
-    uint16_t handle;
+    uint32_t handle;
     fresh();
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
     n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -1100,10 +1091,10 @@ static void test_overlay_corner(void)
 }
 
 /* The overlay declared as `mode`, anchor 0, placed AT_POINTER at (x, y). */
-static uint16_t overlay_at(rmgui_layout_overlay_mode_t mode, int x, int y)
+static uint32_t overlay_at(rmgui_layout_overlay_mode_t mode, int x, int y)
 {
     rmgui_layout_overlay_t o;
-    uint16_t handle = 0;
+    uint32_t handle = 0;
     memset(&o, 0, sizeof o);
     o.mode = mode;
     o.placement = RMGUI_LAYOUT_PLACE_AT_POINTER;
@@ -1280,12 +1271,12 @@ static void test_root_switch(void)
 static void test_scroll_keys(void)
 {
     rmgui_scroll_t sd;
-    uint16_t handle, again;
+    uint32_t handle, again;
     uint64_t key;
     fresh();
     memset(&sd, 0, sizeof sd);
     sd.axes = RMGUI_SCROLL_AXES_Y;
-    for (key = 1; key <= RMGUI_LAYOUT_MAX_SCROLLS; ++key)
+    for (key = 1; key <= TEST_SCROLLS; ++key)
         assert(rmgui_layout_scroll_declare(&g_k, key, &sd, &handle) == 0);
     assert(rmgui_layout_scroll_declare(&g_k, 1000, &sd, &handle) == -1);
     assert(rmgui_layout_scroll_declare(&g_k, 5, &sd, &handle) == 0);
@@ -1303,7 +1294,10 @@ static int rect_is(rmgui_rect_t r, int x, int y, int w, int h) {
 }
 
 static void chrome_fixture(rmgui_window_frame_decl_t *d) {
+    static rmgui_window_frame_window_decl_t windows[4];
     memset(d, 0, sizeof(*d));
+    memset(windows, 0, sizeof windows);
+    d->windows = windows;
     d->desktop = (rmgui_rect_t){0, 0, 1280, 800};
     d->metrics.border_width = 2;
     d->metrics.inner_border_inset = 1;
@@ -1352,7 +1346,13 @@ static void chrome_fixture(rmgui_window_frame_decl_t *d) {
 
 static void test_chrome_catalog(void) {
     rmgui_window_frame_decl_t d;
-    rmgui_window_frame_catalog_t c;
+    rmgui_window_frame_catalog_t c = {
+        .windows = (rmgui_window_frame_window_t[4]){0}, .window_capacity = 4,
+        .taskbar_cells = (rmgui_rect_t[4]){{0}},
+        .taskbar_labels = (rmgui_rect_t[4]){{0}},
+        .taskbar_separators = (rmgui_rect_t[4]){{0}}, .taskbar_capacity = 4,
+        .tray_cells = (rmgui_rect_t[4]){{0}}, .tray_capacity = 4
+    };
     rmgui_window_frame_catalog_t before;
     chrome_fixture(&d);
     assert(rmgui_window_frame_catalog(&d, &c) == 0);
@@ -1473,7 +1473,13 @@ static void test_chrome_flags(void) {
     const unsigned all = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
                          RMGUI_WINDOW_FRAME_RESIZABLE | RMGUI_WINDOW_FRAME_MAXIMIZABLE;
     rmgui_window_frame_decl_t d;
-    rmgui_window_frame_catalog_t c, before;
+    rmgui_window_frame_catalog_t c = {
+        .windows = (rmgui_window_frame_window_t[4]){0}, .window_capacity = 4,
+        .taskbar_cells = (rmgui_rect_t[4]){{0}},
+        .taskbar_labels = (rmgui_rect_t[4]){{0}},
+        .taskbar_separators = (rmgui_rect_t[4]){{0}}, .taskbar_capacity = 4,
+        .tray_cells = (rmgui_rect_t[4]){{0}}, .tray_capacity = 4
+    }, before;
     chrome_fixture(&d);
     d.metrics.title_button_gap = 3;
     d.windows[0].flags = (uint8_t)all;
@@ -1681,7 +1687,7 @@ static void test_visual_shadow_follows_corner_radius(void)
     n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
     n = fixed(2, 60, 40); n.corner_radius = 12;
     n.visual.enabled = 1; n.visual.shadow.blur_px = 4; n.visual.shadow.offset_y = 3;
-    n.visual.shadow.corner_radius = 40; n.visual.shadow.color.a = 100;
+    n.visual.shadow.radii = rmgui_corner_radii_uniform(40); n.visual.shadow.color.a = 100;
     n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
     n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
     wide = add((int)root, &n);
@@ -1692,20 +1698,333 @@ static void test_visual_shadow_follows_corner_radius(void)
     small = add((int)root, &n);
     n = fixed(4, 20, 20);
     n.visual.enabled = 1; n.visual.shadow.blur_px = 4; n.visual.shadow.color.a = 100;
-    n.visual.shadow.corner_radius = 6; n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
+    n.visual.shadow.radii = rmgui_corner_radii_uniform(6); n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
     n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
     plain = add((int)root, &n);
     assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     s = rmgui_layout_snapshot(&g_k);
-    assert(s->nodes[wide].corner_radius == 12 && s->nodes[wide].visual.shadow.corner_radius == 12);
-    assert(s->nodes[small].corner_radius == 5 && s->nodes[small].visual.shadow.corner_radius == 5);
-    assert(s->nodes[plain].visual.shadow.corner_radius == 0);
+    assert(s->nodes[wide].corner_radius == 12 && s->nodes[small].corner_radius == 5);
+    const size_t nodes[] = {wide, small, plain};
+    const int radii[] = {12, 5, 0};
+    for (size_t i = 0; i < 3; ++i) {
+        const rmgui_corner_radii_t r = s->nodes[nodes[i]].visual.shadow.radii;
+        assert(r.top_left == radii[i] && r.top_right == radii[i] &&
+               r.bottom_right == radii[i] && r.bottom_left == radii[i]);
+    }
     assert(s->nodes[wide].visual.shadow.offset_y == 3 && s->nodes[wide].visual.shadow.blur_px == 4);
+    assert(rmgui_layout_node_get(&g_k, wide, &n) == 0);
+    int *declared[] = {&n.visual.shadow.radii.top_left, &n.visual.shadow.radii.top_right,
+                      &n.visual.shadow.radii.bottom_right, &n.visual.shadow.radii.bottom_left};
+    for (size_t i = 0; i < 4; ++i) {
+        const uint64_t generation = rmgui_layout_snapshot(&g_k)->generation;
+        ++*declared[i];
+        assert(rmgui_layout_set_visual(&g_k, wide, &n.visual) == 0);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+        assert(rmgui_layout_snapshot(&g_k)->generation > generation);
+        const rmgui_corner_radii_t r = rmgui_layout_snapshot_node(&g_k, wide)->visual.shadow.radii;
+        assert(r.top_left == 12 && r.top_right == 12 && r.bottom_right == 12 && r.bottom_left == 12);
+    }
     fresh();
 }
 
-int main(void)
+/* A three-node fixture needs only a few KiB, not a library-wide arena. */
+static void test_caller_storage_and_refusal(void)
 {
+    RMGUI_LAYOUT_STORAGE(small, 3, 1, 1, 1, 128, 32, 4);
+    rmgui_layout_t k, before;
+    rmgui_layout_storage_t bad = small.storage;
+    rmgui_layout_node_t n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX), got;
+    rmgui_layout_grid_column_t column = {RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED, 10};
+    rmgui_layout_grid_t grid = {&column, 1, 0, 0};
+    rmgui_scroll_t scroll = {0};
+    rmgui_layout_overlay_t overlay = {0};
+    size_t root, index = 12345;
+    uint32_t handle = UINT32_MAX;
+    assert(sizeof small < 8192);
+    assert(rmgui_layout_init(&k, &small.storage) == 0);
+    before = k;
+    bad.damage_capacity = 0;
+    assert(rmgui_layout_init(&k, &bad) == -1 && memcmp(&k, &before, sizeof k) == 0);
+    assert(rmgui_layout_add_root(&k, &n, &root) == 0);
+    for (size_t i = 1; i < 3; ++i) {
+        n = fixed(i + 1, 10, 10);
+        assert(rmgui_layout_add_child(&k, root, &n, &index) == 0);
+    }
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){0, 0, 40, 40}) == 0);
+    rmgui_layout_snapshot_node_t saved_nodes[3];
+    uint32_t saved_paint[3];
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&k);
+    uint64_t generation = snapshot->generation;
+    memcpy(saved_nodes, snapshot->nodes, sizeof saved_nodes);
+    memcpy(saved_paint, snapshot->paint_order, sizeof saved_paint);
+    index = 12345;
+    n = fixed(4, 10, 10);
+    assert(rmgui_layout_add_child(&k, root, &n, &index) == -1 && index == 12345);
+    assert(rmgui_layout_find(&k, 4, &index) == -1 && index == 12345);
+    memset(&got, 0x5a, sizeof got);
+    n = got;
+    assert(rmgui_layout_node_get(&k, 3, &got) == -1 && memcmp(&got, &n, sizeof got) == 0);
+    assert(rmgui_layout_grid_declare(&k, &grid, &handle) == 0);
+    handle = UINT32_MAX;
+    assert(rmgui_layout_grid_declare(&k, &grid, &handle) == -1 && handle == UINT32_MAX);
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    assert(rmgui_layout_scroll_declare(&k, 1, &scroll, &handle) == 0);
+    handle = UINT32_MAX;
+    assert(rmgui_layout_scroll_declare(&k, 2, &scroll, &handle) == -1 && handle == UINT32_MAX);
+    assert(rmgui_layout_overlay_declare(&k, &overlay, &handle) == 0);
+    handle = UINT32_MAX;
+    assert(rmgui_layout_overlay_declare(&k, &overlay, &handle) == -1 && handle == UINT32_MAX);
+    assert(rmgui_layout_snapshot(&k) == snapshot && snapshot->generation == generation);
+    assert(memcmp(snapshot->nodes, saved_nodes, sizeof saved_nodes) == 0);
+    assert(memcmp(snapshot->paint_order, saved_paint, sizeof saved_paint) == 0);
+}
+
+/* Heap-backed caller arrays support a broad flat tree well above 16-bit-era
+ * consumer limits; neither the kernel nor arrangement allocates them. */
+static void test_twenty_thousand_nodes(void)
+{
+    const size_t count = 20000;
+    rmgui_layout_storage_t heap = {0};
+    rmgui_layout_t k;
+    rmgui_layout_node_t n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_rect_t damage[32];
+    size_t root, index = 0;
+    heap.node_capacity = count;
+    heap.nodes = calloc(count, sizeof *heap.nodes);
+    heap.id_index = calloc(2 * count, sizeof *heap.id_index);
+    heap.changed = calloc(count, sizeof *heap.changed);
+    heap.work_capacity = 16 * count;
+    heap.work = calloc(heap.work_capacity, sizeof *heap.work);
+    heap.damage = damage;
+    heap.damage_capacity = sizeof damage / sizeof damage[0];
+    for (unsigned i = 0; i < 2; ++i) {
+        heap.snapshots[i].nodes = calloc(count, sizeof *heap.snapshots[i].nodes);
+        heap.snapshots[i].paint_order = calloc(count, sizeof *heap.snapshots[i].paint_order);
+        assert(heap.snapshots[i].nodes && heap.snapshots[i].paint_order);
+    }
+    assert(heap.nodes && heap.id_index && heap.changed && heap.work);
+    assert(rmgui_layout_init(&k, &heap) == 0);
+    assert(rmgui_layout_add_root(&k, &n, &root) == 0);
+    for (size_t i = 1; i < count; ++i) {
+        n = fixed(i + 1, 1, 1);
+        assert(rmgui_layout_add_child(&k, root, &n, &index) == 0 && index == i);
+    }
+    n = fixed(count + 1, 1, 1);
+    index = SIZE_MAX;
+    assert(rmgui_layout_add_child(&k, root, &n, &index) == -1 && index == SIZE_MAX);
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){0, 0, 32, 24000}) == 0);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&k);
+    assert(snapshot->node_count == count && snapshot->paint_count == count);
+    assert(snapshot->nodes[count - 1].rect.y == (int)count - 2);
+    assert(rmgui_layout_find(&k, count, &index) == 0 && index == count - 1);
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){0, 0, 32, 24000}) == 0);
+    assert(k.damage_count == 0 && !k.damage_collapsed);
+    for (unsigned i = 0; i < 2; ++i) {
+        free(heap.snapshots[i].nodes);
+        free(heap.snapshots[i].paint_order);
+    }
+    free(heap.work);
+    free(heap.changed);
+    free(heap.id_index);
+    free(heap.nodes);
+}
+
+static void paint_damage_fixture(rmgui_fb_t *fb, const rmgui_layout_snapshot_t *snapshot,
+                                 rmgui_rect_t clip)
+{
+    rmgui_draw_fill_rect(fb, clip, (rmgui_color_t){11, 17, 23, 255});
+    for (size_t i = 1; i < snapshot->paint_count; ++i) {
+        const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[snapshot->paint_order[i]];
+        rmgui_rect_t rect = rmgui_rect_intersect(clip, rmgui_rect_intersect(node->rect, node->clip));
+        rmgui_draw_fill_rect(fb, rect,
+            (rmgui_color_t){(uint8_t)(node->id * 41), (uint8_t)(node->text_bytes * 19), 127, 255});
+    }
+}
+
+static void check_damage_pixels(rmgui_layout_t *k, size_t root, rmgui_fb_t *incremental,
+                                rmgui_fb_t *full)
+{
+    const rmgui_rect_t box = {0, 0, 64, 64};
+    assert(rmgui_layout_arrange(k, root, box) == 0);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(k);
+    for (size_t i = 0; i < k->damage_count; ++i)
+        paint_damage_fixture(incremental, snapshot, rmgui_rect_intersect(box, k->damage[i]));
+    paint_damage_fixture(full, snapshot, box);
+    assert(memcmp(incremental->pixels, full->pixels, 64 * 64 * 4) == 0);
+}
+
+static void test_setters_and_damage(void)
+{
+    RMGUI_LAYOUT_STORAGE(local, 3, 0, 0, 0, 128, 64, 1);
+    rmgui_layout_t k;
+    unsigned char incremental_pixels[64 * 64 * 4] = {0}, full_pixels[64 * 64 * 4] = {0};
+    rmgui_fb_t incremental = {64, 64, incremental_pixels}, full = {64, 64, full_pixels};
+    rmgui_layout_node_t n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX), before, after;
+    rmgui_layout_visual_t visual = {0};
+    char text[] = "one";
+    size_t root, a, b;
+    assert(rmgui_layout_init(&k, &local.storage) == 0);
+    rmgui_layout_set_text_measure(&k, fake_measure, NULL);
+    assert(rmgui_layout_add_root(&k, &n, &root) == 0);
+    n = fixed(2, 20, 12);
+    n.kind = RMGUI_LAYOUT_NODE_KIND_TEXT; n.text = text; n.font_px = 8;
+    assert(rmgui_layout_add_child(&k, root, &n, &a) == 0);
+    n = fixed(3, 24, 10);
+    assert(rmgui_layout_add_child(&k, root, &n, &b) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(k.damage_count == 0 && !k.damage_collapsed);
+    assert(rmgui_layout_node_get(&k, a, &before) == 0);
+    assert(rmgui_layout_set_text(&k, 3, "bad") == -1);
+    assert(rmgui_layout_set_hidden(&k, 3, 1) == -1);
+    assert(rmgui_layout_set_preferred_size(&k, a, -1, 10) == -1);
+    assert(rmgui_layout_set_min_size(&k, a, -1, 10) == -1);
+    assert(rmgui_layout_set_max_size(&k, a, 10, 10, 4) == -1);
+    assert(rmgui_layout_set_padding(&k, a, INT16_MAX + 1, 0, 0, 0) == -1);
+    assert(rmgui_layout_set_margin(&k, a, INT16_MAX + 1, 0, 0, 0) == -1);
+    assert(rmgui_layout_set_flex(&k, 3, 1) == -1);
+    visual.enabled = 1; visual.shadow.blur_px = -1;
+    assert(rmgui_layout_set_visual(&k, a, &visual) == -1);
+    assert(rmgui_layout_node_get(&k, a, &after) == 0);
+    assert(memcmp(&before, &after, sizeof before) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(k.damage_count == 0);
+    text[0] = 't';
+    assert(rmgui_layout_set_text(&k, a, text) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(k.damage_count > 0);
+    assert(rmgui_layout_set_preferred_size(&k, a, 31, 14) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_min_size(&k, a, 30, 15) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_max_size(&k, a, 32, 18, RMGUI_LAYOUT_BOUND_W | RMGUI_LAYOUT_BOUND_H) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_padding(&k, a, 1, 2, 3, 4) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_margin(&k, a, 2, 1, 0, 1) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_flex(&k, b, UINT32_MAX) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    memset(&visual, 0, sizeof visual);
+    visual.enabled = 1;
+    visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
+    assert(rmgui_layout_set_visual(&k, a, &visual) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(rmgui_layout_set_hidden(&k, a, 1) == 0);
+    assert(rmgui_layout_set_preferred_size(&k, b, 12, 8) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(k.damage_count == 1 && k.damage_collapsed);
+    assert(rmgui_layout_set_hidden(&k, a, 0) == 0);
+    check_damage_pixels(&k, root, &incremental, &full);
+    check_damage_pixels(&k, root, &incremental, &full);
+    assert(k.damage_count == 0 && !k.damage_collapsed);
+}
+
+static void test_work_exhaustion_preserves_publication(void)
+{
+    RMGUI_LAYOUT_STORAGE(local, 1, 0, 0, 0, 3, 0, 2);
+    rmgui_layout_t k;
+    rmgui_layout_node_t node = fixed(1, 10, 10);
+    size_t root;
+    assert(rmgui_layout_init(&k, &local.storage) == 0);
+    assert(rmgui_layout_add_root(&k, &node, &root) == 0);
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){0, 0, 20, 20}) == 0);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&k);
+    rmgui_layout_snapshot_node_t saved = snapshot->nodes[0];
+    uint32_t paint = snapshot->paint_order[0];
+    uint64_t generation = snapshot->generation;
+    rmgui_layout_visual_t raised = {0};
+    raised.raise = 1;
+    assert(rmgui_layout_set_visual(&k, root, &raised) == 0);
+    k.work_capacity = 1;
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){1, 1, 20, 20}) == -1);
+    assert(rmgui_layout_snapshot(&k) == snapshot && snapshot->generation == generation);
+    assert(memcmp(snapshot->nodes, &saved, sizeof saved) == 0);
+    assert(snapshot->paint_order[0] == paint && snapshot->paint_count == 1);
+    k.work_capacity = 3;
+    assert(rmgui_layout_arrange(&k, root, (rmgui_rect_t){1, 1, 20, 20}) == 0);
+}
+
+static void test_caller_sized_depth(void)
+{
+    rmgui_layout_node_t node;
+    size_t parent = 0, leaf;
+    fresh();
+    for (size_t i = 0; i < 96; ++i) {
+        node = decl(i + 1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+        parent = i ? add((int)parent, &node) : add(-1, &node);
+    }
+    node = fixed(100, 7, 9);
+    leaf = add((int)parent, &node);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 32, 32}) == 0);
+    assert(rect_is(rect_of(leaf), 0, 0, 7, 9));
+}
+
+static uint64_t digest_word(uint64_t hash, uint64_t value)
+{
+    for (unsigned i = 0; i < 8; ++i) {
+        hash ^= (unsigned char)(value >> (8 * i));
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+static uint64_t digest_rect(uint64_t hash, rmgui_rect_t rect)
+{
+    hash = digest_word(hash, (uint32_t)rect.x);
+    hash = digest_word(hash, (uint32_t)rect.y);
+    hash = digest_word(hash, (uint32_t)rect.w);
+    return digest_word(hash, (uint32_t)rect.h);
+}
+
+static uint64_t digest_snapshot(uint64_t hash)
+{
+    const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g_k);
+    assert(s != NULL);
+    hash = digest_word(hash, s->node_count);
+    hash = digest_rect(hash, s->bounds);
+    for (size_t i = 0; i < s->node_count; ++i) {
+        const rmgui_layout_snapshot_node_t *n = &s->nodes[i];
+        hash = digest_word(hash, n->id);
+        hash = digest_rect(hash, n->rect);
+        hash = digest_rect(hash, n->clip);
+        hash = digest_rect(hash, n->image_rect);
+        hash = digest_rect(hash, n->visual_bounds);
+        hash = digest_word(hash, (uint32_t)n->text_x);
+        hash = digest_word(hash, (uint32_t)n->text_y);
+        hash = digest_word(hash, n->text_bytes);
+        hash = digest_word(hash, n->visible);
+    }
+    for (size_t i = 0; i < s->paint_count; ++i)
+        hash = digest_word(hash, s->paint_order[i]);
+    return hash;
+}
+
+static void layout_digest(void)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    test_layout_determinism_and_hit();
+    hash = digest_snapshot(hash);
+    test_scroll_offset_rearranges();
+    hash = digest_snapshot(hash);
+    test_resize_and_hide_reflow();
+    hash = digest_snapshot(hash);
+    test_node_text_faces_natural();
+    hash = digest_snapshot(hash);
+    printf("%016llx\n", (unsigned long long)hash);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--digest") == 0) {
+        layout_digest();
+        return 0;
+    }
+    test_caller_storage_and_refusal();
+    test_work_exhaustion_preserves_publication();
+    test_caller_sized_depth();
+    test_twenty_thousand_nodes();
+    test_setters_and_damage();
     test_layout_determinism_and_hit();
     test_build_refusals();
     test_scroll_offset_rearranges();

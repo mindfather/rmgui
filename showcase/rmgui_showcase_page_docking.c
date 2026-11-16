@@ -27,6 +27,7 @@
 enum { CELL_CANVAS, CELL_READOUT, CELL_BODY, CELL_COUNT, CONTAINER_BASE = 64 };
 
 #define PANELS 4
+#define DOCK_NODE_CAPACITY (2 * PANELS - 1)
 #define READOUT_W 320
 #define READOUT_LINES 8
 #define READOUT_PAD 6
@@ -79,6 +80,9 @@ static struct {
     int started;          /* the model holds the default layout */
     int scale;            /* scale `started` and frames are device px of */
     rmgui_dock_t dock;
+    rmgui_dock_node_t dock_nodes[DOCK_NODE_CAPACITY];
+    uint64_t dock_ids[DOCK_NODE_CAPACITY * PANELS];
+    rmgui_dock_aspect_t dock_aspects[PANELS];
     size_t nodes[CELL_COUNT];
     int built[CELL_COUNT];
     rmgui_rect_t canvas;
@@ -105,7 +109,7 @@ static struct {
 } dk;
 
 /* The "dock-split-<slot>" kinds: static storage, formatted once. */
-static char split_kinds[RMGUI_DOCK_MAX_NODES][16];
+static char split_kinds[DOCK_NODE_CAPACITY][16];
 static int split_kinds_ready;
 
 static int page_is_live(void)
@@ -190,7 +194,9 @@ static int start_layout(rmgui_rect_t canvas)
 {
     rmgui_rect_t zero = {0, 0, 0, 0};
     dk.started = 0;
-    SHOW(rmgui_dock_init)(&dk.dock);
+    if (SHOW(rmgui_dock_init)(&dk.dock, dk.dock_nodes, DOCK_NODE_CAPACITY,
+        dk.dock_ids, DOCK_NODE_CAPACITY * PANELS, dk.dock_aspects, PANELS) != 0)
+        return -1;
     docking_content_reset();
     /* Every added tab takes the active slot; the first look is editor's. */
     if (add_panel(1, 0, RMGUI_DOCK_TAB, zero) != 0 ||
@@ -307,7 +313,7 @@ static int arrange(void)
 /* Group `grp`'s active window id (0 when empty). */
 static uint64_t group_active_id(const rmgui_dock_node_t *grp)
 {
-    return grp->count > 0 ? grp->ids[grp->active] : 0;
+    return (int)grp->count > 0 ? grp->ids[grp->active] : 0;
 }
 
 /* 1 when group `grp` paints FOCUSED: the frontmost float, or the docked
@@ -319,7 +325,7 @@ static int group_focused(const rmgui_dock_node_t *grp)
         return 0;
     if (!grp->floating)
         return dk.current != 0 && dk.current == group_active_id(grp);
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i)
         if (dk.dock.nodes[i].used && dk.dock.nodes[i].floating &&
             dk.dock.nodes[i].z > grp->z)
             return 0;
@@ -369,7 +375,7 @@ static int group_chrome(const rmgui_dock_node_t *grp, rmgui_style_resolved_t *rs
                 group_focused(grp) ? RMGUI_STYLE_STATE_FOCUSED
                                    : (g.skin != 0 ? RMGUI_STYLE_STATE_INACTIVE : RMGUI_STYLE_STATE_NORMAL), rs) != 0)
         return -1;
-    if (grp->count > 1)
+    if ((int)grp->count > 1)
         return bare_chrome(rs, outer, w);
     tw = text_w(PANEL[p].title, body_px());
     if (showcase_window_arrange(rs, outer, tw, FRAME_FLAGS_BARE, 0, w) != 0)
@@ -431,7 +437,7 @@ static int float_slots(uint8_t *out)
     uint8_t slots[PANELS];
     int n = 0;
     int i, j;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES && n < PANELS; ++i)
+    for (i = 0; i < DOCK_NODE_CAPACITY && n < PANELS; ++i)
         if (dk.dock.nodes[i].used && dk.dock.nodes[i].floating)
             slots[n++] = (uint8_t)i;
     for (i = 1; i < n; ++i) {
@@ -464,7 +470,7 @@ static int float_at(int x, int y)
 static int docked_at(int x, int y)
 {
     int i;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         const rmgui_dock_node_t *g = &dk.dock.nodes[i];
         if (g->used && g->kind == RMGUI_DOCK_GROUP && !g->floating &&
             rect_contains(g->rect, x, y))
@@ -489,14 +495,14 @@ static rmgui_rect_t tab_rect(const rmgui_dock_node_t *group, rmgui_rect_t band,
     int widths[PANELS];
     int gap, available, total = 0, used = 0, x, i;
     rmgui_rect_t empty = {0, 0, 0, 0};
-    if (group->count < 2 || group->count > PANELS || index < 0 ||
-        index >= group->count)
+    if ((int)group->count < 2 || (int)group->count > PANELS || index < 0 ||
+        index >= (int)group->count)
         return empty;
     gap = dk.tab_gap > 0 ? dk.tab_gap : 0;
-    if (gap > band.w / (group->count - 1))
-        gap = band.w / (group->count - 1);
-    available = band.w - gap * (group->count - 1);
-    for (i = 0; i < group->count; ++i) {
+    if (gap > band.w / ((int)group->count - 1))
+        gap = band.w / ((int)group->count - 1);
+    available = band.w - gap * ((int)group->count - 1);
+    for (i = 0; i < (int)group->count; ++i) {
         int p = panel_index(group->ids[i]);
         if (p < 0)
             return empty;
@@ -508,7 +514,7 @@ static rmgui_rect_t tab_rect(const rmgui_dock_node_t *group, rmgui_rect_t band,
         int width = total > available && total > 0
                         ? (int)((int64_t)available * widths[i] / total)
                         : widths[i];
-        if (i == group->count - 1 && total > available)
+        if (i == (int)group->count - 1 && total > available)
             width = available - used;
         if (i == index)
             return (rmgui_rect_t){x, band.y, width, band.h};
@@ -523,14 +529,14 @@ static rmgui_rect_t tab_rect(const rmgui_dock_node_t *group, rmgui_rect_t band,
 static rmgui_rect_t header_face(const rmgui_dock_node_t *grp, rmgui_rect_t band,
                                 int i)
 {
-    return grp->count > 1 ? tab_rect(grp, band, i) : band;
+    return (int)grp->count > 1 ? tab_rect(grp, band, i) : band;
 }
 
 /* The panel whose tab holds (x, y) within group `g`, else 0. */
 static uint64_t tab_at(const rmgui_dock_node_t *g, rmgui_rect_t band, int x, int y)
 {
     int i;
-    for (i = 0; i < g->count && g->count > 1; ++i)
+    for (i = 0; i < (int)g->count && (int)g->count > 1; ++i)
         if (rect_contains(tab_rect(g, band, i), x, y))
             return g->ids[i];
     return 0;
@@ -539,10 +545,10 @@ static uint64_t tab_at(const rmgui_dock_node_t *g, rmgui_rect_t band, int x, int
 /* The empty header space right of a group's last TAB face. */
 static rmgui_rect_t strip_space(const rmgui_dock_node_t *grp, rmgui_rect_t band)
 {
-    rmgui_rect_t last = tab_rect(grp, band, grp->count - 1);
+    rmgui_rect_t last = tab_rect(grp, band, (int)grp->count - 1);
     int x = last.x + last.w;
     rmgui_rect_t none = {0, 0, 0, 0};
-    if (grp->count < 2 || last.w <= 0 || x >= band.x + band.w)
+    if ((int)grp->count < 2 || last.w <= 0 || x >= band.x + band.w)
         return none;
     return (rmgui_rect_t){x, band.y, band.x + band.w - x, band.h};
 }
@@ -551,7 +557,7 @@ static rmgui_rect_t strip_space(const rmgui_dock_node_t *grp, rmgui_rect_t band)
 static int split_at(int x, int y)
 {
     int i;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (n->used && n->kind != RMGUI_DOCK_GROUP &&
             rect_contains(n->splitter, x, y))
@@ -662,7 +668,7 @@ static int frame_press(const rmgui_dock_node_t *grp, const pane_t *pane,
     rmgui_window_frame_part_t part =
         SHOW(rmgui_window_frame_part_at)(&pane->w, x, y);
     rmgui_rect_t out;
-    int header = grp->count > 1 ? dk.dock.tab_height : dk.dock.title_height;
+    int header = (int)grp->count > 1 ? dk.dock.tab_height : dk.dock.title_height;
 
     if (part == RMGUI_WINDOW_FRAME_PART_NONE)
         return 0;
@@ -758,7 +764,7 @@ static int header_boundary(const rmgui_dock_node_t *grp, int x)
 {
     rmgui_rect_t band = header_band(grp);
     int j;
-    for (j = 0; j < grp->count; ++j) {
+    for (j = 0; j < (int)grp->count; ++j) {
         rmgui_rect_t face = header_face(grp, band, j);
         if (x < face.x + face.w / 2)
             break;
@@ -770,8 +776,8 @@ static int header_boundary(const rmgui_dock_node_t *grp, int x)
 static rmgui_rect_t boundary_marker(const rmgui_dock_node_t *grp, int at)
 {
     rmgui_rect_t band = header_band(grp);
-    rmgui_rect_t face = header_face(grp, band, at < grp->count ? at : grp->count - 1);
-    int x = at < grp->count ? face.x : face.x + face.w;
+    rmgui_rect_t face = header_face(grp, band, at < (int)grp->count ? at : (int)grp->count - 1);
+    int x = at < (int)grp->count ? face.x : face.x + face.w;
     int width = dpx(2);
     if (x + width > band.x + band.w)
         x = band.x + band.w - width;
@@ -793,7 +799,7 @@ static void dock_hover(int x, int y)
     if (over >= 0 && rect_contains(dk.dock.nodes[over].strip, x, y)) {
         const rmgui_dock_node_t *grp = &dk.dock.nodes[over];
         boundary = header_boundary(grp, x);
-        x = grp->strip.x + (int)((int64_t)grp->strip.w * boundary / grp->count);
+        x = grp->strip.x + (int)((int64_t)grp->strip.w * boundary / (int)grp->count);
         if (x >= grp->strip.x + grp->strip.w)
             x = grp->strip.x + grp->strip.w - 1;
     }
@@ -808,12 +814,12 @@ static void dock_hover(int x, int y)
         return;
     {
         const rmgui_dock_node_t *grp = &dk.dock.nodes[target.group];
-        if (target.group == source.group && (dk.block || grp->count == 1))
+        if (target.group == source.group && (dk.block || (int)grp->count == 1))
             dk.marker = header_band(grp);
         else
             dk.marker = boundary_marker(
-                grp, target.group == over && boundary >= 0 ? boundary
-                                                            : grp->count);
+                grp, target.group == (size_t)over && boundary >= 0 ? boundary
+                                                            : (int)grp->count);
     }
 }
 
@@ -978,13 +984,13 @@ static int dock_reorder(int dir)
 
     if (dk.current == 0 ||
         SHOW(rmgui_dock_window)(&dk.dock, dk.current, &w) != 0 ||
-        SHOW(rmgui_dock_node)(&dk.dock, w.group, &g) != 0 || g.count < 2) {
+        SHOW(rmgui_dock_node)(&dk.dock, w.group, &g) != 0 || (int)g.count < 2) {
         report("docking", RMGUI_INPUT_RESULT_REFUSED, 0);
         return 1;
     }
     at = w.index;
     to = at + dir;
-    if (to < 0 || to >= g.count) {
+    if (to < 0 || to >= (int)g.count) {
         report("docking", RMGUI_INPUT_RESULT_REFUSED, at);
         return 1;
     }
@@ -1005,7 +1011,9 @@ static int dock_step(const rmgui_input_t *in)
 {
     rmgui_dock_window_t w;
     rmgui_dock_node_t group;
-    rmgui_tab_item_t items[RMGUI_DOCK_MAX_WINDOWS];
+    rmgui_tab_item_t items[PANELS];
+    uint64_t saved[PANELS];
+    uint8_t disabled[PANELS] = {0};
     rmgui_tab_t strip;
     rmgui_input_result_t result;
     int i;
@@ -1014,9 +1022,9 @@ static int dock_step(const rmgui_input_t *in)
         SHOW(rmgui_dock_window)(&dk.dock, dk.current, &w) != 0 ||
         SHOW(rmgui_dock_node)(&dk.dock, w.group, &group) != 0)
         return 0;
-    for (i = 0; i < group.count; ++i)
+    for (i = 0; i < (int)group.count; ++i)
         items[i] = (rmgui_tab_item_t){group.ids[i], group.ids[i], 0};
-    if (SHOW(rmgui_tab_init)(&strip, items, group.count, 0, group.active) != 0)
+    if (SHOW(rmgui_tab_init)(&strip, items, (int)group.count, saved, disabled, PANELS, group.active) != 0)
         return 0;
     result = SHOW(rmgui_tab_input)(&strip, NULL, in);
     if (result.kind != RMGUI_INPUT_RESULT_CHANGE)
@@ -1207,6 +1215,10 @@ static int build_dock(int parent)
     readout.align_v = RMGUI_LAYOUT_ALIGN_START;
     if (add_cell(&body, parent, CELL_BODY) != 0 ||
         add_paragraph((int)dk.nodes[CELL_BODY],
+            text_slot(NULL, "Caller-owned docking: %d tree nodes, %d tab IDs and %d aspect locks; drag, split and close panels to inspect the live tree.",
+                DOCK_NODE_CAPACITY, DOCK_NODE_CAPACITY * PANELS, PANELS),
+            -1, 0, 0, 0) != 0 ||
+        add_paragraph((int)dk.nodes[CELL_BODY],
                       text_slot(NULL, "%s",
                                 "Ctrl+drag a title or empty tab strip to move the whole "
                                 "group, or the active tab to move it alone: onto a header to "
@@ -1270,11 +1282,11 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
     fill(target, prepare, band, clip, opaque(shelf.background));
     if (showcase_tabs_segmented(&shelf)) {
         rmgui_rect_t first = tab_rect(grp, band, 0);
-        rmgui_rect_t last = tab_rect(grp, band, grp->count - 1);
+        rmgui_rect_t last = tab_rect(grp, band, (int)grp->count - 1);
         rmgui_rect_t bar = {first.x, first.y, last.x + last.w - first.x, first.h};
         showcase_rmgui_tab_paint_shelf(target, prepare, &shelf, bar, clip, selected);
     }
-    for (i = 0; i < grp->count; ++i) {
+    for (i = 0; i < (int)grp->count; ++i) {
         rmgui_rect_t tab = tab_rect(grp, band, i);
         int p = panel_index(grp->ids[i]);
         rmgui_style_states_t state = RMGUI_STYLE_STATE_NORMAL;
@@ -1287,7 +1299,7 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
             state |= RMGUI_STYLE_STATE_HOVER;
         if (hovered && dk.grab == GRAB_TAB && dk.grab_id == grp->ids[i])
             state |= RMGUI_STYLE_STATE_PRESSED;
-        if (grp->active == i) {
+        if (grp->active == (size_t)i) {
             state |= RMGUI_STYLE_STATE_SELECTED;
             if (g.focus_target == TARGET_EXHIBIT)
                 state |= RMGUI_STYLE_STATE_FOCUSED;
@@ -1295,8 +1307,8 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
         }
         if (resolve(RMGUI_STYLE_CLASS_TAB, state, &rs) == 0)
             showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, tab, clip,
-                PANEL[p].title, grp->count == 1 ? RMGUI_TAB_SEGMENT_SINGLE :
-                i == 0 ? RMGUI_TAB_SEGMENT_FIRST : i + 1 == grp->count ?
+                PANEL[p].title, (int)grp->count == 1 ? RMGUI_TAB_SEGMENT_SINGLE :
+                i == 0 ? RMGUI_TAB_SEGMENT_FIRST : i + 1 == (int)grp->count ?
                 RMGUI_TAB_SEGMENT_LAST : RMGUI_TAB_SEGMENT_MIDDLE);
     }
     if (!showcase_tabs_segmented(&shelf))
@@ -1319,8 +1331,8 @@ static void paint_group(rmgui_target_t *target, int prepare, const rmgui_dock_no
         if (g.skin != 0 && grp->floating)
             showcase_rmgui_window_frame_paint_shadow(target, prepare, &pane.rs, &pane.w, clip);
         showcase_rmgui_window_frame_paint(target, prepare, &g.font, &pane.rs, &pane.w, clip,
-                                 grp->count == 1 ? PANEL[p].title : NULL, NULL);
-        if (grp->count > 1)
+                                 (int)grp->count == 1 ? PANEL[p].title : NULL, NULL);
+        if ((int)grp->count > 1)
             paint_strip(target, prepare, grp, pane.w.drag_handle, clip);
         if (showcase_rmgui_skin_paint(target, prepare, &pane.rs, RMGUI_SKIN_TARGET_WINDOW,
                              RMGUI_SKIN_PART_BODY, pane.rs.states,
@@ -1365,7 +1377,7 @@ static void paint_canvas(rmgui_target_t *target, int prepare, const rmgui_layout
     int i, k;
 
     fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.background));
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used || n->floating)
             continue;
@@ -1409,7 +1421,7 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
 
     memset(&tree, 0, sizeof tree);
     shown_line_printf(&tree, "nodes:");
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used)
             continue;
@@ -1418,7 +1430,7 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
                         (int)n->kind, DOCK_PREFIX);
         if (n->kind == RMGUI_DOCK_GROUP) {
             shown_line_printf(&tree, "=");
-            for (j = 0; j < n->count; ++j)
+            for (j = 0; j < (int)n->count; ++j)
                 shown_line_printf(&tree, "%s%s", j != 0 ? "," : "",
                                   panel_name(n->ids[j]));
             if (n->floating)
@@ -1555,8 +1567,8 @@ static int group_hotspots(const rmgui_dock_node_t *n)
         return 0;
     if (pane_of(n, id, &pane) == 0) {
         rmgui_rect_t band = pane.w.drag_handle;
-        if (n->count > 1) {
-            for (j = 0; j < n->count; ++j) {
+        if ((int)n->count > 1) {
+            for (j = 0; j < (int)n->count; ++j) {
                 int p = panel_index(n->ids[j]);
                 if (p >= 0 &&
                     push(PANEL[p].hot_tab, PANEL[p].title,
@@ -1588,13 +1600,13 @@ static int hotspots_dock(void)
     if (!arrange())
         return 0;
     if (!split_kinds_ready) {
-        for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
+        for (i = 0; i < DOCK_NODE_CAPACITY; ++i)
             (void)snprintf(split_kinds[i], sizeof split_kinds[i], "dock-split-%d", i);
         split_kinds_ready = 1;
     }
     if (push("dock-canvas", "canvas", dk.canvas) != 0)
         return -1;
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used)
             continue;
@@ -1632,7 +1644,7 @@ static void dock_summary(void)
     int groups = 0, floats = 0, closed = 0;
     int i;
 
-    for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
+    for (i = 0; i < DOCK_NODE_CAPACITY; ++i) {
         if (!dk.dock.nodes[i].used)
             continue;
         if (dk.dock.nodes[i].floating)
@@ -1731,7 +1743,7 @@ static void dock_window_line(int i)
                       (int)w.floating, (unsigned long)w.z);
     put_rect("frame", w.floating ? w.frame : none);
     put_rect("header", grp->strip);
-    put_rect("title", chrome && grp->count == 1 ? pane.w.drag_handle : none);
+    put_rect("title", chrome && (int)grp->count == 1 ? pane.w.drag_handle : none);
     put_rect("tab", chrome ? tab_rect(grp, pane.w.drag_handle, w.index) : none);
     put_rect("content", w.content);
     put_rect("client", pane.client);

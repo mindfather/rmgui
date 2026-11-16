@@ -13,10 +13,8 @@
 #include "style.h"
 #include "draw_target.h"
 
-/* Largest option count a dropdown holds. */
-#define RMGUI_DROPDOWN_MAX_OPTIONS 0xFFFEu
 /* The `hover` / `pressed` value meaning "no option". */
-#define RMGUI_DROPDOWN_NONE 0xFFFFu
+#define RMGUI_DROPDOWN_NONE UINT32_MAX
 
 /*
  * Retained dropdown state, caller-owned, written by rmgui_dropdown_init and
@@ -24,19 +22,19 @@
  * 1), `selected` and `first_visible`, and sets or clears
  * RMGUI_STYLE_STATE_DISABLED in `states`.
  *
- * Invariants after a successful init: 1 <= count <= RMGUI_DROPDOWN_MAX_OPTIONS;
+ * Invariants after a successful init: 1 <= count <= INT_MAX (the input result index type ceiling);
  * 1 <= visible_rows <= count; selected, highlighted < count;
  * first_visible <= count - visible_rows; hover and pressed are an option index
  * or RMGUI_DROPDOWN_NONE.
  */
 typedef struct {
-    uint16_t count;         /* options */
-    uint16_t visible_rows;  /* popup rows shown at once */
-    uint16_t selected;      /* the committed option */
-    uint16_t highlighted;   /* keyboard cursor over the popup */
-    uint16_t first_visible; /* option shown in the popup's first row */
-    uint16_t hover;         /* popup option under the pointer */
-    uint16_t pressed;       /* popup option the held press began on */
+    size_t count;         /* options */
+    size_t visible_rows;  /* popup rows shown at once */
+    size_t selected;      /* the committed option */
+    size_t highlighted;   /* keyboard cursor over the popup */
+    size_t first_visible; /* option shown in the popup's first row */
+    size_t hover;         /* popup option under the pointer */
+    size_t pressed;       /* popup option the held press began on */
     uint8_t open;           /* 1 while the popup is shown */
     uint8_t capture;        /* element-private pointer capture */
     uint8_t states;         /* closed row: HOVER/PRESSED/FOCUSED (input), DISABLED (host) */
@@ -46,7 +44,7 @@ typedef struct {
  * Resets `self` to a closed dropdown over `count` options with `selected`
  * committed and at most `visible_rows` popup rows. Returns 0, or -1 (self
  * unchanged) when self is NULL, count is 0 or above
- * RMGUI_DROPDOWN_MAX_OPTIONS, visible_rows is 0 or above count, or
+ * INT_MAX (the input result index type ceiling), visible_rows is 0 or above count, or
  * selected >= count.
  */
 int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,

@@ -17,10 +17,40 @@
 #include "style.h"
 #include "text.h"
 #include "draw_target.h"
+#include "host.h"
 
-/* Largest usable capacity in bytes (terminator excluded): every text the field
- * can hold is accepted by the bounded text flow. */
-#define RMGUI_FIELD_CAPACITY_MAX (RMGUI_TEXT_MEASURE_CAP - 1)
+/* One undo record. Private offsets describe removed bytes followed by inserted
+ * bytes in its caller-owned storage slot. */
+typedef struct {
+    uint32_t at, removed, inserted, caret, anchor, after_caret, after_anchor;
+} rmgui_field_edit_t;
+
+/* Caller-owned history ring, zero-initialized before attachment to one field.
+ * records has capacity entries; bytes has capacity * stride bytes (the host
+ * checks that product). Each edit needs removed+inserted <= stride. Full rings
+ * overwrite the oldest record; oversized edits succeed but clear history.
+ * Adjacent typing and same-direction deletions coalesce until navigation,
+ * selection, composition, a command or focus change. Undo followed by a new
+ * edit discards redo. Host changes via adopt/bind clear the history. */
+typedef struct {
+    rmgui_field_edit_t *records;
+    char *bytes;
+    size_t capacity, stride, first, count, applied;
+    unsigned coalesce;
+} rmgui_field_history_t;
+
+/* Direct editing commands; shortcut CHAR keys use ASCII A/C/V/X/Y/Z with CTRL
+ * or META (SHIFT+Z redoes). Letter case is ignored. */
+typedef enum {
+    RMGUI_FIELD_COMMAND_COPY, RMGUI_FIELD_COMMAND_CUT,
+    RMGUI_FIELD_COMMAND_PASTE, RMGUI_FIELD_COMMAND_SELECT_ALL,
+    RMGUI_FIELD_COMMAND_UNDO, RMGUI_FIELD_COMMAND_REDO
+} rmgui_field_command_t;
+
+/* Type-imposed byte ceiling (terminator excluded). A field of N newline bytes
+ * owns N+1 rows; uint16_t row counts and the reserved caret-row sentinel
+ * therefore permit at most UINT16_MAX-1 bytes, regardless of caller storage. */
+#define RMGUI_FIELD_CAPACITY_MAX (UINT16_MAX - 1u)
 
 /* Most rows a field shows at once; a taller content box leaves the rows below
  * this count empty and scrolls instead. */
@@ -79,7 +109,8 @@ typedef struct {
  *   Action chrome consults BUTTON/FACE; the embedded scrollbar follows the
  *   metrics' style and the field's skin binding. Action labels, caret and
  *   selection remain owned by the field.
- * Every other member is read-only for hosts except the DISABLED bit of
+ * host, history and scratch pointers/capacities are host configuration kept by
+ * bind. Every other member is read-only except the DISABLED bit of
  * `states`; hosts never write the bytes of `text`.
  *   view_row, view_explicit: when view_explicit is 1 the window is pinned with
  *       view_row as its first row (a wheel or scrollbar gesture); any edit or
@@ -101,6 +132,14 @@ typedef struct {
     int nav_x;
     uint8_t view_explicit, capture, states, revision;
     uint8_t multiline, action, nav_set;
+    const rmgui_host_t *host;
+    rmgui_field_history_t *history;
+    /* Host-owned non-aliasing scratch: preedit persists between calls; clipboard
+     * scratch is used only by paste. Capacities exclude no terminator: these
+     * buffers hold byte spans. NULL/zero storage refuses that feature. */
+    char *preedit, *clipboard;
+    size_t preedit_capacity, clipboard_capacity;
+    size_t preedit_length, preedit_cursor, preedit_start, preedit_end;
 } rmgui_field_t;
 
 /*
@@ -164,7 +203,8 @@ typedef struct {
  * Bind host storage of `capacity` bytes plus one terminator byte and adopt
  * its current NUL-terminated contents (scanned up to `capacity`); the caret
  * lands at the end, no selection, view follows the caret, states cleared;
- * hint, multiline and actions are kept.
+ * hint, multiline, actions, host, history and scratch configuration are kept;
+ * history and preedit contents are cleared.
  * Returns 0, or -1 (self unchanged) when self or storage is NULL, capacity is
  * 0 or above RMGUI_FIELD_CAPACITY_MAX, or the contents are not well-formed
  * UTF-8.
@@ -198,6 +238,13 @@ void rmgui_field_select_all(rmgui_field_t *self);
  * byte of it fits.
  */
 size_t rmgui_field_insert(rmgui_field_t *self, const char *text, size_t bytes);
+
+/* Apply a direct command; 0 on success, -1 on missing service/storage, empty
+ * undo/redo, invalid command, or clipboard refusal. Refusal leaves the field
+ * unchanged. Paste is all-or-nothing and validates UTF-8. Copy/cut require a
+ * nonempty selection. Re-layout before painting after a successful command.
+ * Attached history and host records are borrowed; never allocated internally. */
+int rmgui_field_command(rmgui_field_t *self, rmgui_field_command_t command);
 
 /*
  * Bring `layout` up to date with `self`, `metrics` and the field's content box
@@ -277,6 +324,20 @@ void rmgui_field_paint_to(rmgui_target_t *, rmgui_font_t *,
  *     row above/below (the text start from the first row, its end from the
  *     last), SHIFT extending; a one-line field leaves them unconsumed. Other
  *     keys: consumed = 0.
+ *   CTRL/ALT LEFT/RIGHT moves by words, SHIFT extending; CTRL/ALT
+ *     BACKSPACE/DELETE removes that span. ALT HOME/END moves to the current
+ *     newline-delimited paragraph edge; unmodified HOME/END retains text-edge
+ *     motion. ASCII/Latin letters, digits and underscore form word runs;
+ *     whitespace and punctuation form separate runs; CJK/other scripts are
+ *     single-codepoint words. CHAR CTRL/META shortcuts invoke commands above.
+ *   COMPOSITION: copy valid UTF-8 and byte-boundary cursor/selection into
+ *     caller preedit storage; refuse invalid/oversized input unchanged.
+ *     Paint it inline underlined on the caret row, clipped horizontally;
+ *     committed wrap stays unchanged until TEXT. ESC/focus loss cancels it.
+ *     A primary double-click selects a word, triple-click a paragraph;
+ *     shift-click keeps the selection anchor.
+ *   host: request TEXT cursor over the enabled text region and report the
+ *     current caret rectangle to the optional text_input_rect callback.
  *   POINTER_PRESS inside: on an action, presses it and captures (RELEASE
  *     inside the same action -> ACTION, value its index in the table;
  *     elsewhere it is dropped); otherwise places the caret (or drags the
@@ -424,10 +485,10 @@ typedef struct {
 } rmgui_label_run_t;
 
 /*
- * A label's text as painted: the well-formed UTF-8 text[0, length), length <
- * RMGUI_TEXT_MEASURE_CAP, coloured by runs[0, run_count) in order from byte
- * 0, and by `color` past the last run (every byte when run_count is 0). Run
- * ends fall on codepoint boundaries. `text` may be NULL when length is 0,
+ * A label's text as painted: the well-formed UTF-8 text[0, length),
+ * coloured by runs[0, run_count) in order from byte 0, and by `color` past
+ * the last run (every byte when run_count is 0). Run ends fall on codepoint
+ * boundaries. `text` may be NULL when length is 0,
  * `runs` when run_count is 0.
  */
 typedef struct {
@@ -466,7 +527,7 @@ typedef struct {
  * discarded first; texts with equal bytes record nothing. `before` and
  * `after` may share storage while before's bytes are unchanged (an
  * in-place append). 0; -1, record unchanged, when glyphs is NULL or either
- * text breaks rmgui_label_text_t's contract on its pointers or length.
+ * text breaks rmgui_label_text_t's pointer contract.
  */
 int rmgui_label_glyphs_note(rmgui_label_glyphs_t *glyphs, const rmgui_label_text_t *before,
                             const rmgui_label_text_t *after);
@@ -495,8 +556,8 @@ int rmgui_label_glyphs_is_moving(const rmgui_label_glyphs_t *glyphs);
  * A row holding recorded edits animates them in `mode` by their age as
  * rmgui_field_glyphs_paint does, each glyph in the colour of its run and
  * each deleted glyph in the colour it was recorded with. NULL fb or font,
- * font_px < 1 or a label breaking rmgui_label_text_t's contract on its
- * pointers or length paints nothing.
+ * font_px < 1 or a label breaking rmgui_label_text_t's pointer contract
+ * paints nothing.
  */
 void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t rect,
                               rmgui_rect_t clip, int font_px, int wrap_w,

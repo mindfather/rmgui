@@ -6,8 +6,8 @@
 
 enum { MI = 6, MW = 400, MH = 120, MAX_BYTES = MW * MH * 16,
     TILE_BYTES = 384 * 384 * 4 };
-static rmgui_mesh_large_model_t models[5];
-static rmgui_mesh_large_instance_t poses[MI];
+static rmgui_mesh_large_model_t *models[5];
+static rmgui_mesh_large_instance_t *poses[MI];
 static rmgui_showcase_mesh_item_t mesh_items[MI];
 static rmgui_fb_t placeholders[MI];
 static uint8_t placeholder_pixels[MI][TILE_BYTES];
@@ -85,13 +85,20 @@ static void mesh_load(void)
         CHECK(snprintf(path, sizeof path, "assets/tycoon/%s.glb", names[i]) > 0);
         FILE *file = fopen(path, "rb"); CHECK(file);
         CHECK(fseek(file, 0, SEEK_END) == 0); long length = ftell(file);
-        CHECK(length > 0 && length <= RMGUI_MESH_LARGE_MAX_BYTES);
+        CHECK(length > 0 && length <= UINT32_MAX);
         CHECK(fseek(file, 0, SEEK_SET) == 0);
         uint8_t *bytes = malloc((size_t)length); CHECK(bytes);
         CHECK(fread(bytes, 1, (size_t)length, file) == (size_t)length);
         CHECK(fclose(file) == 0);
-        CHECK(rmgui_mesh_large_load(&models[i], bytes, (size_t)length) == RMGUI_MESH_OK);
+        size_t model_bytes = 0;
+        CHECK(rmgui_mesh_large_measure(bytes, (size_t)length, NULL, &model_bytes) == RMGUI_MESH_OK);
+        models[i] = malloc(model_bytes); CHECK(models[i]);
+        CHECK(rmgui_mesh_large_load(models[i], model_bytes, bytes, (size_t)length, NULL) == RMGUI_MESH_OK);
         free(bytes);
+    }
+    for (int i = 0; i < MI; ++i) {
+        int model = i == MI - 1 ? 0 : i % 4 + 1;
+        poses[i] = malloc(rmgui_mesh_large_instance_size(models[model])); CHECK(poses[i]);
     }
 }
 
@@ -100,9 +107,10 @@ static void mesh_layout(int state)
     mesh_width = MW * mesh_scale; mesh_height = MH * mesh_scale;
     for (int i = 0; i < MI; ++i) {
         int model = i == MI - 1 ? 0 : i % 4 + 1;
-        CHECK(rmgui_mesh_large_instance_init(&poses[i], &models[model]) == RMGUI_MESH_OK);
+        CHECK(rmgui_mesh_large_instance_init(poses[i],
+            rmgui_mesh_large_instance_size(models[model]), models[model]) == RMGUI_MESH_OK);
         if (state == 1 && i == MI - 1)
-            CHECK(rmgui_mesh_large_sample(&poses[i], models[model].duration * 0.25f, 0) == RMGUI_MESH_OK);
+            CHECK(rmgui_mesh_large_sample(poses[i], models[model]->duration * 0.25f, 0) == RMGUI_MESH_OK);
         rmgui_mesh_style_t style = rmgui_mesh_style_default(); style.supersample = state >= 4 ? 2 : 1;
         rmgui_mesh_camera_t camera = rmgui_mesh_camera_default(); camera.scale = 2.2f;
         if (model == 0 && state <= 4) style.outline_width = 0;
@@ -116,7 +124,7 @@ static void mesh_layout(int state)
         mesh_items[i] = (rmgui_showcase_mesh_item_t){.icon = model,
             .active = state == 2 && i == 1, .minimized = state == 3 && i == 2,
             .hovered = state == 1 && model == 0, .notification_count = state == 2 ? 12 : 0,
-            .model_generation = 1, .instance = &poses[i], .camera = camera, .style = style,
+            .model_generation = 1, .instance = poses[i], .camera = camera, .style = style,
             .rect = {x, y, side, side}, .clip = {0, 0, mesh_width, mesh_height},
             .underlay = &placeholders[i]};
     }
@@ -316,7 +324,7 @@ static void mesh_retention(rmgui_showcase_native_mesh_t *bridge, int animated)
     sg_commit();
     if (!animated) return;
     for (int step = 1; step <= 2; ++step) {
-        CHECK(rmgui_mesh_large_sample(&poses[MI - 1], models[0].duration * (0.3f + 0.1f * step), 0) == RMGUI_MESH_OK);
+        CHECK(rmgui_mesh_large_sample(poses[MI - 1], models[0]->duration * (0.3f + 0.1f * step), 0) == RMGUI_MESH_OK);
         CHECK(rmgui_showcase_native_mesh_prepare(bridge, mesh_items, MI) == 0);
         s = rmgui_showcase_native_mesh_stats(bridge);
         CHECK(s.draws == 2 && s.item_draws[MI - 1] == 2 && s.conversion_draws == 1 &&
@@ -417,6 +425,7 @@ int main(void)
     rmgui_native_release(native); rmgui_showcase_native_mesh_release(bridge);
     CHECK(glGetError() == GL_NO_ERROR && log_errors == 0);
     sg_shutdown(); context_close();
-    for (int i = 0; i < 5; ++i) rmgui_mesh_large_release(&models[i]);
+    for (int i = 0; i < 5; ++i) { rmgui_mesh_large_release(models[i]); free(models[i]); }
+    for (int i = 0; i < MI; ++i) free(poses[i]);
     return 0;
 }
