@@ -47,7 +47,9 @@
  * U+2022, U+2026, U+2190..U+21FF, U+2300..U+23FF, U+2600..U+27BF,
  * U+2B00..U+2BFF, U+1F000..U+1FAFF and U+FFFD. U+200D, U+FE0E and
  * U+FE0F advance zero pixels and draw nothing, regardless of the face.
- * Codepoints are independent: no clustering, ligatures or colour glyphs.
+ * Codepoints are independent: no clustering or ligatures, and the face has
+ * no colour glyphs; colour comes from images the host registers with
+ * rmgui_font_set_images.
  * A codepoint outside the repertoire, or absent from the face, is drawn and
  * measured as the face's U+FFFD when the face has one, otherwise as a box
  * the width of the face's '?'. Measurements, fits and painting use the same
@@ -140,6 +142,30 @@ void rmgui_font_fini(rmgui_font_t *font);
  * This is not a complete rasterizer or explicit-target error status. 0 for
  * NULL. */
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font);
+
+/* The colour image a host has for one codepoint at one pixel size: straight-
+ * alpha RGBA8 pixels (width * height * 4 bytes, rows packed), or NULL when
+ * the codepoint is drawn as the face's glyph. The face never sees the image:
+ * measuring, fitting and every advance are the glyph's. The callback is not
+ * called for ASCII, an ill-formed subpart or the zero-width U+200D, U+FE0E
+ * and U+FE0F, and must not draw or measure with the font that calls it. */
+typedef const rmgui_fb_t *(*rmgui_font_image_fn)(void *user, uint32_t codepoint, int font_px);
+/* Draws every non-ASCII codepoint for which `image` returns an image as that
+ * image instead of its glyph, in every painter that draws text with `font`:
+ * rmgui_font_draw, the CPU and record `_to` forms and the label, button,
+ * field and layout painters built on them. The image is scaled to fit,
+ * aspect kept and centred, inside the codepoint's advance by the face's
+ * ascent-to-descent height, with bilinear/area sampling, and the text
+ * colour's alpha is its opacity; its colour is not used. A codepoint outside
+ * the repertoire has the advance of the face's replacement glyph, and a face
+ * without the glyph needs no raster for it. The image must stay unchanged
+ * until the draw call returns, and for a record target until the stream is
+ * submitted or discarded (a RECORD target pins it as any composite source;
+ * rmgui_target_source_stamped may declare it first). Call after
+ * rmgui_font_init; NULL `image` restores glyph drawing; rmgui_font_fini
+ * clears it. `font` and `user` are borrowed, and like the glyph cache the
+ * registration belongs to one thread at a time. A NULL `font` is ignored. */
+void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *user);
 
 /* Width in pixels of `text[0, length)` at `font_px`, saturating at INT_MAX;
  * the distance rmgui_font_draw advances the pen over the same bytes. 0 for

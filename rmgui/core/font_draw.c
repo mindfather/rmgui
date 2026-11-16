@@ -15,6 +15,7 @@
 #include "font_internal.h"
 #include "draw_math.h"
 #include "../gpu/target_font.h"
+#include "../gpu/target_composite.h"
 
 #include <limits.h>
 #include <stdatomic.h>
@@ -93,6 +94,8 @@ typedef struct {
     rmgui_font_face_t face;         /* first: rmgui__font_face reads it */
     glyph_cache_t cache;
     uint64_t generation;
+    rmgui_font_image_fn image;      /* colour images by codepoint, or NULL */
+    void *image_user;
 } font_state_t;
 
 _Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES,
@@ -755,6 +758,10 @@ static uint32_t recorded_glyph(font_state_t *state, const rmgui_target_t *target
     return id;
 }
 
+static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t window,
+                       const unsigned char *text, const rmgui_font_step_t *step,
+                       int font_px, long long pen, long long top, int face_height, uint8_t alpha);
+
 static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
                     rmgui_target_t *target, rmgui_rect_t clip,
                     int x, int y, const char *text, size_t length,
@@ -798,6 +805,15 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
         uint16_t glyph_index = step.slot >= RMGUI_FONT_GLYPH_TOKEN ?
             (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN) :
             face->slots[step.slot].glyph;
+        if (state->image != NULL &&
+            paint_image(state, target, window, (const unsigned char *)text, &step, font_px,
+                        pen, baseline - rmgui__font_round_float((float)face->ascent * scale),
+                        face_height, color.a)) {
+            if (pen > LLONG_MAX - step.advance)
+                break;
+            pen += step.advance;
+            continue;
+        }
         if (target->kind == RMGUI_TARGET_CPU) {
             const cached_glyph_t *glyph = glyph_get(state, glyph_index, font_px);
             if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
@@ -953,6 +969,76 @@ void rmgui__target_replay_glyph(rmgui_fb_t *fb, rmgui_rect_t clip, int x, int y,
     glyph_rows(pixels, (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL,
         coverage + (size_t)r0 * (size_t)width + (size_t)c0,
         (size_t)width, r1 - r0, (size_t)(c1 - c0), ink.source, color.a);
+}
+
+/* The codepoint of a well-formed non-ASCII sequence of the step, or 0: an
+ * ill-formed subpart spans fewer bytes than its lead byte announces. */
+static uint32_t step_codepoint(const unsigned char *text, const rmgui_font_step_t *step)
+{
+    const unsigned char *p = text + step->offset;
+    size_t span = step->next - step->offset;
+    if (span == 2 && p[0] >= 0xc2u && p[0] <= 0xdfu)
+        return ((uint32_t)(p[0] & 0x1fu) << 6) | (p[1] & 0x3fu);
+    if (span == 3 && p[0] >= 0xe0u && p[0] <= 0xefu)
+        return ((uint32_t)(p[0] & 0x0fu) << 12) | ((uint32_t)(p[1] & 0x3fu) << 6) | (p[2] & 0x3fu);
+    if (span == 4 && p[0] >= 0xf0u && p[0] <= 0xf4u)
+        return ((uint32_t)(p[0] & 0x07u) << 18) | ((uint32_t)(p[1] & 0x3fu) << 12) |
+               ((uint32_t)(p[2] & 0x3fu) << 6) | (p[3] & 0x3fu);
+    return 0;
+}
+
+/* Paint the host's colour image for the step's codepoint, if it has one: fit
+ * inside the codepoint's advance by the face's ascent-to-descent height,
+ * aspect kept and centred, composited with the text colour's alpha only.
+ * Returns 1 when it painted (or the clip or a record refusal consumed it). */
+static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t window,
+                       const unsigned char *text, const rmgui_font_step_t *step,
+                       int font_px, long long pen, long long top, int face_height, uint8_t alpha)
+{
+    uint32_t codepoint = step_codepoint(text, step);
+    const rmgui_fb_t *image;
+    long long width, height, dest_w, dest_h, x, y;
+
+    if (codepoint == 0)
+        return 0;
+    image = state->image(state->image_user, codepoint, font_px);
+    if (image == NULL || image->pixels == NULL || image->width <= 0 || image->height <= 0 ||
+        step->advance <= 0 || face_height <= 0)
+        return 0;
+    width = image->width;
+    height = image->height;
+    /* min(advance / width, face_height / height) as one cross-multiplied choice. */
+    if ((long long)step->advance * height <= (long long)face_height * width) {
+        dest_w = step->advance;
+        dest_h = (height * step->advance + width / 2) / width;
+    } else {
+        dest_h = face_height;
+        dest_w = (width * face_height + height / 2) / height;
+    }
+    if (dest_w < 1) dest_w = 1;
+    if (dest_h < 1) dest_h = 1;
+    x = pen + (step->advance - dest_w) / 2;
+    y = top + (face_height - dest_h) / 2;
+    if (x < INT_MIN / 2 || x > INT_MAX / 2 || y < INT_MIN / 2 || y > INT_MAX / 2 ||
+        dest_w > INT_MAX / 2 || dest_h > INT_MAX / 2)
+        return 1;
+    rmgui_rect_t rect = {(int)x, (int)y, (int)dest_w, (int)dest_h};
+    rmgui_fb_composite_to(target, image, (rmgui_rect_t){0, 0, image->width, image->height},
+        rect,
+        (rmgui_rect_t){window.left, window.top, window.right - window.left,
+                       window.bottom - window.top},
+        rect, 0, NULL, rect, 0, (rmgui_color_t){255, 255, 255, alpha});
+    return 1;
+}
+
+void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *user)
+{
+    font_state_t *state;
+    if (font == NULL)
+        return;
+    state = (font_state_t *)(void *)font->bytes;
+    state->image = image;
+    state->image_user = user;
 }
 
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)

@@ -2027,7 +2027,7 @@ static unsigned class_advance(uint16_t dt_ms)
     switch (page_class(g.page)) {
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
-        if (dt_ms && SHOW(rmgui_field_step)(&g.field_entry, &g.field_layout, dt_ms))
+        if (SHOW(rmgui_field_step)(&g.field_entry, &g.field_layout, dt_ms))
             damage_full();
         return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ||
                g.field_layout.bar.vertical.repeat_ms ? 1u : 0u;

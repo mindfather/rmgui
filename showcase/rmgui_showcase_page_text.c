@@ -34,6 +34,7 @@ enum {
      * stack inside it instead of squeezing into ellipsizing columns
      * (#8). */
     CELL_VIEWPORT,
+    CELL_IMAGES,
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
 };
@@ -328,6 +329,99 @@ static int build_dropped(int column, rmgui_layout_node_t *node)
     return readout((int)p, 1, "tofu is drawn; only cache refusals count");
 }
 
+/* ---- colour images: two procedurally drawn sprites for rmgui_font_set_images */
+
+#define SPRITE_SIDE 32
+#define IMAGES_TEXT "I \xe2\x9d\xa4 \xf0\x9f\x98\x80 text"
+static unsigned char smile_pixels[SPRITE_SIDE * SPRITE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
+static unsigned char heart_pixels[SPRITE_SIDE * SPRITE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
+static const rmgui_fb_t smile_image = {SPRITE_SIDE, SPRITE_SIDE, smile_pixels};
+static const rmgui_fb_t heart_image = {SPRITE_SIDE, SPRITE_SIDE, heart_pixels};
+static int sprites_ready;
+
+/* Coverage 0..255 of a disc of radius r (in 1/16 px) at distance d (1/16 px):
+ * a one-pixel antialiased edge. */
+static int disc_cover(long d, long r)
+{
+    long c = (r - d) * 255 / 16 + 128;
+    return c < 0 ? 0 : c > 255 ? 255 : (int)c;
+}
+
+/* Straight-alpha RGBA, as rmgui_font_image_fn images are: the colour of a
+ * pixel is its own, not scaled by its coverage. */
+static void put_pixel(unsigned char *pixels, int x, int y, rmgui_color_t color, int cover)
+{
+    unsigned char *p = pixels + ((size_t)y * SPRITE_SIDE + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL;
+    int a = cover * color.a / 255;
+    if (a >= p[3]) {
+        p[0] = color.r; p[1] = color.g; p[2] = color.b; p[3] = (unsigned char)a;
+    }
+}
+
+static long dist16(int x, int y, long cx, long cy)
+{
+    long dx = 16L * x + 8 - cx, dy = 16L * y + 8 - cy;
+    long squared = dx * dx + dy * dy, root = 0;
+    while ((root + 1) * (root + 1) <= squared)
+        ++root;
+    return root;
+}
+
+static void make_sprites(void)
+{
+    int x, y;
+    if (sprites_ready)
+        return;
+    memset(smile_pixels, 0, sizeof smile_pixels);
+    memset(heart_pixels, 0, sizeof heart_pixels);
+    for (y = 0; y < SPRITE_SIDE; ++y)
+        for (x = 0; x < SPRITE_SIDE; ++x) {
+            /* The grin: a gold face, two eyes, a smile arc. */
+            long face = dist16(x, y, 256, 256), left = dist16(x, y, 176, 208),
+                 right = dist16(x, y, 336, 208), mouth = dist16(x, y, 256, 248);
+            put_pixel(smile_pixels, x, y, (rmgui_color_t){255, 196, 32, 255}, disc_cover(face, 240));
+            put_pixel(smile_pixels, x, y, (rmgui_color_t){120, 72, 8, 255}, disc_cover(face, 240) *
+                      (255 - disc_cover(face, 216)) / 255);
+            if (face < 240) {
+                put_pixel(smile_pixels, x, y, (rmgui_color_t){64, 40, 8, 255}, disc_cover(left, 36));
+                put_pixel(smile_pixels, x, y, (rmgui_color_t){64, 40, 8, 255}, disc_cover(right, 36));
+                if (16L * y + 8 > 256)
+                    put_pixel(smile_pixels, x, y, (rmgui_color_t){64, 40, 8, 255},
+                              disc_cover(mouth, 128) * (255 - disc_cover(mouth, 96)) / 255);
+            }
+            /* The heart: two lobes and a point, in one red. */
+            {
+                long lobe_l = dist16(x, y, 176, 192), lobe_r = dist16(x, y, 336, 192);
+                int cover = disc_cover(lobe_l, 136) > disc_cover(lobe_r, 136) ?
+                    disc_cover(lobe_l, 136) : disc_cover(lobe_r, 136);
+                long dx = 16L * x + 8 - 256, dy = 16L * y + 8 - 208;
+                if (dy >= 0 && dy < 256 && (dx < 0 ? -dx : dx) < 272 - dy * 272 / 256)
+                    cover = 255;
+                put_pixel(heart_pixels, x, y, (rmgui_color_t){226, 32, 56, 255}, cover);
+            }
+        }
+    sprites_ready = 1;
+}
+
+static const rmgui_fb_t *demo_images(void *user, uint32_t codepoint, int font_px)
+{
+    (void)user;
+    (void)font_px;
+    return codepoint == 0x1F600u ? &smile_image : codepoint == 0x2764u ? &heart_image : NULL;
+}
+
+static int build_images(int column, rmgui_layout_node_t *node)
+{
+    size_t p = 0;
+    make_sprites();
+    if (panel(column, 23, "rmgui_font_set_images", &p, node) != 0)
+        return -1;
+    if (add_canvas((int)p, CELL_IMAGES,
+                   2 * rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD), node) != 0)
+        return -1;
+    return readout((int)p, 1, "colour images for codepoints; advances are the glyphs'");
+}
+
 static int build_text_roles(int column, rmgui_layout_node_t *node,
                             rmgui_style_resolved_t *rs)
 {
@@ -583,6 +677,7 @@ static int build_text(int parent)
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP),
                 side_by_side, &b, &node) != 0 ||
         build_prefix((int)b, &node) != 0 || build_dropped((int)b, &node) != 0 ||
+        build_images((int)b, &node) != 0 ||
         build_text_roles((int)b, &node, &rs) != 0)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP),
@@ -653,6 +748,19 @@ static void paint_dropped(rmgui_target_t *target, int prepare, rmgui_rect_t clip
                    (unsigned long long)before, (unsigned long long)after);
     draw_b(target, prepare, clip, x, y + rmgui_font_line_height(body_px()), line,
            strlen(line), body_px(), g.style.colors.text_muted);
+}
+
+/* The same text twice: with the images the host registered, then as the
+ * face's own glyphs. The registration lives only for the first draw. */
+static void paint_images(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
+{
+    int h = rmgui_font_line_height(body_px());
+    SHOW(rmgui_font_set_images)(font_b, demo_images, NULL);
+    draw_b(target, prepare, clip, x, y, IMAGES_TEXT, sizeof IMAGES_TEXT - 1u, body_px(),
+           g.style.colors.text);
+    rmgui_font_set_images(font_b, NULL, NULL);
+    draw_b(target, prepare, clip, x, y + h, IMAGES_TEXT, sizeof IMAGES_TEXT - 1u, body_px(),
+           g.style.colors.text_muted);
 }
 
 static void paint_flow(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
@@ -756,6 +864,9 @@ static void paint_text(rmgui_target_t *target, int prepare, size_t index, const 
         break;
     case CELL_DROPPED:
         paint_dropped(target, prepare, clip, x, y);
+        break;
+    case CELL_IMAGES:
+        paint_images(target, prepare, clip, x, y);
         break;
     case CELL_FLOW:
         paint_flow(target, prepare, clip, x, y);

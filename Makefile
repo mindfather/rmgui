@@ -668,6 +668,8 @@ FX_TESTS += skin_fidelity
 FX_ARGS_skin_fidelity = $(RMGUI_TEST_FONT)
 FX_TESTS += font_emoji
 FX_ARGS_font_emoji = assets/fonts/NotoSansMono-Regular.ttf
+FX_TESTS += font_image
+FX_ARGS_font_image = $(RMGUI_TEST_FONT)
 $(N)/tests/font_emoji.o $(W)/tests/font_emoji.o \
 $(E)/tests/font_emoji.o $(S)/tests/font_emoji.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
