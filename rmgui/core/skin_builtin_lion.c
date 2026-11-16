@@ -180,7 +180,7 @@ static int content_paint(const rmgui__skin_build_t *context, rmgui_fb_t *fb, con
     if (e->part == RMGUI_SKIN_PART_CARD) {
         sk_material_spec_t s = {e->tier_percent, 0, 0, rad, bw,
             sk_px(4, e->tier_percent), e->states & (GD | GI),
-            SK_MATERIAL_CORNERS_ALL, 0};
+            SK_MATERIAL_CORNERS_ALL, 0, 0};
         if (rmgui__skin_pinstripe(fb, r, &context->palette, &s) != 0) return -1;
         for (y = bw; y < r.h - bw; ++y) for (x = bw; x < r.w - bw; ++x)
             if (sk_global_cover(SK_LION, x - bw, y - bw, r.w - 2 * bw,
@@ -379,7 +379,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     p = context->palette;
     s = (sk_material_spec_t){e->tier_percent, 0, 0, radius(e),
         sk_px(1, e->tier_percent), sk_px(4, e->tier_percent), e->states,
-        SK_MATERIAL_CORNERS_ALL, 0};
+        SK_MATERIAL_CORNERS_ALL, 0, 0};
     if (e->part == RMGUI_SKIN_PART_STRIPES) { stripes(fb, e, &p); return 0; }
     if (sk_global_caption(e->part)) {
         int gray = (e->states & (GD | GI)) != 0;
@@ -428,6 +428,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         p.border = p.focus;
     if (scrollbar_thumb || scrollbar_track)
         s.vertical = e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_TRACK;
+    s.smooth_gloss = scrollbar_thumb;
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         selection(fb, e, &p);
         focus(fb, e, &p);

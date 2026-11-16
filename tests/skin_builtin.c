@@ -918,6 +918,92 @@ static void lion_inactive_captions(void)
         }
 }
 
+/*
+ * Every nine-patch declaration of every built-in skin has a centre to
+ * stretch at every scale: where rounding left none, a destination wider than
+ * the source had a column or row nothing painted. Lion's scrollbar thumb is
+ * then checked as painted: the track is painted first, so an unpainted column
+ * shows as the track's colour; the thumb is one even surface along its
+ * length, with no bands where a texture was stretched, and a continuous ramp
+ * across it with no hard step through the middle.
+ */
+static void scroll_thumb_art(void)
+{
+    static const int scales[] = {50, 75, 100, 110, 125, 150, 175, 200, 250, 300, 400};
+    for (size_t scale = 0; scale < sizeof scales / sizeof scales[0]; ++scale)
+        for (size_t name = 0; name < sizeof names / sizeof names[0]; ++name) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            rmgui_skin_builtin_t *owner;
+            rmgui_style_resolved_t resolved;
+            rmgui_scroll_t bar = {0};
+            rmgui_fb_t with_thumb = {0}, track_only = {0};
+            rmgui_rect_t thumb;
+            int s = scales[scale], border = (s + 50) / 100, width = RMGUI_SCROLL_BAR_WIDTH * s / 100;
+            int height = 200 * s / 100, middle;
+            CHECK(rmgui_style_scheme_apply(&snapshot, RMGUI_STYLE_SCHEME_AQUA) == 0);
+            owner = rmgui_skin_builtin_create_scaled(names[name], &snapshot, s, NULL, 0);
+            CHECK(owner != NULL);
+            for (size_t i = 0; i < rmgui_skin_builtin_binding(owner)->count; ++i) {
+                const rmgui_skin_t *d = rmgui_skin_builtin_binding(owner)->entries[i].declaration;
+                if (d->mode != RMGUI_SKIN_NINE_PATCH || d->skip_center || d->tier_percent != s) continue;
+                if (d->source.w - d->left - d->right < 1 || d->source.h - d->top - d->bottom < 1) {
+                    fprintf(stderr, "skin-builtin: %s at %d%%: target %d part %d states %d has no centre\n",
+                            names[name], s, d->target, d->part, d->states);
+                    CHECK(0);
+                }
+            }
+            if (strcmp(names[name], "lion") != 0) {
+                rmgui_skin_builtin_destroy(owner);
+                continue;
+            }
+            CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+                RMGUI_STYLE_CLASS_SCROLLBAR, 0, 16, s, &resolved) == 0);
+            bar.axes = RMGUI_SCROLL_AXES_Y;
+            bar.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+            bar.scale_percent = s;
+            bar.style = &snapshot;
+            rmgui_scroll_layout(&bar, 10, 3 * height, (rmgui_rect_t){0, 0, width, height});
+            thumb = bar.vertical.thumb;
+            CHECK(thumb.w == width && thumb.h > 8 * border);
+            CHECK(rmgui_fb_alloc(&with_thumb, width, height) == 0);
+            CHECK(rmgui_fb_alloc(&track_only, width, height) == 0);
+            rmgui_scroll_paint_styled(&with_thumb, &bar, (rmgui_rect_t){0, 0, width, height}, &resolved);
+            bar.vertical.thumb.w = 0;
+            rmgui_scroll_paint_styled(&track_only, &bar, (rmgui_rect_t){0, 0, width, height}, &resolved);
+            middle = thumb.y + thumb.h / 2;
+            for (int x = 0; x < width; ++x) {
+                const uint8_t *at = with_thumb.pixels + ((size_t)middle * width + (size_t)x) * 4;
+                const uint8_t *under = track_only.pixels + ((size_t)middle * width + (size_t)x) * 4;
+                if (x > border && x < width - 1 - border && memcmp(at, under, 4) == 0) {
+                    fprintf(stderr, "skin-builtin: %s at %d%%: thumb column %d is unpainted\n", names[name], s, x);
+                    CHECK(0);
+                }
+                for (int y = thumb.y + thumb.h / 4; y < thumb.y + 3 * thumb.h / 4; ++y) {
+                    if (memcmp(with_thumb.pixels + ((size_t)y * width + (size_t)x) * 4, at, 4) != 0) {
+                        fprintf(stderr, "skin-builtin: %s at %d%%: thumb column %d varies along the bar (row %d)\n",
+                                names[name], s, x, y);
+                        CHECK(0);
+                    }
+                }
+            }
+            /* Past the border and its rim light no neighbouring columns of the middle
+             * may differ by more than a gradient. */
+            if (s >= 100)
+                for (int x = border + 3; x < width - border - 2; ++x)
+                    for (int c = 0; c < 3; ++c) {
+                        int a = with_thumb.pixels[((size_t)middle * width + (size_t)x) * 4 + (size_t)c];
+                        int b = with_thumb.pixels[((size_t)middle * width + (size_t)x - 1) * 4 + (size_t)c];
+                        if ((a > b ? a - b : b - a) > 24) {
+                            fprintf(stderr, "skin-builtin: lion at %d%%: hard step at column %d\n", s, x);
+                            CHECK(0);
+                        }
+                    }
+            rmgui_fb_free(&with_thumb);
+            rmgui_fb_free(&track_only);
+            rmgui_skin_builtin_destroy(owner);
+        }
+}
+
 int main(void)
 {
     size_t initial_bytes = live_bytes, initial_blocks = live_blocks;
@@ -930,6 +1016,7 @@ int main(void)
     native_frame_rings();
     steady_frames_and_retirement();
     lion_inactive_captions();
+    scroll_thumb_art();
     CHECK(live_bytes == initial_bytes && live_blocks == initial_blocks);
     printf("skin-builtin: public ownership, tiers, tint, roles, failure cleanup and allocation-free record parity PASS digest=%08x\n", digest);
     return 0;

@@ -70,6 +70,10 @@ typedef struct {
     int radius_px, border_px, pitch_px;
     rmgui_style_states_t states;
     uint8_t rounded_corners, vertical;
+    /* Aqua capsule: the highlight across the short axis fades to the body tone
+     * instead of ending in a hard edge; for art stretched along its long axis,
+     * where an edge would read as a line drawn along the whole length. */
+    uint8_t smooth_gloss;
 } sk_material_spec_t;
 
 #define SK_GLOBAL_SHEET_W 1024
@@ -416,6 +420,13 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                         style->configure(&e, &w, &h, &ix, &iy);
                     w = sk_px(w, tier);
                     h = sk_px(h, tier);
+                    /* A nine-patch needs a centre to stretch: where rounding leaves none, a
+                     * destination wider than the source still has a column or row there, and
+                     * it would stay unpainted. */
+                    if (e.mode == RMGUI_SKIN_NINE_PATCH && !e.skip_center) {
+                        if (w - 2 * sk_px(ix, tier) < 1) w = 2 * sk_px(ix, tier) + 1;
+                        if (h - 2 * sk_px(iy, tier) < 1) h = 2 * sk_px(iy, tier) + 1;
+                    }
                     if (x + w > SK_GLOBAL_SHEET_W) {
                         x = 0;
                         y += row + 1;
@@ -687,7 +698,9 @@ static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_mater
                     int selected = (s->states & (GS | GA)) != 0;
                     int sphere = r.w == r.h && radius == r.h / 2;
                     int segmented = s->rounded_corners != SK_MATERIAL_CORNERS_ALL;
-                    int band = (radius * 2 == span ? axis * 2 < span : t < 112) ? 190 - t * 3 / 4 :
+                    int band = s->smooth_gloss ?
+                        (t < 144 ? 190 * (144 - t) / 144 : t > 176 ? (t - 176) * 3 / 2 : 0) :
+                        (radius * 2 == span ? axis * 2 < span : t < 112) ? 190 - t * 3 / 4 :
                         t > 176 ? (t - 176) * 3 / 2 : 0;
                     c = sk_art_blend(base, p->shadow, t / (selected ? 8 : 3));
                     if (segmented) {
@@ -707,10 +720,6 @@ static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_mater
                     }
                     if (s->states & GD) band /= 4;
                     c = sk_art_blend(c, hi, band * gloss_scale / 256);
-                    if (s->vertical) {
-                        int row = (int)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
-                        if (row % 4 == 0) c = sk_art_blend(c, hi, 32);
-                    }
                 } else if (t < 120) {
                     c = sk_art_blend(c, hi, 110 - t / 2);
                 } else if (t > 208) c = sk_art_blend(c, hi, (t - 208) / 2);
