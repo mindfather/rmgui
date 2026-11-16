@@ -624,7 +624,10 @@ $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 # The pixel-contract tests. Each prints its contract result, and with
 # --digest one line hashing a fixed scene; every target's line must equal the
 # native one. FX_ARGS_<test> is the test's trailing argument list.
-FX_TESTS = motion element_motion motion_store layer particle backdrop field_glyphs
+# Modules added after the original set register their tests in
+# modules.d/tests/<module>.mk (FX_TESTS +=, FX_ARGS_<test>, per-test flags).
+-include $(sort $(wildcard modules.d/tests/*.mk))
+FX_TESTS += motion element_motion motion_store layer particle backdrop field_glyphs
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 FX_TESTS += draw_aa draw_aa_spans
@@ -781,6 +784,7 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
+	$(MAKE) --no-print-directory check-modules
 	$(N)/test-consumer
 	$(N)/test-whole-archive
 	$(N)/test-kernel
@@ -851,6 +855,19 @@ check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
+
+# The module registry (rmgui.mk) against the code: the declared dependency
+# graph is a DAG that covers every cross-module reference, subsets build and
+# run, and a program links only the modules it calls.
+.PHONY: print-modules check-modules
+print-modules:
+	@$(foreach m,$(RMGUI_SELECT),printf '%s|%s|%s|%s\n' '$(m)' '$(strip $(RMGUI_MOD_$(m)_DEPS))' '$(strip $(RMGUI_MOD_$(m)_EXTERNAL))' '$(strip $(RMGUI_MOD_$(m)_SRCS))';)
+
+check-modules: native $(RMGUI_TEST_FONT)
+	$(MAKE) -s --no-print-directory print-modules > $(N)/modules.table
+	sh tests/modules.sh '$(NATIVE_NM)' $(N)/obj $(N)/modules.table
+	sh tests/module_subsets.sh '$(MAKE)' '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' '$(NATIVE_NM)' \
+	    $(RMGUI_TEST_FONT) $(N)
 
 # The consumer and the effects tests under both sanitizers, each made fatal:
 # UBSan recovers and exits 0 unless halt_on_error is set.

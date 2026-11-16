@@ -28,6 +28,46 @@ plus the per-target flags in `rmgui.target`.
                      allocation-free orthographic CPU cel painter
     rmgui/rmgui.h    the umbrella: the whole public surface except gpu_sokol.h
 
+## Modules
+
+The library is a set of modules, listed with their sources, headers and
+declared dependencies in `rmgui.mk`: `base` (geometry, input events, the
+framebuffer, blended primitives, masks, gradients), `motion`, `text` (the
+bytes-in font, measuring, line breaking), `render` (the paint-target IR and
+what it replays), `style`, `skin`, `ui` (face and scroll painters), `layout`,
+one module per element (`button`, `field`, `dock`, `charts`, ...), the GPU
+modules (`gpu_sokol`, `gpu_mesh`, `gpu_cloud_orb`, `gpu_native`) and `mesh`.
+Directories group files for reading; modules are what depend on each other
+(`render` replays glyphs, so the font cache lives in `text` and its drawing
+in `render`; the directories do not show that). `make check-modules` fails
+when an object calls into a module its entry does not declare, when the
+declared graph has a cycle or an unknown name, or when ckdl is reached from
+a module that does not list it.
+
+Using less costs nothing to configure:
+
+- A program links only what it calls. `librmgui.a` holds one object per
+  source and the library is built with `-ffunction-sections
+  -fdata-sections`, so a linker takes only the members a program refers to,
+  and with `-Wl,--gc-sections` (`-Wl,-dead_strip` on macOS) only the
+  functions. A program that draws a rounded rect links no layout, style, KDL
+  or mesh code (`make check-modules` links one against the full archive and
+  asserts it).
+- A source consumer may build a subset: `make native
+  RMGUI_SELECT="base text render"` compiles and installs exactly those
+  modules, and the selection must be closed under the declared
+  dependencies. `rmgui.h` takes each include when the header is installed,
+  so it works for any selection.
+- No module changes the layout of a type another module declares, and no
+  macro selects a struct member: every selection is the same ABI, so a
+  program built against the full package links against any archive holding
+  the modules it uses. Capacity belongs to the caller, as storage the
+  caller sizes (see the layout kernel), not to a build option.
+
+New modules add `modules.d/<name>.mk` (appending to `RMGUI_MODULES` and
+defining `RMGUI_MOD_<name>_SRCS`, `_HEADERS`, `_PRIVATE`, `_DEPS` and, for
+tests, `modules.d/tests/<name>.mk`).
+
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
 `chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_plot.h`,
 `chart_spark.h`: series, axis, bars, flame, heat, candles, plot, spark)
@@ -476,6 +516,7 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | Gate | Proves |
 | --- | --- |
 | `make check-native` | consumer contract, headers self-contained, symbol namespace, kernel, faces, conformance pixels, effects digests |
+| `make check-modules` | the module registry against the code: declared dependencies cover every cross-module reference, are acyclic, subsets build and run, a base-only program links no other module (also run by `check-native`) |
 | `make check-native-san` | the consumer and effects under ASan+UBSan, fatal |
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
 | `make check-lib` | all six archives, then the installed header set and the symbol namespace of native, wasm and wasm-eh |

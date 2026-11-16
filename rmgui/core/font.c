@@ -1,5 +1,6 @@
 /* font.c — the installed face: stb_truetype (compiled here, private to the
  * archive), installation and the per-slot shaping table. */
+#include <stdlib.h>
 #include <string.h>
 
 /* Must precede the first stb include (inside font_internal.h): the whole
@@ -7,6 +8,7 @@
  * leaves this unit or the archive. */
 #define STBTT_STATIC
 #include "font_internal.h"
+#include "font_cache_internal.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
@@ -225,4 +227,35 @@ int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
     face_resolve_slots(face);
     face_mark_kerning(face);
     return 0;
+}
+
+void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *user)
+{
+    font_state_t *state;
+    if (font == NULL)
+        return;
+    state = (font_state_t *)(void *)font->bytes;
+    state->image = image;
+    state->image_user = user;
+}
+
+uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
+{
+    if (font == NULL)
+        return 0;
+    return ((const font_state_t *)(const void *)font->bytes)->cache.dropped;
+}
+
+void rmgui_font_fini(rmgui_font_t *font)
+{
+    if (font == NULL)
+        return;
+    glyph_cache_t *cache = &((font_state_t *)(void *)font->bytes)->cache;
+    if (cache->glyphs != NULL)
+        for (int i = 0; i < GLYPHS_MAX; ++i)
+            free(cache->glyphs[i].standalone);
+    free(cache->glyphs);
+    for (int i = 0; i < cache->page_count; ++i)
+        free(cache->pages[i]);
+    memset(font, 0, sizeof *font);
 }

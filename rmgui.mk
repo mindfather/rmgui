@@ -27,146 +27,292 @@
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-RMGUI_SRCS = \
-    rmgui/core/version.c \
-    rmgui/core/geom.c rmgui/core/fb.c \
-    rmgui/core/mask.c rmgui/core/image.c \
-    rmgui/core/gradient.c rmgui/core/rounded.c rmgui/core/image_fill.c \
-    rmgui/core/draw.c rmgui/core/draw_shapes.c \
+# ---------------------------------------------------------------- modules
+#
+# The library is a set of modules. A module is a named group of sources and
+# headers with a declared dependency list; every library source and every
+# installed header belongs to exactly one module. The modules form a DAG, and
+# `make check-modules` fails when a module's objects call anything defined in
+# a module outside its declared dependencies, when a dependency is missing,
+# or when a module is not in the list below.
+#
+# A consumer pays only for what it calls: librmgui.a is an archive of one
+# object per source, so a linker takes only the members a program refers to
+# (and, with -ffunction-sections and the target's size_link_flags, only the
+# functions). A source consumer may also build a subset:
+#
+#     make native RMGUI_SELECT="base text render"
+#
+# builds an archive and installs headers for exactly those modules; the
+# selection must be closed under the declared dependencies. No module changes
+# the layout of any type another module declares and no #ifdef selects a
+# struct member, so every selection is the same ABI and a program built
+# against the full package links against any archive holding the modules it
+# uses.
+#
+# A module declares, with <m> its name:
+#   RMGUI_MOD_<m>_SRCS     library sources
+#   RMGUI_MOD_<m>_HEADERS  installed headers (flat include/rmgui/<name>.h)
+#   RMGUI_MOD_<m>_PRIVATE  implementation headers; never installed
+#   RMGUI_MOD_<m>_DEPS     modules this one calls or includes
+#   RMGUI_MOD_<m>_EXTERNAL external libraries its objects may call: ckdl
+# New modules live in modules.d/<m>.mk, which appends <m> to RMGUI_MODULES
+# and defines the variables above; the modules below are the original set.
+
+RMGUI_MODULES =
+
+# Geometry, input events, the CPU framebuffer, blended primitives, coverage
+# masks, gradients and rounded strokes: everything that touches pixels
+# without fonts, styles or layout.
+RMGUI_MODULES += base
+RMGUI_MOD_base_SRCS = \
+    rmgui/core/version.c rmgui/core/geom.c rmgui/core/fb.c \
+    rmgui/core/mask.c rmgui/core/gradient.c rmgui/core/rounded.c \
+    rmgui/core/draw.c rmgui/core/draw_shapes.c rmgui/core/draw_ellipse.c \
+    rmgui/core/blur.c
+RMGUI_MOD_base_HEADERS = \
+    rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
+    rmgui/core/mask.h rmgui/core/gradient.h rmgui/core/rounded.h
+RMGUI_MOD_base_PRIVATE = \
+    rmgui/core/fb_internal.h rmgui/core/draw_math.h rmgui/core/draw_internal.h
+RMGUI_MOD_base_DEPS =
+
+# Easing, tweens, springs, waves, noise: pure functions of time.
+RMGUI_MODULES += motion
+RMGUI_MOD_motion_SRCS = rmgui/effects/motion.c
+RMGUI_MOD_motion_HEADERS = rmgui/effects/motion.h
+RMGUI_MOD_motion_PRIVATE =
+RMGUI_MOD_motion_DEPS =
+
+# The bytes-in font, measuring and the bounded paragraph line breaker.
+RMGUI_MODULES += text
+RMGUI_MOD_text_SRCS = \
     rmgui/core/font.c rmgui/core/font_text.c rmgui/core/font_measure.c \
-    rmgui/core/font_draw.c \
-    rmgui/core/text.c \
+    rmgui/core/text.c
+RMGUI_MOD_text_HEADERS = rmgui/core/font.h rmgui/core/text.h
+RMGUI_MOD_text_PRIVATE = rmgui/core/font_internal.h rmgui/core/font_cache_internal.h
+RMGUI_MOD_text_DEPS = base
+
+# The paint-target IR and everything it replays: record and CPU targets,
+# glyph drawing, image fills, layers, particles, backdrops, emboss. These
+# are one module because replay calls each painter and the painters draw
+# through targets.
+RMGUI_MODULES += render
+RMGUI_MOD_render_SRCS = \
+    rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
+    rmgui/gpu/draw_target_replay.c rmgui/gpu/target_composite.c \
+    rmgui/gpu/target_layer.c rmgui/gpu/target_effects.c \
+    rmgui/gpu/target_clip.c rmgui/gpu/target_shade.c \
+    rmgui/gpu/target_native_geometry.c rmgui/gpu/target_native_effects.c \
+    rmgui/core/image_fill.c rmgui/core/font_draw.c \
+    rmgui/effects/layer.c rmgui/effects/particle.c rmgui/effects/backdrop.c \
+    rmgui/effects/emboss.c
+RMGUI_MOD_render_HEADERS = \
+    rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
+    rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
+    rmgui/gpu/target_scroll.h rmgui/gpu/target_effects.h \
+    rmgui/gpu/target_native_geometry.h rmgui/gpu/target_native_effects.h \
+    rmgui/core/image_fill.h rmgui/effects/layer.h rmgui/effects/particle.h \
+    rmgui/effects/backdrop.h rmgui/effects/emboss.h
+RMGUI_MOD_render_PRIVATE = \
+    rmgui/core/image_fill_internal.h rmgui/effects/backdrop_internal.h \
+    rmgui/gpu/target_clip.h rmgui/gpu/target_shade.h \
+    rmgui/gpu/target_substream_internal.h \
+    rmgui/gpu/target_native_effects_internal.h
+RMGUI_MOD_render_DEPS = base motion text
+
+# Tileable drawn patterns.
+RMGUI_MODULES += pattern
+RMGUI_MOD_pattern_SRCS = rmgui/effects/pattern.c
+RMGUI_MOD_pattern_HEADERS = rmgui/effects/pattern.h
+RMGUI_MOD_pattern_PRIVATE =
+RMGUI_MOD_pattern_DEPS = base
+
+# PNG decoding and painting a decoded image the way the layout kernel placed
+# its node.
+RMGUI_MODULES += image
+RMGUI_MOD_image_SRCS = rmgui/core/image.c
+RMGUI_MOD_image_HEADERS = rmgui/core/image.h
+RMGUI_MOD_image_PRIVATE =
+RMGUI_MOD_image_DEPS = base render layout
+
+# The declarative style schema, resolution, schemes, palettes and the KDL
+# codec.
+RMGUI_MODULES += style
+RMGUI_MOD_style_SRCS = \
     rmgui/core/style.c rmgui/core/style_builtin.c rmgui/core/style_resolve.c \
     rmgui/core/style_schema.c rmgui/core/style_decode.c \
     rmgui/core/style_kdl.c rmgui/core/style_encode.c rmgui/core/style_scheme.c \
-    rmgui/core/style_palette.c rmgui/core/skin.c \
+    rmgui/core/style_palette.c
+RMGUI_MOD_style_HEADERS = \
+    rmgui/core/style.h rmgui/core/style_schema.h rmgui/core/style_palette.h
+RMGUI_MOD_style_PRIVATE = rmgui/core/style_internal.h
+RMGUI_MOD_style_DEPS = base text
+RMGUI_MOD_style_EXTERNAL = ckdl
+
+# Skins: nine-patch and tile art bound to style classes.
+RMGUI_MODULES += skin
+RMGUI_MOD_skin_SRCS = rmgui/core/skin.c
+RMGUI_MOD_skin_HEADERS = rmgui/core/skin.h
+RMGUI_MOD_skin_PRIVATE =
+RMGUI_MOD_skin_DEPS = base render style
+RMGUI_MOD_skin_EXTERNAL = ckdl
+
+# The built-in skins.
+RMGUI_MODULES += skin_builtin
+RMGUI_MOD_skin_builtin_SRCS = \
     rmgui/core/skin_builtin.c rmgui/core/skin_builtin_experience.c \
     rmgui/core/skin_builtin_lion.c rmgui/core/skin_builtin_flat_hairline.c \
-    rmgui/core/skin_builtin_remix.c \
-    rmgui/core/paint.c \
+    rmgui/core/skin_builtin_remix.c
+RMGUI_MOD_skin_builtin_HEADERS = rmgui/core/skin_builtin.h
+RMGUI_MOD_skin_builtin_PRIVATE = \
+    rmgui/core/skin_builtin_internal.h rmgui/core/skin_art_internal.h
+RMGUI_MOD_skin_builtin_DEPS = base skin style
+
+# The element-agnostic painters (face box model, clipped text, paragraphs)
+# and scroll state with its scrollbar.
+RMGUI_MODULES += ui
+RMGUI_MOD_ui_SRCS = rmgui/core/paint.c rmgui/core/scroll.c
+RMGUI_MOD_ui_HEADERS = rmgui/core/paint.h rmgui/core/scroll.h
+RMGUI_MOD_ui_PRIVATE = rmgui/core/paint_internal.h
+RMGUI_MOD_ui_DEPS = base text render style skin
+
+# The retained layout kernel and keyboard focus over its published tree.
+RMGUI_MODULES += layout
+RMGUI_MOD_layout_SRCS = \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \
-    rmgui/core/layout_snapshot.c rmgui/core/layout_query.c \
-    rmgui/core/focus.c rmgui/core/scroll.c \
-    rmgui/elements/button.c rmgui/elements/choice.c rmgui/elements/slider.c \
-    rmgui/elements/image_button.c \
-    rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
-    rmgui/elements/field.c rmgui/elements/context_menu.c \
-    rmgui/elements/window_frame.c rmgui/elements/dock.c \
-    rmgui/elements/progress.c rmgui/elements/section.c \
-    rmgui/elements/chart_series.c rmgui/elements/chart_axis.c \
-    rmgui/elements/chart_candles.c \
-    rmgui/elements/chart_plot.c rmgui/elements/chart_spark.c \
-    rmgui/effects/motion.c \
-    rmgui/effects/element_motion.c \
-    rmgui/effects/motion_store.c \
-    rmgui/effects/layer.c \
-    rmgui/effects/particle.c \
-    rmgui/effects/backdrop.c \
-    rmgui/effects/pattern.c rmgui/effects/emboss.c \
-    rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
-    rmgui/elements/chart_heat.c
-RMGUI_SRCS += rmgui/core/draw_ellipse.c rmgui/gpu/target_native_geometry.c
-RMGUI_SRCS += rmgui/core/blur.c rmgui/gpu/target_native_effects.c
+    rmgui/core/layout_snapshot.c rmgui/core/layout_query.c rmgui/core/focus.c
+RMGUI_MOD_layout_HEADERS = rmgui/core/layout.h rmgui/core/focus.h
+RMGUI_MOD_layout_PRIVATE = rmgui/core/layout_internal.h
+RMGUI_MOD_layout_DEPS = base motion text render style skin ui
 
-RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
-RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
-RMGUI_SRCS += rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c
-RMGUI_SRCS += rmgui/gpu/gpu_cloud_orb.c
-RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
-              rmgui/gpu/draw_target_replay.c rmgui/gpu/target_composite.c \
-              rmgui/gpu/target_layer.c rmgui/gpu/target_effects.c \
-              rmgui/gpu/target_clip.c rmgui/gpu/target_shade.c
+# Per-element modules: each is one element's state, geometry, painter and
+# input function.
+define rmgui_element
+RMGUI_MODULES += $(1)
+RMGUI_MOD_$(1)_SRCS = $(2)
+RMGUI_MOD_$(1)_HEADERS = $(3)
+RMGUI_MOD_$(1)_PRIVATE =
+RMGUI_MOD_$(1)_DEPS = $(4)
+endef
+RMGUI_ELEMENT_DEPS = base text render style skin ui
+$(eval $(call rmgui_element,button,rmgui/elements/button.c,rmgui/elements/button.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,image_button,rmgui/elements/image_button.c,rmgui/elements/image_button.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,choice,rmgui/elements/choice.c,rmgui/elements/choice.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,slider,rmgui/elements/slider.c,rmgui/elements/slider.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,list_row,rmgui/elements/list_row.c,rmgui/elements/list_row.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,dropdown,rmgui/elements/dropdown.c,rmgui/elements/dropdown.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,tab,rmgui/elements/tab.c,rmgui/elements/tab.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,field,rmgui/elements/field.c,rmgui/elements/field.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,context_menu,rmgui/elements/context_menu.c,rmgui/elements/context_menu.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,window_frame,rmgui/elements/window_frame.c,rmgui/elements/window_frame.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,progress,rmgui/elements/progress.c,rmgui/elements/progress.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,section,rmgui/elements/section.c,rmgui/elements/section.h,$(RMGUI_ELEMENT_DEPS)))
+$(eval $(call rmgui_element,dock,rmgui/elements/dock.c,rmgui/elements/dock.h,base))
+$(eval $(call rmgui_element,charts,rmgui/elements/chart_series.c rmgui/elements/chart_axis.c rmgui/elements/chart_candles.c rmgui/elements/chart_plot.c rmgui/elements/chart_spark.c rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c rmgui/elements/chart_heat.c,rmgui/elements/chart_series.h rmgui/elements/chart_axis.h rmgui/elements/chart_candles.h rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h rmgui/elements/chart_heat.h rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h,$(RMGUI_ELEMENT_DEPS)))
 
-RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
-              rmgui/mesh/mesh_paint.c
+# One element's authored interaction motion (hover glow, press pop, drag
+# lift, shakes), the store that keys them for immediate-mode hosts.
+RMGUI_MODULES += element_motion
+RMGUI_MOD_element_motion_SRCS = \
+    rmgui/effects/element_motion.c rmgui/effects/motion_store.c
+RMGUI_MOD_element_motion_HEADERS = \
+    rmgui/effects/element_motion.h rmgui/effects/motion_store.h
+RMGUI_MOD_element_motion_PRIVATE =
+RMGUI_MOD_element_motion_DEPS = base motion render style
 
-# Native API inclusion is independently configurable.
+# Host-owned sokol_gfx passes: the compositor, the retained cel meshes and the
+# volume renderer. Each is optional and outside the umbrella header.
+RMGUI_MODULES += gpu_sokol
+RMGUI_MOD_gpu_sokol_SRCS = rmgui/gpu/gpu_sokol.c
+RMGUI_MOD_gpu_sokol_HEADERS = rmgui/gpu/gpu_sokol.h
+RMGUI_MOD_gpu_sokol_PRIVATE = \
+    rmgui/gpu/gpu_sokol_glsl430_300es.h rmgui/gpu/gpu_sokol_glsl410_300es.h
+RMGUI_MOD_gpu_sokol_DEPS = base
+RMGUI_MODULES += gpu_mesh
+RMGUI_MOD_gpu_mesh_SRCS = rmgui/gpu/gpu_mesh.c
+RMGUI_MOD_gpu_mesh_HEADERS = rmgui/gpu/gpu_mesh.h
+RMGUI_MOD_gpu_mesh_PRIVATE = \
+    rmgui/gpu/gpu_mesh_glsl430_300es.h rmgui/gpu/gpu_mesh_glsl410_300es.h
+RMGUI_MOD_gpu_mesh_DEPS = base
+RMGUI_MODULES += gpu_cloud_orb
+RMGUI_MOD_gpu_cloud_orb_SRCS = rmgui/gpu/gpu_cloud_orb.c
+RMGUI_MOD_gpu_cloud_orb_HEADERS = rmgui/gpu/gpu_cloud_orb.h
+RMGUI_MOD_gpu_cloud_orb_PRIVATE = \
+    rmgui/gpu/gpu_cloud_orb_glsl430_300es.h rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
+RMGUI_MOD_gpu_cloud_orb_DEPS = base
+
+# The native GPU resource store, in every build, and the native GPU frame
+# API, in builds with RMGUI_NATIVE_GPU=1 (the default; 0 or 1 only).
 export RMGUI_NATIVE_GPU ?= 1
 ifneq ($(RMGUI_NATIVE_GPU),0)
 ifneq ($(RMGUI_NATIVE_GPU),1)
 $(error RMGUI_NATIVE_GPU must be 0 or 1)
 endif
 endif
+RMGUI_MODULES += gpu_resources
+RMGUI_MOD_gpu_resources_SRCS = \
+    rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c
+RMGUI_MOD_gpu_resources_HEADERS =
+RMGUI_MOD_gpu_resources_PRIVATE = rmgui/gpu/native_resources.h
+RMGUI_MOD_gpu_resources_DEPS = base render
+RMGUI_MODULES += gpu_native
+RMGUI_MOD_gpu_native_HEADERS = rmgui/gpu/native_gpu.h
+RMGUI_MOD_gpu_native_DEPS = base motion render gpu_resources
 ifeq ($(RMGUI_NATIVE_GPU),1)
-RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
-              rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c
-RMGUI_SRCS += rmgui/gpu/native_text.c rmgui/gpu/native_gradient.c
-RMGUI_SRCS += rmgui/gpu/native_image.c rmgui/gpu/native_sprites.c
-RMGUI_SRCS += rmgui/gpu/native_geometry.c
-RMGUI_SRCS += rmgui/gpu/native_effects.c rmgui/gpu/native_blur.c rmgui/gpu/native_layer.c
+RMGUI_MOD_gpu_native_SRCS = \
+    rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
+    rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c \
+    rmgui/gpu/native_backend.c rmgui/gpu/native_text.c \
+    rmgui/gpu/native_gradient.c rmgui/gpu/native_image.c \
+    rmgui/gpu/native_sprites.c rmgui/gpu/native_geometry.c \
+    rmgui/gpu/native_effects.c rmgui/gpu/native_blur.c \
+    rmgui/gpu/native_layer.c
+RMGUI_MOD_gpu_native_PRIVATE = \
+    rmgui/gpu/native_internal.h rmgui/gpu/native_frame.h \
+    rmgui/gpu/native_image.h rmgui/gpu/native_effects.h \
+    rmgui/gpu/native_blur.h
+else
+RMGUI_MOD_gpu_native_SRCS =
+RMGUI_MOD_gpu_native_PRIVATE =
 endif
+
+# Bounded GLB scenes and the CPU cel rasterizer.
+RMGUI_MODULES += mesh
+RMGUI_MOD_mesh_SRCS = \
+    rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c rmgui/mesh/mesh_paint.c
+RMGUI_MOD_mesh_HEADERS = \
+    rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h \
+    rmgui/mesh/mesh_large.h rmgui/mesh/mesh_large_paint.h
+RMGUI_MOD_mesh_PRIVATE = rmgui/mesh/mesh_render.h
+RMGUI_MOD_mesh_DEPS = base image
+
+# Modules added after the original set.
+include $(sort $(wildcard modules.d/*.mk))
+
+# The selection a build compiles: every module unless RMGUI_SELECT names a
+# subset, which must be closed under RMGUI_MOD_<m>_DEPS.
+RMGUI_SELECT ?= $(RMGUI_MODULES)
+RMGUI_UNKNOWN = $(filter-out $(RMGUI_MODULES),$(RMGUI_SELECT))
+ifneq ($(RMGUI_UNKNOWN),)
+$(error RMGUI_SELECT names unknown modules: $(RMGUI_UNKNOWN))
+endif
+RMGUI_OPEN = $(sort $(filter-out $(RMGUI_SELECT),$(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_DEPS))))
+ifneq ($(RMGUI_OPEN),)
+$(error RMGUI_SELECT is not closed: add $(RMGUI_OPEN))
+endif
+
+RMGUI_SRCS = $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_SRCS))
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
-# header below.
-RMGUI_PUBLIC_HEADERS = \
-    rmgui/rmgui.h \
-    rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
-    rmgui/core/mask.h rmgui/core/image.h \
-    rmgui/core/gradient.h rmgui/core/rounded.h rmgui/core/image_fill.h \
-    rmgui/core/font.h rmgui/core/text.h \
-    rmgui/core/style.h rmgui/core/style_schema.h \
-    rmgui/core/style_palette.h rmgui/core/skin.h rmgui/core/skin_builtin.h \
-    rmgui/core/scroll.h rmgui/core/layout.h \
-    rmgui/core/focus.h rmgui/core/paint.h \
-    rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
-    rmgui/elements/image_button.h \
-    rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
-    rmgui/elements/field.h rmgui/elements/context_menu.h \
-    rmgui/elements/window_frame.h rmgui/elements/dock.h \
-    rmgui/elements/progress.h rmgui/elements/section.h \
-    rmgui/elements/chart_series.h rmgui/elements/chart_axis.h \
-    rmgui/elements/chart_candles.h \
-    rmgui/effects/motion.h \
-    rmgui/effects/element_motion.h \
-    rmgui/effects/motion_store.h \
-    rmgui/effects/layer.h \
-    rmgui/effects/particle.h \
-    rmgui/effects/backdrop.h \
-    rmgui/effects/pattern.h rmgui/effects/emboss.h \
-    rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h \
-    rmgui/elements/chart_heat.h \
-    rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
-
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_mesh.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/native_gpu.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_cloud_orb.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
-                        rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
-                        rmgui/gpu/target_scroll.h rmgui/gpu/target_effects.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/target_native_geometry.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/target_native_effects.h
-RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
-RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh_large.h rmgui/mesh/mesh_large_paint.h
+# header of a selected module.
+RMGUI_PUBLIC_HEADERS = rmgui/rmgui.h \
+    $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_HEADERS))
 
 # Implementation seams; never installed, never included by a consumer.
-RMGUI_PRIVATE_HEADERS = \
-    rmgui/core/layout_internal.h rmgui/core/style_internal.h \
-    rmgui/core/font_internal.h rmgui/core/draw_math.h \
-    rmgui/core/paint_internal.h rmgui/core/fb_internal.h
-RMGUI_PRIVATE_HEADERS += rmgui/core/image_fill_internal.h
-RMGUI_PRIVATE_HEADERS += rmgui/core/skin_builtin_internal.h \
-                         rmgui/core/skin_art_internal.h
-RMGUI_PRIVATE_HEADERS += rmgui/core/draw_internal.h \
-                         rmgui/effects/backdrop_internal.h rmgui/gpu/target_clip.h \
-                         rmgui/gpu/target_shade.h rmgui/gpu/target_substream_internal.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/target_native_effects_internal.h
-
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
-                         rmgui/gpu/gpu_sokol_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_mesh_glsl430_300es.h \
-                         rmgui/gpu/gpu_mesh_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
-                         rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_resources.h
-ifeq ($(RMGUI_NATIVE_GPU),1)
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h rmgui/gpu/native_frame.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_image.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_effects.h rmgui/gpu/native_blur.h
-endif
+RMGUI_PRIVATE_HEADERS = $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_PRIVATE))
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.
@@ -176,7 +322,7 @@ CKDL_SRCS = \
     vendor/ckdl/src/tokenizer.c vendor/ckdl/src/utf8.c
 
 # One compiler contract for every target and every unit, library or test.
-RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2
+RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2 -ffunction-sections -fdata-sections
 RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements -Irmgui/effects \
                  -Irmgui/mesh -Irmgui/gpu \
                  -isystem vendor/stb -isystem vendor/ckdl/include

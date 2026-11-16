@@ -13,6 +13,7 @@
  * being placed or the least recently used band of another size, whichever
  * is older. */
 #include "font_internal.h"
+#include "font_cache_internal.h"
 #include "draw_math.h"
 #include "../gpu/target_font.h"
 #include "../gpu/target_composite.h"
@@ -27,76 +28,6 @@
 uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *, uint64_t, int, int, uint32_t);
 uint32_t rmgui__target_glyph_capture(rmgui_target_t *, uint64_t, int, int,
     const unsigned char *, int, int, int, int, int);
-
-#define PAGE_W 512
-#define PAGE_H 256
-#define PAGES_MAX 4
-#define CELL_MIN_W 8
-#define BAND_MIN_H 8
-#define BAND_SLOTS_MAX (PAGE_W / CELL_MIN_W)
-#define BANDS_MAX (PAGES_MAX * (PAGE_H / BAND_MIN_H))
-#define GLYPHS_MAX 1536
-#define INDEX_CAP 2048
-#define ATLAS_PAD 1
-#define STANDALONE_MAX_BYTES (16u * 1024u * 1024u)
-#define SUPERSAMPLE_BELOW 12
-#define SUPERSAMPLE_SCALE 2
-#define NO_BAND 0xffu
-
-_Static_assert(BAND_SLOTS_MAX <= 64, "band occupancy is one uint64_t");
-_Static_assert(BANDS_MAX < NO_BAND, "band ids are uint8_t");
-_Static_assert(GLYPHS_MAX < INDEX_CAP && (INDEX_CAP & (INDEX_CAP - 1)) == 0,
-               "the glyph index is a power of two with free slots");
-
-/* A cached glyph. size == 0 marks a free record. In the atlas iff band !=
- * NO_BAND; standalone iff `standalone` != NULL; neither for an empty box. */
-typedef struct {
-    unsigned char *standalone;
-    int32_t size;
-    uint32_t stamp;
-    uint16_t glyph;
-    uint16_t width, height;
-    int16_t xoff, yoff;
-    uint8_t band;
-    uint8_t slot;
-    uint32_t record;    /* resource index of its last record lookup; a hint */
-} cached_glyph_t;
-
-/* One band of a page. h == 0 marks an unused record; a live band has
- * h >= BAND_MIN_H and holds glyphs of `size`, or none when size == 0. The
- * live bands of a page tile its rows [0, PAGE_H) exactly, and no two free
- * bands are adjacent. */
-typedef struct {
-    uint64_t used;
-    uint32_t stamp;
-    int32_t size;
-    uint16_t y, h;
-    uint16_t cell_w;
-    uint8_t page;
-    uint8_t slots;
-} band_t;
-
-/* A font's glyph cache-> All-zero is the empty cache-> */
-typedef struct {
-    unsigned char *pages[PAGES_MAX];
-    band_t bands[BANDS_MAX];
-    cached_glyph_t *glyphs;
-    uint16_t index[INDEX_CAP];      /* glyph record + 1; 0 = empty */
-    int page_count;
-    int glyph_count;
-    uint32_t clock;
-    size_t standalone_bytes;
-    uint64_t dropped;               /* glyphs a draw could not store */
-} glyph_cache_t;
-
-/* The layout of a rmgui_font_t's storage. */
-typedef struct {
-    rmgui_font_face_t face;         /* first: rmgui__font_face reads it */
-    glyph_cache_t cache;
-    uint64_t generation;
-    rmgui_font_image_fn image;      /* colour images by codepoint, or NULL */
-    void *image_user;
-} font_state_t;
 
 _Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES,
                "font state must fit RMGUI_FONT_BYTES");
@@ -1031,33 +962,3 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
     return 1;
 }
 
-void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *user)
-{
-    font_state_t *state;
-    if (font == NULL)
-        return;
-    state = (font_state_t *)(void *)font->bytes;
-    state->image = image;
-    state->image_user = user;
-}
-
-uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
-{
-    if (font == NULL)
-        return 0;
-    return ((const font_state_t *)(const void *)font->bytes)->cache.dropped;
-}
-
-void rmgui_font_fini(rmgui_font_t *font)
-{
-    if (font == NULL)
-        return;
-    glyph_cache_t *cache = &((font_state_t *)(void *)font->bytes)->cache;
-    if (cache->glyphs != NULL)
-        for (int i = 0; i < GLYPHS_MAX; ++i)
-            free(cache->glyphs[i].standalone);
-    free(cache->glyphs);
-    for (int i = 0; i < cache->page_count; ++i)
-        free(cache->pages[i]);
-    memset(font, 0, sizeof *font);
-}
