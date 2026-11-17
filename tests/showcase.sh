@@ -231,7 +231,7 @@ page_of() {
         END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
         fail "no unique PAGE receipt for $1"
 }
-[ "$pages" = 34 ] || fail "expected 34 showcase pages, got $pages"
+[ "$pages" = 36 ] || fail "expected 36 showcase pages, got $pages"
 page=0
 while IFS= read -r label; do
     [ "$(page_of "$label")" = "$page" ] ||
@@ -272,11 +272,13 @@ Widgets
 SHAPING
 Models
 Controls
+Authored examples
+Recipes
 LABELS
 elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
-[ "$elements" = 15 ] && [ "$library" = 19 ] ||
-    fail "expected 15 ELEMENTS and 19 LIBRARY pages"
+[ "$elements" = 15 ] && [ "$library" = 21 ] ||
+    fail "expected 15 ELEMENTS and 21 LIBRARY pages"
 selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of DRAW):4 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
@@ -300,12 +302,13 @@ awk '
              v["label"] == "Layout storage / damage" || v["label"] == "Style config" ||
              v["label"] == "Accessibility" || v["label"] == "Motion tracks" ||
              v["label"] == "Widgets" || v["label"] == "SHAPING" ||
-             v["label"] == "Models" || v["label"] == "Controls") &&
+             v["label"] == "Models" || v["label"] == "Controls" ||
+             v["label"] == "Authored examples" || v["label"] == "Recipes") &&
             (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
         if (v["label"] == "Desktop Environment" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "WINDOW")) bad = 1
     }
-    END { exit bad || classes != 8 || kernels != 1 || exhibits != 25 ? 1 : 0 }
+    END { exit bad || classes != 8 || kernels != 1 || exhibits != 27 ? 1 : 0 }
 ' "$out/receipt-boot.txt" ||
     fail "page kinds or exhibit style ownership changed"
 kind_of() {

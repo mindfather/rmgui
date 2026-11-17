@@ -228,6 +228,9 @@ typedef struct {
 } rmgui_style_motion_resolved_t;
 /* Borrowed skin binding; defined by skin.h and never owned by a style record. */
 typedef struct rmgui_skin_binding rmgui_skin_binding_t;
+struct rmgui_recipe_set;
+struct rmgui_style_ext_resolved;
+struct rmgui_recipe_scratch;
 /* One class at a state, font size and UI scale; unused roles are zero.
  * Lengths are device px; enum values, percentages and ms remain unscaled.
  * Window inheritance sentinels are resolved. skin, skin_colors and their
@@ -284,6 +287,11 @@ typedef struct {
     int scale_percent;
     int corner_radius;
     int skin_origin_x, skin_origin_y;
+    /* Borrowed registered-class recipes and resolved property storage. */
+    const struct rmgui_recipe_set *recipes;
+    const struct rmgui_style_ext_resolved *recipe_properties;
+    /* Optional caller intersections for registered contour recipes. */
+    struct rmgui_recipe_scratch *recipe_scratch;
 } rmgui_style_resolved_t;
 /* Shell-owned roles; no painted-state parameter. */
 typedef struct {

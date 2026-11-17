@@ -32,7 +32,8 @@ typedef enum {
 /* Blend in play order: override replaces, add saturates, multiply is Q16. */
 typedef enum { RMGUI_TRACK_OVERRIDE, RMGUI_TRACK_ADD, RMGUI_TRACK_MULTIPLY } rmgui_track_blend_t;
 /* Spring integrates at 1 ms; shake is decaying seeded smooth noise. */
-typedef enum { RMGUI_TRACK_TWEEN, RMGUI_TRACK_SPRING, RMGUI_TRACK_KEYFRAMES, RMGUI_TRACK_SHAKE } rmgui_track_kind_t;
+typedef enum { RMGUI_TRACK_TWEEN, RMGUI_TRACK_SPRING, RMGUI_TRACK_KEYFRAMES,
+               RMGUI_TRACK_SHAKE, RMGUI_TRACK_WAVE } rmgui_track_kind_t;
 /* A key at time_ms; ease belongs to the segment ending at this key.
  * Keys begin at zero, end at duration, and have strictly increasing times. */
 typedef struct {
@@ -45,6 +46,10 @@ typedef struct {
  * the final value until clear. Spring constants must both be nonzero.
  * Shake: from is amplitude, to is noise frequency in Q16 cycles/second.
  * A non-NULL burst produces an emission request at completion, never emits.
+ * Wave: from is amplitude in channel units, wave describes the period/cell,
+ * to is unused. Uses live ease as a decay envelope, with independently rounded
+ * mixes. Unlike SHAKE's squared linear decay, WAVE matches authored element
+ * sine/refusal envelopes exactly, even when amplitude is an integer pixel.
  * All borrowed keys, emitter and palette must outlive the running track. */
 typedef struct {
     uint32_t channel, event_id, delay_ms, duration_ms, repeat;
@@ -55,6 +60,7 @@ typedef struct {
     uint16_t stiffness, damping;
     uint8_t yoyo, hold;
     uint32_t seed;
+    rmgui_motion_wave_t wave;
     const rmgui_track_key_t *keys;
     size_t key_count;
     const rmgui_particle_emitter_t *burst;
@@ -139,6 +145,14 @@ int rmgui_tracks_retarget(rmgui_tracks_t *tracks, size_t slot, int32_t target_q1
 int rmgui_tracks_seek(rmgui_tracks_t *tracks, size_t slot, uint32_t age_ms);
 /* Clears one occupied slot, freeing capacity. -1 on NULL/invalid slot. */
 int rmgui_tracks_clear(rmgui_tracks_t *tracks, size_t slot);
+/* Finish every live slot, including paused and infinite tracks, for reduced
+ * motion. Springs snap exactly to target; shakes snap to zero; other kinds
+ * use their final key/endpoint (finite yoyo preserves its final direction;
+ * infinite loops use the first cycle's endpoint). Queues one completion per
+ * live slot and applies hold as normal. -1 for NULL/invalid pool or insufficient
+ * event capacity, leaving all storage unchanged; otherwise 0. Hosts call this
+ * after play and when reduced-motion preference changes, instead of stepping. */
+int rmgui_tracks_finish(rmgui_tracks_t *tracks);
 /* Computes delay; -1 for NULL, invalid index/origin, or uint32 overflow.
  * Failure leaves *delay_ms unchanged. */
 int rmgui_tracks_stagger(size_t index, size_t count, uint32_t step_ms,
@@ -161,6 +175,18 @@ typedef enum {
     RMGUI_TRACK_FEEL_FLOAT_FADE, RMGUI_TRACK_FEEL_FLOAT_POP,
     RMGUI_TRACK_FEEL_COOLDOWN, RMGUI_TRACK_FEEL_LAG, RMGUI_TRACK_FEEL_COMBO
 } rmgui_track_feel_t;
+/* Read-only example authoring data. spec contains the invariant track fields;
+ * duration_divisor and delay_divisor scale the supplied duration (zero delay
+ * divisor means no delay). velocity_factor multiplies to-from with saturation;
+ * return_to_from uses from as the spring target. These are ordinary host-
+ * editable inputs, not an additional playback engine. */
+typedef struct {
+    rmgui_track_spec_t spec;
+    uint16_t duration_divisor, delay_divisor, velocity_factor;
+    uint8_t return_to_from;
+} rmgui_track_feel_recipe_t;
+/* Borrow the static recipe for feel; NULL for an invalid feel. */
+const rmgui_track_feel_recipe_t *rmgui_tracks_feel_recipe(rmgui_track_feel_t feel);
 /* Fills one recipe, no playback. from/to use channel Q16 units; for shake
  * to is frequency. Ticker values are Q16 integers (+-32768). -1 on NULL,
  * invalid kind, duration zero, or flash/pop duration < 2, unchanged output.

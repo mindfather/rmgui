@@ -148,6 +148,111 @@ int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms)
     return 1;
 }
 
+int rmgui_motion_tween_retime(rmgui_motion_tween_t *t, uint32_t duration_ms)
+{
+    int running;
+    if (t == NULL || t->duration_ms == duration_ms)
+        return 0;
+    running = t->elapsed_ms < t->duration_ms;
+    if (running && duration_ms != 0)
+        t->elapsed_ms = (uint32_t)(((uint64_t)t->elapsed_ms * duration_ms +
+                                    t->duration_ms / 2) / t->duration_ms);
+    else
+        t->elapsed_ms = duration_ms;
+    t->duration_ms = duration_ms;
+    return running;
+}
+
+int rmgui_motion_tween_phase_step(rmgui_motion_tween_t *t, uint32_t *phase_ms,
+                                  uint16_t dt_ms)
+{
+    uint32_t before, moved;
+    if (t == NULL || phase_ms == NULL)
+        return 0;
+    before = t->elapsed_ms;
+    if (!rmgui_motion_tween_step(t, dt_ms))
+        return 0;
+    moved = t->elapsed_ms - before;
+    *phase_ms = *phase_ms > UINT32_MAX - moved ? UINT32_MAX : *phase_ms + moved;
+    return 1;
+}
+
+int32_t rmgui_motion_map(const rmgui_motion_map_t *map, int32_t input)
+{
+    return map != NULL && map->divisor != 0
+               ? rmgui_motion_mix(map->from, map->to, input / map->divisor) : 0;
+}
+
+int32_t rmgui_motion_wave(const rmgui_motion_wave_t *wave,
+                          const rmgui_motion_tween_t *envelope,
+                          uint32_t phase_ms, uint32_t seed, int32_t amplitude)
+{
+    int32_t sample, decay;
+    if (wave == NULL || envelope == NULL || wave->period_ms == 0 ||
+        envelope->elapsed_ms >= envelope->duration_ms)
+        return 0;
+    if (wave->kind == RMGUI_MOTION_WAVE_SINE) {
+        int32_t turns = (int32_t)((uint64_t)(phase_ms % wave->period_ms) *
+                                  RMGUI_MOTION_ONE / wave->period_ms);
+        sample = rmgui_motion_sine(turns);
+    } else if (wave->kind == RMGUI_MOTION_WAVE_NOISE) {
+        uint64_t x = (uint64_t)phase_ms * RMGUI_MOTION_ONE / wave->period_ms;
+        sample = rmgui_motion_noise(seed, x > INT32_MAX ? INT32_MAX : (int32_t)x);
+    } else {
+        return 0;
+    }
+    decay = RMGUI_MOTION_ONE - rmgui_motion_ease(envelope->ease,
+                                                envelope->elapsed_ms, envelope->duration_ms);
+    return rmgui_motion_mix(0, rmgui_motion_mix(0, amplitude, sample), decay);
+}
+
+/* floor(sqrt(n)); each iteration consumes two bits of the 64-bit input. */
+static uint32_t isqrt64(uint64_t n)
+{
+    uint64_t root = 0, bit = (uint64_t)1 << 62;
+    while (bit > n)
+        bit >>= 2;
+    while (bit != 0) {
+        if (n >= root + bit) {
+            n -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)root;
+}
+
+static int64_t impulse_velocity(int32_t amplitude, uint16_t stiffness, uint16_t units)
+{
+    int64_t denominator = (int64_t)RMGUI_MOTION_ONE * SPRING_SUBSTEPS_PER_S /
+                          ((int64_t)units * SPRING_Q16_TO_STATE);
+    int64_t root = isqrt64((uint64_t)stiffness << 32);
+    return div_round((int64_t)amplitude * root, denominator);
+}
+
+int rmgui_motion_spring_impulse(rmgui_motion_spring_t *spring,
+                                const rmgui_motion_impulse_t *impulse,
+                                int32_t amplitude_q16)
+{
+    int64_t limit, kick, velocity;
+    if (spring == NULL || impulse == NULL || spring->stiffness == 0 ||
+        impulse->units == 0 || impulse->units > 64000 ||
+        64000 % impulse->units != 0 || impulse->limit_q16 <= 0)
+        return 0;
+    if (amplitude_q16 > impulse->limit_q16) amplitude_q16 = impulse->limit_q16;
+    if (amplitude_q16 < -impulse->limit_q16) amplitude_q16 = -impulse->limit_q16;
+    limit = impulse_velocity(impulse->limit_q16, spring->stiffness, impulse->units);
+    kick = impulse_velocity(amplitude_q16, spring->stiffness, impulse->units);
+    velocity = spring->velocity > limit - kick ? limit :
+               spring->velocity < -limit - kick ? -limit : spring->velocity + kick;
+    if (velocity == spring->velocity)
+        return 0;
+    spring->velocity = velocity;
+    return 1;
+}
+
 int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
                              uint16_t stiffness, uint16_t damping)
 {

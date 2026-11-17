@@ -71,6 +71,9 @@
 #if __has_include("image_webp.h")
 #include "image_webp.h"
 #endif
+#if __has_include("image_svg.h")
+#include "image_svg.h"
+#endif
 #if __has_include("draw.h")
 #include "draw.h"
 #endif
@@ -112,6 +115,9 @@
 #endif
 #if __has_include("style_ext.h")
 #include "style_ext.h"
+#endif
+#if __has_include("recipe.h")
+#include "recipe.h"
 #endif
 #if __has_include("skin.h")
 #include "skin.h"
@@ -211,6 +217,9 @@
 #endif
 #if __has_include("tracks.h")
 #include "tracks.h"
+#endif
+#if __has_include("tracks_style.h")
+#include "tracks_style.h"
 #endif
 #if __has_include("layer.h")
 #include "layer.h"
@@ -334,8 +343,8 @@
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
 #define RMGUI_VERSION_MINOR 11
-#define RMGUI_VERSION_PATCH 0
-#define RMGUI_VERSION_STRING "0.11.0"
+#define RMGUI_VERSION_PATCH 1
+#define RMGUI_VERSION_STRING "0.11.1"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly, or a public symbol is removed.

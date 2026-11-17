@@ -9,9 +9,10 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Open addressing over a power-of-two table; the public surface is a few
- * hundred identifiers, so the table never runs past a quarter full. */
-#define EXHIBIT_SLOTS 1024u
+/* Open addressing over a power-of-two table. The public surface has outgrown
+ * 1024 identifiers (1024 slots dropped identifiers once ABI 11 landed); 4096
+ * keeps the table under half full. */
+#define EXHIBIT_SLOTS 4096u
 /* Page p is bit p; the boot frame (before the first page frame) is this bit,
  * the page mask's last. */
 #define EXHIBIT_BOOT_BIT 63u
@@ -467,3 +468,10 @@ const limit_t LIMITS[] = {
     LIMIT(RMGUI_WINDOW_FRAME_MAXIMIZABLE),
     LIMIT(RMGUI_WINDOW_FRAME_MINIMIZE),
     LIMIT(RMGUI_WINDOW_FRAME_RESIZABLE)};
+
+const named_t RECIPE_OP_NAMES[11] = {
+    NAMED(RMGUI_RECIPE_FILL), NAMED(RMGUI_RECIPE_STROKE), NAMED(RMGUI_RECIPE_GLOW),
+    NAMED(RMGUI_RECIPE_LINEAR), NAMED(RMGUI_RECIPE_RADIAL), NAMED(RMGUI_RECIPE_CONIC),
+    NAMED(RMGUI_RECIPE_IMAGE), NAMED(RMGUI_RECIPE_NINE_PATCH), NAMED(RMGUI_RECIPE_TILE),
+    NAMED(RMGUI_RECIPE_CONTOURS), NAMED(RMGUI_RECIPE_INK)
+};

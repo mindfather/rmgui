@@ -39,7 +39,9 @@ typedef struct {
     uint16_t syntax_mask;
 } rmgui_style_palette_t;
 
-/* Copy one fixed RMGui-derived Base16 mapping and exact scheme overlays.
+/* Copy a built-in scheme's ordinary, editable palette: fixed RMGui-derived
+ * Base16 slots, every role and syntax overlay, without a codec dependency.
+ * The copy owns its data; edits do not affect the built-in example.
  * Invalid scheme/out returns -1 without changing out; success is 0. */
 int rmgui_style_palette_builtin(rmgui_style_scheme_t scheme,
                     rmgui_style_palette_t *out);

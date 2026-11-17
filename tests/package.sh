@@ -11,6 +11,10 @@ stem=${archive##*/}
 stem=${stem%.tar.gz}
 fail() { echo "package: FAIL $archive: $*" >&2; exit 1; }
 members=$(tar -tzf "$archive") || fail 'cannot list archive'
+# The release publisher refuses an archive whose inflated tar exceeds 64 MiB.
+inflated=$(gzip -dc "$archive" | wc -c)
+[ "$inflated" -le 67108864 ] ||
+    fail "inflates to $inflated bytes, past the publisher's 67108864-byte cap"
 label=$(tar -xzOf "$archive" "$stem/rmgui.target") || fail 'missing rmgui.target'
 target=$(printf '%s\n' "$label" | sed -n 's/^target=//p')
 unicode_license=$(dirname "$0")/../assets/unicode/UNICODE-LICENSE.txt

@@ -78,7 +78,7 @@
  * supporting machinery. Each bank uses host-provided tab storage. Page numbers
  * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 34
+#define RMGUI_SHOWCASE_PAGE_COUNT 36
 #define RMGUI_SHOWCASE_KERNEL_PAGE 15
 #define RMGUI_SHOWCASE_NODE_CAPACITY 512
 #define RMGUI_SHOWCASE_LABEL_CAP 96

@@ -462,7 +462,7 @@ static int style_valid(const rmgui_path_stroke_t *p,int64_t *period)
     *period=0;
     int64_t limit=p->dash_count%2?INT64_MAX/2:INT64_MAX;
     for(size_t i=0;i<p->dash_count;++i) {
-        if(p->dashes_q16[i]<=0 || *period>limit-p->dashes_q16[i])return 0;
+        if(p->dashes_q16[i]<0 || *period>limit-p->dashes_q16[i])return 0;
         *period+=p->dashes_q16[i];
     }
     if(p->dash_count%2)*period*=2;
@@ -472,10 +472,24 @@ static int style_valid(const rmgui_path_stroke_t *p,int64_t *period)
 static rmgui_draw_point_t interpolate(rmgui_draw_point_t a,
     rmgui_draw_point_t b,int64_t distance,int64_t length)
 {
-    int64_t t=distance*1073741824/length;
+    int64_t t=length?distance*1073741824/length:0;
     return (rmgui_draw_point_t){
         (int32_t)(a.x_q16+((int64_t)b.x_q16-a.x_q16)*t/1073741824),
         (int32_t)(a.y_q16+((int64_t)b.y_q16-a.y_q16)*t/1073741824)};
+}
+
+static int dash_dot(rmgui_path_scratch_t *s,size_t *count,rmgui_draw_point_t p,
+    int64_t dx,int64_t dy,int64_t length,int64_t half,rmgui_path_cap_t cap)
+{
+    if(cap==RMGUI_PATH_CAP_BUTT)return 0;
+    if(cap==RMGUI_PATH_CAP_ROUND)return circle(s,count,p,half);
+    int64_t ex=length?dx*half/length:half,ey=length?dy*half/length:0;
+    rmgui_draw_point_t corners[4];
+    if(point_checked(p.x_q16-ex-ey,p.y_q16-ey+ex,&corners[0])!=0 ||
+        point_checked(p.x_q16-ex+ey,p.y_q16-ey-ex,&corners[1])!=0 ||
+        point_checked(p.x_q16+ex+ey,p.y_q16+ey-ex,&corners[2])!=0 ||
+        point_checked(p.x_q16+ex-ey,p.y_q16+ey+ex,&corners[3])!=0)return -1;
+    return polygon(s,count,corners,4);
 }
 
 static int stroke_geometry(rmgui_path_scratch_t *s,size_t n,
@@ -496,7 +510,8 @@ static int stroke_geometry(rmgui_path_scratch_t *s,size_t n,
         size_t dash=0;
         int on=1;
         if(period!=0) {
-            while(phase>=style->dashes_q16[dash]) {
+            while(phase>=style->dashes_q16[dash] &&
+                (phase>0 || style->dashes_q16[dash]>0)) {
                 phase-=style->dashes_q16[dash];
                 dash=(dash+1)%style->dash_count; on=!on;
             }
@@ -531,7 +546,7 @@ static int stroke_geometry(rmgui_path_scratch_t *s,size_t n,
                 int64_t dx,dy;
                 int64_t length=direction(a,b,&dx,&dy);
                 int64_t distance=0;
-                while(distance<length) {
+                while(distance<length || (distance==length && i+1==end && remaining==0)) {
                     int64_t step=remaining<length-distance?remaining:length-distance;
                     rmgui_draw_point_t p=interpolate(a,b,distance,length);
                     rmgui_draw_point_t q=interpolate(a,b,distance+step,length);
@@ -541,7 +556,12 @@ static int stroke_geometry(rmgui_path_scratch_t *s,size_t n,
                         (distance+step==length && i+1==end)?style->cap:RMGUI_PATH_CAP_BUTT;
                     if(merge_closed && distance==0 && i==first+1)ca=RMGUI_PATH_CAP_BUTT;
                     if(merge_closed && distance+step==length && i+1==end)cb=RMGUI_PATH_CAP_BUTT;
-                    if(on && segment(s,count,p,q,((int64_t)style->width_q16+1)/2,ca,cb)!=0)return -1;
+                    if(on) {
+                        int result=step==0
+                            ?dash_dot(s,count,p,dx,dy,length,((int64_t)style->width_q16+1)/2,style->cap)
+                            :segment(s,count,p,q,((int64_t)style->width_q16+1)/2,ca,cb);
+                        if(result!=0)return -1;
+                    }
                     distance+=step; remaining-=step;
                     if(remaining==0) {
                         dash=(dash+1)%style->dash_count;on=!on;

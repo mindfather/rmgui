@@ -155,7 +155,7 @@ RMGUI_MODULES += skin
 RMGUI_MOD_skin_SRCS = rmgui/core/skin.c
 RMGUI_MOD_skin_HEADERS = rmgui/core/skin.h
 RMGUI_MOD_skin_PRIVATE =
-RMGUI_MOD_skin_DEPS = base render style
+RMGUI_MOD_skin_DEPS = base render style recipe
 RMGUI_MOD_skin_EXTERNAL = ckdl
 
 # The built-in skins.

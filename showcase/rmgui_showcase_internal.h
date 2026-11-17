@@ -879,6 +879,7 @@ extern const named_t SKIN_MODE_NAMES[2];
 extern const named_t SKIN_TINT_NAMES[5];
 extern const named_t STYLE_COLOR_ROLE_NAMES[RMGUI_STYLE_ROLE_COUNT];
 extern const named_t STYLE_PALETTE_REF_KIND_NAMES[3];
+extern const named_t RECIPE_OP_NAMES[11];
 /* Every public value macro, in name order. */
 #define LIMIT_ROWS 45
 extern const limit_t LIMITS[LIMIT_ROWS];
@@ -895,6 +896,8 @@ extern const page_hooks_t WIDGETS_PAGE;
 extern const page_hooks_t SHAPING_PAGE;
 extern const page_hooks_t MODELS_PAGE;
 extern const page_hooks_t CONTROLS_PAGE;
+extern const page_hooks_t EXAMPLES_PAGE;
+extern const page_hooks_t RECIPES_PAGE;
 int widgets_gallery_init(void);
 void widgets_gallery_leave(void);
 void *widgets_gallery_object(unsigned kind);

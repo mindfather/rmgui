@@ -18,6 +18,21 @@ static const char *const controls[] = {
     "Cycle radius", "Equal / mixed corners", "Shadow + glow on / off"
 };
 static const char *const slots_labels[] = {"EMBER", "FROST", "STORM", "VOID"};
+static const char *const example_controls[] = {
+    "Previous authored motion", "Next authored motion", "Example play / pause",
+    "Example scrub -80 ms", "Example scrub +80 ms", "Edit custom peak", "Reduced motion / finish"
+};
+static const char *const feel_names[] = {
+    "Shake", "Flash", "Punch", "Score ticker", "Floating rise",
+    "Floating fade", "Floating pop", "Cooldown", "Ghost lag", "Combo decay"
+};
+static const char *const kind_names[] = {"tween", "spring", "keyframes", "shake", "wave"};
+static const rmgui_track_property_t property_binding = {
+    {RMGUI_TRACK_USER + 100, RMGUI_TRACK_USER + 101, RMGUI_TRACK_USER + 102, RMGUI_TRACK_USER + 103}
+};
+static const rmgui_style_ext_property_t example_property = {
+    "radius", RMGUI_STYLE_EXT_LENGTH, 0, 64, NULL, 0
+};
 static const char *const telemetry_labels[] = {
     "VITALS / reactive HP", "ARC / cooldown sweep",
     "BOUNTY / score ticker", "TIMELINE / interruptible"
@@ -56,13 +71,15 @@ static const named_t vocabulary[] = {
     NAMED(RMGUI_TRACK_FEEL_SHAKE), NAMED(RMGUI_TRACK_FEEL_FLASH), NAMED(RMGUI_TRACK_FEEL_PUNCH),
     NAMED(RMGUI_TRACK_FEEL_TICKER), NAMED(RMGUI_TRACK_FEEL_FLOAT_RISE),
     NAMED(RMGUI_TRACK_FEEL_FLOAT_FADE), NAMED(RMGUI_TRACK_FEEL_FLOAT_POP),
-    NAMED(RMGUI_TRACK_FEEL_COOLDOWN), NAMED(RMGUI_TRACK_FEEL_LAG), NAMED(RMGUI_TRACK_FEEL_COMBO)
+    NAMED(RMGUI_TRACK_FEEL_COOLDOWN), NAMED(RMGUI_TRACK_FEEL_LAG), NAMED(RMGUI_TRACK_FEEL_COMBO),
+    NAMED(RMGUI_TRACK_WAVE), NAMED(RMGUI_MOTION_WAVE_SINE), NAMED(RMGUI_MOTION_WAVE_NOISE),
+    NAMED(RMGUI_ELEMENT_MOTION_RECIPE_COUNT)
 };
 static struct {
     rmgui_tracks_t tracks, item[4];
     rmgui_track_t storage[TRACK_SLOTS], item_storage[4][16];
     rmgui_track_event_t events[TRACK_SLOTS], item_events[4][16];
-    rmgui_button_t buttons[18];
+    rmgui_button_t buttons[27];
     rmgui_layer_t layers[4];
     rmgui_particle_t particles[96];
     rmgui_motion_rng_t rng;
@@ -71,6 +88,20 @@ static struct {
     uint32_t scroll, scrub, completions, emissions;
     int entered, rc, hp, score, combo, selected, speed;
     int radius, asymmetric, no_cast, drag_item, drag_x, drag_y, drag_dx, drag_dy;
+    rmgui_tracks_t example[2];
+    rmgui_track_t example_slots[2];
+    rmgui_track_event_t example_events[2];
+    rmgui_track_key_t custom_keys[3];
+    rmgui_track_spec_t example_spec;
+    rmgui_style_snapshot_t projected;
+    rmgui_style_ext_t extension;
+    rmgui_style_ext_class_t extension_classes[1];
+    rmgui_style_ext_slot_t extension_slots[1];
+    rmgui_style_ext_resolved_property_t extension_values[1];
+    rmgui_style_ext_resolved_t extension_resolved;
+    uint32_t example_ms;
+    int example_kind, example_playing, custom_peak, example_named, example_data;
+    char recipe_lines[16][256];
 } game;
 
 static int32_t value(uint32_t channel, int32_t base)
@@ -230,6 +261,133 @@ static void retarget_corners(int old_radius, int old_asymmetric)
     }
 }
 
+static const char *example_name(void)
+{
+    return game.example_kind < 10 ? feel_names[game.example_kind] :
+           game.example_kind < 16 ? rmgui_element_motion_recipes[game.example_kind - 10].name :
+           "User-authored keyframes / editable peak";
+}
+
+static void example_project(void)
+{
+    if (game.example_kind != 16) return;
+    game.projected = g.style;
+    const rmgui_style_field_t *field = rmgui_style_schema_find("progress", "radius");
+    game.rc |= SHOW(rmgui_tracks_style_field)(&game.example[0], &property_binding, &game.projected, field);
+    game.rc |= rmgui_style_resolve_class(&game.projected, &game.extension,
+        game.extension_resolved.class_id, 0, 16, 100, &game.extension_resolved);
+    game.rc |= SHOW(rmgui_tracks_ext_property)(&game.example[0], &property_binding,
+        &game.extension, &game.extension_resolved, 0, 100);
+}
+
+static void example_evaluate(void)
+{
+    uint32_t ms = game.example_ms;
+    if (game.example_kind >= 10 && game.example_kind < 16 && ms > 2000) ms = 2000;
+    for (size_t i = 0; i < 2; ++i)
+        game.rc |= SHOW(rmgui_tracks_seek)(&game.example[i], 0, ms);
+    game.example_data = game.example_slots[0].value_q16;
+    game.example_named = game.example_slots[1].value_q16;
+    if (game.example_kind >= 10 && game.example_kind < 16) {
+        int recipe_index = game.example_kind - 10;
+        const rmgui_element_motion_recipe_t *recipe = &rmgui_element_motion_recipes[recipe_index];
+        rmgui_style_motion_resolved_t style = {0};
+        style.spring_stiffness = 240; style.spring_damping = 26;
+        style.press_pop_scale_q16 = style.lift_scale_q16 = TRACK_ONE;
+        style.press_shake_amplitude_px = style.refusal_shake_amplitude_px = 12;
+        style.press_shake_duration_ms = style.refusal_shake_duration_ms = 800;
+        if (recipe_index < 3) {
+            rmgui_element_motion_t motion;
+            rmgui_element_motion_init(&motion, &style);
+            (void)rmgui_element_motion_set_levels(&motion, recipe->channel);
+            (void)rmgui_element_motion_step(&motion, &style, (uint16_t)ms);
+            game.example_named = rmgui_element_motion_progress(&motion, recipe->channel);
+            rmgui_motion_map_t map = {0, TRACK_ONE, recipe->value.divisor};
+            game.example_data = SHOW(rmgui_motion_map)(&map, game.example_data);
+        } else if (recipe_index < 5) {
+            rmgui_element_motion_t motion;
+            rmgui_element_motion_init(&motion, &style);
+            if (recipe_index == 3) (void)rmgui_element_motion_shake(&motion, &style);
+            else (void)rmgui_element_motion_refuse(&motion, &style, 37);
+            (void)rmgui_element_motion_step(&motion, &style, (uint16_t)ms);
+            rmgui_style_resolved_t resolved = {0};
+            resolved.motion = style; resolved.scale_percent = 100;
+            rmgui_layer_transform_t transform;
+            rmgui_layer_shadow_t shadow;
+            (void)rmgui_element_motion_visual(&motion, &resolved,
+                rmgui_corner_radii_uniform(0), &transform, &shadow);
+            game.example_named = transform.offset_x_q16 / TRACK_ONE;
+            rmgui_motion_tween_t envelope = {0, 1, recipe->ease};
+            (void)SHOW(rmgui_motion_tween_retime)(&envelope, 800);
+            uint32_t phase = 0;
+            (void)SHOW(rmgui_motion_tween_phase_step)(&envelope, &phase, (uint16_t)ms);
+            game.example_data = SHOW(rmgui_motion_wave)(&recipe->wave, &envelope, phase, 37, 12);
+        } else {
+            rmgui_element_sway_t sway;
+            rmgui_element_sway_init(&sway, &style);
+            (void)rmgui_element_sway_impulse(&sway, TRACK_ONE);
+            (void)rmgui_element_sway_step(&sway, &style, (uint16_t)ms);
+            rmgui_motion_spring_t spring;
+            game.rc |= rmgui_motion_spring_init(&spring, 0, 240, 26);
+            (void)SHOW(rmgui_motion_spring_impulse)(&spring, &recipe->impulse, TRACK_ONE);
+            (void)rmgui_motion_spring_step(&spring, (uint16_t)ms);
+            game.example_data = SHOW(rmgui_motion_map)(&recipe->value, spring.value_q16);
+            rmgui_motion_map_t map = {0, TRACK_ONE, recipe->value.divisor};
+            game.example_named = SHOW(rmgui_motion_map)(&map, sway.lean.value_q16);
+        }
+    }
+    example_project();
+}
+
+static void example_restart(void)
+{
+    rmgui_track_spec_t specs[2] = {{0}};
+    game.example_ms = 0;
+    if (game.example_kind < 10) {
+        const rmgui_track_feel_recipe_t *recipe = SHOW(rmgui_tracks_feel_recipe)(
+            (rmgui_track_feel_t)game.example_kind);
+        specs[0] = recipe->spec;
+        specs[0].duration_ms = 1000 / recipe->duration_divisor;
+        specs[0].delay_ms = recipe->delay_divisor ? 1000 / recipe->delay_divisor : 0;
+        specs[0].from_q16 = 0;
+        specs[0].to_q16 = recipe->return_to_from ? 0 : TRACK_ONE;
+        specs[0].velocity_q16 = TRACK_ONE * recipe->velocity_factor;
+        game.rc |= SHOW(rmgui_tracks_feel)(&specs[1], (rmgui_track_feel_t)game.example_kind,
+            property_binding.channel[0], 0, TRACK_ONE, 1000);
+        if (game.example_kind == RMGUI_TRACK_FEEL_SHAKE) {
+            specs[0].from_q16 = specs[1].from_q16 = TRACK_ONE;
+            specs[0].to_q16 = specs[1].to_q16 = 18 * TRACK_ONE;
+        }
+    } else if (game.example_kind < 16) {
+        const rmgui_element_motion_recipe_t *recipe = &rmgui_element_motion_recipes[game.example_kind - 10];
+        specs[0].kind = game.example_kind < 13 || game.example_kind == 15 ?
+            RMGUI_TRACK_SPRING : RMGUI_TRACK_WAVE;
+        specs[0].duration_ms = specs[0].kind == RMGUI_TRACK_WAVE ? 800 : 2000;
+        specs[0].to_q16 = game.example_kind == 15 ? 0 : 16 * TRACK_ONE;
+        specs[0].from_q16 = specs[0].kind == RMGUI_TRACK_WAVE ? 12 : 0;
+        specs[0].stiffness = 240; specs[0].damping = 26;
+        specs[0].wave = recipe->wave;
+        specs[0].ease = recipe->ease;
+        specs[0].seed = 37;
+        specs[0].hold = 1;
+        specs[1] = specs[0];
+    } else {
+        game.custom_keys[0] = (rmgui_track_key_t){0, 0, RMGUI_MOTION_EASE_LINEAR};
+        game.custom_keys[1] = (rmgui_track_key_t){400, game.custom_peak * TRACK_ONE, RMGUI_MOTION_EASE_OUT_BACK};
+        game.custom_keys[2] = (rmgui_track_key_t){1000, 0, RMGUI_MOTION_EASE_IN_OUT_QUAD};
+        specs[0].kind = RMGUI_TRACK_KEYFRAMES; specs[0].duration_ms = 1000;
+        specs[0].keys = game.custom_keys; specs[0].key_count = 3; specs[0].hold = 1;
+        specs[1] = specs[0];
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        specs[i].channel = property_binding.channel[0];
+        game.rc |= SHOW(rmgui_tracks_init)(&game.example[i], &game.example_slots[i], 1, &game.example_events[i], 1);
+        game.rc |= SHOW(rmgui_tracks_play)(&game.example[i], &specs[i], 1, RMGUI_TRACK_PARALLEL, NULL);
+    }
+    game.example_spec = specs[0];
+    example_evaluate();
+}
+
 static int build(int parent)
 {
     if (!game.entered) {
@@ -243,6 +401,18 @@ static int build(int parent)
         for (int i = 0; i < 4; ++i)
             game.rc |= SHOW(rmgui_tracks_init)(&game.item[i], game.item_storage[i], 16, game.item_events[i], 16);
         rmgui_motion_rng_seed(&game.rng, 91);
+        game.custom_peak = 12;
+        rmgui_style_ext_value_t value = {.kind = RMGUI_STYLE_EXT_LENGTH, .integer = 4};
+        size_t class_id;
+        game.rc |= rmgui_style_ext_init(&game.extension, game.extension_classes, 1, game.extension_slots, 1);
+        game.rc |= rmgui_style_ext_register(&game.extension, "motion-example", &example_property, &value, 1, &class_id);
+        game.extension_resolved = (rmgui_style_ext_resolved_t){game.extension_values, 0, 1, class_id};
+        for (game.example_kind = 0; game.example_kind < 17; ++game.example_kind)
+            example_restart();
+        for (size_t i = 0; i < 2; ++i)
+            game.rc |= SHOW(rmgui_tracks_finish)(&game.example[i]);
+        game.example_kind = 16;
+        example_restart();
         game.entered = 1;
     }
     if (game.rc != 0) return -1;
@@ -284,6 +454,36 @@ static int build(int parent)
         cell.preferred_h = dpx(i < 4 ? 160 : i < 8 ? 210 : 34);
         cell.focusable = 1;
         if (exhibit_node(&cell, (int)row_index, i, &game.nodes[i]) != 0) return -1;
+    }
+    if (add_paragraph((int)content_index, "Authored motion data / named preset versus track primitives", -1, 1, 0, 0) != 0)
+        return -1;
+    for (int cell_id = 18; cell_id <= 26; ++cell_id) {
+        rmgui_layout_node_t cell = node_new(node_id(TRACK_TAG, (unsigned)cell_id), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        cell.preferred_w = dpx(cell_id == 18 || cell_id == 26 ? 850 : 225);
+        cell.preferred_h = dpx(cell_id == 18 ? 230 : cell_id == 26 ? 160 : 34);
+        cell.focusable = cell_id >= 19 && cell_id <= 25;
+        if (exhibit_node(&cell, (int)content_index, cell_id, &game.nodes[cell_id]) != 0) return -1;
+    }
+    for (int i = 0; i < 16; ++i) {
+        char *line = game.recipe_lines[i];
+        if (i < 10) {
+            const rmgui_track_feel_recipe_t *recipe = SHOW(rmgui_tracks_feel_recipe)((rmgui_track_feel_t)i);
+            (void)snprintf(line, sizeof game.recipe_lines[i],
+                "%s: %s ease=%d hold=%u repeat=%lu yoyo=%u k=%u d=%u time/=%u delay/=%u velocity*=%u",
+                feel_names[i], kind_names[recipe->spec.kind], recipe->spec.ease, recipe->spec.hold,
+                (unsigned long)recipe->spec.repeat, recipe->spec.yoyo, recipe->spec.stiffness,
+                recipe->spec.damping, recipe->duration_divisor, recipe->delay_divisor, recipe->velocity_factor);
+        } else {
+            const rmgui_element_motion_recipe_t *recipe = &rmgui_element_motion_recipes[i - 10];
+            (void)snprintf(line, sizeof game.recipe_lines[i],
+                "%s: map=(%ld,%ld)/%u alpha=(%ld,%ld)/%u /%u shadow=(%ld,%ld) wave=%d/%lums kick=%u/%ld speed=%u idle=%u",
+                recipe->name, (long)recipe->value.from, (long)recipe->value.to, recipe->value.divisor,
+                (long)recipe->alpha.from, (long)recipe->alpha.to, recipe->alpha.divisor,
+                recipe->alpha_divisor, (long)recipe->shadow_offset.from, (long)recipe->shadow_offset.to,
+                recipe->wave.kind, (unsigned long)recipe->wave.period_ms, recipe->impulse.units,
+                (long)recipe->impulse.limit_q16, recipe->full_speed_px_s, recipe->idle_ms);
+        }
+        if (add_paragraph((int)content_index, line, -1, 0, 0, 0) != 0) return -1;
     }
     /* The channel browser displays the actual API vocabulary, including host
      * trigger ids and composition/blend modes, rather than a hidden census. */
@@ -407,16 +607,61 @@ static void paint(rmgui_target_t *target, int prepare, size_t index, const rmgui
         }
         return;
     }
-    if (cell < 0 || cell >= 18) return;
+    if (cell < 0 || cell >= 27) return;
     if (cell < 4) {
         if (cell != game.drag_item) inventory(target, prepare, node, cell);
         return;
     }
     rmgui_rect_t r = node->rect, clip = rmgui_rect_intersect(r, node->clip);
+    if (cell == 18 || cell == 26) {
+        fill(target, prepare, r, clip, (rmgui_color_t){24, 30, 48, 255});
+        rmgui_color_t white = {232, 240, 255, 255}, gold = {255, 209, 95, 255};
+        char line[256];
+        int x = r.x + dpx(16), y = r.y + dpx(14);
+        if (cell == 18) {
+            label(target, prepare, r, clip, x, y, example_name(), gold, 16);
+            (void)snprintf(line, sizeof line, "%s / %lu ms / preset=%ld / data=%ld / %s",
+                game.example_playing ? "PLAYING" : "SCRUB", (unsigned long)game.example_ms,
+                (long)game.example_named, (long)game.example_data,
+                game.example_named == game.example_data ? "BIT IDENTICAL" : "MISMATCH");
+            label(target, prepare, r, clip, x, y + dpx(32), line, white, 12);
+            const rmgui_track_spec_t *s = &game.example_spec;
+            (void)snprintf(line, sizeof line, "{kind=%s, from=%ld, to=%ld, duration=%lums, ease=%d, k=%u, d=%u}",
+                kind_names[s->kind], (long)s->from_q16, (long)s->to_q16,
+                (unsigned long)s->duration_ms, s->ease, s->stiffness, s->damping);
+            label(target, prepare, r, clip, x, y + dpx(58), line, white, 12);
+            (void)snprintf(line, sizeof line, "Custom keys: {0,0}, {400,%d*ONE,OUT_BACK}, {1000,0,IN_OUT_QUAD}", game.custom_peak);
+            label(target, prepare, r, clip, x, y + dpx(84), line, white, 12);
+            int displacement = game.example_kind == 13 || game.example_kind == 14 ?
+                game.example_data : (int)((int64_t)game.example_data * 48 / TRACK_ONE);
+            if (displacement < -250) displacement = -250;
+            if (displacement > 250) displacement = 250;
+            fill(target, prepare, (rmgui_rect_t){x + dpx(300 + displacement), y + dpx(128), dpx(64), dpx(42)},
+                clip, (rmgui_color_t){80, 201, 220, 255});
+            label(target, prepare, r, clip, x, y + dpx(190), "Select any of the 16 presets, or edit your own keyframe peak.", white, 12);
+        } else {
+            label(target, prepare, r, clip, x, y, "Any schema / extension property: one channel, two authoring models", gold, 14);
+            if (game.example_kind == 16) {
+                const rmgui_style_field_t *field = rmgui_style_schema_find("progress", "radius");
+                int radius = rmgui_style_field_int(&game.projected, field);
+                showcase_rmgui_draw_fill_rounded(target, prepare,
+                    rmgui_rect_intersect((rmgui_rect_t){x, y + dpx(44), dpx(250), dpx(58)}, clip),
+                    dpx(radius), (rmgui_color_t){80, 201, 220, 255});
+                showcase_rmgui_draw_fill_rounded(target, prepare,
+                    rmgui_rect_intersect((rmgui_rect_t){x + dpx(280), y + dpx(44), dpx(250), dpx(58)}, clip),
+                    dpx(game.extension_values[0].integer), (rmgui_color_t){255, 209, 95, 255});
+                (void)snprintf(line, sizeof line, "progress.radius=%d / extension radius=%d / result=%d",
+                    radius, game.extension_values[0].integer, game.rc);
+                label(target, prepare, r, clip, x, y + dpx(116), line, white, 12);
+            } else label(target, prepare, r, clip, x, y + dpx(56), "Edit custom peak to apply your authored track to both properties live.", white, 12);
+        }
+        return;
+    }
     if (cell >= 8) {
         rmgui_style_resolved_t rs;
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, game.buttons[cell].states, &rs) == 0)
-            showcase_rmgui_button_paint(target, prepare, &g.font, &rs, r, clip, controls[cell - 8]);
+            showcase_rmgui_button_paint(target, prepare, &g.font, &rs, r, clip,
+                cell < 18 ? controls[cell - 8] : example_controls[cell - 19]);
         return;
     }
     fill(target, prepare, r, clip, (rmgui_color_t){24, 30, 48, 255});
@@ -512,7 +757,7 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
         note_result("tracks-scroll", result);
         return result.consumed;
     }
-    if (cell < 0 || cell >= 18) return 0;
+    if (cell < 0 || cell >= 27 || cell == 18 || cell == 26) return 0;
     if (cell < 4) {
         if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
             game.drag_item = cell;
@@ -588,6 +833,44 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
         case 17:
             game.no_cast = !game.no_cast;
             break;
+        case 19:
+        case 20:
+            game.example_kind = (game.example_kind + (cell == 19 ? 16 : 1)) % 17;
+            example_restart();
+            break;
+        case 21: game.example_playing = !game.example_playing; break;
+        case 22:
+        case 23:
+            game.example_playing = 0;
+            game.example_ms = cell == 22 ? (game.example_ms < 80 ? 0 : game.example_ms - 80) :
+                game.example_ms > 1920 ? 2000 : game.example_ms + 80;
+            example_evaluate();
+            break;
+        case 24:
+            game.example_kind = 16;
+            game.custom_peak = game.custom_peak == 24 ? 4 : game.custom_peak + 4;
+            example_restart();
+            game.example_playing = 1;
+            break;
+        case 25:
+            game.example_playing = 0;
+            for (size_t i = 0; i < 2; ++i) {
+                game.example[i].event_count = 0;
+                game.rc |= SHOW(rmgui_tracks_finish)(&game.example[i]);
+            }
+            game.example_ms = 2000;
+            game.example_named = game.example_slots[1].value_q16;
+            game.example_data = game.example_slots[0].value_q16;
+            if (game.example_kind >= 10 && game.example_kind < 16) {
+                const rmgui_element_motion_recipe_t *recipe = &rmgui_element_motion_recipes[game.example_kind - 10];
+                rmgui_motion_map_t map = {0, TRACK_ONE, recipe->value.divisor};
+                if (game.example_kind < 13 || game.example_kind == 15) {
+                    game.example_named = rmgui_motion_map(&map, game.example_named);
+                    game.example_data = rmgui_motion_map(&map, game.example_data);
+                }
+            }
+            example_project();
+            break;
         default: break;
         }
         emit_value("tracks", "hp=%d score=%d combo=%d scrub=%lu paused=%u rc=%d", game.hp, game.score, game.combo,
@@ -595,6 +878,12 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
         if (cell >= 15)
             emit_value("tracks-corners", "radius=%d mixed=%d casts=%d",
                 game.radius, game.asymmetric, !game.no_cast);
+        if (cell >= 19)
+            emit_value("tracks-example", "kind=%d time=%lu named=%d data=%d match=%d peak=%d radius=%d ext=%d rc=%d",
+                game.example_kind, (unsigned long)game.example_ms, game.example_named,
+                game.example_data, game.example_named == game.example_data, game.custom_peak,
+                rmgui_style_field_int(&game.projected, rmgui_style_schema_find("progress", "radius")),
+                game.extension_values[0].integer, game.rc);
     }
     note_result("motion-tracks", result);
     if (result.repaint || result.consumed) damage_full();
@@ -614,6 +903,11 @@ static int hotspots(void)
             if (push_hotspot(names[cell - 8], controls[cell - 8], g.page,
                 rmgui_rect_intersect(node->rect, node->clip)) != 0) return -1;
         }
+    }
+    for (int cell = 19; cell <= 25; ++cell) {
+        const rmgui_layout_snapshot_node_t *node = rmgui_layout_snapshot_node(&g.kernel, game.nodes[cell]);
+        if (node && node->visible && push_hotspot("tracks-example", example_controls[cell - 19],
+            g.page, rmgui_rect_intersect(node->rect, node->clip)) != 0) return -1;
     }
     const rmgui_layout_snapshot_node_t *viewport = rmgui_layout_snapshot_node(&g.kernel, game.nodes[TRACK_VIEWPORT]);
     if (viewport && push_hotspot("tracks-scroll", "Scroll inventory and HUD", g.page,
@@ -647,6 +941,13 @@ static unsigned advance(uint16_t dt)
         if (dt && rmgui_particle_step(game.particles, NAMES_COUNT(game.particles), &physics, dt)) wake = 1;
         for (size_t i = 0; i < NAMES_COUNT(game.particles); ++i)
             if (game.particles[i].life_ms) wake = 1;
+    }
+    if (game.example_playing) {
+        wake = 1;
+        if (dt) {
+            game.example_ms = (game.example_ms + dt) % 2001;
+            example_evaluate();
+        }
     }
     if (dt && wake) damage_full();
     return wake;

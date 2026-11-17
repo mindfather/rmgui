@@ -194,6 +194,31 @@ static void dashes(void)
     expect(rmgui_path_stroke(&fb,clip,&path,&s,ink,RMGUI_DRAW_MODE_OVER,&scratch)==0 &&
         memcmp(other,pixels,sizeof pixels)==0,"explicit closing segment preserves the closure join");
 }
+static void zero_dashes(void)
+{
+    const int32_t dots[]={0,12*Q},zeros[]={0,0,0};
+    for(int cap=RMGUI_PATH_CAP_BUTT;cap<=RMGUI_PATH_CAP_SQUARE;++cap) {
+        reset();
+        expect(rmgui_path_move_to(&path,pt(8,24))==0 &&
+            rmgui_path_line_to(&path,pt(56,24))==0,"zero dash path");
+        rmgui_path_stroke_t s=style();s.width_q16=4*Q;s.cap=(rmgui_path_cap_t)cap;
+        s.dashes_q16=dots;s.dash_count=2;
+        expect(rmgui_path_stroke(&fb,clip,&path,&s,ink,RMGUI_DRAW_MODE_OVER,&scratch)==0,"zero painted dash accepts");
+        for(int x=8;x<=56;x+=12)
+            expect((pixels[(24*W+x)*4+3]!=0)==(cap!=RMGUI_PATH_CAP_BUTT),"zero dash cap centre and final endpoint");
+        expect(pixels[(24*W+14)*4+3]==0,"zero dash gaps");
+        if(cap==RMGUI_PATH_CAP_SQUARE) {
+            for(int y=22;y<26;++y)for(int x=6;x<10;++x)
+                expect(pixels[(y*W+x)*4+3]==ink.a,"square zero dash analytic coverage");
+        }
+        memset(pixels,0,sizeof pixels);s.dashes_q16=zeros;s.dash_count=3;
+        expect(rmgui_path_stroke(&fb,clip,&path,&s,ink,RMGUI_DRAW_MODE_OVER,&scratch)==0,"all-zero sequence accepts");
+        memcpy(other,pixels,sizeof pixels);memset(pixels,0,sizeof pixels);s.dash_count=0;
+        expect(rmgui_path_stroke(&fb,clip,&path,&s,ink,RMGUI_DRAW_MODE_OVER,&scratch)==0 &&
+            !memcmp(other,pixels,sizeof pixels),"all-zero dash is exactly solid");
+    }
+}
+
 static void curves(void)
 {
     reset();
@@ -240,9 +265,9 @@ static void refusals(void)
     expect(rmgui_path_fill(&fb,clip,&path,RMGUI_DRAW_FILL_NONZERO,ink,RMGUI_DRAW_MODE_OVER,&scratch)==-1 &&
         memcmp(saved,pixels,sizeof pixels)==0,"scratch exhaustion leaves pixels unchanged");
     scratch.vertex_capacity=capacity;
-    rmgui_path_stroke_t s=style();const int32_t invalid_dash[1]={0};s.dashes_q16=invalid_dash;s.dash_count=1;
+    rmgui_path_stroke_t s=style();const int32_t invalid_dash[1]={-1};s.dashes_q16=invalid_dash;s.dash_count=1;
     expect(rmgui_path_stroke(&fb,clip,&path,&s,ink,RMGUI_DRAW_MODE_OVER,&scratch)==-1 &&
-        memcmp(saved,pixels,sizeof pixels)==0,"zero dash refuses atomically");
+        memcmp(saved,pixels,sizeof pixels)==0,"negative dash refuses atomically");
     expect(rmgui_path_arc_to(&path,pt(4,4),-1,Q,0,0)==-1 &&
         rmgui_path_arc_to(&path,pt(4,4),Q,Q,0,4)==-1,"invalid arc refuses");
     expect(rmgui_path_rect(&path,(rmgui_draw_point_t){INT32_MAX,0},Q,Q)==-1,"Q16 overflow refuses");
@@ -295,7 +320,7 @@ static void target_parity(void)
 
 int main(int argc,char **argv)
 {
-    triangle();scanline_spans();edge_blocks();winding();strokes();dashes();curves();refusals();target_parity();
+    triangle();scanline_spans();edge_blocks();winding();strokes();dashes();zero_dashes();curves();refusals();target_parity();
     /* A mixed-curve/stroke scene is included in the cross-target receipt. */
     reset();
     expect(rmgui_path_move_to(&path,pt(3,40))==0 &&

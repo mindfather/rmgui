@@ -118,7 +118,13 @@ RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined,float-cast-overflow
 # unless KDL_STATIC_LIB is defined (vendor/ckdl/include/kdl/common-macros.h),
 # and libckdl.a is a static archive, so every library and ckdl object and
 # every consumer compiles with it.
-RMGUI_WINDOWS_CFLAGS = $(RMGUI_CFLAGS) -DKDL_STATIC_LIB
+#
+# -fdata-sections is dropped for this profile: GCC for mingw-w64 then emits
+# every zero-initialised static into a `.data$name` section, so the PE image
+# stores its zeros (a showcase with 60 MiB of static workspaces became a
+# 69 MB exe, past the release publisher's 64 MiB inflated-archive cap). With
+# the default placement they stay in .bss and cost no file space.
+RMGUI_WINDOWS_CFLAGS = $(filter-out -fdata-sections,$(RMGUI_CFLAGS)) -DKDL_STATIC_LIB
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
                  vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
@@ -231,6 +237,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_shaping.c \
     showcase/rmgui_showcase_page_models.c \
     showcase/rmgui_showcase_page_controls.c \
+    showcase/rmgui_showcase_page_examples.c \
+    showcase/rmgui_showcase_page_recipes.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
@@ -266,12 +274,13 @@ endif
 # STACK_SIZE: the library's 64 KiB frame budget (test-kernel) plus as much
 # again for the showcase's own frames, each under SHOWCASE_CFLAGS' 4 KiB.
 # wasm has no stack guard at -O2: an overflow writes into static data.
-# The CPU starts with 64 MiB; the GPU's additional bounded record arenas need
-# 80 MiB. Framebuffer and cache allocations grow within the same 768 MiB cap.
+# The CPU starts with 80 MiB (the showcase's static pages need 75 MB); the GPU's
+# additional bounded record arenas need 104 MiB. Framebuffer and cache
+# allocations grow within the same 768 MiB cap.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=768MB \
-    -sINITIAL_MEMORY=64MB -sSTACK_SIZE=131072 \
+    -sINITIAL_MEMORY=80MB -sSTACK_SIZE=131072 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS)
 
@@ -1136,7 +1145,7 @@ $(SHOWCASE_WEB)/rmgui-gpu.js: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
-	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=80MB \
+	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=104MB \
 	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
 	    -o $@ $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)

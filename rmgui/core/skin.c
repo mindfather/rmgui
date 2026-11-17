@@ -4,6 +4,7 @@
 #include "skin_internal.h"
 #include "../gpu/draw_target.h"
 #include "draw_math.h"
+#include "recipe_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -450,6 +451,7 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
     const rmgui_skin_t *skin;
     if (rs == NULL || target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
         part < 0 || part >= RMGUI_SKIN_PART_COUNT) return 0;
+    if (rmgui__recipe_find(rs->recipes, (unsigned)target, (unsigned)part, states)) return 0;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
     skin = bound->declaration;
@@ -465,6 +467,7 @@ int rmgui__skin_bound(const rmgui_style_resolved_t *rs,
 {
     if (rs == NULL || target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
         part < 0 || part >= RMGUI_SKIN_PART_COUNT) return 0;
+    if (rmgui__recipe_find(rs->recipes, (unsigned)target, (unsigned)part, states)) return 1;
     return find_part(rs->skin, (unsigned)target, (unsigned)part, states,
                      rs->scale_percent) != NULL;
 }
@@ -480,6 +483,7 @@ rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,
     if (rs == NULL || dst.w <= 0 || dst.h <= 0 ||
         target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
         part < 0 || part >= RMGUI_SKIN_PART_COUNT) return empty;
+    if (rmgui__recipe_find(rs->recipes, (unsigned)target, (unsigned)part, states)) return empty;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return empty;
     skin = bound->declaration;
@@ -1061,6 +1065,40 @@ static int skin_tints(const rmgui_skin_t *skin,
     }
     return 1;
 }
+int rmgui_skin_recipe(const rmgui_style_resolved_t *rs, rmgui_skin_target_t target,
+    rmgui_skin_part_t part, rmgui_style_states_t states, int origin_x, int origin_y,
+    rmgui_recipe_step_t *out)
+{
+    const rmgui_skin_bound_t *bound;
+    const rmgui_skin_t *skin;
+    rmgui_recipe_step_t step = {0};
+    rmgui_color_t tint, low, face;
+    int stops;
+    int64_t scale;
+    if (!rs || !out || target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT || (states & ~RMGUI_STYLE_STATE_ALL) ||
+        rs->scale_percent < 1 || rs->scale_percent > 400) return -1;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (!bound) return -1;
+    skin = bound->declaration;
+    scale = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) / skin->tier_percent;
+    if (scale < 1) scale = 1;
+    stops = skin_tints(skin, rs->skin_colors, &tint, &low, &face);
+    step.op = skin->mode == RMGUI_SKIN_TILE ? RMGUI_RECIPE_TILE : RMGUI_RECIPE_NINE_PATCH;
+    step.image = bound->sheet;
+    step.source = skin->source;
+    step.patch = (rmgui_nine_patch_t){{skin->left, skin->top, skin->right, skin->bottom},
+        skin->tile_edges, skin->tile_center, skin->skip_center};
+    step.image_scale = (int)scale;
+    step.origin_x = origin_x; step.origin_y = origin_y;
+    step.shade_count = stops;
+    step.color[0].literal = stops >= 2 ? low : tint;
+    step.color[1].literal = stops == 3 ? face : tint;
+    step.color[2].literal = tint;
+    *out = step;
+    return 0;
+}
+
 
 static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     const rmgui_skin_bound_t *bound, rmgui_rect_t dst,
@@ -1090,24 +1128,20 @@ static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         skin->mode == RMGUI_SKIN_TILE ? NULL : &patch, scale, tint, a, b,
         origin_x, origin_y))
         return 1;
-    if (skin->mode == RMGUI_SKIN_TILE) {
-        if (b != NULL)
-            return rmgui__draw_tile_bevel_to(fb, clip, dst, bound->sheet, skin->source,
-                origin_x, origin_y, scale, low, face, tint) == 0;
-        if (a != NULL)
-            return rmgui__draw_tile_ramp_to(fb, clip, dst, bound->sheet, skin->source,
-                origin_x, origin_y, scale, low, tint) == 0;
-        return rmgui_draw_tile_to(fb, clip, dst, bound->sheet, skin->source,
-            origin_x, origin_y, scale, tint) == 0;
-    }
-    if (b != NULL)
-        return rmgui__draw_nine_patch_bevel_to(fb, clip, dst, bound->sheet, skin->source,
-            &patch, scale, low, face, tint) == 0;
-    if (a != NULL)
-        return rmgui__draw_nine_patch_ramp_to(fb, clip, dst, bound->sheet, skin->source,
-            &patch, scale, low, tint) == 0;
-    return rmgui_draw_nine_patch_to(fb, clip, dst, bound->sheet, skin->source,
-        &patch, scale, tint) == 0;
+    rmgui_recipe_step_t step = {0};
+    step.op = skin->mode == RMGUI_SKIN_TILE ? RMGUI_RECIPE_TILE : RMGUI_RECIPE_NINE_PATCH;
+    step.image = bound->sheet;
+    step.source = skin->source;
+    step.patch = patch;
+    step.image_scale = scale;
+    step.origin_x = origin_x;
+    step.origin_y = origin_y;
+    step.shade_count = stops;
+    step.color[0].literal = stops >= 2 ? low : tint;
+    step.color[1].literal = stops == 3 ? face : tint;
+    step.color[2].literal = tint;
+    const rmgui_recipe_t recipe = {&step, 1};
+    return rmgui_recipe_paint_to(fb, &recipe, rs, NULL, dst, clip, NULL, NULL) == 0;
 }
 
 static void state_perimeter_to(rmgui_target_t *fb,
@@ -1167,6 +1201,18 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     const rmgui_skin_bound_t *bound, *perimeter;
     rmgui_style_states_t perimeter_state;
     int painted;
+    if (fb != NULL && rs != NULL) {
+        const rmgui_recipe_t *recipe = rmgui__recipe_find(rs->recipes,
+            (unsigned)target, (unsigned)part, states);
+        if (recipe != NULL) {
+            rmgui_style_resolved_t selected = *rs;
+            selected.states = states;
+            if (rmgui_recipe_paint_to(fb, recipe, &selected, rs->recipe_properties,
+                dst, clip, rs->recipe_scratch, NULL) != 0)
+                rmgui_target_refuse(fb, "registered class recipe");
+            return 1;
+        }
+    }
     if (fb == NULL || rs == NULL || rs->skin == NULL ||
         (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
         rs->skin->entries == NULL || rs->skin->count == 0 ||
@@ -1228,6 +1274,13 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     ink_surface_t surface;
     rmgui_color_t color;
     int index = 0;
+    const rmgui_recipe_t *recipe = rmgui__recipe_find(rs->recipes,
+        (unsigned)target, (unsigned)part, states);
+    if (recipe != NULL) {
+        rmgui_style_resolved_t selected = *rs;
+        selected.states = states;
+        return rmgui__recipe_ink(recipe, &selected);
+    }
     if (rs->skin_colors == NULL || rs->text.a == 0) return rs->text;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states,
                       rs->scale_percent);

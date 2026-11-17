@@ -28,9 +28,11 @@ typedef struct {
     rmgui_style_ext_value_t values[RMGUI_STYLE_STATE_FLAG_COUNT + 1u];
     rmgui_style_states_t states;
 } rmgui_style_ext_slot_t;
+struct rmgui_recipe_set;
 typedef struct {
     const char *name;
     size_t property_offset, property_count;
+    const struct rmgui_recipe_set *recipes;
 } rmgui_style_ext_class_t;
 typedef struct {
     rmgui_style_ext_class_t *classes;
@@ -102,7 +104,7 @@ typedef struct {
     int integer;
     rmgui_color_t color;
 } rmgui_style_ext_resolved_property_t;
-typedef struct {
+typedef struct rmgui_style_ext_resolved {
     rmgui_style_ext_resolved_property_t *properties;
     size_t count, capacity;
     size_t class_id;

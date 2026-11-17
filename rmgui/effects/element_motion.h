@@ -43,6 +43,31 @@
  * rmgui_element_motion_progress); never a level. */
 #define RMGUI_ELEMENT_MOTION_REFUSAL 0x10u
 
+/* Immutable built-in recipe data, in order: hover glow, press pop, lift,
+ * attention sine, refusal noise, drag sway. channel is the existing query
+ * bit, or zero for sway. Maps divide the spring's raw Q16 position before
+ * mixing. Visual evaluation substitutes live style scale/colour endpoints;
+ * alpha.to multiplies the live colour alpha, then divides by alpha_divisor
+ * with nearest rounding and clamps to a byte. Shadow offset endpoints are
+ * logical pixels, scaled separately before mixing. Sway speed is logical
+ * pixels/second and idle is milliseconds. Zero fields are unused. */
+typedef struct {
+    const char *name;
+    unsigned channel;
+    rmgui_motion_map_t value, alpha, shadow_offset;
+    uint16_t alpha_divisor;
+    rmgui_motion_wave_t wave;
+    rmgui_motion_ease_t ease;
+    rmgui_motion_impulse_t impulse;
+    uint16_t full_speed_px_s, idle_ms;
+} rmgui_element_motion_recipe_t;
+
+/* Number of read-only built-in recipes; the array has static lifetime. */
+#define RMGUI_ELEMENT_MOTION_RECIPE_COUNT 6
+/* Readable data used by the built-in motion evaluator, not editable state. */
+extern const rmgui_element_motion_recipe_t
+    rmgui_element_motion_recipes[RMGUI_ELEMENT_MOTION_RECIPE_COUNT];
+
 /*
  * One element's motion state. Members are private: the host reads and
  * writes it only through the functions below, and may copy it by value.

@@ -3,7 +3,7 @@
 # without replacing the retained scene or the measure output sentinel.
 about_page=$(page_of ABOUT)
 for discovery_label in INPUT 'Image formats' 'Layout storage / damage' 'Style config' \
-    Accessibility 'Motion tracks' DRAW MOTION DOCKING 'Desktop Environment'; do
+    Accessibility 'Motion tracks' 'Authored examples' DRAW MOTION DOCKING 'Desktop Environment'; do
     discovery_page=$(page_of "$discovery_label")
     show "x-about-link-$discovery_page" --size 1280x800 --page "$about_page" \
         --click "about-page-$discovery_page" --receipt ||
@@ -26,4 +26,4 @@ receipt_has "$f" 1 'EMIT .*event=mesh-budget value=policy=one-byte-short result=
 receipt_has "$f" 2 'EMIT .*event=mesh-budget value=policy=host result=0 bytes=[1-9][0-9]* unchanged=0$' &&
 receipt_has "$f" 1 'HOT hotspot=taskbar-state .*budget=-3 unchanged=1 arena=12345"' ||
     fail "mesh budget did not preserve the output on refusal or recover with measured caller storage"
-printf 'showcase discovery: ten live destinations, scrollable contracts and transactional mesh budgets PASS\n'
+printf 'showcase discovery: eleven live destinations, scrollable contracts and transactional mesh budgets PASS\n'

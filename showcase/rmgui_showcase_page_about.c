@@ -248,6 +248,7 @@ static const struct {
     {&STYLE_CONFIG_PAGE, "KDL / JSON, palettes and runtime classes"},
     {&A11Y_PAGE, "Semantic trees, focus and host actions"},
     {&TRACKS_PAGE, "Interruptible game UI and track mixing"},
+    {&EXAMPLES_PAGE, "Editable built-in palette role data"},
     {&DRAW_PAGE, "PATHS: curves, dashes and advanced fills"},
     {&MOTION_PAGE, "Rounded shadows, glow and drag lift"},
     {&DOCKING_PAGE, "Caller-owned docking and aspect locks"},

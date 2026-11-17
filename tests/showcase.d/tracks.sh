@@ -49,3 +49,41 @@ for rounded_pct in 100 200 250; do
 done
 rm -f "$out"/tracks-rounded-*.raw
 printf 'showcase Motion tracks: four-corner hover, lifted drag and radius/cast controls PASS\n'
+
+# Every data definition must agree with its named entry point while scrubbing;
+# custom keys feed both schema and extension properties without authoring edits.
+for example_pct in 100 200; do
+    set -- --size "$((1500 * example_pct / 100))x$((1700 * example_pct / 100))" \
+        --scale "$example_pct" --page "$tracks_page"
+    example_kind=0
+    while [ "$example_kind" -lt 16 ]; do
+        set -- "$@" --click tracks-example:1 --click tracks-example:4 --receipt
+        example_kind=$((example_kind + 1))
+    done
+    set -- "$@" --click tracks-example:5 --advance 160 --leave --receipt \
+        --sheet "$out/tracks-authored-$example_pct.raw" \
+        --click tracks-example:6 --leave --receipt \
+        --sheet "$out/tracks-reduced-$example_pct.raw"
+    show "x-tracks-authored-$example_pct" "$@" ||
+        fail "Authored motion comparison refused at $example_pct percent"
+    f=$out/x-tracks-authored-$example_pct.txt
+    example_kind=0
+    while [ "$example_kind" -lt 16 ]; do
+        grep -q "event=tracks-example value=kind=$example_kind time=80 .*match=1 .*rc=0$" "$f" ||
+            fail "Named motion $example_kind differs from authored data at $example_pct percent"
+        example_kind=$((example_kind + 1))
+    done
+    grep -q 'event=tracks-example value=kind=16 time=2000 named=0 data=0 match=1 .*radius=0 ext=0 rc=0$' "$f" ||
+        fail "Reduced motion did not finish authored tracks at $example_pct percent"
+    cmp -s "$out/tracks-authored-$example_pct.raw" "$out/tracks-reduced-$example_pct.raw" &&
+        fail "Editing and finishing authored motion changed no pixels at $example_pct percent"
+    for symbol in rmgui_tracks_feel_recipe rmgui_tracks_finish rmgui_tracks_style_field \
+        rmgui_tracks_ext_property rmgui_motion_map rmgui_motion_wave \
+        rmgui_motion_tween_retime rmgui_motion_tween_phase_step rmgui_motion_spring_impulse \
+        RMGUI_ELEMENT_MOTION_RECIPE_COUNT RMGUI_TRACK_WAVE RMGUI_MOTION_WAVE_SINE RMGUI_MOTION_WAVE_NOISE; do
+        grep -q "^rmgui-showcase: EXHIBIT name=$symbol pages=" "$f" ||
+            fail "Authored motion did not exercise $symbol"
+    done
+    rm -f "$out/tracks-authored-$example_pct.raw" "$out/tracks-reduced-$example_pct.raw"
+done
+printf 'showcase Motion tracks: sixteen data recipes, live custom properties and reduced motion at scales 100/200 PASS\n'

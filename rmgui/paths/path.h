@@ -73,8 +73,10 @@ typedef enum { RMGUI_PATH_CAP_BUTT, RMGUI_PATH_CAP_ROUND,
     RMGUI_PATH_CAP_SQUARE } rmgui_path_cap_t;
 typedef enum { RMGUI_PATH_JOIN_MITER, RMGUI_PATH_JOIN_ROUND,
     RMGUI_PATH_JOIN_BEVEL } rmgui_path_join_t;
-/* Positive Q16 width and miter limit (ratio >= 1). Dashes are positive Q16
- * lengths; zero count means solid. An odd count repeats the sequence twice.
+/* Positive Q16 width and miter limit (ratio >= 1). Dashes are nonnegative Q16
+ * lengths; zero count or an all-zero sequence means solid. Zero painted
+ * lengths produce round/square cap dots (square follows the path tangent);
+ * butt caps paint nothing. An odd count repeats the sequence twice.
  * Offset is signed Q16 distance, wrapping the period; phase resets at MOVE.
  * The complete period (twice the sum for odd counts) must fit int64_t. */
 typedef struct {

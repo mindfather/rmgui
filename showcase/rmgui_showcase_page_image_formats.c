@@ -3,6 +3,7 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui/image_jpeg.h"
 #include "rmgui/image_webp.h"
+#include "rmgui/image_svg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,8 @@
 
 #define FORMATS 4
 enum { FORMAT_LIMIT = FORMATS, FORMAT_STATUS, FORMAT_VIEWPORT, FORMAT_REVISION,
-    FORMAT_JPEG, FORMAT_JPEG_NEXT };
+    FORMAT_JPEG, FORMAT_JPEG_NEXT, FORMAT_SVG_NEXT, FORMAT_SVG_STRICT,
+    FORMAT_SVG_SIZE, FORMAT_SVG_TARGET, FORMAT_SVG_RGBA, FORMAT_SVG_VECTOR, FORMAT_SVG_STATUS };
 static const char *const FORMAT_PATHS[FORMATS] = {
     "tests/fixtures/image_jpeg_showcase.png",
     "tests/fixtures/image_jpeg_baseline.jpg",
@@ -33,7 +35,7 @@ extern const size_t embedded_file_count;
 
 static struct {
     rmgui_image_codecs_t registry;
-    const rmgui_image_codec_t *storage[3];
+    const rmgui_image_codec_t *storage[4];
     rmgui_fb_t pixels[FORMATS], revised[FORMATS];
     rmgui_fb_t jpeg[9];
     size_t bytes[FORMATS];
@@ -48,6 +50,49 @@ static struct {
     int loaded;
 } formats;
 
+static const named_t SVG_ISSUE_NAMES[] = {
+    NAMED(RMGUI_SVG_MALFORMED), NAMED(RMGUI_SVG_UNSUPPORTED),
+    NAMED(RMGUI_SVG_STORAGE), NAMED(RMGUI_SVG_RANGE), NAMED(RMGUI_SVG_REFERENCE)
+};
+static const char *const SVG_NAMES[] = {"Icons / use", "Gradient scene", "Arcs / dashes", "Unsupported"};
+static const char *const SVG_SOURCES[] = {
+    "<svg viewBox='0 0 64 64' width='64' height='64'><defs><g id='icon'><rect x='3' y='3' width='24' height='24' rx='5'/><path d='M8 16l5 5 9-12' fill='none' stroke='white' stroke-width='3'/></g></defs><g fill='currentColor' color='royalblue'><use href='#icon'/><use href='#icon' x='30' y='30' color='coral'/></g></svg>",
+    "<svg viewBox='0 0 64 64' width='64' height='64'><defs><linearGradient id='sky' gradientTransform='rotate(15 .5 .5)'><stop stop-color='navy'/><stop offset='1' stop-color='skyblue'/></linearGradient><radialGradient id='sun' fx='.3' fy='.3'><stop stop-color='white'/><stop offset='1' stop-color='gold'/></radialGradient></defs><rect width='64' height='64' fill='url(#sky)'/><circle cx='43' cy='20' r='13' fill='url(#sun)'/><path d='M0 55Q20 26 35 51T64 42V64H0Z' fill='seagreen'/></svg>",
+    "<svg viewBox='0 0 64 64' width='64' height='64'><path d='M8 32A24 18 25 1 1 55 33a16 12 0 0 1-30 10' fill='none' stroke='crimson' stroke-width='3' stroke-linecap='round' stroke-dasharray='0 6 5 3'/><path d='M4 55C16 35 24 65 34 48S51 38 60 55' fill='none' stroke='navy' stroke-width='2' stroke-dasharray='4 2'/></svg>",
+    "<svg viewBox='0 0 64 64' width='64' height='64'><rect x='4' y='4' width='56' height='56' fill='orange' filter='url(#blur)' clip-path='url(#clip)'/><text x='5' y='30'>Unsupported text</text></svg>"
+};
+static struct {
+    rmgui_svg_t document;
+    rmgui_svg_diagnostic_t diagnostic;
+    union { max_align_t alignment; unsigned char bytes[65536]; } nodes;
+    union { max_align_t alignment; unsigned char bytes[8*1024*1024]; } work;
+    unsigned char pixels[384*384*4];
+    rmgui_fb_t image;
+    size_t controls[4], rgba_node, vector_node, status_node;
+    rmgui_button_t buttons[4];
+    /* Inverted so the all-zero state is strict: any nonzero initialiser would
+     * move this 9 MB struct from .bss into the file's .data. */
+    int sample, permissive, large, vector, result;
+} svg_formats;
+
+static int update_svg(void)
+{
+    const char *source=SVG_SOURCES[svg_formats.sample];
+    for (size_t i=0;i<sizeof SVG_ISSUE_NAMES/sizeof SVG_ISSUE_NAMES[0];++i)
+        (void)named(SVG_ISSUE_NAMES,sizeof SVG_ISSUE_NAMES/sizeof SVG_ISSUE_NAMES[0],SVG_ISSUE_NAMES[i].value);
+    svg_formats.result=SHOW(rmgui_svg_parse)(&svg_formats.document,source,strlen(source),
+        svg_formats.nodes.bytes,sizeof svg_formats.nodes.bytes,!svg_formats.permissive,&svg_formats.diagnostic);
+    if (svg_formats.result) return 0;
+    rmgui_svg_diagnostic_t parsed=svg_formats.diagnostic;
+    int extent=dpx(svg_formats.large?96:64);
+    if (extent>384) return -1;
+    svg_formats.image=(rmgui_fb_t){extent,extent,svg_formats.pixels};
+    svg_formats.result=SHOW(rmgui_svg_decode_into)(&svg_formats.document,&svg_formats.image,
+        svg_formats.work.bytes,sizeof svg_formats.work.bytes,&svg_formats.diagnostic);
+    if (!svg_formats.result) svg_formats.diagnostic=parsed;
+    return svg_formats.result;
+}
+
 void image_formats_release(void)
 {
     for (int i = 0; i < FORMATS; ++i) {
@@ -57,6 +102,7 @@ void image_formats_release(void)
     for (int i = 0; i < 9; ++i)
         rmgui_fb_free(&formats.jpeg[i]);
     memset(&formats, 0, sizeof formats);
+    svg_formats.vector=0;
 }
 
 static int load_jpeg_views(void)
@@ -102,11 +148,23 @@ static int load_formats(void)
         return 0;
     const rmgui_image_limits_t limits = RMGUI_IMAGE_LIMITS_DEFAULT;
     (void)exhibit("RMGUI_IMAGE_LIMITS_DEFAULT");
-    if (SHOW(rmgui_image_codecs_init)(&formats.registry, formats.storage, 3) != 0 ||
+    if (SHOW(rmgui_image_codecs_init)(&formats.registry, formats.storage, 4) != 0 ||
         SHOW(rmgui_image_codecs_add)(&formats.registry, &rmgui_image_codec_png) != 0 ||
         SHOW(rmgui_image_codecs_add)(&formats.registry, &rmgui_image_codec_jpeg) != 0 ||
-        SHOW(rmgui_image_codecs_add)(&formats.registry, &rmgui_image_codec_webp) != 0)
+        SHOW(rmgui_image_codecs_add)(&formats.registry, &rmgui_image_codec_webp) != 0 ||
+        SHOW(rmgui_image_codecs_add)(&formats.registry, &rmgui_image_codec_svg) != 0)
         goto fail;
+    {
+        rmgui_fb_t direct={0}, dispatched={0};
+        const uint8_t *source=(const uint8_t *)SVG_SOURCES[0];
+        size_t length=strlen(SVG_SOURCES[0]);
+        int a=SHOW(rmgui_image_decode_svg)(&direct,source,length,&limits);
+        int b=rmgui_image_decode(&formats.registry,&dispatched,source,length,&limits);
+        int equal=!a && !b && direct.width==dispatched.width && direct.height==dispatched.height &&
+            !memcmp(direct.pixels,dispatched.pixels,(size_t)direct.width*(size_t)direct.height*4);
+        rmgui_fb_free(&direct); rmgui_fb_free(&dispatched);
+        if (!equal) goto fail;
+    }
     for (int i = 0; i < FORMATS; ++i) {
         size_t asset = 0;
         while (asset < embedded_file_count &&
@@ -172,6 +230,18 @@ static int add_container(int parent, rmgui_layout_node_kind_t kind, int gap,
 
 static int formats_event(size_t index, int cell, const rmgui_input_t *input)
 {
+    if (cell>=FORMAT_SVG_NEXT && cell<=FORMAT_SVG_TARGET) {
+        int control=cell-FORMAT_SVG_NEXT;
+        rmgui_input_result_t result=rmgui_button_input(&svg_formats.buttons[control],node_rect(index),input);
+        if (result.kind==RMGUI_INPUT_RESULT_ACTIVATE) {
+            if (control==0) svg_formats.sample=(svg_formats.sample+1)%4;
+            if (control==1) svg_formats.permissive=!svg_formats.permissive;
+            if (control==2) svg_formats.large=!svg_formats.large;
+            if (control==3) svg_formats.vector=!svg_formats.vector;
+            g.structure_dirty=1;
+        }
+        return result.consumed;
+    }
     if (cell == FORMAT_JPEG_NEXT) {
         rmgui_input_result_t result = rmgui_button_input(&formats.jpeg_button, node_rect(index), input);
         if (result.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
@@ -262,6 +332,39 @@ static int add_caption(int parent, const char *text)
     return add_label(parent, text_slot(NULL, "%s", text), -1, 1, 0, NULL);
 }
 
+static int build_svg_formats(int parent)
+{
+    size_t row,images;
+    (void)exhibit("rmgui_svg_paint_to");
+    if (update_svg()!=0 || add_caption(parent,"SVG geometry: caller RGBA / direct vector target")!=0 ||
+        add_container(parent,RMGUI_LAYOUT_NODE_KIND_HBOX,dpx(8),RMGUI_LAYOUT_ALIGN_START,&row)!=0)
+        return -1;
+    static const char *const labels[]={"Next SVG", "SVG strict / permissive", "SVG 64 / 96 px", "SVG vector on / off"};
+    for (int i=0;i<4;++i) {
+        rmgui_layout_node_t node=node_new(node_id(TAG_EXHIBIT,FORMAT_SVG_NEXT+(unsigned)i),RMGUI_LAYOUT_NODE_KIND_BUTTON);
+        node.text=labels[i]; node.font_px=body_px(); node.pad_l=node.pad_r=dpx(8);
+        node.preferred_w=dpx(i==0?80:i==1?160:i==2?112:144);
+        node.preferred_h=dpx(34);
+        node.pad_t=node.pad_b=dpx(6); node.focusable=1;
+        if (exhibit_node(&node,(int)row,FORMAT_SVG_NEXT+i,&svg_formats.controls[i])!=0) return -1;
+    }
+    if (add_caption(parent,svg_formats.vector
+        ?"Direct vector target enabled: CPU / RECORD only."
+        :"Direct vector target off: CPU / RECORD only; native GPU refuses paths.")!=0) return -1;
+    if (add_container(parent,RMGUI_LAYOUT_NODE_KIND_HBOX,dpx(16),RMGUI_LAYOUT_ALIGN_START,&images)!=0) return -1;
+    for (int i=0;i<2;++i) {
+        rmgui_layout_node_t node=node_new(node_id(TAG_EXHIBIT,FORMAT_SVG_RGBA+(unsigned)i),
+            i?RMGUI_LAYOUT_NODE_KIND_FIXED:RMGUI_LAYOUT_NODE_KIND_IMAGE);
+        node.image_w=node.image_h=dpx(svg_formats.large?96:64);
+        node.image_fit=RMGUI_LAYOUT_IMAGE_FIT_CONTAIN;
+        node.preferred_w=node.preferred_h=dpx(svg_formats.large?96:64);
+        if (exhibit_node(&node,(int)images,FORMAT_SVG_RGBA+i,i?&svg_formats.vector_node:&svg_formats.rgba_node)!=0) return -1;
+    }
+    rmgui_layout_node_t status=node_new(node_id(TAG_EXHIBIT,FORMAT_SVG_STATUS),RMGUI_LAYOUT_NODE_KIND_FIXED);
+    status.preferred_h=dpx(52);
+    return exhibit_node(&status,parent,FORMAT_SVG_STATUS,&svg_formats.status_node);
+}
+
 static int build_formats(int parent)
 {
     size_t row = 0;
@@ -331,6 +434,7 @@ static int build_formats(int parent)
         if (exhibit_node(&node, (int)column, FORMAT_JPEG_NEXT, &formats.jpeg_next_node) != 0)
             return -1;
     }
+    if (build_svg_formats((int)body)!=0) return -1;
     rmgui_layout_node_t button = node_new(node_id(TAG_EXHIBIT, FORMAT_LIMIT), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     button.text = "Toggle 1px / default limits";
     button.font_px = body_px();
@@ -346,7 +450,7 @@ static int build_formats(int parent)
     button.text = "Original / grayscale revision";
     if (exhibit_node(&button, (int)body, FORMAT_REVISION, &formats.revision_node) != 0)
         return -1;
-    return add_prose((int)body, "Three local codec slots dispatch by magic, not filename, into straight RGBA8. "
+    return add_prose((int)body, "Four local codec slots dispatch by magic, not filename, into straight RGBA8. "
                      "JPEG supports baseline / progressive scans and EXIF orientations; alpha is 255. "
                      "WebP lossy and lossless share one descriptor. Limits bound dimensions and output pixels, "
                      "not intermediate work. Red frames mark refused decodes; the last good artwork stays intact.");
@@ -356,6 +460,40 @@ static void paint_formats(rmgui_target_t *target, int prepare, size_t index,
                           const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
+    if (cell>=FORMAT_SVG_NEXT && cell<=FORMAT_SVG_TARGET) {
+        static const char *const labels[]={"Next SVG", "SVG strict / permissive", "SVG 64 / 96 px", "SVG vector on / off"};
+        int control=cell-FORMAT_SVG_NEXT;
+        rmgui_style_resolved_t style;
+        if (resolve(RMGUI_STYLE_CLASS_BUTTON,svg_formats.buttons[control].states,&style)==0)
+            showcase_rmgui_button_paint(target,prepare,&g.font,&style,node->rect,node->clip,labels[control]);
+        return;
+    }
+    if (cell==FORMAT_SVG_STATUS) {
+        char text[256];
+        (void)snprintf(text,sizeof text,"%s; %s; %d px; rc=%d; flags=%u count=%zu offset=%zu",
+            SVG_NAMES[svg_formats.sample],!svg_formats.permissive?"strict":"permissive",dpx(svg_formats.large?96:64),
+            svg_formats.result,svg_formats.diagnostic.flags,svg_formats.diagnostic.count,svg_formats.diagnostic.offset);
+        showcase_rmgui_paint_text(target,prepare,&g.font,node->rect,node->clip,node->rect.x,node->rect.y,
+            text,strlen(text),body_px(),g.style.colors.text);
+        const char *message=svg_formats.diagnostic.message?svg_formats.diagnostic.message:"No unsupported constructs.";
+        showcase_rmgui_paint_text(target,prepare,&g.font,node->rect,node->clip,node->rect.x,node->rect.y+dpx(24),
+            message,strlen(message),body_px(),g.style.colors.text);
+        return;
+    }
+    if (cell==FORMAT_SVG_RGBA || cell==FORMAT_SVG_VECTOR) {
+        if (!prepare && !svg_formats.result) {
+            if (cell==FORMAT_SVG_RGBA)
+                showcase_rmgui_image_paint(target,prepare,&svg_formats.image,node,node->clip,
+                    (rmgui_color_t){255,255,255,255});
+            else if (svg_formats.vector) {
+                rmgui_svg_diagnostic_t diagnostic;
+                if (SHOW(rmgui_svg_paint_to)(&svg_formats.document,target,node->rect,node->clip,
+                    svg_formats.work.bytes,sizeof svg_formats.work.bytes,&diagnostic)!=0)
+                    note_diagnostic("SVG direct vector paint refused");
+            }
+        }
+        return;
+    }
     if (cell == FORMAT_JPEG_NEXT) {
         rmgui_style_resolved_t style;
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, formats.jpeg_button.states, &style) == 0)
@@ -425,6 +563,17 @@ static int formats_hotspots(void)
 {
     static char labels[FORMATS][96];
     static char state[192];
+    static char svg_state[192];
+    static const char *const svg_controls[]={"svg-next","svg-strict","svg-size","svg-target"};
+    static const char *const svg_labels[]={"Next SVG document","Toggle SVG strict parsing","Toggle SVG render extent","Toggle SVG CPU / RECORD vector target"};
+    for (int i=0;i<4;++i)
+        if (push_hotspot(svg_controls[i],svg_labels[i],g.page,node_rect(svg_formats.controls[i]))!=0) return -1;
+    (void)snprintf(svg_state,sizeof svg_state,"sample=%d strict=%d extent=%d rc=%d flags=%u count=%zu offset=%zu vector=%d",
+        svg_formats.sample,!svg_formats.permissive,dpx(svg_formats.large?96:64),svg_formats.result,
+        svg_formats.diagnostic.flags,svg_formats.diagnostic.count,svg_formats.diagnostic.offset,svg_formats.vector);
+    if (push_hotspot("svg-state",svg_state,g.page,node_rect(svg_formats.status_node))!=0 ||
+        push_hotspot("svg-rgba","SVG caller RGBA pixels",g.page,node_rect(svg_formats.rgba_node))!=0 ||
+        push_hotspot("svg-vector","SVG direct vector geometry",g.page,node_rect(svg_formats.vector_node))!=0) return -1;
     static const char *const decode_names[FORMATS] = {
         "image-decode-png", "image-decode-jpeg", "image-decode-webp-lossy", "image-decode-webp-lossless"
     };

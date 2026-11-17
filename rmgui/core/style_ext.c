@@ -179,6 +179,7 @@ int rmgui_style_ext_register(rmgui_style_ext_t *ext, const char *name,
     ext->classes[ext->class_count].name = name;
     ext->classes[ext->class_count].property_offset = ext->property_count;
     ext->classes[ext->class_count].property_count = count;
+    ext->classes[ext->class_count].recipes = NULL;
     ext->property_count += count;
     ++ext->class_count;
     if (class_id != NULL) *class_id = id;

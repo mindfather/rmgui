@@ -35,10 +35,13 @@ declared dependencies in `rmgui.mk`: `base` (geometry, input events, the
 framebuffer, blended primitives, masks, gradients), `motion`, `text` (the
 bytes-in font, measuring, line breaking), `render` (the paint-target IR and
 what it replays), `path` (caller-owned Q16 curves and stroked geometry;
-depends on `base render`), `style`, `style_kdl`, `style_json`, `skin`, `ui` (face and scroll painters), `layout`,
+depends on `base render`), `style`, `style_kdl`, `style_json`, `recipe`
+(caller-owned paint data; depends on `base render style`), `skin`, `ui` (face and scroll painters), `layout`,
 one module per element (`button`, `field`, `dock`, `charts`, ...), `a11y`
 (semantic snapshots, element adapters and host actions), the GPU modules
 (`gpu_sokol`, `gpu_mesh`, `gpu_cloud_orb`, `gpu_native`) and `mesh`.
+Optional `tracks` provides style-independent property animation; `tracks_style`
+adds schema/extension projections and depends only on `tracks style`.
 Directories group files for reading; modules are what depend on each other
 (`render` replays glyphs, so the font cache lives in `text` and its drawing
 in `render`; the directories do not show that). `make check-modules` fails
@@ -54,7 +57,9 @@ Using less costs nothing to configure:
   and with `-Wl,--gc-sections` (`-Wl,-dead_strip` on macOS) only the
   functions. A program that draws a rounded rect links no layout, style, KDL
   or mesh code (`make check-modules` links one against the full archive and
-  asserts it).
+  asserts it). The `windows-x86_64` profile omits `-fdata-sections`: GCC for
+  mingw-w64 would otherwise store every zero-initialised static as zeros in
+  the PE image.
 - A source consumer may build a subset: `make native
   RMGUI_SELECT="base text render"` compiles and installs exactly those
   modules, and the selection must be closed under the declared
@@ -194,6 +199,72 @@ Register descriptors before decoding values. KDL authors
 Extension decoding takes a disjoint caller-owned scratch registry to preserve
 transactional failure, including allocation failure inside the KDL reader.
 
+#### Paint recipes and registered faces
+
+`<rmgui/recipe.h>` describes paint as borrowed C tables, independent of a
+text codec. `rmgui_recipe_paint_to` evaluates ordered layers into CPU or
+RECORD targets without allocation. Layers provide independently rounded
+fills, rounded strokes, exterior shadow/glow, linear/radial/conic gradients,
+filtered images, nearest nine-patch/tile fills (multiply, luminance ramp or
+three-stop bevel tint), general Q16 contours, and text ink selection.
+Layer state masks select required and excluded flags. Insets and radii run
+clockwise from top and top-left respectively. Literal metrics scale from
+logical pixels; property references read already-resolved COLOR or LENGTH/INT
+properties by class-local ID. Gradient endpoints are Q16 fractions of the
+inset bounds; radial radii are fractions of its extent. Contours use absolute
+device Q16 vertices and caller-sized crossing storage. There is no recipe,
+part or layer count limit beyond caller storage and primitive contracts.
+Contours accept caller-preflattened path fills or stroke outlines; recipes
+borrow the resulting vertices rather than retaining a path builder or
+allocating flattening storage.
+Equal-radius OVER fills with a nonempty inset rectangle and a shorter side
+of at most 65535 device pixels use native-supported rounded-stroke commands
+with identical CPU sample coverage. Other fills retain the per-corner fill
+command; native replay may refuse that opcode.
+
+Register a class with `rmgui_style_ext_register`, bind its borrowed
+`rmgui_recipe_set_t` with `rmgui_style_ext_bind_recipes`, then use
+`rmgui_style_resolve_recipes` to combine a builtin geometry template with its
+own properties and faces. Part mappings use the skin target/part vocabulary;
+the most specific state subset wins, with declaration order breaking ties.
+A zero-state entry is the fallback. A matching recipe takes precedence over
+bound skin art in library painters, including boxes, buttons, fields and list
+rows; no unbound-style workaround is needed. Missing parts retain normal
+skin/fallback behavior. An INK layer selects the label ink. For contour faces,
+assign caller-owned intersections to `resolved.recipe_scratch`; other faces
+need no scratch. Property storage, binding tables and source images remain
+borrowed and must outlive resolved styles. Record commands snapshot scalar,
+gradient and contour values, but image headers/pixels stay immutable through
+submit/discard. CPU sources must not overlap the destination. The evaluator
+checks every active layer against an empty destination before painting:
+invalid inputs leave pixels and optional ink unchanged. Bounded RECORD
+exhaustion poisons the stream, preventing prefix replay.
+Only active image layers impose the CPU source nonaliasing constraint.
+An INK layer changes the returned ink or a library element's label colour;
+it does not emit text itself.
+
+Recipes are runtime data, not callbacks or a closed skin enum. Existing
+KDL/JSON extension property codecs can edit their parameters; recipe graph
+storage and asset ownership remain host responsibilities. Registry copies
+preserve borrowed recipe bindings. The optional `recipe` module does not
+depend on codecs, builtin skins, or the path builder.
+
+`rmgui_skin_recipe` exposes a selected skin part as a caller-owned image
+recipe layer, including its source, tier ratio, tint, nine-patch geometry
+and tile phase. All six builtin skins use this same image-recipe model;
+their sprite cache is an equivalent optimized evaluation. The source sheets
+remain generated artwork rather than being rerasterized with different
+coverage rules: flat-hairline uses its own coverage/alpha thresholds;
+bevel-classic and pixel-retro use pixel-owned glyphs and edges; remix uses
+scheme-derived material grain; Lion uses capsule/material silhouettes;
+Experience uses its native-tier artwork and semantic caption/progress
+colours. Replacing those source pixels with the general AA shape primitives
+would change the established images. Their part/state mapping, tint and
+stretch/tile structure are recipe data; their source-art generators are
+retained for byte identity. The Recipes showcase edits a registered quest
+card, compares CPU and RECORD pixels, and reproduces each builtin skin from
+its exposed recipe with a differing-pixel readout.
+
 Gruvbox, Nord, Dracula and the other builtin schemes are example palette data,
 not a closed authoring model. A caller-owned palette defines sixteen Base16
 slots, eleven optional role overrides and syntax colours; C can apply it
@@ -204,6 +275,34 @@ palette, `"$base00"` and `"$role.accent"` preserve palette bindings.
 The Style config showcase edits the same sheet through both front ends and
 paints a runtime-defined badge. Its decode-budget control switches between the
 caller pane capacity and 64 bytes; a refused Apply retains the live style.
+
+`<rmgui/style_palette.h>` needs no codec. Built-in selection and
+`rmgui_style_palette_builtin` read the same role and syntax examples; the
+default example takes its roles from `rmgui_style_builtin()`. Copies are
+independent, and all roles and non-plain syntax overlays are masked in.
+Use role references to apply edited role data rather than Base16 slots:
+
+```c
+int authored_palette(rmgui_style_snapshot_t *sheet)
+{
+    rmgui_style_palette_t palette;
+    rmgui_style_palette_refs_t refs = {0};
+    if (rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_NORD, &palette) != 0)
+        return -1;
+    palette.roles.accent = (rmgui_color_t){64, 160, 224, 255};
+    palette.roles.background = (rmgui_color_t){24, 28, 36, 255};
+    for (size_t role = 0; role < RMGUI_STYLE_ROLE_COUNT; ++role)
+        refs.roles[role].kind = RMGUI_STYLE_PALETTE_ROLE;
+    return rmgui_style_palette_apply(sheet, &palette, &refs);
+}
+```
+
+Pass an initialized valid declaration, for example a copy of
+`*rmgui_style_builtin()`. Applying preserves class rows and token references,
+sets scheme metadata to DEFAULT and leaves the snapshot unchanged on refusal.
+Use `rmgui_style_palette_syntax` for the edited copy's syntax, including plain
+text. The Authored examples showcase cycles schemes and edits a copied accent
+and background without changing the surrounding sheet or built-in data.
 
 
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
@@ -230,6 +329,18 @@ using `sizeof` or the storage macros rather than hard-coded byte counts.
 it turns a class's resolved record (`rmgui_style_resolved_t`) into a layer
 transform and shadow, and a dragged element's sway into a layer rotation.
 `rmgui.h` includes core, then elements, then effects.
+
+Element motion recipes are exposed read-only as
+`rmgui_element_motion_recipes[RMGUI_ELEMENT_MOTION_RECIPE_COUNT]`, ordered
+hover, press, lift, attention, refusal, sway. The maps, waves, envelope ease
+and sway constants are the data evaluated by the built-ins; scale and colour
+endpoints still come from the current resolved style. Spring maps divide
+the raw Q16 position by 16 before mixing, preserving overshoot and the
+spring's rest threshold. `rmgui_motion_wave` rounds the amplitude/wave mix
+before the decay mix, in the amplitude's units (whole device pixels for
+element shakes); replacing it with one Q16 product changes the result.
+Retiming preserves envelope fraction, not wave phase. Motion state remains
+caller-owned and allocation-free; recipe data has static lifetime.
 
 A shadow follows the rounded rect of the face it is cast from. Share one
 `rmgui_corner_radii_t` value between the face and `shadow.radii`; its fields
@@ -267,22 +378,48 @@ edges. Uniform layer shadows preserve the legacy binary silhouette and
 raster digests; asymmetric shadows use the exact antialiased silhouette of
 `rmgui_draw_fill_rounded_corners`.
 
-`tracks` provides caller-owned Q16 property animation alongside the unchanged
-class motion recipes: tweens, springs, borrowed keyframes, decaying noise,
-trigger tables, sequence/parallel groups and centre/edge stagger. Channels
-cover layer transforms, tint, glow/shadow and corner radius; IDs from
-`RMGUI_TRACK_USER` animate host values. Mixing follows play order with
-override, saturating add or Q16 multiply. `rmgui_tracks_layer` maps the built-in
-channels into ordinary layer values without painting or allocating.
+`tracks` provides caller-owned Q16 property animation: tweens, springs, borrowed
+keyframes, decaying noise, staged sine/noise envelopes, trigger tables,
+sequence/parallel groups and centre/edge stagger. Channels cover layer
+transforms, tint, glow/shadow and corner radius; IDs from `RMGUI_TRACK_USER`
+animate any host property. Mixing follows play order with override, saturating
+add or Q16 multiply. `rmgui_tracks_layer` maps the built-in channels into
+ordinary layer values without painting or allocating. `RMGUI_TRACK_WAVE`
+uses `spec.wave` period/cell and `spec.ease` decay, with independently rounded
+amplitude and envelope mixes, shared with the element attention/refusal recipes.
 Track slots and polled completion/emitter requests use caller-sized arrays.
 Drain `event_count` after consuming requests; a full queue refuses the whole
 advance without mutation. Held slots must be cleared before reuse. Hosts
 advance milliseconds, set pause/time scale, seek, or retarget to a
 velocity-preserving spring. Durations/delays are uint32 milliseconds; values
 are signed Q16 (roughly ±32768), with no library-imposed pool bound.
-Game-feel recipes cover shake, flash, punch, score/digit roll, floating text,
-cooldown turns, ghost-bar lag and combo decay. The Motion tracks showcase
-combines these into an interruptible game-UI sandbox.
+Game-feel presets are ordinary `rmgui_track_feel_recipe_t` authoring data:
+`rmgui_tracks_feel_recipe` borrows a static template, and `rmgui_tracks_feel`
+fills its dynamic channel/endpoints/duration using the same data. Copy and edit
+either form; playback has no knowledge of preset names. Flash/pop divide the
+duration by two and yoyo; punch computes a saturated velocity kick and returns
+to its starting value. `rmgui_tracks_finish` provides reduced motion: call after
+play and when preference changes, instead of advancing. It atomically queues
+completion events, snaps springs to target, zeros shakes/waves, and evaluates
+other endpoints, preserving finite yoyo direction; infinite loops finish their
+first cycle. It ignores pause and respects hold; event-capacity refusal changes
+nothing. Drain the event queue before finishing another group.
+
+`tracks_style` leaves animation independent of codecs and class vocabulary.
+`rmgui_track_property_t` maps four arbitrary channel IDs to a scalar or normalized
+RGBA. `rmgui_tracks_style_field` projects into any schema row, resolves and
+unlinks references, floors scalar Q16, checks row bounds, and rounds/clamps
+colour channels to bytes; cross-field validation remains separate.
+`rmgui_tracks_ext_property` projects into one resolved extension property,
+validating INT/LENGTH/ENUM bounds against its descriptor. Supply the resolution's
+scale (1..400); LENGTH channels use device pixels. Neither function allocates,
+paints or changes registry descriptors. Numeric bases must fit -32768..32767;
+invalid pointers, rows, properties, scales or values return -1 unchanged.
+Use a fresh paint snapshot/resolved copy to avoid editing authored application
+state, and reproject after stepping, seeking or finishing tracks. The Motion
+tracks page lists all ten feel templates and six element
+recipes, compares named and data evaluations with scrub/play controls, edits
+custom keyframes live, and applies them to both a schema and extension radius.
 
 CPU linear gradients use exact quotient/remainder stepping for ordinary
 axes, with the wide-integer path retained for extreme coordinates. Vertical
@@ -855,6 +992,12 @@ and Motion tracks. DRAW > PATHS contains the curve handles, stroke and
 winding controls, conic gradients, independent rounded corners, borders
 and filtered image fills. MOTION and Motion tracks expose rounded
 shadow, glow and drag demonstrations.
+
+Image formats displays caller-decoded SVG RGBA pixels by default. Its
+`SVG vector on / off` control (`svg-target`) enables direct geometry painting
+for CPU and RECORD targets; the native GPU refuses those path commands.
+SVG document, strict/permissive parsing, size and diagnostic controls remain
+available with direct vector painting off.
 
 For a screenshot, `--sheet` writes **raw RGBA8**, not PPM; the suffix does
 not select a format. Match ImageMagick's dimensions to the device-pixel

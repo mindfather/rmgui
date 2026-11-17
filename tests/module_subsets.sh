@@ -51,7 +51,7 @@ subset base 'base' base
 subset text 'base text' text
 subset style 'base text style' style
 subset style_json 'base text style style_json' style_json
-subset layout 'base motion text render style skin ui layout button' layout
+subset layout 'base motion text render style recipe skin ui layout button' layout
 
 # A program that calls only base functions, linked against the full archive.
 # shellcheck disable=SC2086

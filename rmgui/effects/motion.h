@@ -69,6 +69,44 @@ typedef struct {
  * elapsed_ms changed, 0 otherwise (finished, dt 0, or NULL). */
 int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms);
 
+/* Retimes a running envelope, rounding elapsed * new / old to nearest.
+ * Finished envelopes stay finished. NULL returns 0; otherwise returns 1
+ * exactly when a running envelope's duration changed. */
+int rmgui_motion_tween_retime(rmgui_motion_tween_t *tween, uint32_t duration_ms);
+
+/* Advances an envelope and adds only its elapsed advance to *phase_ms,
+ * saturating at UINT32_MAX. NULL arguments change nothing and return 0. */
+int rmgui_motion_tween_phase_step(rmgui_motion_tween_t *tween,
+                                  uint32_t *phase_ms, uint16_t dt_ms);
+
+/* A scalar map: input / divisor is Q16 progress, truncated toward zero
+ * before mixing the endpoints. A positive divisor preserves spring units. */
+typedef struct {
+    int32_t from, to;
+    uint16_t divisor;
+} rmgui_motion_map_t;
+
+/* Evaluates a map with extrapolation and rmgui_motion_mix rounding.
+ * NULL or divisor zero returns 0. */
+int32_t rmgui_motion_map(const rmgui_motion_map_t *map, int32_t input);
+
+/* Periodic sine or clamped, nonnegative-coordinate seeded value noise. */
+typedef enum { RMGUI_MOTION_WAVE_SINE, RMGUI_MOTION_WAVE_NOISE } rmgui_motion_wave_kind_t;
+
+/* A wave's period (sine) or lattice cell (noise), in milliseconds. */
+typedef struct {
+    rmgui_motion_wave_kind_t kind;
+    uint32_t period_ms;
+} rmgui_motion_wave_t;
+
+/* Evaluates mix(0, mix(0, amplitude, wave(phase)), 1 - envelope progress).
+ * Each mix rounds independently in the amplitude's units. The envelope's
+ * ease and duration are live; phase is independent of envelope retiming.
+ * NULL, invalid kind, zero period or a finished envelope returns 0. */
+int32_t rmgui_motion_wave(const rmgui_motion_wave_t *wave,
+                          const rmgui_motion_tween_t *envelope,
+                          uint32_t phase_ms, uint32_t seed, int32_t amplitude);
+
 /*
  * A damped spring pulling value toward target: acceleration =
  * stiffness * (target - position) - damping * velocity, integrated in 1 ms
@@ -103,6 +141,23 @@ int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
  * was at rest on its target for the whole call (or NULL).
  */
 int rmgui_motion_spring_step(rmgui_motion_spring_t *spring, uint16_t dt_ms);
+
+/* A normalised spring kick: units logical pixels per full amplitude, and a
+ * maximum absolute amplitude/accumulated velocity in Q16 full amplitudes.
+ * units must divide 64000 and lie in 1..64000; limit_q16 must be positive. */
+typedef struct {
+    uint16_t units;
+    int32_t limit_q16;
+} rmgui_motion_impulse_t;
+
+/* Adds amplitude * floor(sqrt(stiffness) * ONE) to spring velocity,
+ * rounding half away from zero in spring substep units. Both the kick
+ * and resulting velocity clamp to the definition's limit. Position,
+ * target, constants and damping residue are unchanged. Returns 1 when
+ * velocity changes; invalid arguments or zero stiffness return 0. */
+int rmgui_motion_spring_impulse(rmgui_motion_spring_t *spring,
+                                const rmgui_motion_impulse_t *impulse,
+                                int32_t amplitude_q16);
 
 /*
  * sin(2*pi * turns_q16 / 65536) in Q16: a 257-entry quarter-wave table of

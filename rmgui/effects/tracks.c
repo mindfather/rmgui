@@ -20,12 +20,15 @@ static uint64_t end_time(const rmgui_track_spec_t *s)
 
 static int valid(const rmgui_track_spec_t *s)
 {
-    if (!s->duration_ms || s->kind < RMGUI_TRACK_TWEEN || s->kind > RMGUI_TRACK_SHAKE ||
+    if (!s->duration_ms || s->kind < RMGUI_TRACK_TWEEN || s->kind > RMGUI_TRACK_WAVE ||
         s->blend < RMGUI_TRACK_OVERRIDE || s->blend > RMGUI_TRACK_MULTIPLY ||
         s->ease < RMGUI_MOTION_EASE_LINEAR || s->ease > RMGUI_MOTION_EASE_OUT_BACK ||
         s->yoyo > 1 || s->hold > 1)
         return 0;
     if (s->kind == RMGUI_TRACK_SPRING && (!s->stiffness || !s->damping))
+        return 0;
+    if (s->kind == RMGUI_TRACK_WAVE && (!s->wave.period_ms ||
+        (s->wave.kind != RMGUI_MOTION_WAVE_SINE && s->wave.kind != RMGUI_MOTION_WAVE_NOISE)))
         return 0;
     if (s->kind != RMGUI_TRACK_KEYFRAMES)
         return 1;
@@ -82,6 +85,10 @@ static int32_t curve(const rmgui_track_spec_t *s, uint32_t p)
         int32_t x = bits <= INT32_MAX ? (int32_t)bits : -1 - (int32_t)(UINT32_MAX - bits);
         int32_t noise = rmgui_motion_noise(s->seed, x);
         return sat((int64_t)s->from_q16 * noise / ONE * decay / ONE * decay / ONE);
+    }
+    if (s->kind == RMGUI_TRACK_WAVE) {
+        rmgui_motion_tween_t envelope = {p, s->duration_ms, s->ease};
+        return rmgui_motion_wave(&s->wave, &envelope, p, s->seed, s->from_q16);
     }
     return rmgui_motion_mix(s->from_q16, s->to_q16,
                            rmgui_motion_ease(s->ease, p, s->duration_ms));
@@ -305,6 +312,41 @@ int rmgui_tracks_clear(rmgui_tracks_t *t, size_t index)
     return 0;
 }
 
+int rmgui_tracks_finish(rmgui_tracks_t *t)
+{
+    size_t needed = 0;
+    if (!t || !t->slots || !t->events || t->event_count > t->event_capacity)
+        return -1;
+    for (size_t i = 0; i < t->capacity; ++i)
+        needed += t->slots[i].occupied && !t->slots[i].completed;
+    if (needed > t->event_capacity - t->event_count)
+        return -1;
+    for (size_t i = 0; i < t->capacity; ++i) {
+        rmgui_track_t *s = &t->slots[i];
+        if (!s->occupied || s->completed)
+            continue;
+        uint32_t p = s->spec.yoyo && s->spec.repeat != UINT32_MAX &&
+                     (s->spec.repeat & 1) ? 0 : s->spec.duration_ms;
+        s->value_q16 = s->spec.kind == RMGUI_TRACK_SPRING ? s->spec.to_q16 :
+                       (s->spec.kind == RMGUI_TRACK_SHAKE || s->spec.kind == RMGUI_TRACK_WAVE) ?
+                       0 : curve(&s->spec, p);
+        if (s->spec.kind == RMGUI_TRACK_SPRING) {
+            (void)rmgui_motion_spring_init(&s->spring, s->value_q16,
+                                          s->spec.stiffness, s->spec.damping);
+        }
+        s->velocity_q16 = 0;
+        s->completed = 1;
+        s->age_ms = s->spec.repeat == UINT32_MAX ?
+            (uint64_t)s->spec.delay_ms + s->spec.duration_ms : end_time(&s->spec);
+        s->fraction_q16 = 0;
+        t->events[t->event_count++] = (rmgui_track_event_t){
+            i, s->spec.event_id, s->spec.burst, s->spec.burst_count};
+        if (!s->spec.hold)
+            s->occupied = 0;
+    }
+    return 0;
+}
+
 int rmgui_tracks_stagger(size_t index, size_t count, uint32_t step,
                          rmgui_track_origin_t origin, uint32_t *out)
 {
@@ -322,41 +364,45 @@ int rmgui_tracks_stagger(size_t index, size_t count, uint32_t step,
     return 0;
 }
 
+#define FEEL_TWEEN(curve) {.ease = curve, .hold = 1}
+static const rmgui_track_feel_recipe_t FEELS[] = {
+    [RMGUI_TRACK_FEEL_SHAKE] = {
+        {.kind = RMGUI_TRACK_SHAKE, .blend = RMGUI_TRACK_ADD,
+         .ease = RMGUI_MOTION_EASE_OUT_QUAD, .hold = 1, .seed = 1}, 1, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_FLASH] = {
+        {.ease = RMGUI_MOTION_EASE_OUT_QUAD, .hold = 1, .repeat = 1, .yoyo = 1}, 2, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_PUNCH] = {
+        {.kind = RMGUI_TRACK_SPRING, .ease = RMGUI_MOTION_EASE_OUT_QUAD,
+         .hold = 1, .stiffness = 240, .damping = 14}, 1, 0, 12, 1},
+    [RMGUI_TRACK_FEEL_TICKER] = {FEEL_TWEEN(RMGUI_MOTION_EASE_OUT_QUAD), 1, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_FLOAT_RISE] = {FEEL_TWEEN(RMGUI_MOTION_EASE_OUT_QUAD), 1, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_FLOAT_FADE] = {FEEL_TWEEN(RMGUI_MOTION_EASE_IN_QUAD), 1, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_FLOAT_POP] = {
+        {.ease = RMGUI_MOTION_EASE_OUT_QUAD, .hold = 1, .repeat = 1, .yoyo = 1}, 2, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_COOLDOWN] = {FEEL_TWEEN(RMGUI_MOTION_EASE_LINEAR), 1, 0, 0, 0},
+    [RMGUI_TRACK_FEEL_LAG] = {FEEL_TWEEN(RMGUI_MOTION_EASE_OUT_QUAD), 1, 4, 0, 0},
+    [RMGUI_TRACK_FEEL_COMBO] = {FEEL_TWEEN(RMGUI_MOTION_EASE_LINEAR), 1, 0, 0, 0}
+};
+#undef FEEL_TWEEN
+
+const rmgui_track_feel_recipe_t *rmgui_tracks_feel_recipe(rmgui_track_feel_t feel)
+{
+    return (unsigned)feel < sizeof FEELS / sizeof FEELS[0] ? &FEELS[feel] : NULL;
+}
+
 int rmgui_tracks_feel(rmgui_track_spec_t *out, rmgui_track_feel_t feel,
                       uint32_t channel, int32_t from, int32_t to, uint32_t duration)
 {
-    rmgui_track_spec_t s;
-    if (!out || !duration || feel < RMGUI_TRACK_FEEL_SHAKE || feel > RMGUI_TRACK_FEEL_COMBO ||
-        ((feel == RMGUI_TRACK_FEEL_FLASH || feel == RMGUI_TRACK_FEEL_FLOAT_POP) && duration < 2))
+    const rmgui_track_feel_recipe_t *recipe = rmgui_tracks_feel_recipe(feel);
+    if (!out || !recipe || duration < recipe->duration_divisor)
         return -1;
-    memset(&s, 0, sizeof s);
+    rmgui_track_spec_t s = recipe->spec;
     s.channel = channel;
-    s.duration_ms = duration;
+    s.duration_ms = duration / recipe->duration_divisor;
+    s.delay_ms = recipe->delay_divisor ? duration / recipe->delay_divisor : 0;
     s.from_q16 = from;
-    s.to_q16 = to;
-    s.ease = RMGUI_MOTION_EASE_OUT_QUAD;
-    s.hold = 1;
-    if (feel == RMGUI_TRACK_FEEL_SHAKE) {
-        s.kind = RMGUI_TRACK_SHAKE;
-        s.blend = RMGUI_TRACK_ADD;
-        s.seed = 1;
-    } else if (feel == RMGUI_TRACK_FEEL_PUNCH) {
-        s.kind = RMGUI_TRACK_SPRING;
-        s.stiffness = 240;
-        s.damping = 14;
-        s.velocity_q16 = sat(((int64_t)to - from) * 12);
-        s.to_q16 = from;
-    } else if (feel == RMGUI_TRACK_FEEL_FLASH || feel == RMGUI_TRACK_FEEL_FLOAT_POP) {
-        s.duration_ms = duration / 2;
-        s.repeat = 1;
-        s.yoyo = 1;
-    } else if (feel == RMGUI_TRACK_FEEL_COOLDOWN || feel == RMGUI_TRACK_FEEL_COMBO) {
-        s.ease = RMGUI_MOTION_EASE_LINEAR;
-    } else if (feel == RMGUI_TRACK_FEEL_LAG) {
-        s.delay_ms = duration / 4;
-    } else if (feel == RMGUI_TRACK_FEEL_FLOAT_FADE) {
-        s.ease = RMGUI_MOTION_EASE_IN_QUAD;
-    }
+    s.to_q16 = recipe->return_to_from ? from : to;
+    s.velocity_q16 = sat(((int64_t)to - from) * recipe->velocity_factor);
     *out = s;
     return 0;
 }

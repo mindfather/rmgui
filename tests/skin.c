@@ -882,6 +882,7 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_destroy counted_skin_cache_destroy
 #define rmgui_skin_cache_clear counted_skin_cache_clear
 #define rmgui_skin_cache_scope counted_skin_cache_scope
+#define rmgui_skin_recipe counted_skin_recipe
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #undef rmgui__fill_sprite

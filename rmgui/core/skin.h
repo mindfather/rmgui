@@ -164,6 +164,14 @@ int rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
                          rmgui_skin_target_t, rmgui_skin_part_t,
                          rmgui_style_states_t, rmgui_rect_t, rmgui_rect_t,
                          int, int);
+struct rmgui_recipe_step;
+/* Lower the selected sheet part to one caller-owned image recipe layer.
+ * This exposes builtin skins through the same recipe evaluator as host
+ * classes. Source sheet storage remains borrowed. Return 0, or -1 without
+ * changing out for missing/invalid input. origin is in device pixels. */
+int rmgui_skin_recipe(const rmgui_style_resolved_t *, rmgui_skin_target_t,
+    rmgui_skin_part_t, rmgui_style_states_t, int origin_x, int origin_y,
+    struct rmgui_recipe_step *out);
 /* Unified schema-2/3 decode. Palette requires refs_out. Skin declarations and
  * NUL-terminated sheet names are copied into caller scratch and name storage;
  * keep both alive until the returned set and its bindings are retired.

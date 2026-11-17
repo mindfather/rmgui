@@ -279,9 +279,9 @@ int main(void)
     pages = rmgui_showcase_page_count();
     skin_cases = pages + (skins - 1) * 3;
     cases = skin_cases + (int)NAMES_COUNT(TOPICS);
-    if (pages != 34 || skins != 7 ||
+    if (pages != 36 || skins != 7 ||
         rmgui_showcase_select_scheme("default") != 0) {
-        (void)fail("expected all 34 pages and complete seven-choice skin catalogue under the default scheme", -1);
+        (void)fail("expected all 36 pages and complete seven-choice skin catalogue under the default scheme", -1);
         goto free_pixels;
     }
     for (page = 0; page < pages; ++page)
