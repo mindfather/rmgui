@@ -136,7 +136,7 @@ static int arrange_wrap_rows(rmgui_layout_t *k, const rmgui_layout_entry_t *n,
     while (row_start >= 0) {
         int c, i, row_end = row_start, end_i = start_i;
         int64_t row_w = 0;
-        int row_h = 0, row_x = in.x;
+        int row_h = 0, row_x = in.x, leftover, extra_gap = 0, gap_remainder = 0;
         for (; row_end >= 0; row_end = next_shown(k, k->nodes[row_end].next_sibling), ++end_i) {
             const rmgui_layout_entry_t *e = &k->nodes[row_end];
             int item_w = sizes[end_i] > in.w ? in.w : sizes[end_i];
@@ -148,10 +148,15 @@ static int arrange_wrap_rows(rmgui_layout_t *k, const rmgui_layout_entry_t *n,
                 row_h = item_h;
             sizes[end_i] = item_w;
         }
+        leftover = rmgui__layout_nonneg(rmgui__layout_int(in.w - row_w));
         if (n->main_align == RMGUI_LAYOUT_MAIN_ALIGN_CENTER)
-            row_x += rmgui__layout_nonneg(rmgui__layout_int(in.w - row_w)) / 2;
+            row_x += leftover / 2;
         else if (n->main_align == RMGUI_LAYOUT_MAIN_ALIGN_END)
-            row_x += rmgui__layout_nonneg(rmgui__layout_int(in.w - row_w));
+            row_x += leftover;
+        else if (n->main_align == RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN && end_i - start_i > 1) {
+            extra_gap = leftover / (end_i - start_i - 1);
+            gap_remainder = leftover % (end_i - start_i - 1);
+        }
         for (c = row_start, i = start_i; i < end_i; c = next_shown(k, k->nodes[c].next_sibling), ++i) {
             const rmgui_layout_entry_t *e = &k->nodes[c];
             int cell_h = rmgui__layout_nonneg(row_h - e->mar_t - e->mar_b);
@@ -161,7 +166,13 @@ static int arrange_wrap_rows(rmgui_layout_t *k, const rmgui_layout_entry_t *n,
                 sizes[i] - e->mar_l - e->mar_r, ch);
             if (arrange_node(k, (size_t)c, r, clip) != 0)
                 return -1;
-            row_x += sizes[i] + n->gap;
+            if (i + 1 < end_i) {
+                row_x += sizes[i] + n->gap + extra_gap;
+                if (gap_remainder > 0) {
+                    ++row_x;
+                    --gap_remainder;
+                }
+            }
         }
         row_y += row_h + n->gap;
         row_start = row_end;

@@ -93,7 +93,15 @@ typedef enum { RMGUI_LAYOUT_NODE_KIND_FIXED, RMGUI_LAYOUT_NODE_KIND_VBOX, RMGUI_
  * box. */
 typedef enum { RMGUI_LAYOUT_ALIGN_START, RMGUI_LAYOUT_ALIGN_CENTER, RMGUI_LAYOUT_ALIGN_END,
                RMGUI_LAYOUT_ALIGN_STRETCH } rmgui_layout_align_t;
-/* Main-axis placement of the pixels no child claimed. */
+/* Main-axis placement of the pixels no child claimed. HBOX WRAP applies
+ * this independently to each row, after margins and the declared gap:
+ * START leaves the remainder at the end; CENTER puts floor(remainder / 2)
+ * before the row; END puts it all before the row. SPACE_BETWEEN adds it to
+ * the gaps, with indivisible pixels going to earlier gaps, so a row with
+ * at least two children reaches both content edges. A single-child row
+ * stays at the start for SPACE_BETWEEN. Wrapping preserves measured child
+ * outer widths (including margins, clamped to the content width), without
+ * flex grow/shrink; cross alignment remains relative to each row's height. */
 typedef enum { RMGUI_LAYOUT_MAIN_ALIGN_START, RMGUI_LAYOUT_MAIN_ALIGN_CENTER, RMGUI_LAYOUT_MAIN_ALIGN_END,
                RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN } rmgui_layout_main_align_t;
 /* Every combined spelling lowers to exactly one policy on each axis (x, y):
@@ -188,7 +196,8 @@ typedef struct {
     int max_w, max_h; unsigned max_bound;
     int pad_l, pad_t, pad_r, pad_b, gap;
     int mar_l, mar_t, mar_r, mar_b;
-    /* Box main-axis grow/shrink weight; arithmetic uses 64-bit intermediates. */
+    /* Box main-axis grow/shrink weight; ignored by HBOX WRAP.
+     * Arithmetic uses 64-bit intermediates. */
     uint32_t flex;
     rmgui_layout_align_t align, align_h, align_v; rmgui_layout_main_align_t main_align;
     rmgui_layout_overflow_t overflow;

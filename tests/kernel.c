@@ -667,6 +667,139 @@ static void test_flex_extremes(void)
     assert(rect_of(a).w == 3000000 && rect_of(b).x == 3000000 && rect_of(b).w == 0);
 }
 
+static void test_wrap_client_space_between(void)
+{
+    static const rmgui_layout_overflow_t modes[] = {
+        RMGUI_LAYOUT_OVERFLOW_CLIP, RMGUI_LAYOUT_OVERFLOW_WRAP
+    };
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        rmgui_layout_node_t n;
+        size_t root, a, b;
+        fresh();
+        n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+        n.overflow = modes[i]; n.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
+        n.gap = 4;
+        root = add(-1, &n);
+        n = fixed(2, 312, 22); a = add((int)root, &n);
+        n = fixed(3, 302, 22); b = add((int)root, &n);
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 624, 22}) == 0);
+        assert(rect_is(rect_of(a), 0, 0, 312, 22));
+        assert(rect_is(rect_of(b), 322, 0, 302, 22));
+    }
+}
+
+static void test_wrap_main_align(void)
+{
+    static const struct {
+        rmgui_layout_main_align_t align;
+        int x[3];
+    } cases[] = {
+        {RMGUI_LAYOUT_MAIN_ALIGN_START, {0, 14, 38}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_CENTER, {16, 30, 54}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_END, {33, 47, 71}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN, {0, 31, 71}},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        rmgui_layout_node_t n;
+        size_t root, children[3];
+        fresh();
+        n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+        n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP; n.main_align = cases[i].align;
+        n.gap = 4; n.pad_l = 3; n.pad_r = 5;
+        root = add(-1, &n);
+        for (int j = 0; j < 3; ++j) {
+            n = fixed(2 + (uint64_t)j, 10 * (j + 1), 10);
+            children[j] = add((int)root, &n);
+        }
+        assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 109, 20}) == 0);
+        for (int j = 0; j < 3; ++j)
+            assert(rect_is(rect_of(children[j]), 10 + cases[i].x[j], 9, 10 * (j + 1), 10));
+    }
+}
+
+static void test_wrap_lines_and_cross_align(void)
+{
+    static const struct {
+        rmgui_layout_main_align_t align;
+        int x[3];
+    } cases[] = {
+        {RMGUI_LAYOUT_MAIN_ALIGN_START, {0, 44, 0}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_CENTER, {8, 52, 20}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_END, {17, 61, 41}},
+        {RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN, {0, 61, 0}},
+    };
+    static const rmgui_layout_align_t cross[] = {
+        RMGUI_LAYOUT_ALIGN_START, RMGUI_LAYOUT_ALIGN_CENTER,
+        RMGUI_LAYOUT_ALIGN_END, RMGUI_LAYOUT_ALIGN_STRETCH
+    };
+    static const int y[] = {0, 5, 10, 0};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t j = 0; j < sizeof cross / sizeof cross[0]; ++j) {
+            rmgui_layout_node_t n;
+            size_t root, a, b, c;
+            fresh();
+            n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+            n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP; n.main_align = cases[i].align;
+            n.align = cross[j]; n.gap = 4; n.pad_l = 3; n.pad_t = 5;
+            root = add(-1, &n);
+            n = fixed(2, 40, 10); a = add((int)root, &n);
+            n = fixed(3, 40, 20); b = add((int)root, &n);
+            n = fixed(4, 60, 12); c = add((int)root, &n);
+            assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 104, 80}) == 0);
+            assert(rect_is(rect_of(a), 10 + cases[i].x[0], 14 + y[j], 40,
+                           cross[j] == RMGUI_LAYOUT_ALIGN_STRETCH ? 20 : 10));
+            assert(rect_is(rect_of(b), 10 + cases[i].x[1], 14, 40, 20));
+            assert(rect_is(rect_of(c), 10 + cases[i].x[2], 38, 60, 12));
+        }
+    }
+}
+
+static void test_wrap_flex_margins_and_hidden(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, a, b, c, hidden;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP; n.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
+    n.gap = 4;
+    root = add(-1, &n);
+    n = fixed(2, 20, 10); n.flex = UINT32_MAX; n.mar_l = 3; n.mar_r = 7;
+    n.mar_t = 2; n.mar_b = 3; a = add((int)root, &n);
+    n = fixed(3, 100, 100); n.hidden = 1; hidden = add((int)root, &n);
+    n = fixed(4, 30, 15); n.flex = 1; n.mar_l = 4; n.mar_r = 6;
+    b = add((int)root, &n);
+    n = fixed(5, 60, 12); n.flex = 1; c = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 101, 60}) == 0);
+    assert(rect_is(rect_of(a), 3, 2, 20, 10));
+    assert(rect_is(rect_of(b), 65, 0, 30, 15));
+    assert(rect_is(rect_of(c), 0, 19, 60, 12));
+    assert(!rmgui_layout_snapshot_node(&g_k, hidden)->visible);
+    assert(rmgui_layout_snapshot(&g_k)->paint_count == 4);
+}
+
+static void test_wrap_empty_and_exact_fit(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, a, b;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP; n.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
+    n.gap = 4;
+    root = add(-1, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 64, 30}) == 0);
+    n = fixed(2, 30, 10); a = add((int)root, &n);
+    n = fixed(3, 30, 10); b = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 64, 30}) == 0);
+    assert(rect_is(rect_of(a), 0, 0, 30, 10));
+    assert(rect_is(rect_of(b), 34, 0, 30, 10));
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 29, 30}) == 0);
+    assert(rect_is(rect_of(a), 0, 0, 29, 10));
+    assert(rect_is(rect_of(b), 0, 14, 29, 10));
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, INT_MAX, 30}) == 0);
+    assert(rect_is(rect_of(a), 0, 0, 30, 10));
+    assert(rect_is(rect_of(b), INT_MAX - 30, 0, 30, 10));
+}
+
 /* Each node is measured once per constraint: an 8-deep chain costs one text
  * callback on the first arrangement and none when nothing changed. */
 static void test_measure_cache(void)
@@ -883,14 +1016,16 @@ static int (*volatile g_arrange_from_here)(size_t, int, int) = arrange_from_here
 
 /* Depth 31 with an ELLIPSIS leaf stays inside a 64 KiB stack (the wasm
  * default), measured from the caller to the text callback. */
-static void test_stack_depth(void)
+static void test_stack_depth(int wrap)
 {
     rmgui_layout_node_t n;
     size_t parent = 0, leaf;
     int d;
     fresh();
     for (d = 0; d < 31; ++d) {
-        n = decl(1 + (uint64_t)d, RMGUI_LAYOUT_NODE_KIND_VBOX);
+        n = decl(1 + (uint64_t)d, wrap ? RMGUI_LAYOUT_NODE_KIND_HBOX : RMGUI_LAYOUT_NODE_KIND_VBOX);
+        n.overflow = wrap ? RMGUI_LAYOUT_OVERFLOW_WRAP : RMGUI_LAYOUT_OVERFLOW_CLIP;
+        n.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
         n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
         parent = d == 0 ? add(-1, &n) : add((int)parent, &n);
     }
@@ -899,8 +1034,8 @@ static void test_stack_depth(void)
     n.font_px = 12; n.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     leaf = add((int)parent, &n);
     assert(g_arrange_from_here(0, 60, 40) == 0);
-    printf("layout kernel: depth-31 ellipsis arrange stack %zu bytes (budget 65536)\n",
-           g_stack_depth);
+    printf("layout kernel: depth-31 %sellipsis arrange stack %zu bytes (budget 65536)\n",
+           wrap ? "wrap " : "", g_stack_depth);
     assert(g_stack_depth > 0 && g_stack_depth < 65536);
     /* Five 7-px bytes plus the 3-byte ellipsis fit 60 px. */
     assert(rmgui_layout_snapshot_node(&g_k, leaf)->text_bytes == 5);
@@ -2039,12 +2174,18 @@ int main(int argc, char **argv)
     test_scroll_declaration_style_states();
     test_resize_and_hide_reflow();
     test_flex_extremes();
+    test_wrap_client_space_between();
+    test_wrap_main_align();
+    test_wrap_lines_and_cross_align();
+    test_wrap_flex_margins_and_hidden();
+    test_wrap_empty_and_exact_fit();
     test_measure_cache();
     test_node_text_faces_natural();
     test_node_text_face_empty_update();
     test_node_text_faces_wrap();
     test_node_text_faces_ellipsis();
-    test_stack_depth();
+    test_stack_depth(0);
+    test_stack_depth(1);
     test_focus_traversal();
     test_overlay_popup();
     test_overlay_gap();

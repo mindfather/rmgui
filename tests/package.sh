@@ -40,6 +40,7 @@ if [ "$target" = showcase-src ]; then
         assets/tycoon/volume.glb assets/tycoon/bell.glb assets/tycoon/bug.glb \
         assets/tycoon/gear.glb showcase/rmgui_showcase_page_image_formats.c \
         tests/fixtures/image_jpeg_showcase.png tests/fixtures/image_jpeg_baseline.jpg \
+        tests/fixtures/image_jpeg_progressive.jpg \
         tests/fixtures/image_jpeg_showcase_lossy.webp \
         tests/fixtures/image_jpeg_showcase_lossless.webp; do
         printf '%s\n' "$members" | grep -Fx "$stem/$file" >/dev/null ||
@@ -52,6 +53,7 @@ if [ "$target" = showcase-src ]; then
             assets/tycoon/|assets/tycoon/*.glb|web/|web/*.html|web/*.js|\
             tests/|tests/fixtures/|tests/fixtures/image_jpeg_showcase.png|\
             tests/fixtures/image_jpeg_baseline.jpg|\
+            tests/fixtures/image_jpeg_progressive.jpg|\
             tests/fixtures/image_jpeg_showcase_lossy.webp|\
             tests/fixtures/image_jpeg_showcase_lossless.webp|\
             showcase/|showcase/*.c|showcase/*.h|showcase/window/|showcase/window/*.m|\

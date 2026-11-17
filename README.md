@@ -736,7 +736,7 @@ CLI `--receipt` lists global page indices. `--click page-view:N` selects the
 zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
 
-ABOUT opens with a clickable guide to the 0.10.0 laboratories, including
+ABOUT opens with a clickable guide to the laboratories, including
 INPUT, Image formats, Layout storage / damage, Style config, Accessibility
 and Motion tracks. DRAW > PATHS contains the curve handles, stroke and
 winding controls, conic gradients, independent rounded corners, borders

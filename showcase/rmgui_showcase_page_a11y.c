@@ -315,7 +315,7 @@ static int field_geometry(rmgui_style_resolved_t *style)
 static int perform_action(void)
 {
     rmgui_a11y_binding_t bindings[ELEMENT_COUNT] = {{0}};
-    rmgui_style_resolved_t slider_style, menu_style, field_style;
+    static rmgui_style_resolved_t slider_style, menu_style, field_style, window_style;
     rmgui_window_frame_window_t window = {0};
     rmgui_input_result_t result = {0};
     rmgui_rect_t items[ELEMENT_COUNT];
@@ -334,7 +334,6 @@ static int perform_action(void)
         resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, 0, &menu_style) != 0 ||
         field_geometry(&field_style) != 0)
         return -1;
-    rmgui_style_resolved_t window_style;
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, ap.window.states, &window_style) != 0 ||
         showcase_window_arrange(&window_style, node_rect(ap.nodes[RMGUI_A11Y_ELEMENT_WINDOW_FRAME]),
             dpx(140), RMGUI_WINDOW_FRAME_CLOSE, 0, &window) != 0)
