@@ -102,7 +102,7 @@ need() {
 }
 need "$@" "$src/rmgui.target" "$src/licenses/LICENSE" \
      "$src/licenses/ckdl-COPYING" "$src/licenses/stb_truetype-LICENSE" \
-     "$src/licenses/stb_image-LICENSE"
+     "$src/licenses/stb_image-LICENSE" "$src/licenses/unicode-LICENSE.txt"
 [ "$target" != "$lib" ] || need README.md "$src/include/rmgui/rmgui.h"
 grep -qx "target=$lib" "$src/rmgui.target" ||
     { echo "package: $src/rmgui.target does not label target=$lib" >&2; exit 1; }

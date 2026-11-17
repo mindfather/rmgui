@@ -14,14 +14,14 @@
 #define EXHIBIT_SLOTS 1024u
 /* Page p is bit p; the boot frame (before the first page frame) is this bit,
  * the page mask's last. */
-#define EXHIBIT_BOOT_BIT 31u
+#define EXHIBIT_BOOT_BIT 63u
 
 typedef char rmgui_exhibit_pages_fit_bits[
     RMGUI_SHOWCASE_PAGE_COUNT <= (int)EXHIBIT_BOOT_BIT ? 1 : -1];
 
 typedef struct {
     const char *name; /* NULL: free */
-    uint32_t pages;
+    uint64_t pages;
 } exhibit_slot_t;
 
 static exhibit_slot_t slots[EXHIBIT_SLOTS];
@@ -49,9 +49,9 @@ void exhibit_reset(void)
 
 const char *exhibit(const char *identifier)
 {
-    uint32_t bit = g.ready && g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT
-                       ? 1u << (unsigned)g.page
-                       : 1u << EXHIBIT_BOOT_BIT;
+    uint64_t bit = g.ready && g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT
+                       ? UINT64_C(1) << (unsigned)g.page
+                       : UINT64_C(1) << EXHIBIT_BOOT_BIT;
     uint32_t hash = fnv1a(identifier);
     unsigned probe;
 
@@ -120,7 +120,7 @@ const char *rmgui_showcase_exhibit_line(int index)
                   (size_t)used < sizeof g.line;
          ++bit) {
         const char *label;
-        if ((slot->pages & (1u << bit)) == 0)
+        if ((slot->pages & (UINT64_C(1) << bit)) == 0)
             continue;
         label = bit == EXHIBIT_BOOT_BIT ? "BOOT" : page_label_of((int)bit);
         used += snprintf(g.line + used, sizeof g.line - (size_t)used, "%s%s",
@@ -176,10 +176,12 @@ const named_t INPUT_KEY_NAMES[] = {
     NAMED(RMGUI_INPUT_KEY_END),       NAMED(RMGUI_INPUT_KEY_PAGE_UP),
     NAMED(RMGUI_INPUT_KEY_PAGE_DOWN), NAMED(RMGUI_INPUT_KEY_SPACE),
     NAMED(RMGUI_INPUT_KEY_ENTER),     NAMED(RMGUI_INPUT_KEY_BACKSPACE),
-    NAMED(RMGUI_INPUT_KEY_DELETE),    NAMED(RMGUI_INPUT_KEY_ESCAPE)};
+    NAMED(RMGUI_INPUT_KEY_DELETE),    NAMED(RMGUI_INPUT_KEY_ESCAPE),
+    NAMED(RMGUI_INPUT_KEY_CHAR)};
 
 const named_t INPUT_MOD_NAMES[] = {
-    NAMED(RMGUI_INPUT_MOD_SHIFT), NAMED(RMGUI_INPUT_MOD_CTRL)};
+    NAMED(RMGUI_INPUT_MOD_SHIFT), NAMED(RMGUI_INPUT_MOD_CTRL),
+    NAMED(RMGUI_INPUT_MOD_ALT), NAMED(RMGUI_INPUT_MOD_META)};
 
 const named_t INPUT_RESULT_NAMES[] = {
     NAMED(RMGUI_INPUT_RESULT_NONE),   NAMED(RMGUI_INPUT_RESULT_ACTIVATE),

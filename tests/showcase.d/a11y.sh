@@ -11,6 +11,10 @@ show x-a11y-actions --size 1600x2600 --page "$a11y_page" \
     --click a11y-action --click a11y-perform --receipt \
     --click a11y-action --click a11y-perform --receipt \
     --click a11y-action --click a11y-perform --receipt \
+    --click a11y-action --click a11y-perform --receipt \
+    --click a11y-action --click a11y-perform --receipt \
+    --click a11y-action --click a11y-perform --receipt \
+    --click a11y-action --click a11y-perform --receipt \
     --click a11y-action --click a11y-perform --receipt ||
     fail "accessibility: action stream refused"
 receipt_has "$f" 1 'HOT hotspot=a11y-readout .* label="target=3 action=2 rc=0 slider=35 ' &&
@@ -19,7 +23,7 @@ receipt_has "$f" 3 'HOT hotspot=a11y-readout .* label="target=3 action=3 rc=0 sl
 receipt_has "$f" 4 'HOT hotspot=a11y-readout .* label="target=3 action=4 rc=0 slider=75 ' &&
 receipt_has "$f" 5 'HOT hotspot=a11y-readout .* label="target=3 action=5 rc=0 slider=75 ' &&
 receipt_has "$f" 6 'HOT hotspot=a11y-readout .* label="target=3 action=6 rc=1 slider=75 ' &&
-receipt_has "$f" 8 'HOT hotspot=a11y-readout .* label="target=3 action=1 rc=0 slider=75 .* focus=[1-9][0-9]* ' ||
+receipt_has "$f" 12 'HOT hotspot=a11y-readout .* label="target=3 action=1 rc=0 slider=75 .* focus=[1-9][0-9]* ' ||
     fail "accessibility: numeric actions, unsupported menu or layout focus changed"
 for symbol in rmgui_a11y_walk rmgui_a11y_focus rmgui_a11y_hit_test \
     rmgui_a11y_text_range rmgui_a11y_text_line rmgui_a11y_perform rmgui_layout_set_a11y \
@@ -61,8 +65,8 @@ while [ "$a11y_i" -lt 13 ]; do
 done
 show x-a11y-hidden "$@" --receipt || fail "accessibility: semantic hiding failed"
 f=$out/x-a11y-hidden.txt
-receipt_has "$f" 1 'HOT hotspot=a11y-readout .* tree=22 walk_rc=0"' &&
-receipt_has "$f" 2 'HOT hotspot=a11y-readout .* tree=20 walk_rc=0"' ||
+receipt_has "$f" 1 'HOT hotspot=a11y-readout .* tree=35 walk_rc=0"' &&
+receipt_has "$f" 2 'HOT hotspot=a11y-readout .* tree=33 walk_rc=0"' ||
     fail "accessibility: HIDDEN did not exclude the entire semantic subtree"
 
 # SHOW_MENU must change the dropdown's public state, not merely log an intent.

@@ -234,16 +234,22 @@ static void rmgui__fill_region_filtered(rmgui_target_t *fb, rmgui_rect_t clip,
     if (!clip_span(left, right, fb->width, &x0, &x1) ||
         !clip_span(top, bottom, fb->height, &y0, &y1))
         return;
-    for (int y = y0; y < y1; ++y) {
-        rmgui__fill_linear_sample_t sy = rmgui__fill_linear_sample(ay, y);
-        uint8_t *px = fb->destination.cpu->pixels +
-            ((size_t)y * (size_t)fb->width + (size_t)x0) * 4;
-        for (int x = x0; x < x1; ++x, px += 4) {
-            rmgui_color_t color = rmgui__fill_linear_color(sheet,
-                rmgui__fill_linear_sample(ax, x), sy, tint);
-            if (color.a != 0)
-                blend_over(px, color.r, color.g, color.b, color.a);
+    for (int tile = x0; tile < x1;) {
+        rmgui__fill_linear_sample_t columns[128];
+        int width = x1 - tile < 128 ? x1 - tile : 128;
+        for (int x = 0; x < width; ++x)
+            columns[x] = rmgui__fill_linear_sample(ax, tile + x);
+        for (int y = y0; y < y1; ++y) {
+            rmgui__fill_linear_sample_t sy = rmgui__fill_linear_sample(ay, y);
+            uint8_t *px = fb->destination.cpu->pixels +
+                ((size_t)y * (size_t)fb->width + (size_t)tile) * 4;
+            for (int x = 0; x < width; ++x, px += 4) {
+                rmgui_color_t color = rmgui__fill_linear_color(sheet, columns[x], sy, tint);
+                if (color.a != 0)
+                    blend_over(px, color.r, color.g, color.b, color.a);
+            }
         }
+        tile += width;
     }
 }
 

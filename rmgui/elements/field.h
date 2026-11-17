@@ -18,6 +18,7 @@
 #include "text.h"
 #include "draw_target.h"
 #include "host.h"
+#include "text_shape.h"
 
 /* One undo record. Private offsets describe removed bytes followed by inserted
  * bytes in its caller-owned storage slot. */
@@ -140,6 +141,20 @@ typedef struct {
     char *preedit, *clipboard;
     size_t preedit_capacity, clipboard_capacity;
     size_t preedit_length, preedit_cursor, preedit_start, preedit_end;
+    /* Explicit opt-in; NULL preserves the legacy measure/input/paint path.
+     * Options and their workspace belong to this instance and stay immutable
+     * until the next layout; after changing options, clear layout.valid.
+     * bind preserves these pointers/capacities and resets affinity.
+     * auxiliary_text_options owns an independent workspace for a nonempty hint
+     * or IME preedit; it is required only while either is displayed.
+     * selection_rects retains the visual union (including disjoint bidi pieces);
+     * insufficient capacity refuses layout rather than truncating selection.
+     * Neither workspace nor selection storage may alias another live field. */
+    const rmgui_text_options_t *text_options;
+    rmgui_text_affinity_t affinity;
+    rmgui_rect_t *selection_rects;
+    size_t selection_rect_capacity;
+    const rmgui_text_options_t *auxiliary_text_options;
 } rmgui_field_t;
 
 /*
@@ -197,6 +212,15 @@ typedef struct {
     uint16_t rows, first, visible, base, count, tail;
     uint16_t caret_row;
     uint8_t revision, valid, view_explicit, caret_in_view, has_bar;
+    /* Shaped results borrow the per-instance workspaces above. Selection
+     * rectangles are in shaped coordinates (font_px + 2 line spacing);
+     * paint maps them to metrics.line_height and the scrolled text origin. */
+    rmgui_text_shaped_t shaped, shaped_aux;
+    const rmgui_text_options_t *text_options, *auxiliary_text_options;
+    rmgui_text_affinity_t affinity;
+    rmgui_rect_t *selection_rects;
+    size_t selection_rect_capacity, selection_rect_count;
+    uint16_t shaped_full_rows;
 } rmgui_field_layout_t;
 
 /*
@@ -264,6 +288,12 @@ int rmgui_field_command(rmgui_field_t *self, rmgui_field_command_t command);
  * unchanged) for NULL arguments, an unbound self, invalid metrics, an invalid
  * action table, or a measurement the metrics' font refuses (a font holding
  * no face).
+ * With text_options, bidi -> fallback -> shaper supplies every row, width and
+ * caret. Caller workspace must fit the whole text, every glyph and every row;
+ * selection storage must fit its complete visual union. Refusal leaves the
+ * output layout struct unchanged. Shaping may invalidate borrowed workspace
+ * on entry, including on refusal: check the return value and do not use a
+ * previously borrowed shaped result after a refused shaping attempt.
  */
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
@@ -297,6 +327,12 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
  * touched.
  * When `layout` is not current for `self`, or `font` is not the font of the
  * layout's metrics, only the face is painted.
+ * With text_options, explicitly call
+ * rmgui_text_shape_prepare_to(&layout->shaped, target) after layout/input and
+ * before painting; also prepare layout->shaped_aux when its length is nonzero
+ * (hint or preedit). Preparation may allocate the CPU raster cache; painting
+ * never does. Cache eviction requires preparation again. Shaped mode never
+ * substitutes legacy text drawing. Hint/preedit use auxiliary_text_options.
  */
 void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                        rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
@@ -334,6 +370,11 @@ void rmgui_field_paint_to(rmgui_target_t *, rmgui_font_t *,
  *     caller preedit storage; refuse invalid/oversized input unchanged.
  *     Paint it inline underlined on the caret row, clipped horizontally;
  *     committed wrap stays unchanged until TEXT. ESC/focus loss cancels it.
+ *     Shaped fields require independent auxiliary_text_options workspace and
+ *     preparation of shaped_aux; preedit cursor/selection remain logical bytes.
+ *     Shaped LEFT/RIGHT follow text_options->caret_policy (AUTO visual in RTL),
+ *     retain boundary affinity, and skip ligature interiors. UP/DOWN preserve
+ *     the visual column; editing/accessibility offsets remain logical bytes.
  *     A primary double-click selects a word, triple-click a paragraph;
  *     shift-click keeps the selection anchor.
  *   host: request TEXT cursor over the enabled text region and report the
@@ -462,6 +503,9 @@ int rmgui_field_glyphs_is_moving(const rmgui_field_glyphs_t *glyphs);
  * (BACKSPACE, or a selection deleted or replaced with the caret at its
  * end), else left of them. Nothing outside rect ∩ clip ∩ framebuffer is
  * touched.
+ * With text_options the same static shaped text, selection and caret are
+ * painted regardless of glyph records/mode: motion is reduced deliberately,
+ * never mixing legacy glyph records with shaped clusters.
  */
 void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                               rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,

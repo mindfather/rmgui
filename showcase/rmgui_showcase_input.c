@@ -1358,6 +1358,30 @@ void rmgui_showcase_key(int key, unsigned mods)
     input_damage(narrow);
 }
 
+void rmgui_showcase_character(uint32_t codepoint, unsigned mods)
+{
+    rmgui_input_t in;
+    rmgui_input_result_t result;
+    int narrow;
+    if (!g.ready || codepoint > 0x10ffffu ||
+        (codepoint >= 0xd800u && codepoint <= 0xdfffu)) return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    in = key_event(RMGUI_INPUT_KEY_CHAR, mods & (RMGUI_INPUT_MOD_SHIFT |
+        RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT | RMGUI_INPUT_MOD_META));
+    in.u.key.codepoint = codepoint;
+    result = deliver(g.focus_target, g.focus_exhibit, &in);
+    if (!result.consumed && (in.u.key.mods & RMGUI_INPUT_MOD_ALT) &&
+        !settings_is_open() && exhibits_take_input()) {
+        for (size_t i = 0; i < g.kernel.node_count; ++i) {
+            const rmgui_layout_snapshot_node_t *node = rmgui_layout_snapshot_node(&g.kernel, i);
+            if (!node || g.roles[i].role != ROLE_EXHIBIT ||
+                (g.focus_target == TARGET_EXHIBIT && node->id == g.focus_exhibit)) continue;
+            if (deliver(TARGET_EXHIBIT, node->id, &in).consumed) break;
+        }
+    }
+    input_damage(narrow);
+}
+
 void rmgui_showcase_text(const char *utf8)
 {
     int narrow;

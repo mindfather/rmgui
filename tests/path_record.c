@@ -10,6 +10,7 @@
 #define H 23
 #define Q 65536
 #define BYTES (W * H * 4)
+#define SCRATCH_BYTES (13 * sizeof(rmgui_draw_crossing_t) + _Alignof(rmgui_draw_crossing_t))
 
 typedef struct {
     rmgui_draw_command_t commands[16];
@@ -63,7 +64,7 @@ static void contour_parity(void)
     for (int rule = 0; rule < 2; ++rule) for (int mode = 0; mode < 2; ++mode) {
         fixture_t f;
         initialize(&f);
-        unsigned char a[BYTES], b[BYTES], before[BYTES], scratch[1024];
+        unsigned char a[BYTES], b[BYTES], before[BYTES], scratch[SCRATCH_BYTES];
         pixels(a); memcpy(b, a, sizeof a); memcpy(before, a, sizeof a);
         rmgui_fb_t direct = {W, H, a}, replay = {W, H, b};
         rmgui_draw_vertex_t v[13];
@@ -130,7 +131,7 @@ static void painter_parity(void)
     for (int mode = 0; mode < 2; ++mode) {
         fixture_t f;
         initialize(&f);
-        unsigned char a[BYTES], b[BYTES], scratch[1024];
+        unsigned char a[BYTES], b[BYTES], scratch[SCRATCH_BYTES];
         pixels(a); memcpy(b, a, sizeof a);
         rmgui_fb_t direct = {W, H, a}, replay = {W, H, b};
         rmgui_target_t cpu = rmgui_target_cpu(&direct);
@@ -201,7 +202,7 @@ static void atomic_refusal(void)
         fixture_t f;
         initialize(&f);
         scene(&f, &f.target, RMGUI_DRAW_MODE_OVER);
-        unsigned char dst[BYTES], before[BYTES], scratch[1024];
+        unsigned char dst[BYTES], before[BYTES], scratch[SCRATCH_BYTES];
         pixels(dst); memcpy(before, dst, sizeof dst);
         rmgui_fb_t fb = {W, H, dst};
         assert(rmgui_target_finish(&f.stream) == RMGUI_TARGET_OK);

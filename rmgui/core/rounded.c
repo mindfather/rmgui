@@ -104,6 +104,16 @@ static int rmgui__whole_pixel(const rmgui__rounded_t *s, int64_t x, int64_t y)
            rmgui__inside(s, x + 248, y + 248);
 }
 
+static int rmgui__empty_pixel(const rmgui__rounded_t *s, int64_t x, int64_t y)
+{
+    int64_t cx = (s->left + s->right) / 2;
+    int64_t cy = (s->top + s->bottom) / 2;
+    int64_t px = cx < x + 8 ? x + 8 : cx > x + 248 ? x + 248 : cx;
+    int64_t py = cy < y + 8 ? y + 8 : cy > y + 248 ? y + 248 : cy;
+    /* Rounded rectangles are monotone toward their centre on both axes. */
+    return !rmgui__inside(s, px, py);
+}
+
 static int rmgui__bounds(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t rect,
                          int grow, int *x0, int *y0, int *x1, int *y1)
 {
@@ -175,6 +185,8 @@ int rmgui_draw_fill_rounded_corners(rmgui_fb_t *fb, rmgui_rect_t clip,
             int64_t sx = (int64_t)x * 256, sy = (int64_t)y * 256;
             unsigned coverage = 256;
             if (!rmgui__whole_pixel(&shape, sx, sy)) {
+                if (rmgui__empty_pixel(&shape, sx, sy))
+                    continue;
                 coverage = 0;
                 for (int j = 0; j < 16; ++j)
                     for (int i = 0; i < 16; ++i)
@@ -238,13 +250,18 @@ int rmgui_draw_stroke_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
             int64_t sx = (int64_t)x * 256, sy = (int64_t)y * 256;
             if (rmgui__whole_pixel(&inner, sx, sy))
                 continue;
-            int full = rmgui__whole_pixel(&outer, sx, sy), coverage = 0;
-            for (int j = 0; j < 16; ++j)
-                for (int i = 0; i < 16; ++i) {
-                    int64_t px = sx + 16 * i + 8, py = sy + 16 * j + 8;
-                    coverage += (full || rmgui__inside(&outer, px, py)) &&
-                                !rmgui__inside(&inner, px, py);
-                }
+            if (rmgui__empty_pixel(&outer, sx, sy))
+                continue;
+            int full = rmgui__whole_pixel(&outer, sx, sy);
+            int empty = rmgui__empty_pixel(&inner, sx, sy);
+            int coverage = full && empty ? 256 : 0;
+            if (!(full && empty))
+                for (int j = 0; j < 16; ++j)
+                    for (int i = 0; i < 16; ++i) {
+                        int64_t px = sx + 16 * i + 8, py = sy + 16 * j + 8;
+                        coverage += (full || rmgui__inside(&outer, px, py)) &&
+                                    (empty || !rmgui__inside(&inner, px, py));
+                    }
             rmgui__paint(fb, x, y, color, (color.a * (unsigned)coverage + 128) / 256, mode);
         }
     }

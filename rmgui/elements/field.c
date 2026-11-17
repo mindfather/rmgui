@@ -231,6 +231,7 @@ int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
     history_clear(self);
     memset(self, 0, offsetof(rmgui_field_t, host));
     self->preedit_length = self->preedit_cursor = self->preedit_start = self->preedit_end = 0;
+    self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
     storage[length] = '\0';
     self->text = storage;
     self->hint = hint;
@@ -443,6 +444,7 @@ static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t rem
     self->length = self->length - removed + inserted;
     text[self->length] = '\0';
     self->caret = self->anchor = at + inserted;
+    if (self->text_options != NULL) self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
     self->view_explicit = 0;
     self->nav_set = 0;
     ++self->revision;
@@ -751,6 +753,30 @@ static int flow_count(const field_flow_t *f, unsigned limit, unsigned *rows)
     return 0;
 }
 
+/* Shaped mode retains the complete caller-owned result; row[] remains the
+ * same small public viewport cache used by scrolling and accessibility. */
+static int shaped_flow(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    layout->wrap_w = layout->content.w > 0 ? layout->content.w : 0;
+    layout->has_bar = 0;
+    if (rmgui_text_shape(layout->metrics.font, self->text, self->length,
+        layout->metrics.font_px, layout->wrap_w, self->text_options, &layout->shaped) != 0)
+        return -1;
+    if (layout->shaped.line_count == 0 || layout->shaped.line_count > UINT16_MAX) return -1;
+    layout->shaped_full_rows = (uint16_t)layout->shaped.line_count;
+    if (layout->shaped.line_count > rows_cap_of(layout) &&
+        layout->content.w > bar_width(&layout->metrics)) {
+        layout->wrap_w = layout->content.w - bar_width(&layout->metrics);
+        layout->has_bar = 1;
+        if (rmgui_text_shape(layout->metrics.font, self->text, self->length,
+            layout->metrics.font_px, layout->wrap_w, self->text_options, &layout->shaped) != 0)
+            return -1;
+    }
+    if (layout->shaped.line_count == 0 || layout->shaped.line_count > UINT16_MAX) return -1;
+    layout->rows = (uint16_t)layout->shaped.line_count;
+    return 0;
+}
+
 /* Wrap the whole text: full width first, narrowed by the scrollbar gutter
  * when the rows overflow the box. Narrowing only adds rows, so the decision
  * cannot oscillate. */
@@ -759,6 +785,7 @@ static int flow_full(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     field_flow_t f;
     unsigned rows_cap = rows_cap_of(layout);
 
+    if (self->text_options != NULL) return shaped_flow(layout, self);
     layout->wrap_w = layout->content.w > 0 ? layout->content.w : 0;
     layout->has_bar = 0;
     f = flow_of(layout, self);
@@ -974,12 +1001,103 @@ static void place_bar(rmgui_field_layout_t *layout)
                                        layout->content.w, view_h});
 }
 
+static int shaped_auxiliary(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    const char *text = self->preedit_length ? self->preedit :
+        (self->length == 0 ? self->hint : NULL);
+    size_t length = self->preedit_length ? self->preedit_length : (text ? strlen(text) : 0);
+    if (length == 0) {
+        memset(&layout->shaped_aux, 0, sizeof layout->shaped_aux);
+        layout->auxiliary_text_options = self->auxiliary_text_options;
+        return 0;
+    }
+    if (self->auxiliary_text_options == NULL ||
+        self->auxiliary_text_options->storage == self->text_options->storage)
+        return -1;
+    if (layout->shaped_aux.text == text && layout->shaped_aux.length == length &&
+        layout->shaped_aux.font_px == layout->metrics.font_px &&
+        layout->auxiliary_text_options == self->auxiliary_text_options)
+        return 0;
+    if (rmgui_text_shape(layout->metrics.font, text, length, layout->metrics.font_px, 0,
+        self->auxiliary_text_options, &layout->shaped_aux) != 0) return -1;
+    layout->auxiliary_text_options = self->auxiliary_text_options;
+    return 0;
+}
+
+static int shaped_sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    int x, y, height = layout->metrics.font_px + 2;
+    unsigned row, visible = visible_of(layout), first = layout->first;
+    unsigned max_first = layout->rows > visible ? layout->rows - visible : 0;
+    size_t a = self->caret < self->anchor ? self->caret : self->anchor;
+    size_t b = self->caret < self->anchor ? self->anchor : self->caret;
+    size_t count = 0;
+    const rmgui_text_shaped_t *selected = &layout->shaped;
+
+    if (shaped_auxiliary(layout, self) != 0 ||
+        rmgui_text_caret(&layout->shaped, self->caret, self->affinity, &x, &y) != 0)
+        return -1;
+    row = (unsigned)(y / height);
+    if (row >= layout->rows) return -1;
+    if (self->view_explicit) first = self->view_row;
+    else {
+        if (first + visible <= row) first = row + 1 - visible;
+        if (first > row) first = row;
+    }
+    if (first > max_first) first = max_first;
+    layout->first = (uint16_t)first;
+    layout->visible = (uint16_t)visible;
+    layout->base = (uint16_t)(first > 0 ? first - 1 : 0);
+    layout->count = (uint16_t)(layout->rows - layout->base);
+    if (layout->count > RMGUI_FIELD_ROWS_CAP) layout->count = RMGUI_FIELD_ROWS_CAP;
+    for (unsigned i = 0; i < layout->count; ++i) {
+        const rmgui_text_shaped_line_t *line = &layout->shaped.lines[layout->base + i];
+        layout->row[i] = (rmgui_field_row_t){(uint16_t)line->start,
+            (uint16_t)line->end, line->width};
+    }
+    layout->tail = (unsigned)layout->base + layout->count < layout->rows ?
+        (uint16_t)layout->shaped.lines[layout->base + layout->count].start : 0;
+    layout->caret = self->caret;
+    layout->anchor = self->anchor;
+    layout->affinity = self->affinity;
+    layout->view_row = self->view_row;
+    layout->view_explicit = self->view_explicit;
+    layout->caret_row = (uint16_t)row;
+    layout->caret_in_view = row >= first && row < first + visible;
+    layout->caret_x = x;
+    layout->caret_y = ((int)row - (int)first) * layout->metrics.line_height;
+    if (self->preedit_length != 0) {
+        selected = &layout->shaped_aux;
+        a = self->preedit_start; b = self->preedit_end;
+    }
+    if (rmgui_text_selection(selected, a, b, self->selection_rects,
+        self->selection_rect_capacity, &count) != 0 ||
+        (count != 0 && self->selection_rects == NULL)) return -1;
+    layout->selection_rects = self->selection_rects;
+    layout->selection_rect_capacity = self->selection_rect_capacity;
+    layout->selection_rect_count = count;
+    place_bar(layout);
+    return 0;
+}
+
+static int preedit_offset(const rmgui_field_t *self, const rmgui_field_layout_t *layout)
+{
+    int x = 0, y;
+    if (self->text_options != NULL)
+        (void)rmgui_text_caret(&layout->shaped_aux, self->preedit_cursor,
+            RMGUI_TEXT_AFFINITY_AFTER, &x, &y);
+    else x = rmgui_font_measure(layout->metrics.font, self->preedit,
+        self->preedit_cursor, layout->metrics.font_px);
+    return x;
+}
+
 /* Copy the field's caret/view state into the layout and derive the window,
  * caret offsets, selection offsets and scrollbar from the retained rows. */
 static int sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
     field_flow_t f = flow_of(layout, self);
 
+    if (self->text_options != NULL) return shaped_sync(layout, self);
     layout->caret = self->caret;
     layout->anchor = self->anchor;
     layout->view_explicit = self->view_explicit;
@@ -994,7 +1112,7 @@ static int sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 static int layout_current(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
     return layout->valid && layout->text == self->text && layout->length == self->length &&
-           layout->revision == self->revision;
+           layout->revision == self->revision && layout->text_options == self->text_options;
 }
 
 static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
@@ -1002,6 +1120,7 @@ static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     layout->text = self->text;
     layout->length = self->length;
     layout->revision = self->revision;
+    layout->text_options = self->text_options;
     layout->valid = 1;
 }
 
@@ -1020,6 +1139,17 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
              content.w != layout->content.w || content.h != layout->content.h;
     if (!rewrap && content.x == layout->content.x && content.y == layout->content.y &&
         self->caret == layout->caret && self->anchor == layout->anchor &&
+        (self->text_options == NULL ||
+         (self->affinity == layout->affinity &&
+          self->selection_rects == layout->selection_rects &&
+          self->selection_rect_capacity == layout->selection_rect_capacity &&
+          self->auxiliary_text_options == layout->auxiliary_text_options &&
+          (self->preedit_length != 0 ?
+           (layout->shaped_aux.text == self->preedit &&
+            layout->shaped_aux.length == self->preedit_length) :
+           (self->length != 0 || self->hint == NULL || self->hint[0] == '\0' ||
+            (layout->shaped_aux.text == self->hint &&
+             layout->shaped_aux.length == strlen(self->hint)))))) &&
         self->view_explicit == layout->view_explicit &&
         (!self->view_explicit || self->view_row == layout->view_row)) {
         layout->box = box;
@@ -1032,6 +1162,8 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
     next.content = content;
     memcpy(next.action, rect, sizeof rect);
     if (!layout_current(layout, self)) next.first = 0;
+    if (self->text_options != NULL && rewrap)
+        memset(&next.shaped_aux, 0, sizeof next.shaped_aux);
     if (rewrap && flow_full(&next, self) != 0) return -1;
     stamp(&next, self);
     if (sync(&next, self) != 0) return -1;
@@ -1163,6 +1295,12 @@ static void layout_after_edit(rmgui_field_layout_t *layout, const rmgui_field_t 
     int status = 1, flipped = 0;
 
     if (!was_current) return;
+    if (self->text_options != NULL) {
+        rmgui_field_metrics_t metrics = layout->metrics;
+        rmgui_rect_t box = layout->box;
+        if (rmgui_field_layout(self, &metrics, box, layout) != 0) layout->valid = 0;
+        return;
+    }
     if (self->actions != NULL) {
         if (!actions_valid(self->actions)) {
             layout->valid = 0;
@@ -1211,7 +1349,9 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
     if (most > rows && self != NULL && self->text != NULL && layout != NULL &&
         layout_current(layout, self)) {
         unsigned wrapped = layout->rows;
-        if (layout->has_bar) {
+        if (layout->has_bar && self->text_options != NULL) {
+            wrapped = layout->shaped_full_rows;
+        } else if (layout->has_bar) {
             field_flow_t f = flow_of(layout, self);
             f.wrap_w = layout->content.w;
             if (flow_count(&f, most, &wrapped) != 0) return size;
@@ -1309,6 +1449,47 @@ static void paint_preedit_row(rmgui_target_t *fb, rmgui_font_t *font,
     }
     rmgui_font_draw_to(font, fb, clip, x + width, y, self->text + at,
                        row->end - at, px, rs->text);
+}
+
+static void paint_shaped_row(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                            const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                            unsigned index, rmgui_rect_t clip)
+{
+    const rmgui_text_shaped_line_t *line = &layout->shaped.lines[index];
+    rmgui_text_shaped_t row = layout->shaped;
+    int x = layout->content.x;
+    int y = layout->content.y + (int)(index - layout->first) * layout->metrics.line_height;
+    int preedit = self->preedit_length != 0 && index == layout->caret_row;
+    row.glyphs += line->first;
+    row.glyph_count = line->count;
+    if (preedit) {
+        int at = x + layout->caret_x, width = layout->shaped_aux.width;
+        rmgui_rect_t left = rmgui_rect_intersect(clip,
+            (rmgui_rect_t){clip.x, clip.y, at > clip.x ? at - clip.x : 0, clip.h});
+        rmgui_rect_t right = clip;
+        if (right.x < at + width) {
+            int delta = at + width - right.x;
+            right.x += delta; right.w = right.w > delta ? right.w - delta : 0;
+        }
+        rmgui_text_shape_draw_to(&row, fb, left, x, y - line->y, rs->text);
+        rmgui_text_shape_draw_to(&row, fb, right, x + width, y - line->y, rs->text);
+        rmgui_rect_t insertion = rmgui_rect_intersect(clip,
+            (rmgui_rect_t){at, y, width, layout->metrics.line_height});
+        rmgui_text_shape_draw_to(&layout->shaped_aux, fb, insertion, at, y, rs->text);
+        rmgui__paint_rule_to(fb, at, y + layout->metrics.line_height - 1,
+            width, 1, clip, rs->text);
+    } else rmgui_text_shape_draw_to(&row, fb, clip, x, y - line->y, rs->text);
+    for (size_t i = 0; i < layout->selection_rect_count; ++i) {
+        rmgui_rect_t selected = layout->selection_rects[i];
+        unsigned selected_row = (unsigned)(selected.y / (layout->metrics.font_px + 2));
+        if (self->preedit_length != 0) {
+            if (!preedit || selected_row != 0) continue;
+            selected.x += layout->caret_x;
+        } else if (selected_row != index) continue;
+        selected.x += x; selected.y = y;
+        selected.h = layout->metrics.line_height;
+        invert(fb, rmgui_rect_intersect(selected, clip));
+    }
 }
 
 /* Glyph motion geometry, in Q16 fixed point (Q16 is 1). */
@@ -1729,13 +1910,21 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
         paint_actions(fb, font, rs, self, layout, visible);
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
-    if (self->length == 0 && self->hint != NULL && self->preedit_length == 0)
-        rmgui_font_draw_to(font, fb, text_clip, layout->content.x, layout->content.y, self->hint,
-                        strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
+    if (self->text_options != NULL) glyphs = NULL; /* Reduced shaped motion. */
+    if (self->length == 0 && self->hint != NULL && self->preedit_length == 0) {
+        if (self->text_options != NULL) {
+            if (layout->shaped_aux.length != 0)
+                rmgui_text_shape_draw_to(&layout->shaped_aux, fb, text_clip,
+                    layout->content.x, layout->content.y, rs->text_placeholder);
+        } else rmgui_font_draw_to(font, fb, text_clip, layout->content.x, layout->content.y,
+            self->hint, strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
+    }
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
     for (index = layout->first; index < end; ++index) {
-        if (self->preedit_length != 0 && index == layout->caret_row)
+        if (self->text_options != NULL)
+            paint_shaped_row(fb, rs, self, layout, index, text_clip);
+        else if (self->preedit_length != 0 && index == layout->caret_row)
             paint_preedit_row(fb, font, rs, self, layout, index, text_clip);
         else if (glyphs != NULL && row_animated(glyphs, layout, (int)(index - layout->base)))
             paint_row_glyphs(fb, font, rs, self, layout, index, text_clip, glyphs, mode);
@@ -1744,8 +1933,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
     }
     caret_x = layout->caret_x;
     if (self->preedit_length != 0)
-        caret_x += rmgui_font_measure(font, self->preedit, self->preedit_cursor,
-                                      layout->metrics.font_px);
+        caret_x += preedit_offset(self, layout);
     else if (glyphs != NULL && layout->caret_in_view)
         caret_x += ghost_shift(glyphs, layout, font, (int)(layout->caret_row - layout->base),
                                layout->caret, glyphs->caret_after_ghost);
@@ -1843,7 +2031,7 @@ static uint32_t row_byte_at(const field_flow_t *f, const rmgui_field_row_t *row,
 
 /* Byte boundary nearest to the point, on a retained row of the window (one row
  * above or below it lets a drag pull the window along). */
-static uint32_t byte_at(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
+static uint32_t byte_at(const rmgui_field_layout_t *layout, rmgui_field_t *self,
                         int x, int y)
 {
     field_flow_t f = flow_of(layout, self);
@@ -1853,6 +2041,12 @@ static uint32_t byte_at(const rmgui_field_layout_t *layout, const rmgui_field_t 
 
     if (index < layout->base) index = layout->base;
     if (index > last) index = last;
+    if (self->text_options != NULL) {
+        size_t offset = self->caret;
+        (void)rmgui_text_hit(&layout->shaped, x - layout->content.x,
+            layout->shaped.lines[index].y, &offset, &self->affinity);
+        return (uint32_t)offset;
+    }
     return row_byte_at(&f, &layout->row[index - layout->base], x - layout->content.x);
 }
 
@@ -2062,8 +2256,9 @@ static void pointer_move(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgu
         return;
     }
     if (!layout_current(layout, self)) return;
+    rmgui_text_affinity_t affinity = self->affinity;
     uint32_t caret = byte_at(layout, self, x, y);
-    if (caret == self->caret) return;
+    if (caret == self->caret && affinity == self->affinity) return;
     self->caret = caret;
     self->view_explicit = 0;
     self->nav_set = 0;
@@ -2081,7 +2276,8 @@ static void wheel(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui
 }
 
 /* Caret key: codepoint or edge motion; SHIFT keeps the anchor. */
-static void move_caret(rmgui_field_t *self, rmgui_input_key_t key, unsigned mods)
+static void move_caret(rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                       rmgui_input_key_t key, unsigned mods)
 {
     uint32_t low = self->caret < self->anchor ? self->caret : self->anchor;
     uint32_t high = self->caret < self->anchor ? self->anchor : self->caret;
@@ -2090,6 +2286,36 @@ static void move_caret(rmgui_field_t *self, rmgui_input_key_t key, unsigned mods
     history_break(self);
     self->preedit_length = 0;
 
+    if (self->text_options != NULL &&
+        (key == RMGUI_INPUT_KEY_LEFT || key == RMGUI_INPUT_KEY_RIGHT) &&
+        !(mods & (RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT))) {
+        if (!layout_current(layout, self)) return;
+        if (!extend && low != high) {
+            caret = key == RMGUI_INPUT_KEY_LEFT ? low : high;
+            self->affinity = caret == low ? RMGUI_TEXT_AFFINITY_AFTER : RMGUI_TEXT_AFFINITY_BEFORE;
+            if (self->text_options->caret_policy != RMGUI_TEXT_CARET_LOGICAL) {
+                int lx, ly, hx, hy;
+                if (rmgui_text_caret(&layout->shaped, low, RMGUI_TEXT_AFFINITY_AFTER,
+                    &lx, &ly) != 0 || rmgui_text_caret(&layout->shaped, high,
+                    RMGUI_TEXT_AFFINITY_BEFORE, &hx, &hy) != 0) return;
+                int low_left = ly < hy || (ly == hy && lx <= hx);
+                int choose_low = key == RMGUI_INPUT_KEY_LEFT ? low_left : !low_left;
+                caret = choose_low ? low : high;
+                self->affinity = choose_low ? RMGUI_TEXT_AFFINITY_AFTER : RMGUI_TEXT_AFFINITY_BEFORE;
+            }
+        } else {
+            size_t offset;
+            if (rmgui_text_move(&layout->shaped, caret, self->affinity,
+                key == RMGUI_INPUT_KEY_LEFT ? -1 : 1, self->text_options->caret_policy,
+                &offset, &self->affinity) != 0) return;
+            caret = (uint32_t)offset;
+        }
+        self->caret = caret;
+        if (!extend) self->anchor = caret;
+        self->view_explicit = self->nav_set = 0;
+        return;
+    }
+    if (self->text_options != NULL) self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
     if (key == RMGUI_INPUT_KEY_HOME) {
         if (mods & RMGUI_INPUT_MOD_ALT)
             while (caret > 0 && self->text[caret - 1] != '\n') --caret;
@@ -2122,6 +2348,25 @@ static int move_row(rmgui_field_t *self, const rmgui_field_layout_t *layout, int
     unsigned index;
     uint32_t caret;
 
+    if (self->text_options != NULL) {
+        int x, y;
+        size_t offset;
+        if (rmgui_text_caret(&layout->shaped, self->caret, self->affinity, &x, &y) != 0)
+            return -1;
+        index = (unsigned)(y / (layout->metrics.font_px + 2));
+        if (!self->nav_set) { self->nav_x = x; self->nav_set = 1; }
+        if (!down && index == 0) {
+            offset = 0; self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
+        } else if (down && index + 1u >= layout->rows) {
+            offset = self->length; self->affinity = RMGUI_TEXT_AFFINITY_BEFORE;
+        } else if (rmgui_text_hit(&layout->shaped, self->nav_x,
+            layout->shaped.lines[down ? index + 1u : index - 1u].y,
+            &offset, &self->affinity) != 0) return -1;
+        self->caret = (uint32_t)offset;
+        if (!(mods & RMGUI_INPUT_MOD_SHIFT)) self->anchor = self->caret;
+        self->view_explicit = 0;
+        return 0;
+    }
     if (locate(layout, &f, self->caret, &index) != 0 || row_of(layout, &f, index, &row) != 0)
         return -1;
     if (!self->nav_set) {
@@ -2199,7 +2444,7 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
     case RMGUI_INPUT_KEY_RIGHT:
     case RMGUI_INPUT_KEY_HOME:
     case RMGUI_INPUT_KEY_END:
-        move_caret(self, k, in->u.key.mods);
+        move_caret(self, layout, k, in->u.key.mods);
         layout_after_move(layout, self);
         result->repaint = 1;
         return;
@@ -2328,11 +2573,25 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
             (cursor < n && is_continuation((unsigned char)text[cursor])) ||
             (a < n && is_continuation((unsigned char)text[a])) ||
             (b < n && is_continuation((unsigned char)text[b]))) break;
+        if (self->text_options != NULL && n != 0) {
+            rmgui_text_shaped_t shaped;
+            if (!layout_current(layout, self) || self->auxiliary_text_options == NULL ||
+                self->auxiliary_text_options->storage == self->text_options->storage) break;
+            if (rmgui_text_shape(layout->metrics.font, text, n, layout->metrics.font_px, 0,
+                self->auxiliary_text_options, &shaped) != 0) {
+                layout->valid = 0;
+                break;
+            }
+            shaped.text = self->preedit;
+            layout->shaped_aux = shaped;
+            layout->auxiliary_text_options = self->auxiliary_text_options;
+        }
         if (n != 0) memmove(self->preedit, text, n);
         self->preedit_length = n;
         self->preedit_cursor = cursor;
         self->preedit_start = a; self->preedit_end = b;
         history_break(self);
+        if (self->text_options != NULL && sync(layout, self) != 0) layout->valid = 0;
         result.consumed = result.repaint = 1;
         break;
     }
@@ -2354,6 +2613,10 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
     default:
         break;
     }
+    if (self->text_options != NULL && layout_current(layout, self) &&
+        self->preedit_length == 0 && layout->shaped_aux.text == self->preedit &&
+        layout->shaped_aux.length != 0 && sync(layout, self) != 0)
+        layout->valid = 0;
     result.captured = self->capture != CAPTURE_NONE;
     if ((in->kind == RMGUI_INPUT_KIND_POINTER_MOVE ||
          in->kind == RMGUI_INPUT_KIND_POINTER_PRESS ||
@@ -2370,8 +2633,7 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
             rmgui_rect_t caret_rect = {layout->content.x + layout->caret_x,
                 layout->content.y + layout->caret_y, 1, layout->metrics.line_height};
             if (self->preedit_length != 0)
-                caret_rect.x += rmgui_font_measure(layout->metrics.font, self->preedit,
-                    self->preedit_cursor, layout->metrics.font_px);
+                caret_rect.x += preedit_offset(self, layout);
             self->host->text_input_rect(self->host->context, caret_rect);
         }
     }

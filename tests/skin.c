@@ -18,6 +18,12 @@ static const rmgui_rect_t all = {0, 0, 120, 96};
 static const rmgui_rect_t rect = {9, 11, 89, 68};
 static const rmgui_rect_t cut = {11, 13, 81, 59};
 static const rmgui_color_t white = {255, 255, 255, 255};
+static const rmgui_context_menu_item_t menu_items[] = {
+    {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+    {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+    {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+    {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+};
 
 static void expect(int condition, const char *message)
 {
@@ -353,6 +359,7 @@ static void tile_and_tint(void)
 static void element(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, int kind)
 {
     rmgui_slider_t slider;
+    rmgui_context_menu_t menu;
     rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
     int i;
     switch (kind) {
@@ -369,8 +376,10 @@ static void element(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, int kind)
     case 5: rmgui_list_row_paint(fb, &font, rs, rect, cut, "List row"); break;
     case 6: rmgui_tab_paint(fb, &font, rs, rect, cut, "Tab text"); break;
     case 7:
+        expect(rmgui_context_menu_init(&menu, menu_items,
+            RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0, "menu fixture");
         for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) actions[i] = *rs;
-        rmgui_context_menu_paint(fb, &font, rs, actions, rect, cut); break;
+        rmgui_context_menu_paint(fb, &font, &menu, rs, actions, rect, cut); break;
     }
 }
 
@@ -424,6 +433,7 @@ static void painters(void)
     {
         rmgui_style_snapshot_t style;
         rmgui_style_resolved_t rs, actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
+        rmgui_context_menu_t menu;
         int action;
         style = *rmgui_style_builtin();
         expect(rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CONTEXT_MENU,
@@ -431,17 +441,19 @@ static void painters(void)
         rs.background.a = 0;
         rs.border_width = rs.separator_gap = rs.padding_y = 0;
         rs.item_height = 6;
+        expect(rmgui_context_menu_init(&menu, menu_items,
+            RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0, "menu rows fixture");
         ground(&a); ground(&b);
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
-            rmgui_rect_t row = rmgui_context_menu_action_rect(&rs, rect,
-                (rmgui_context_menu_action_t)action);
+            rmgui_rect_t row = rmgui_context_menu_action_rect(&menu, &rs, rect,
+                (size_t)action);
             actions[action] = rs;
             actions[action].item_background = (rmgui_color_t){
                 (uint8_t)(30 + action * 20), 70, 120, 255};
             rmgui_draw_fill_rect(&b, rmgui_rect_intersect(row, cut),
                 actions[action].item_background);
         }
-        rmgui_context_menu_paint(&a, NULL, &rs, actions, rect, cut);
+        rmgui_context_menu_paint(&a, NULL, &menu, &rs, actions, rect, cut);
         expect(equal(), "none menu rows retain exact procedural background pixels");
     }
     {
@@ -695,6 +707,7 @@ static void chrome_hooks(void)
     rmgui_style_snapshot_t style;
     rmgui_style_resolved_t rs, plain, actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
     rmgui_window_frame_window_t window = {0};
+    rmgui_context_menu_t menu;
     rmgui_rect_t bounds, selected = {35, 11, 24, 16};
     size_t i;
     int clipped;
@@ -738,10 +751,12 @@ static void chrome_hooks(void)
         0, 14, 100, &rs) == 0, "separator hook resolve");
     rs.background.a = rs.border.a = rs.item_background.a = 0;
     rs.item_height = 10; rs.separator_gap = 5; rs.padding_y = 0;
+    expect(rmgui_context_menu_init(&menu, menu_items,
+        RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0, "menu separator fixture");
     for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) actions[i] = rs;
-    bounds = rmgui_context_menu_action_rect(&rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+    bounds = rmgui_context_menu_action_rect(&menu, &rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
     ground(&a); ground(&b);
-    rmgui_context_menu_paint(&a, NULL, &rs, actions, rect, cut);
+    rmgui_context_menu_paint(&a, NULL, &menu, &rs, actions, rect, cut);
     expect(rmgui_draw_tile(&b, cut, (rmgui_rect_t){rect.x + rs.border_width,
         bounds.y - 3, rect.w - 2 * rs.border_width, 1},
         &sheet, storage[1].source, 0, 0, 100, white) == 0, "separator primitive oracle");

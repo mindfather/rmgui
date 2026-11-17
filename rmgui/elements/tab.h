@@ -12,6 +12,7 @@
 #include "input.h"
 #include "style.h"
 #include "draw_target.h"
+#include "context_menu.h"
 
 /* The `hover` / `pressed` value meaning "no tab". */
 #define RMGUI_TAB_NONE UINT32_MAX
@@ -48,9 +49,9 @@ typedef enum {
  *
  * Invariants after a successful init: 1 <= count <= INT_MAX (input result index ceiling);
  * selected < count; 1 <= visible_count <= count;
- * first_visible <= selected < first_visible + visible_count and
- * first_visible + visible_count <= count; hover and pressed are a tab index
- * or RMGUI_TAB_NONE.
+ * first_visible + visible_count <= count; hover/pressed are a tab index or
+ * RMGUI_TAB_NONE. Init/selection/viewport reveal the selected tab; explicit
+ * overflow-strip scrolling may temporarily move it outside the viewport.
  */
 typedef struct {
     const rmgui_tab_item_t *items; /* borrowed identity array */
@@ -178,5 +179,65 @@ rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab);
 rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
                                      const rmgui_rect_t *tabs,
                                      const rmgui_input_t *in);
+
+/** Overflow-strip event. CLOSE requests removal; REORDER requests moving
+ * from to insertion (an index in the pre-move array, count means append).
+ * The host owns identity/model arrays and applies structural changes. */
+typedef enum { RMGUI_TAB_EVENT_NONE, RMGUI_TAB_EVENT_CLOSE,
+    RMGUI_TAB_EVENT_REORDER } rmgui_tab_event_kind_t;
+/** Event payload; indices address the caller's unchanged tab array. */
+typedef struct { rmgui_tab_event_kind_t kind; size_t from, insertion; }
+    rmgui_tab_event_t;
+/** Caller-owned pixel strip extension. labels, closable, rects, closes and
+ * menu_items each contain capacity >= tabs->count entries and do not alias.
+ * Labels are borrowed; closable bytes are boolean. menu_items are generated.
+ * first_visible/visible_count remain the base selection model's viewport.
+ * During drag, insertion/marker describe the pending reorder without moving
+ * identities. Middle-click uses host auxiliary button index 2. */
+typedef struct {
+    rmgui_tab_t *tabs;
+    const char *const *labels;
+    const uint8_t *closable;
+    rmgui_rect_t *rects, *closes;
+    rmgui_context_menu_item_t *menu_items;
+    size_t capacity, close_pressed, drag_from, insertion;
+    int tab_width, button_width, drag_x;
+    uint8_t dragging, menu_open;
+    rmgui_rect_t bounds, previous, next, list, marker;
+    rmgui_context_menu_t menu;
+} rmgui_tab_strip_t;
+/** Bind initialized nonempty tabs and disjoint caller arrays. Return 0 or -1
+ * unchanged for NULL, insufficient capacity, invalid labels/closable bytes,
+ * tab_width <= 0 or button_width <= 0. No array is written by binding. */
+int rmgui_tab_strip_init(rmgui_tab_strip_t *, rmgui_tab_t *,
+    const char *const *labels, const uint8_t *closable, rmgui_rect_t *rects,
+    rmgui_rect_t *closes, rmgui_context_menu_item_t *menu_items,
+    size_t capacity, int tab_width, int button_width);
+/** Arrange fixed-width tabs with previous/next/list buttons when overflowing,
+ * scrolling active into view. Close hit targets occupy the trailing button
+ * width (clamped to half a tab). Return 0 or -1 unchanged for invalid bounds,
+ * insufficient storage or no room for one tab plus three buttons. */
+int rmgui_tab_strip_layout(rmgui_tab_strip_t *, rmgui_rect_t);
+/** Scroll the viewport by signed tab count without selecting a tab; clamp at
+ * the ends. Return 0, or -1 unchanged for NULL/unarranged state. */
+int rmgui_tab_strip_scroll(rmgui_tab_strip_t *, int delta);
+/** Extended input: close targets, auxiliary button 2 closes, drag reorder
+ * after 4 pixels with insertion marker, scroll buttons/wheel and overflow
+ * popup. Event is replaced on every valid call (NONE if no structural event).
+ * Base tab selection/keyboard semantics are retained. Popup rect/style are
+ * caller arranged; NULL required pointers refuse without mutation. */
+int rmgui_tab_strip_input(rmgui_tab_strip_t *, rmgui_rect_t popup,
+    const rmgui_style_resolved_t *popup_style, const rmgui_input_t *,
+    rmgui_input_result_t *result, rmgui_tab_event_t *event);
+/** Paint visible tabs, close/scroll/list controls and pending insertion marker
+ * through extension-resolved styles (one per tab and one for controls).
+ * RECORD labels/control glyphs must be prepared. NULL paints nothing. */
+void rmgui_tab_strip_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_tab_strip_t *, const rmgui_style_resolved_t *tabs,
+    const rmgui_style_resolved_t *controls, rmgui_rect_t clip);
+/** CPU equivalent with identical geometry and clipping. */
+void rmgui_tab_strip_paint(rmgui_fb_t *, rmgui_font_t *,
+    const rmgui_tab_strip_t *, const rmgui_style_resolved_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t);
 
 #endif /* RMGUI_TAB_H */

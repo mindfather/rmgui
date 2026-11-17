@@ -23,6 +23,12 @@ const char *const PANEL_LABELS[PANEL_TABS] = {"Overview", "Metrics",
                                               "Notes"};
 const char *const DENSITY_LABELS[RADIO_OPTIONS] = {"Compact",
                                                    "Comfortable"};
+static const rmgui_context_menu_item_t MENU_ITEMS[] = {
+    {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+    {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+    {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 1, 0},
+    {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+};
 
 /* Exhibit cells of the class pages. The desktop preview's own cells start at
  * DESKTOP_CELL_FIRST (rmgui_showcase_desktop.c paints them). */
@@ -215,8 +221,8 @@ void reset_live_elements(void)
     (void)SHOW(rmgui_list_row_init)(&g.list, LIST_ROWS,
                                     g.list.selected < LIST_ROWS
                                         ? g.list.selected : 0);
-    (void)SHOW(rmgui_context_menu_init)(&g.menu,
-                                        1u << RMGUI_CONTEXT_MENU_ACTION_PASTE);
+    (void)SHOW(rmgui_context_menu_init)(&g.menu, MENU_ITEMS,
+                                        RMGUI_CONTEXT_MENU_ACTION_COUNT);
     (void)init_strip(&g.live_tab, TAG_CELL, 96u, 1, 0);
     (void)init_panel_tabs();
     (void)init_group_tabs();
@@ -779,7 +785,7 @@ static int declare_live(rmgui_style_class_t class_id,
         live->preferred_h = rs->min_height;
         return 0;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
-        rmgui_size_t size = SHOW(rmgui_context_menu_measure)(rs);
+        rmgui_size_t size = SHOW(rmgui_context_menu_measure)(&g.menu, rs);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->text = "Copy";
         live->preferred_w = size.w;
@@ -1439,8 +1445,8 @@ static int class_hotspots(void)
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             if (push_hotspot("menu-action", MENU_LABELS[action], g.page,
                              rmgui_context_menu_action_rect(
-                                 &rs, g.specimens[g.live_specimen].rect,
-                                 (rmgui_context_menu_action_t)action)) != 0)
+                                 &g.menu, &rs, g.specimens[g.live_specimen].rect,
+                                 (size_t)action)) != 0)
                 return -1;
         return 0;
     case RMGUI_STYLE_CLASS_WINDOW:
@@ -1527,15 +1533,15 @@ static void paint_live_menu(rmgui_target_t *target, int prepare, const rmgui_lay
             actions[action] = *rs;
         else if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU,
                          SHOW(rmgui_context_menu_states)(
-                             &g.menu, (rmgui_context_menu_action_t)action),
+                             &g.menu, (size_t)action),
                          &actions[action]) != 0)
             actions[action] = menu;
     }
-    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &menu, actions, r,
+    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &g.menu, &menu, actions, r,
                                    node->clip);
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
         outline(target, prepare, inset(SHOW(rmgui_context_menu_action_rect)(
-                          &menu, r, (rmgui_context_menu_action_t)action),
+                          &g.menu, &menu, r, (size_t)action),
                       dpx(2)),
                 node->clip, (actions[action].states & RMGUI_STYLE_STATE_DISABLED) != 0
                     ? actions[action].text_disabled : g.style.colors.text_muted);
@@ -1914,7 +1920,7 @@ static void readout_window(rmgui_target_t *target, int prepare, readout_t *out)
 
 static void readout_menu(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
-    rmgui_size_t size = SHOW(rmgui_context_menu_measure)(rs);
+    rmgui_size_t size = SHOW(rmgui_context_menu_measure)(&g.menu, rs);
     rmgui_rect_t menu = live_rect();
     int action;
 
@@ -1922,7 +1928,7 @@ static void readout_menu(rmgui_target_t *target, int prepare, readout_t *out, co
             (int)SHOW(RMGUI_CONTEXT_MENU_ACTION_COUNT), size.w, size.h);
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
         rmgui_context_menu_action_t a = (rmgui_context_menu_action_t)action;
-        rmgui_rect_t r = SHOW(rmgui_context_menu_action_rect)(rs, menu, a);
+        rmgui_rect_t r = SHOW(rmgui_context_menu_action_rect)(&g.menu, rs, menu, (size_t)action);
         char states[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
         (void)rmgui_style_states_name(SHOW(rmgui_context_menu_states)(&g.menu, a),
                                       states, sizeof states);

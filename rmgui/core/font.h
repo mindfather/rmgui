@@ -167,6 +167,14 @@ typedef const rmgui_fb_t *(*rmgui_font_image_fn)(void *user, uint32_t codepoint,
  * registration belongs to one thread at a time. A NULL `font` is ignored. */
 void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *user);
 
+/* 1 for an installed cmap glyph or a non-ASCII registered colour image at
+ * font_px; 0 for missing coverage, invalid scalar, NULL/uninstalled font or
+ * font_px < 1. Joiners, selectors, paragraph controls and bidi formatting
+ * controls count as covered without a glyph. Does not substitute replacement
+ * glyphs or fill raster caches. Image callbacks must remain deterministic and
+ * read-only throughout a fallback request. */
+int rmgui_font_covers(const rmgui_font_t *font, uint32_t codepoint, int font_px);
+
 /* Width in pixels of `text[0, length)` at `font_px`, saturating at INT_MAX;
  * the distance rmgui_font_draw advances the pen over the same bytes. 0 for
  * a NULL font or text, an empty text, `font_px` < 1 or a font holding no

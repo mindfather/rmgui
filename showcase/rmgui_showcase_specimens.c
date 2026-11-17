@@ -87,7 +87,7 @@ rmgui_rect_t menu_live_rect(void)
     if (g.live_specimen < 0 ||
         resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return none;
-    return rmgui_context_menu_action_rect(&rs, g.specimens[g.live_specimen].rect,
+    return rmgui_context_menu_action_rect(&g.menu, &rs, g.specimens[g.live_specimen].rect,
                                           RMGUI_CONTEXT_MENU_ACTION_COPY);
 }
 
@@ -336,7 +336,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
         rmgui_rect_t copy = rmgui_context_menu_action_rect(
-            rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
+            &g.menu, rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
         rmgui_color_t surface = rmgui_draw_blend(bg, rs->background);
         spec->sample_x = copy.x + copy.w - 2;
         spec->sample_y = copy.y + copy.h / 2;

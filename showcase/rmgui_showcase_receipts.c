@@ -551,13 +551,17 @@ const char *rmgui_showcase_input_line(void)
         return g.line;
     }
     if (g.input.kind == RMGUI_INPUT_KIND_KEY) {
-        unsigned both = RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL;
-        key = short_name(INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
-                         (int)g.input.key, sizeof "RMGUI_INPUT_KEY_" - 1u);
-        mods = (g.input.mods & both) == both ? "SHIFT+CTRL"
-               : (g.input.mods & RMGUI_INPUT_MOD_SHIFT) != 0 ? "SHIFT"
-               : (g.input.mods & RMGUI_INPUT_MOD_CTRL) != 0  ? "CTRL"
-                                                              : "-";
+        static const char *const combinations[16] = {
+            "-", "SHIFT", "CTRL", "SHIFT+CTRL", "ALT", "SHIFT+ALT",
+            "CTRL+ALT", "SHIFT+CTRL+ALT", "META", "SHIFT+META",
+            "CTRL+META", "SHIFT+CTRL+META", "ALT+META", "SHIFT+ALT+META",
+            "CTRL+ALT+META", "SHIFT+CTRL+ALT+META"
+        };
+        key = g.input.key == RMGUI_INPUT_KEY_CHAR ? "CHAR" :
+            short_name(INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
+                (int)g.input.key, sizeof "RMGUI_INPUT_KEY_" - 1u);
+        mods = combinations[g.input.mods & (RMGUI_INPUT_MOD_SHIFT |
+            RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT | RMGUI_INPUT_MOD_META)];
     }
     if (g.input.reported)
         result = short_name(INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),

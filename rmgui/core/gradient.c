@@ -425,14 +425,15 @@ static uint16_t rmgui__gradient_angle(int64_t dx, int64_t dy)
     }
     int64_t angle = 0;
     for (int i = 0; i < 31 && y != 0; ++i) {
-        int64_t divisor = INT64_C(1) << i, old_x = x;
+        int64_t shifted_x = x >> i;
+        int64_t shifted_y = (y > 0 ? y : -y) >> i;
+        /* x stays positive; shifting magnitudes retains truncation to zero. */
+        x += shifted_y;
         if (y > 0) {
-            x += y / divisor;
-            y -= old_x / divisor;
+            y -= shifted_x;
             angle += turns[i];
         } else {
-            x -= y / divisor;
-            y += old_x / divisor;
+            y += shifted_x;
             angle -= turns[i];
         }
     }

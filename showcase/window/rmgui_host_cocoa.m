@@ -26,7 +26,7 @@
  *   input     pointer, both wheel axes (fractional and trackpad deltas
  *             accumulate to whole detents), keys, Cmd/Ctrl+A and Cmd/Ctrl+C
  *             as page commands, Cmd/Ctrl+V as a paste of the general
- *             pasteboard, Cmd+W and Cmd+Q close.
+ *             pasteboard, Cmd+W and Cmd+Q close; Option character chords use Alt.
  *   clipboard every copy the page makes becomes the general pasteboard's
  *             string.
  *   cursor    while rmgui_showcase_cursor_hidden() reads 1 (a page paints
@@ -577,6 +577,21 @@ static void key_press(NSEvent *event)
         }
         if (lower == 'v') {
             paste();
+            return;
+        }
+    }
+    if (command || control || option) {
+        uint32_t scalar = code;
+        if (code >= 0xd800 && code <= 0xdbff && [base length] > 1) {
+            unichar low = [base characterAtIndex:1];
+            if (low >= 0xdc00 && low <= 0xdfff)
+                scalar = 0x10000u + ((uint32_t)code - 0xd800u) * 1024u + low - 0xdc00u;
+        }
+        if (scalar > 0x20 && !(scalar >= 0xf700 && scalar <= 0xf8ff)) {
+            rmgui_showcase_character(scalar, mods_of(flags) |
+                (option ? RMGUI_INPUT_MOD_ALT : 0u) |
+                (command ? RMGUI_INPUT_MOD_META : 0u));
+            want_frame = 1;
             return;
         }
     }

@@ -137,8 +137,8 @@ static int parse_resize(const char *value, int *w, int *h, int *scale)
 }
 
 /*
- * `--key [shift+][ctrl+]NAME`: the key's position in rmgui_showcase_key_t,
- * with the modifier prefixes added to *mods; -1 for an unknown name.
+ * Named keys preserve rmgui_showcase_key_t; modified printable ASCII uses
+ * COUNT+codepoint internally. Prefixes set *mods; -1 means unknown.
  */
 static int key_named(const char *name, unsigned *mods)
 {
@@ -170,6 +170,12 @@ static int key_named(const char *name, unsigned *mods)
         } else if (strncmp(name, "ctrl+", 5) == 0) {
             *mods |= RMGUI_INPUT_MOD_CTRL;
             name += 5;
+        } else if (strncmp(name, "alt+", 4) == 0) {
+            *mods |= RMGUI_INPUT_MOD_ALT;
+            name += 4;
+        } else if (strncmp(name, "meta+", 5) == 0) {
+            *mods |= RMGUI_INPUT_MOD_META;
+            name += 5;
         } else {
             break;
         }
@@ -177,6 +183,9 @@ static int key_named(const char *name, unsigned *mods)
     for (i = 0; i < sizeof KEYS / sizeof KEYS[0]; ++i)
         if (strcmp(name, KEYS[i].name) == 0)
             return KEYS[i].key;
+    if ((*mods & (RMGUI_INPUT_MOD_CTRL | RMGUI_INPUT_MOD_ALT | RMGUI_INPUT_MOD_META)) &&
+        name[0] >= 0x20 && name[0] <= 0x7e && name[1] == '\0')
+        return RMGUI_SHOWCASE_KEY_COUNT + (unsigned char)name[0];
     return -1;
 }
 
@@ -736,7 +745,7 @@ static void usage(void)
             "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
             "                      [--leave] [--wheel Y|X,Y]\n"
             "                      [--advance MS] [--seed N]\n"
-            "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
+            "                      [--drag FROM TO] [--key [shift+][ctrl+][alt+][meta+]NAME]\n"
             "                      [--mods MODS] [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
             "                      [--style PATH] [--palette PATH] [--scheme NAME]\n"
@@ -770,7 +779,8 @@ static void usage(void)
             "reseeds every effect generator. Key names: tab shift_tab\n"
             "left right up down home end page_up page_down space enter\n"
             "backspace delete escape; ctrl+a and ctrl+c are the select-all and\n"
-            "copy commands. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
+            "copy commands. Modified ASCII keys (for example alt+f) send a\n"
+            "character-key chord without inserting text. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
             "for pointer events after it (shift+click). --group N opens tab N\n"
             "of the Settings window (0 SHARED, then the page's classes, last\n"
             "INTERFACE). --offer-renderer declares cpu and offers the cpu/gpu\n"
@@ -991,6 +1001,8 @@ int main(int argc, char **argv)
                 return fail("--key names an unknown key");
             if (command >= 0)
                 (void)rmgui_showcase_command(command);
+            else if (key >= RMGUI_SHOWCASE_KEY_COUNT)
+                rmgui_showcase_character((uint32_t)(key - RMGUI_SHOWCASE_KEY_COUNT), mods);
             else
                 rmgui_showcase_key(key, mods);
             if (frame() != 0)

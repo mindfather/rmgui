@@ -252,16 +252,25 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_conf_test_declared_t *d, const char *state_name)
 {
+    static const rmgui_context_menu_item_t items[] = {
+        {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+        {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+        {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+        {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+    };
+    rmgui_context_menu_t model;
+    if (rmgui_context_menu_init(&model, items, RMGUI_CONTEXT_MENU_ACTION_COUNT) != 0)
+        return 1;
     rmgui_rect_t copy =
-        rmgui_context_menu_action_rect(rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
+        rmgui_context_menu_action_rect(&model, rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
     rmgui_rect_t select_all = rmgui_context_menu_action_rect(
-        rs, r, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+        &model, rs, r, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
     rmgui_rect_t label = copy;
     rmgui_color_t bg = rmgui_conf_test_background();
     rmgui_color_t surface = rmgui_draw_blend(bg, d->background);
     rmgui_color_t face = rmgui_draw_blend(surface, d->item_background);
     int fail = 0;
-    rmgui_size_t menu = rmgui_context_menu_measure(rs);
+    rmgui_size_t menu = rmgui_context_menu_measure(&model, rs);
     int separator_y = select_all.y - (rs->separator_gap + 1) / 2;
 
     fail += rmgui_conf_test_expect_eq_int(menu.w,
@@ -289,7 +298,7 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
         int action;
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
             label = rmgui_context_menu_action_rect(
-                rs, r, (rmgui_context_menu_action_t)action);
+                &model, rs, r, (size_t)action);
             fail += rmgui_conf_test_expect_px(
                 fb, label.x + label.w - 2, label.y + label.h / 2, face, "T1",
                 "CONTEXT_MENU", state_name,

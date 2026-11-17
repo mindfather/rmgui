@@ -1404,6 +1404,12 @@ static int add_legend(int parent)
  * (x, y) in device px on that pane. Opening and closing rebuild the tree;
  * leaving the page closes it.
  */
+static const rmgui_context_menu_item_t DOCUMENT_MENU_ITEMS[] = {
+    {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 1, 0},
+    {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+    {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 1, 0},
+    {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+};
 static struct {
     int pane;
     int x, y;
@@ -1445,7 +1451,7 @@ static int add_menu(void)
 
     if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    size = SHOW(rmgui_context_menu_measure)(&rs);
+    size = SHOW(rmgui_context_menu_measure)(&menu.element, &rs);
     catcher.align_h = catcher.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
     node.preferred_w = size.w;
     node.preferred_h = size.h;
@@ -1902,11 +1908,11 @@ static void paint_menu(rmgui_target_t *target, int prepare, const rmgui_layout_s
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
         if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU,
                     SHOW(rmgui_context_menu_states)(
-                        &menu.element, (rmgui_context_menu_action_t)action),
+                        &menu.element, (size_t)action),
                     &actions[action]) != 0)
             actions[action] = rs;
     }
-    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &rs, actions, node->rect,
+    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &menu.element, &rs, actions, node->rect,
                                    node->clip);
 }
 
@@ -1946,9 +1952,8 @@ static void paint_document(rmgui_target_t *target, int prepare, size_t index, co
  * open) receives it on the rebuild and hands it back on close. */
 static int open_menu(int pane, int x, int y)
 {
-    if (SHOW(rmgui_context_menu_init)(
-            &menu.element, (1u << RMGUI_CONTEXT_MENU_ACTION_CUT) |
-                               (1u << RMGUI_CONTEXT_MENU_ACTION_PASTE)) != 0)
+    if (SHOW(rmgui_context_menu_init)(&menu.element, DOCUMENT_MENU_ITEMS,
+                                     RMGUI_CONTEXT_MENU_ACTION_COUNT) != 0)
         return 0;
     if (sel.pane != pane) {
         sel.pane = pane;
@@ -2148,7 +2153,7 @@ static int menu_hotspots(void)
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
         rmgui_context_menu_action_t a = (rmgui_context_menu_action_t)action;
         if (push_hotspot("doc-menu-action", rmgui_context_menu_action_label(a),
-                         g.page, rmgui_context_menu_action_rect(&rs, r, a)) != 0)
+                         g.page, rmgui_context_menu_action_rect(&menu.element, &rs, r, (size_t)action)) != 0)
             return -1;
     }
     return 0;

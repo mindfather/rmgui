@@ -1,1 +1,1 @@
-FX_TESTS += path
+FX_TESTS += path path_cost

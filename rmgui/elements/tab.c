@@ -509,3 +509,250 @@ void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_tab_paint_shelf_to(&target, rs, strip, clip, selected);
 }
+
+int rmgui_tab_strip_init(rmgui_tab_strip_t *s, rmgui_tab_t *tabs,
+    const char *const *labels, const uint8_t *closable, rmgui_rect_t *rects,
+    rmgui_rect_t *closes, rmgui_context_menu_item_t *menu_items,
+    size_t capacity, int tab_width, int button_width)
+{
+    rmgui_tab_strip_t value = {0};
+    if (!s || !tabs || !tabs->count || !labels || !closable || !rects ||
+        !closes || !menu_items || tabs->count > capacity ||
+        capacity > SIZE_MAX / sizeof *menu_items ||
+        capacity > SIZE_MAX / sizeof *rects || tab_width <= 0 || button_width <= 0)
+        return -1;
+    for (size_t i = 0; i < tabs->count; ++i)
+        if (!labels[i] || closable[i] > 1) return -1;
+    value.tabs = tabs; value.labels = labels; value.closable = closable;
+    value.rects = rects; value.closes = closes; value.menu_items = menu_items;
+    value.capacity = capacity; value.tab_width = tab_width;
+    value.button_width = button_width;
+    value.close_pressed = value.drag_from = value.insertion = SIZE_MAX;
+    *s = value;
+    return 0;
+}
+
+static void strip_geometry(rmgui_tab_strip_t *s)
+{
+    rmgui_tab_t *tabs = s->tabs;
+    int overflow = tabs->count > tabs->visible_count;
+    int x = s->bounds.x + (overflow ? s->button_width : 0);
+    int close_width = s->button_width < s->tab_width / 2 ?
+        s->button_width : s->tab_width / 2;
+    for (size_t i = 0; i < tabs->visible_count; ++i) {
+        size_t index = tabs->first_visible + i;
+        s->rects[i] = (rmgui_rect_t){x, s->bounds.y, s->tab_width, s->bounds.h};
+        s->closes[i] = (rmgui_rect_t){x + s->tab_width - close_width,
+            s->bounds.y, s->closable[index] ? close_width : 0, s->bounds.h};
+        x += s->tab_width;
+    }
+}
+
+int rmgui_tab_strip_layout(rmgui_tab_strip_t *s, rmgui_rect_t rect)
+{
+    size_t visible;
+    int64_t available;
+    if (!s || !s->tabs || s->tabs->count > s->capacity ||
+        rect.w <= 0 || rect.h <= 0 || s->tab_width <= 0 || s->button_width <= 0 ||
+        (int64_t)rect.x + rect.w > INT_MAX ||
+        (int64_t)rect.y + rect.h > INT_MAX) return -1;
+    available = rect.w;
+    if ((int64_t)s->tabs->count * s->tab_width > available)
+        available -= 3 * (int64_t)s->button_width;
+    if (available < s->tab_width) return -1;
+    visible = (size_t)(available / s->tab_width);
+    s->bounds = rect;
+    rmgui_tab_viewport(s->tabs, visible);
+    s->previous = s->next = s->list = (rmgui_rect_t){0, 0, 0, 0};
+    if (s->tabs->visible_count < s->tabs->count) {
+        int w = s->button_width;
+        s->previous = (rmgui_rect_t){rect.x, rect.y, w, rect.h};
+        s->next = (rmgui_rect_t){rect.x + rect.w - 2 * w, rect.y, w, rect.h};
+        s->list = (rmgui_rect_t){rect.x + rect.w - w, rect.y, w, rect.h};
+    } else s->menu_open = 0;
+    for (size_t i = 0; i < s->tabs->count; ++i)
+        s->menu_items[i] = (rmgui_context_menu_item_t){s->labels[i], (int)i,
+            s->tabs->disabled[i], 0};
+    if (!s->menu_open &&
+        rmgui_context_menu_init(&s->menu, s->menu_items, s->tabs->count) != 0)
+        return -1;
+    strip_geometry(s);
+    return 0;
+}
+
+int rmgui_tab_strip_scroll(rmgui_tab_strip_t *s, int delta)
+{
+    int64_t first;
+    size_t last;
+    if (!s || !s->tabs || s->bounds.w <= 0) return -1;
+    last = s->tabs->count - s->tabs->visible_count;
+    first = (int64_t)s->tabs->first_visible + delta;
+    if (first < 0) first = 0;
+    if ((uint64_t)first > last) first = (int64_t)last;
+    s->tabs->first_visible = (size_t)first;
+    strip_geometry(s);
+    return 0;
+}
+
+static size_t strip_hit(const rmgui_tab_strip_t *s, const rmgui_rect_t *rects,
+    int x, int y)
+{
+    for (size_t i = 0; i < s->tabs->visible_count; ++i)
+        if (contains(rects[i], x, y)) return s->tabs->first_visible + i;
+    return SIZE_MAX;
+}
+
+static void strip_marker(rmgui_tab_strip_t *s, int x)
+{
+    rmgui_tab_t *tabs = s->tabs;
+    size_t insertion = tabs->first_visible;
+    int marker_x = s->rects[0].x;
+    for (size_t i = 0; i < tabs->visible_count; ++i) {
+        rmgui_rect_t r = s->rects[i];
+        if ((int64_t)x < (int64_t)r.x + r.w / 2) break;
+        insertion = tabs->first_visible + i + 1;
+        marker_x = r.x + r.w;
+    }
+    s->insertion = insertion;
+    s->marker = (rmgui_rect_t){marker_x - 1, s->bounds.y, 2, s->bounds.h};
+}
+
+int rmgui_tab_strip_input(rmgui_tab_strip_t *s, rmgui_rect_t popup,
+    const rmgui_style_resolved_t *style, const rmgui_input_t *in,
+    rmgui_input_result_t *out, rmgui_tab_event_t *event)
+{
+    rmgui_input_result_t r = {0};
+    rmgui_tab_event_t e = {RMGUI_TAB_EVENT_NONE, 0, 0};
+    rmgui_tab_t *tabs;
+    if (!s || !s->tabs || !in || !out || !event || s->bounds.w <= 0) return -1;
+    tabs = s->tabs;
+    if (tabs->states & RMGUI_STYLE_STATE_DISABLED) {
+        s->drag_from = s->close_pressed = SIZE_MAX;
+        s->dragging = s->menu_open = 0;
+        s->marker.w = 0;
+        r = rmgui_tab_input(tabs, s->rects, in);
+        *out = r; *event = e; return 0;
+    }
+    if (s->menu_open && style) {
+        r = rmgui_context_menu_input(&s->menu, style, popup, in);
+        if (r.kind == RMGUI_INPUT_RESULT_ACTION) {
+            s->menu_open = 0;
+            if (rmgui_tab_select(tabs, (size_t)r.value, 0, RMGUI_TAB_FOCUS_KEEP, NULL) != 0)
+                return -1;
+            strip_geometry(s);
+            r.kind = RMGUI_INPUT_RESULT_CHANGE;
+        } else if (r.kind == RMGUI_INPUT_RESULT_CANCEL) s->menu_open = 0;
+        if (r.consumed) { *out = r; *event = e; return 0; }
+    }
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+        int x = in->u.pointer.x, y = in->u.pointer.y;
+        if (contains(s->previous, x, y) || contains(s->next, x, y)) {
+            if (rmgui_tab_strip_scroll(s, contains(s->next, x, y) ? 1 : -1) != 0)
+                return -1;
+            r = result(RMGUI_INPUT_RESULT_NONE, 0, 1); r.repaint = 1;
+        } else if (contains(s->list, x, y)) {
+            s->menu_open ^= 1;
+            r = result(s->menu_open ? RMGUI_INPUT_RESULT_OPEN :
+                RMGUI_INPUT_RESULT_CANCEL, 0, 1); r.repaint = 1;
+        } else {
+            size_t hit = strip_hit(s, s->rects, x, y);
+            if (hit != SIZE_MAX && !tabs->disabled[hit]) {
+                s->close_pressed = strip_hit(s, s->closes, x, y);
+                s->drag_from = s->close_pressed == SIZE_MAX ? hit : SIZE_MAX;
+                s->drag_x = x;
+                r = s->close_pressed != SIZE_MAX ?
+                    result(RMGUI_INPUT_RESULT_NONE, 0, 1) :
+                    rmgui_tab_input(tabs, s->rects, in);
+                r.captured = 1;
+            } else r = rmgui_tab_input(tabs, s->rects, in);
+        }
+    } else if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE && s->drag_from != SIZE_MAX) {
+        int64_t distance = (int64_t)in->u.pointer.x - s->drag_x;
+        if (distance >= 4 || distance <= -4) s->dragging = 1;
+        if (s->dragging) strip_marker(s, in->u.pointer.x);
+        r = result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+        r.captured = r.repaint = 1;
+    } else if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
+        if (s->dragging) {
+            if (s->insertion != s->drag_from && s->insertion != s->drag_from + 1)
+                e = (rmgui_tab_event_t){RMGUI_TAB_EVENT_REORDER,
+                    s->drag_from, s->insertion};
+            tabs->pressed = RMGUI_TAB_NONE;
+            r = result(RMGUI_INPUT_RESULT_NONE, 0, 1); r.repaint = 1;
+        } else if (s->close_pressed != SIZE_MAX) {
+            size_t hit = strip_hit(s, s->closes, in->u.pointer.x, in->u.pointer.y);
+            if (hit == s->close_pressed && !tabs->disabled[hit])
+                e = (rmgui_tab_event_t){RMGUI_TAB_EVENT_CLOSE, hit, hit};
+            r = result(RMGUI_INPUT_RESULT_NONE, 0, 1); r.repaint = 1;
+        } else r = rmgui_tab_input(tabs, s->rects, in);
+        s->drag_from = s->close_pressed = SIZE_MAX;
+        s->dragging = 0; s->marker.w = 0;
+    } else if (in->kind == RMGUI_INPUT_KIND_AUX_PRESS && in->u.aux.button == 2) {
+        size_t hit = strip_hit(s, s->rects, in->u.aux.x, in->u.aux.y);
+        if (hit != SIZE_MAX && s->closable[hit] && !tabs->disabled[hit]) {
+            e = (rmgui_tab_event_t){RMGUI_TAB_EVENT_CLOSE, hit, hit};
+            r = result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+        }
+    } else if (in->kind == RMGUI_INPUT_KIND_WHEEL &&
+        contains(s->bounds, in->u.wheel.x, in->u.wheel.y)) {
+        int delta = in->u.wheel.notches_x ? in->u.wheel.notches_x : in->u.wheel.notches_y;
+        if (rmgui_tab_strip_scroll(s, delta) != 0) return -1;
+        r = result(RMGUI_INPUT_RESULT_NONE, 0, 1); r.repaint = 1;
+    } else {
+        r = rmgui_tab_input(tabs, s->rects, in);
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_LEAVE ||
+            in->kind == RMGUI_INPUT_KIND_FOCUS_OUT ||
+            (in->kind == RMGUI_INPUT_KIND_KEY && in->u.key.key == RMGUI_INPUT_KEY_ESCAPE)) {
+            s->drag_from = s->close_pressed = SIZE_MAX;
+            s->dragging = s->menu_open = 0; s->marker.w = 0;
+        }
+    }
+    if (r.kind == RMGUI_INPUT_RESULT_CHANGE) strip_geometry(s);
+    *out = r; *event = e;
+    return 0;
+}
+
+static void strip_control(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_style_resolved_t *style, rmgui_rect_t rect,
+    rmgui_rect_t clip, const char *label)
+{
+    if (rect.w <= 0) return;
+    rmgui_paint_box_clipped_to(target, rect, clip, style);
+    rmgui_paint_text_to(target, font, rect, clip, rect.x + style->padding_x,
+        rect.y + (rect.h - style->line_height) / 2, label, strlen(label),
+        style->font_px, style->text);
+}
+
+void rmgui_tab_strip_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_tab_strip_t *s, const rmgui_style_resolved_t *styles,
+    const rmgui_style_resolved_t *controls, rmgui_rect_t clip)
+{
+    if (!target || !s || !styles || !controls) return;
+    clip = rmgui_rect_intersect(clip, s->bounds);
+    for (size_t i = 0; i < s->tabs->visible_count; ++i) {
+        size_t index = s->tabs->first_visible + i;
+        rmgui_rect_t text_rect = s->rects[i];
+        rmgui_paint_box_clipped_to(target, text_rect, clip, &styles[index]);
+        text_rect.w -= s->closes[i].w;
+        rmgui_paint_text_to(target, font, text_rect, clip,
+            text_rect.x + styles[index].padding_x,
+            text_rect.y + (text_rect.h - styles[index].line_height) / 2,
+            s->labels[index], strlen(s->labels[index]), styles[index].font_px,
+            styles[index].text);
+        strip_control(target, font, controls, s->closes[i], clip, "x");
+    }
+    strip_control(target, font, controls, s->previous, clip, "<");
+    strip_control(target, font, controls, s->next, clip, ">");
+    strip_control(target, font, controls, s->list, clip, "v");
+    if (s->dragging)
+        rmgui__paint_rule_to(target, s->marker.x, s->marker.y, s->marker.w,
+            s->marker.h, clip, controls->text);
+}
+
+void rmgui_tab_strip_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+    const rmgui_tab_strip_t *s, const rmgui_style_resolved_t *styles,
+    const rmgui_style_resolved_t *controls, rmgui_rect_t clip)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_tab_strip_paint_to(&target, font, s, styles, controls, clip);
+}

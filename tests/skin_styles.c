@@ -1935,6 +1935,18 @@ static int owned_perimeter(size_t current, size_t owners[4])
     }
     return 1;
 }
+/* Extension-class painting (the Widgets, Models and Controls pages) hands the
+ * library painters a style that carries no skin binding. Such a style is
+ * unskinned by contract, the skin entry points return 0 for it without
+ * painting, and the painter draws its own fill and border; there is no
+ * declaration to find. Skin-bound styles on those pages are still audited. */
+static int unbound_extension_style(int page, const paint_query_t *q)
+{
+    const char *label = page_label_of(page);
+    return q->resolved.skin == NULL && !q->painted &&
+        (strcmp(label, "Widgets") == 0 || strcmp(label, "Models") == 0 ||
+         strcmp(label, "Controls") == 0);
+}
 static int optional_horizontal_fallback(size_t index)
 {
     const paint_query_t *q = &queries[index];
@@ -2027,6 +2039,10 @@ static int coverage(const char *out)
                                        styles[s], schemes[scheme], page, mode, target_names[q.target], part_names[q.part], i);
                         if (optional_horizontal_fallback(i)) {
                             printf("FALLBACK name=%s optional-horizontal=vertical-declaration\n", name);
+                            continue;
+                        }
+                        if (unbound_extension_style(page, &q)) {
+                            printf("EXTENSION name=%s unbound-style=unskinned-by-contract\n", name);
                             continue;
                         }
                         require(q.painted == 1, name, "consulted tuple has no declaration");

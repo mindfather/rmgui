@@ -239,6 +239,22 @@ void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *
     state->image_user = user;
 }
 
+int rmgui_font_covers(const rmgui_font_t *font, uint32_t cp, int font_px)
+{
+    const font_state_t *state;
+    if (!font || font_px < 1 || cp > 0x10ffffu ||
+        (cp >= 0xd800u && cp <= 0xdfffu)) return 0;
+    state = (const font_state_t *)(const void *)font->bytes;
+    if (!rmgui__font_has_face(&state->face)) return 0;
+    if (cp == 9 || cp == 10 || cp == 13 || cp == 0x200du ||
+        cp == 0x200eu || cp == 0x200fu || cp == 0x61cu ||
+        cp == 0x85u || cp == 0x2029u || (cp >= 0x1cu && cp <= 0x1eu) ||
+        (cp >= 0xfe00u && cp <= 0xfe0fu) || (cp >= 0xe0100u && cp <= 0xe01efu) ||
+        (cp >= 0x202au && cp <= 0x202eu) || (cp >= 0x2066u && cp <= 0x2069u)) return 1;
+    if (cp > 127 && state->image && state->image(state->image_user, cp, font_px)) return 1;
+    return stbtt_FindGlyphIndex(&state->face.font, (int)cp) != 0;
+}
+
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
 {
     if (font == NULL)

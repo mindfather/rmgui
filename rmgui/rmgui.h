@@ -158,6 +158,39 @@
 #if __has_include("field.h")
 #include "field.h"
 #endif
+#if __has_include("combo.h")
+#include "combo.h"
+#endif
+#if __has_include("datepicker.h")
+#include "datepicker.h"
+#endif
+#if __has_include("colorpicker.h")
+#include "colorpicker.h"
+#endif
+#if __has_include("toast.h")
+#include "toast.h"
+#endif
+#if __has_include("richtext.h")
+#include "richtext.h"
+#endif
+#if __has_include("splitter.h")
+#include "splitter.h"
+#endif
+#if __has_include("tooltip.h")
+#include "tooltip.h"
+#endif
+#if __has_include("toggle.h")
+#include "toggle.h"
+#endif
+#if __has_include("spinbox.h")
+#include "spinbox.h"
+#endif
+#if __has_include("toolbar.h")
+#include "toolbar.h"
+#endif
+#if __has_include("menubar.h")
+#include "menubar.h"
+#endif
 #if __has_include("context_menu.h")
 #include "context_menu.h"
 #endif
@@ -262,6 +295,31 @@
 #include "target_native_effects.h"
 #endif
 
+#if __has_include("model.h")
+#include "model.h"
+#endif
+#if __has_include("tree.h")
+#include "tree.h"
+#endif
+#if __has_include("table.h")
+#include "table.h"
+#endif
+#if __has_include("bidi.h")
+#include "bidi.h"
+#endif
+#if __has_include("fallback.h")
+#include "fallback.h"
+#endif
+#if __has_include("shaper.h")
+#include "shaper.h"
+#endif
+#if __has_include("text_shape.h")
+#include "text_shape.h"
+#endif
+#if __has_include("a11y_shaped_text.h")
+#include "a11y_shaped_text.h"
+#endif
+
 /* Optional GPU declarations require the host's Sokol types first. Defining
  * RMGUI_NATIVE_GPU to zero omits the native declarations from this umbrella. */
 #if defined(SOKOL_GFX_INCLUDED)
@@ -275,14 +333,14 @@
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 10
-#define RMGUI_VERSION_PATCH 1
-#define RMGUI_VERSION_STRING "0.10.1"
+#define RMGUI_VERSION_MINOR 11
+#define RMGUI_VERSION_PATCH 0
+#define RMGUI_VERSION_STRING "0.11.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly, or a public symbol is removed.
  * Headers and archive agree exactly when rmgui_abi_version() == RMGUI_ABI_VERSION. */
-#define RMGUI_ABI_VERSION 10
+#define RMGUI_ABI_VERSION 11
 
 /* The version the linked archive was built as: a static NUL-terminated
  * "MAJOR.MINOR.PATCH" string, never NULL. */

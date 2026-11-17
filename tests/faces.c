@@ -1156,6 +1156,12 @@ static void check_disabled_refusal(void)
     rmgui_dropdown_t dd;
     rmgui_tab_t tab;
     rmgui_context_menu_t menu;
+    const rmgui_context_menu_item_t menu_items[] = {
+        {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+        {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+        {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+        {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+    };
     const rmgui_tab_item_t items[2] = {{1, 101, 0}, {2, 102, 0}};
     const rmgui_rect_t halves[2] = {{WIDGET.x, WIDGET.y, WIDGET.w / 2, 12},
                                     {WIDGET.x + WIDGET.w / 2, WIDGET.y,
@@ -1188,7 +1194,7 @@ static void check_disabled_refusal(void)
                rmgui_dropdown_init(&dd, 2, 2, 0) == 0 &&
                rmgui_tab_init(&tab, items, 2, (uint64_t[2]){0},
                           (uint8_t[2]){0}, 2, 0) == 0 &&
-               rmgui_context_menu_init(&menu, 0u) == 0,
+               rmgui_context_menu_init(&menu, menu_items, RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0,
            "disabled fixtures init");
     slider.states = RMGUI_STYLE_STATE_DISABLED;
     choice.states = RMGUI_STYLE_STATE_DISABLED;

@@ -70,6 +70,90 @@ New modules add `modules.d/<name>.mk` (appending to `RMGUI_MODULES` and
 defining `RMGUI_MOD_<name>_SRCS`, `_HEADERS`, `_PRIVATE`, `_DEPS` and, for
 tests, `modules.d/tests/<name>.mk`).
 
+### Composed widgets
+
+`combo.h`, `datepicker.h`, `colorpicker.h`, `toast.h` and `richtext.h` are
+independent element modules. Their painters accept caller-resolved extension
+classes; they add no built-in style classes. The Widgets showcase composes
+them with a 5,000-entry quest selector and an editable Markdown help pane.
+
+- A combo borrows an existing single-line field, immutable entry strings,
+  match indices and a separate committed-text buffer. Matching is bytewise,
+  locale-free prefix/substring matching unless the caller supplies a matcher.
+- Calendar years are Gregorian 1–9999. Serial days are relative to 1970-01-01;
+  localization, week start and today belong to the caller. A completed range
+  refuses if any date inside it is disabled.
+- Colour conversion uses encoded RGBA, without gamma correction. HSV units
+  are tenths of a degree and tenths of a percent; RGB–HSV–RGB differs by at
+  most one byte per channel. The host handles eyedropper requests.
+- Toasts borrow FIFO slots and message strings. Only visible, unhovered
+  notifications age; queued items wait. Stack extents fit signed Q16 pixels
+  (32767 pixels). Reduced motion snaps the caller-owned reflow springs.
+- Rich text borrows UTF-8, styled spans, paragraphs, fonts and a complete
+  caller-owned line cache. Selection/copy offsets are UTF-8 bytes. Its small
+  Markdown helper is intentionally not CommonMark; source and output buffers
+  must remain disjoint.
+
+Capacity failures refuse instead of allocating or truncating output. Counts
+returned in input events fit `int`; field byte ceilings remain those of
+`field.h`. See each header for the operation's transactional boundaries.
+
+
+### Dashboard controls
+
+`splitter`, `tooltip`, `toggle`, `spinbox`, `toolbar` and `menubar` are separate
+modules. The Controls dashboard composes nested panes, a field-backed integer
+and fixed-point editor, an overflowing toolbar and a forty-tab strip.
+
+- Splitters borrow pane constraints, sizes and scratch. Resizing preserves
+  collapsed panes and distributes flexible space proportionally; integer
+  remainders go to earlier eligible panes. Hosts supply independent state for
+  nested splitters and translate resize-cursor requests through host services.
+- Tooltip groups arbitrate one visible tooltip and advance only with supplied
+  millisecond deltas. Keep group/state addresses stable while associated.
+  Placement flips/shifts inside host bounds; rich hooks share the paint target.
+- Toggles animate through integer motion springs; reduced motion is immediate.
+  Spin boxes retain committed integer units of `10^-decimals` while the real
+  field holds an editable draft. Re-layout after input/value changes. Enter
+  commits valid text; Escape and invalid commits restore the committed value.
+- Toolbar items, geometry and overflow models are caller storage. Adjacent
+  equal nonzero groups move together. Menubars borrow top-level and popup
+  arrays; Alt mnemonics and arrow traversal share generic context-menu input.
+  Context menus require explicit item models: labels, command values,
+  disabled bytes and separator placement belong to the caller.
+- `rmgui_tab_strip_t` extends the base tab model with caller-owned label,
+  close-geometry and menu arrays. Close/reorder events request host model
+  changes; they never mutate identities. Rebind after applying those changes.
+  Result indices fit `int`; geometry extents fit `int`. Storage exhaustion
+  refuses instead of allocating. Painter styles are caller-resolved extension
+  classes, without adding built-in classes.
+
+### Indexed models
+
+`model.h` borrows indexed access, stable-ID lookup and optional prefix-height
+callbacks; fixed heights need no prefix array. Call the field-level row mark
+functions after editing data, then synchronize retained selection by identity.
+`list_row.h` retains the independently usable row element and its painters;
+its virtual list view paints visible model rows through those same painters,
+with selection/focus in caller-owned view state. `tree.h` and `table.h` share
+that visible window and row implementation. Selection
+uses caller-owned hash slots (two slots per selected identity, or one slot
+for a single identity); exhaustion refuses the entire selection change.
+Tree callbacks own the visible preorder projection and atomically load or
+refuse children. Supply sibling positions/counts for tree accessibility.
+Bulk expansion returns 0 when complete, +1 with an explicit committed callback
+count if work stops at its budget or a later callback refuses, and -1 only
+before any mutation (outputs unchanged). A +1 result is not completion.
+Table column arrays own widths, constraints and optional visual order; sort
+and reorder results ask the caller to update its data, not a reconciler.
+Models use `size_t` row indices, uint64 identities except `UINT64_MAX`, and
+signed 64-bit cumulative pixel heights. Accessibility metadata fits uint32.
+Resolve user-registered tree/table/header extension classes, then convert their
+eight named properties with `rmgui_model_style`; no builtin class is added.
+The Models showcase exposes lazy loading, live insertion/removal, selection,
+keyboard/type-ahead input, header resizing/sorting and accessibility actions.
+
+
 ### Style configuration
 
 `style` owns plain snapshots, typed schema access, extension classes, schemes
@@ -213,7 +297,10 @@ caller-provided command and point arrays. Fill handles nonconvex and
 self-intersecting contours with nonzero or even-odd winding; stroke supports
 butt, round and square caps, miter/round/bevel joins, and signed-offset dash
 arrays. Callers provide flattened-vertex, stroke-geometry and scanline-crossing
-scratch. Exhaustion refuses before pixels change. Curves use deterministic
+scratch. Crossing storage needs one `rmgui_draw_crossing_t` per vertex,
+including its Y schedule and persistent crossing-order workspace; size it
+with `sizeof`, not a fixed byte stride. Exhaustion refuses before pixels
+change. Curves use deterministic
 integer subdivision and the same Q8 rounding and 16×16 sample grid as
 `draw_aa`; the header specifies the flattening tolerance and Q16 range.
 Target variants snapshot flattened geometry; submit scratch holds the
@@ -422,6 +509,32 @@ insufficient scratch returns `-1` with the output unchanged. An exact prefix
 provider needs no scratch (`NULL, 0`), including for layout ellipsis.
 Retained paragraph line-array exhaustion likewise refuses rather than
 truncating. Text fields retain their separate editable-buffer capacity.
+
+Optional `bidi`, `fallback` and `shaping` modules provide the explicit
+`text_shape.h` pipeline; legacy font/text calls are unchanged. Unicode 17.0.0
+UAX #9 resolves embeddings, isolates, brackets and per-line visual ordering.
+Fonts are borrowed in priority order, with complete-cluster coverage, optional
+sticky preference and a host resolver. `rmgui_shaper_t` accepts a borrowed
+UTF-8 run, script, direction and language and returns face glyph ids, logical
+byte clusters and integer positions into caller storage. The built-in adapter
+preserves Latin cmap/kerning rounding; Arabic joining and complex scripts need
+a host shaper such as HarfBuzz, which is not bundled.
+
+`rmgui_text_options_t` borrows all workspace arrays. Capacity exhaustion returns
+`-1` without publishing a result; workspace contents may change even on refusal.
+Prepare shaped layouts for their CPU/record target before painting; shaping and
+painting allocate nothing, while glyph preparation uses the existing raster
+cache. Carets carry boundary affinity; logical arrows skip whole clusters and
+visual arrows follow reordered edges. Selection returns caller-owned lists of
+visual rectangles, while offsets remain logical UTF-8 bytes. The optional
+`a11y_text` module exposes the same mapping through `a11y_shaped_text.h`.
+Fields opt in through `rmgui_field_t.text_options` and borrow selection-rectangle
+storage; hint and IME composition use a separate auxiliary workspace.
+The 65,534-byte field ceiling remains. Check every layout result: a refused
+shaping call leaves the result struct unchanged but invalidates borrowed
+workspace content, including previously returned shaped results.
+The SHAPING showcase generates its RTL box font in caller storage and
+demonstrates fallback, mirroring and a host `fi` ligature adapter.
 
 Paragraph layouts using `rmgui_font_metrics_measure_layout` publish their
 caller-owned `rmgui_font_metrics_t` cache in the snapshot. Paragraph painting
@@ -708,13 +821,13 @@ scratch is sized for the model and target dimensions.
 
 ## Running the showcase
 
-The top bar groups 30 pages by purpose, independently of their implementation:
+The top bar groups pages by purpose, independently of their implementation:
 
 * **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
   CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY, PROGRESS, SKINS.
 * **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT,
   Desktop Environment, INPUT, Image formats, Layout storage / damage,
-  Style config, Accessibility, Motion tracks.
+  Style config, Accessibility, Motion tracks, Widgets, SHAPING, Models, Controls.
 
 Related demonstrations share page-local view controls:
 
@@ -757,6 +870,13 @@ magick -size 2560x1600 -depth 8 rgba:input-200.rgba input-200.png
 Script `--click`, `--drag`, `--press` and `--advance` before `--sheet` to
 capture the resulting interaction state. Use `--receipt` to discover
 control hotspot names and `--help` for the complete CLI contract.
+
+Modified character shortcuts use `rmgui_showcase_character(codepoint, mods)`,
+not text insertion. CLI `--key alt+f` opens Controls' File menu without first
+focusing it; Alt+E and Alt+V select the other menus. Native window hosts and
+both browser presenters forward the same character-key events (Option is
+Alt on macOS). Named `--key` navigation and UTF-8 `--text` retain their
+separate contracts. Browser exports derive from the showcase header.
 
 Desktop Environment is a desktop with draggable Volume, Notifications, Bug report and
 Settings windows. Its globe, volume, bell, bug and gear use the CPU mesh

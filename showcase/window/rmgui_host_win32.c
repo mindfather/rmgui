@@ -21,7 +21,7 @@
  *             where Windows offers it, followed on WM_DPICHANGED.
  *   input     mouse, both wheels, keys (WM_KEYDOWN for the showcase keys,
  *             WM_CHAR / WM_UNICHAR for text), Ctrl+A / Ctrl+C as page
- *             commands, Ctrl+V as a paste of the clipboard.
+ *             commands, Ctrl+V pastes; WM_SYSKEYDOWN forwards Alt mnemonics.
  *   clipboard every copy the page makes goes to the clipboard as
  *             CF_UNICODETEXT.
  *   cursor    while rmgui_showcase_cursor_hidden() reads 1 (a page paints
@@ -639,6 +639,14 @@ static void key_down(WPARAM vk)
         paste();
         return;
     }
+    if ((ctrl || alt || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) &&
+        ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9'))) {
+        unsigned mods = key_mods() | (alt ? RMGUI_INPUT_MOD_ALT : 0u) |
+            ((GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) ? RMGUI_INPUT_MOD_META : 0u);
+        rmgui_showcase_character((uint32_t)vk, mods);
+        want_frame = 1;
+        return;
+    }
     key = key_of(vk);
     if (key < 0)
         return;
@@ -817,6 +825,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         return 0;
     case WM_MOUSEWHEEL: wheel(window, lparam, GET_WHEEL_DELTA_WPARAM(wparam), 0); return 0;
     case WM_MOUSEHWHEEL: wheel(window, lparam, GET_WHEEL_DELTA_WPARAM(wparam), 1); return 0;
+    case WM_SYSKEYDOWN:
+        if ((wparam >= 'A' && wparam <= 'Z') || (wparam >= '0' && wparam <= '9')) {
+            key_down(wparam);
+            return 0;
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
+    case WM_SYSCHAR:
+        if (wparam >= 0x20 && wparam <= 0x7e) return 0;
+        return DefWindowProcW(window, message, wparam, lparam);
     case WM_KEYDOWN: key_down(wparam); return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP:

@@ -1,5 +1,6 @@
-/* list_row.h — the list row element: a column of selectable rows, each a
- * row face plus its label. */
+/* A list row is an independently styled/selectable element. A list view is a
+ * virtual column of these rows over an indexed model; its selection, focus
+ * and scroll window live in separate caller-owned rmgui_model_view_t state. */
 #ifndef RMGUI_LIST_ROW_H
 #define RMGUI_LIST_ROW_H
 
@@ -91,5 +92,46 @@ rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
 rmgui_input_result_t rmgui_list_row_input(rmgui_list_row_t *self,
                                           const rmgui_rect_t *rows,
                                           const rmgui_input_t *in);
+
+/* Virtual lists borrow the indexed model; existing single-row painters above
+ * retain their byte-for-byte face/label contract. */
+#include "model.h"
+#include "style_ext.h"
+/* Resolved view colours. Extension classes use properties background, text,
+ * border, selected, alternate, focus, padding and font-size. A caller may
+ * register any class names; no new builtin style class is reserved. */
+typedef struct {
+    rmgui_color_t background, text, border, selected, alternate, focus;
+    int padding, font_px;
+} rmgui_model_style_t;
+/* Converts the eight named extension properties; all must exist with COLOR,
+ * LENGTH kinds respectively. Failure leaves output unchanged. */
+int rmgui_model_style(const rmgui_style_ext_resolved_t *, rmgui_model_style_t *);
+/* Hooks paint only inside clip. icon=0 conventionally means no icon; a NULL
+ * icon hook reserves no icon space. A row hook replaces default text/icon
+ * content, not selection/alternating backgrounds or the focus ring. */
+typedef void (*rmgui_model_icon_paint_fn)(void *, rmgui_target_t *,
+    uint64_t icon, rmgui_rect_t, rmgui_rect_t);
+typedef void (*rmgui_model_row_paint_fn)(void *, rmgui_target_t *, rmgui_font_t *,
+    const rmgui_model_row_t *, size_t row, size_t column,
+    rmgui_rect_t, rmgui_rect_t, const rmgui_model_style_t *);
+typedef struct {
+    void *user;
+    rmgui_model_icon_paint_fn icon;
+    rmgui_model_row_paint_fn row;
+} rmgui_model_painter_t;
+/* Paints only visible rows; no allocation or implicit glyph preparation.
+ * NULL/invalid inputs refuse (-1); callbacks must not mutate the model.
+ * Accessor/record errors may leave a painted prefix; discard failed RECORD
+ * streams. CPU and RECORD emit the same clipped primitives. */
+int rmgui_list_view_paint_to(rmgui_target_t *, rmgui_font_t *,
+    rmgui_model_view_t *, const rmgui_model_style_t *,
+    rmgui_rect_t, rmgui_rect_t, const rmgui_model_painter_t *);
+/* Paint a single model cell with the same list background/content semantics.
+ * Used by table/tree and custom painters; depth is not applied here. */
+void rmgui_list_view_cell_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_model_view_t *, const rmgui_model_style_t *,
+    const rmgui_model_row_t *, size_t row, size_t column,
+    rmgui_rect_t, rmgui_rect_t, const rmgui_model_painter_t *);
 
 #endif /* RMGUI_LIST_ROW_H */

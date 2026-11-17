@@ -12,6 +12,8 @@
 #   <dir>/licenses/stb_image-LICENSE        stb_image (MIT or public domain),
 #                                           in librmgui.a; the license block
 #                                           of the header
+#   <dir>/licenses/unicode-LICENSE.txt     Unicode data (Unicode License V3),
+#                                           in bidi, verbatim
 #   <dir>/rmgui.target                      key=value lines, see below
 #
 # usage: stage-meta.sh <dir> <target> <cc> <compile flags> [<link flags>]
@@ -73,6 +75,7 @@ toolchain=$($cc --version | sed -n 1p)
 mkdir -p "$dir/licenses"
 cp LICENSE "$dir/licenses/LICENSE"
 cp vendor/ckdl/COPYING "$dir/licenses/ckdl-COPYING"
+cp assets/unicode/UNICODE-LICENSE.txt "$dir/licenses/unicode-LICENSE.txt"
 sed -n '/^This software is available under 2 licenses/,$p' \
     vendor/stb/stb_truetype.h | sed '$d' > "$dir/licenses/stb_truetype-LICENSE"
 [ -s "$dir/licenses/stb_truetype-LICENSE" ] ||
@@ -98,7 +101,7 @@ include=include
 headers=include/rmgui/rmgui.h
 libraries=librmgui.a libckdl.a -lm
 consumer_link_flags=$link_flags
-licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE licenses/stb_image-LICENSE licenses/sokol_gfx-LICENSE
+licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE licenses/stb_image-LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
 sokol_gfx_commit=ba938930bd77e7ebcbe3871740a3e0c9d00c96c0
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader

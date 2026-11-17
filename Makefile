@@ -122,6 +122,7 @@ RMGUI_WINDOWS_CFLAGS = $(RMGUI_CFLAGS) -DKDL_STATIC_LIB
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
                  vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
+                 assets/unicode/UNICODE-LICENSE.txt \
                  tools/stage-meta.sh rmgui.mk
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
@@ -226,6 +227,10 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_style_config.c \
     showcase/rmgui_showcase_page_a11y.c \
     showcase/rmgui_showcase_page_taskbar.c \
+    showcase/rmgui_showcase_page_widgets.c \
+    showcase/rmgui_showcase_page_shaping.c \
+    showcase/rmgui_showcase_page_models.c \
+    showcase/rmgui_showcase_page_controls.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
@@ -914,6 +919,11 @@ check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
+	@set -e; for dir in $(N) $(W) $(E) $(X) $(M) $(S); do \
+	    cmp assets/unicode/UNICODE-LICENSE.txt $$dir/licenses/unicode-LICENSE.txt; \
+	    grep -Eq '^licenses=(.* )?licenses/unicode-LICENSE\.txt( |$$)' \
+	        $$dir/rmgui.target; \
+	done
 
 # The module registry (rmgui.mk) against the code: the declared dependency
 # graph is a DAG that covers every cross-module reference, subsets build and

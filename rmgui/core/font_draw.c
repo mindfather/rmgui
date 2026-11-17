@@ -962,3 +962,116 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
     return 1;
 }
 
+int rmgui__font_prepare_glyph(rmgui_font_t *font, rmgui_target_t *target,
+    uint32_t index, int px)
+{
+    if (!font || !target || px < 1) return -1;
+    font_state_t *state = (font_state_t *)(void *)font->bytes;
+    if (!rmgui__font_has_face(&state->face) || index >= (uint32_t)state->face.font.numGlyphs) return -1;
+    if (target->kind != RMGUI_TARGET_CPU &&
+        rmgui_font_prepare_to(font, target, "", 0, px) != 0) return -1;
+    if (target->kind != RMGUI_TARGET_CPU &&
+        recorded_glyph(state, target, (uint16_t)index, px) != UINT32_MAX) return 0;
+    const cached_glyph_t *g = glyph_get(state, (uint16_t)index, px);
+    if (!g) { rmgui_target_refuse(target, "shaped glyph raster failure"); return -1; }
+    if (target->kind == RMGUI_TARGET_CPU) return 0;
+    const unsigned char *coverage = g->standalone;
+    int stride = g->width;
+    if (g->width && g->height && !coverage) {
+        coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
+        stride = PAGE_W;
+    }
+    uint32_t id = rmgui__target_glyph_capture(target, state->generation, (int)index, px,
+        coverage, g->width, g->height, stride, g->xoff, g->yoff);
+    if (id == UINT32_MAX) return -1;
+    ((cached_glyph_t *)g)->record = id;
+    return 0;
+}
+
+int rmgui__font_glyph_ready(rmgui_font_t *font, const rmgui_target_t *target,
+    uint32_t glyph, int px)
+{
+    if (!font || !target || px < 1 || glyph > UINT16_MAX) return 0;
+    font_state_t *state = (font_state_t *)(void *)font->bytes;
+    if (!rmgui__font_has_face(&state->face) || glyph >= (uint32_t)state->face.font.numGlyphs) return 0;
+    if (target->kind != RMGUI_TARGET_CPU)
+        return recorded_glyph(state, target, (uint16_t)glyph, px) != UINT32_MAX;
+    return state->cache.glyphs != NULL &&
+        index_find(&state->cache, (uint16_t)glyph, px) >= 0;
+}
+
+static size_t encode_codepoint(uint32_t cp, unsigned char bytes[4])
+{
+    if (cp < 128) { bytes[0] = (unsigned char)cp; return 1; }
+    if (cp < 2048) {
+        bytes[0] = (unsigned char)(192u | (cp >> 6));
+        bytes[1] = (unsigned char)(128u | (cp & 63u)); return 2;
+    }
+    if (cp < 65536) {
+        bytes[0] = (unsigned char)(224u | (cp >> 12));
+        bytes[1] = (unsigned char)(128u | ((cp >> 6) & 63u));
+        bytes[2] = (unsigned char)(128u | (cp & 63u)); return 3;
+    }
+    bytes[0] = (unsigned char)(240u | (cp >> 18));
+    bytes[1] = (unsigned char)(128u | ((cp >> 12) & 63u));
+    bytes[2] = (unsigned char)(128u | ((cp >> 6) & 63u));
+    bytes[3] = (unsigned char)(128u | (cp & 63u)); return 4;
+}
+
+void rmgui__font_draw_glyph(rmgui_font_t *font, rmgui_target_t *target,
+    rmgui_rect_t clip, int x, int y, uint32_t index, uint32_t cp, int px,
+    int advance, rmgui_color_t color)
+{
+    if (!font || !target || px < 1 || !color.a || clip.w <= 0 || clip.h <= 0) return;
+    font_state_t *state = (font_state_t *)(void *)font->bytes;
+    if (!rmgui__font_has_face(&state->face) || index >= (uint32_t)state->face.font.numGlyphs) {
+        rmgui_target_refuse(target, "invalid shaped glyph"); return;
+    }
+    clip_t window = {clip.x > 0 ? clip.x : 0, clip.y > 0 ? clip.y : 0,
+        (long long)clip.x + clip.w < target->width ? clip.x + clip.w : target->width,
+        (long long)clip.y + clip.h < target->height ? clip.y + clip.h : target->height};
+    if (window.right <= window.left || window.bottom <= window.top) return;
+    float scale = rmgui__font_face_scale(&state->face, (float)px);
+    int height = rmgui__font_round_float((float)(state->face.ascent - state->face.descent) * scale);
+    int ascent = rmgui__font_round_float((float)state->face.ascent * scale);
+    long long top = (long long)y + (rmgui_font_line_height(px) - height) / 2;
+    long long baseline = top + ascent;
+    if (state->image && cp > 127) {
+        unsigned char bytes[4];
+        size_t span = encode_codepoint(cp, bytes);
+        rmgui_font_step_t step = {0, span, 0, advance};
+        if (paint_image(state, target, window, bytes, &step, px, x, top, height, color.a)) return;
+    }
+    if (target->kind == RMGUI_TARGET_CPU) {
+        int slot = state->cache.glyphs ? index_find(&state->cache, (uint16_t)index, px) : -1;
+        rmgui_fb_t *fb = target->destination.cpu;
+        if (slot < 0 || !fb || !fb->pixels) {
+            rmgui_target_refuse(target, "shaped glyph coverage not prepared"); return;
+        }
+        const cached_glyph_t *g = &state->cache.glyphs[slot];
+        ink_t ink = {.color = color};
+        if (g->width && g->height)
+            glyph_blit(&state->cache, fb, g, (long long)x + g->xoff,
+                baseline + g->yoff, window, &ink);
+    } else {
+        uint32_t id = recorded_glyph(state, target, (uint16_t)index, px);
+        if (id == UINT32_MAX) {
+            rmgui_target_refuse(target, "shaped glyph coverage not prepared"); return;
+        }
+        rmgui_draw_stream_t *stream = target->destination.record;
+        const rmgui_draw_resource_t *g = &stream->resources[id];
+        long long gx = (long long)x + g->xoff, gy = baseline + g->yoff;
+        if (g->width && g->height && gx < window.right && gy < window.bottom &&
+            gx + g->width > window.left && gy + g->height > window.top) {
+            rmgui_draw_command_t *command = rmgui_target_command(target, RMGUI_CMD_GLYPH);
+            if (!command) return;
+            command->resource = id;
+            command->rect = (rmgui_rect_t){(int)gx, (int)gy, g->width, g->height};
+            command->clip = (rmgui_rect_t){window.left, window.top,
+                window.right - window.left, window.bottom - window.top};
+            memcpy(command->data + offsetof(rmgui_target_basic_args_t, color), &color, sizeof color);
+            ++stream->glyph_placements;
+        }
+    }
+}
+

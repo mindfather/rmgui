@@ -343,6 +343,9 @@ static void sk_label(rmgui_target_t *target, int prepare, rmgui_rect_t box, rmgu
                      g.style.colors.text);
 }
 
+/* The column's sub-painters are kept out of line: inlined into
+ * sk_paint_column they take its frame past the 4096-byte limit. */
+__attribute__((noinline))
 static void sk_paint_stage(rmgui_target_t *target, int prepare, int skinned,
     rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
@@ -359,6 +362,7 @@ static void sk_paint_stage(rmgui_target_t *target, int prepare, int skinned,
         showcase_rmgui_paint_box_clipped(target, prepare, stage, clip, rs);
 }
 
+__attribute__((noinline))
 static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs = {0};
@@ -384,6 +388,7 @@ static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rm
                                      win.content.x, win.content.y);
 }
 
+__attribute__((noinline))
 static void sk_paint_buttons(rmgui_target_t *target, int prepare, int skinned,
     rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
@@ -398,6 +403,7 @@ static void sk_paint_buttons(rmgui_target_t *target, int prepare, int skinned,
                                SK_BUTTON_LABELS[i]);
 }
 
+__attribute__((noinline))
 static void sk_paint_form(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     static rmgui_field_t field;
@@ -424,6 +430,7 @@ static void sk_paint_form(rmgui_target_t *target, int prepare, int skinned, rmgu
         showcase_rmgui_dropdown_paint(target, prepare, &g.font, &rs, sk_at(sk_geo.dropdown), clip, "Option");
 }
 
+__attribute__((noinline))
 static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     static const unsigned states[SK_TABS] = {0, RMGUI_STYLE_STATE_SELECTED,
@@ -455,6 +462,7 @@ static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgu
         showcase_rmgui_tab_paint_shelf(target, prepare, &rs, sk_at(sk_geo.tabs), clip, sk_at(sk_geo.tab[1]));
 }
 
+__attribute__((noinline))
 static void sk_paint_list(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs = {0};
@@ -484,6 +492,7 @@ static void sk_paint_list(rmgui_target_t *target, int prepare, int skinned, rmgu
         ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, &scroll, clip, &rs);
 }
 
+__attribute__((noinline))
 static void sk_paint_choices(rmgui_target_t *target, int prepare, int skinned,
     rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
@@ -500,6 +509,7 @@ static void sk_paint_choices(rmgui_target_t *target, int prepare, int skinned,
                                SK_CHOICE_LABELS[i]);
 }
 
+__attribute__((noinline))
 static void sk_paint_meters(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs = {0};
@@ -526,6 +536,7 @@ static void sk_paint_meters(rmgui_target_t *target, int prepare, int skinned, rm
     }
 }
 
+__attribute__((noinline))
 static void sk_paint_tiers(rmgui_target_t *target, int prepare, int skinned,
     rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {

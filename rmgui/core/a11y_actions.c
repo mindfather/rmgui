@@ -1,6 +1,9 @@
 /* Host intents dispatch only through public layout and element operations. */
 #include "a11y.h"
 #include "focus.h"
+#include "a11y_models_internal.h"
+#include "a11y_widgets_internal.h"
+#include "a11y_controls_internal.h"
 
 #include <limits.h>
 #include <string.h>
@@ -31,14 +34,25 @@ static int binding_record(const rmgui_a11y_binding_t *b, rmgui_a11y_record_t *ou
         return rmgui_a11y_from_context_menu(b->element, b->item, NULL, out);
     case RMGUI_A11Y_ELEMENT_WINDOW_FRAME:
         return rmgui_a11y_from_window_frame(b->element, NULL, out);
+    case RMGUI_A11Y_ELEMENT_MODEL_LIST:
+        return rmgui_a11y_from_list_view(b->element, b->item, NULL, out);
+    case RMGUI_A11Y_ELEMENT_TREE:
+        return rmgui_a11y_from_tree(b->element, b->item, NULL, out);
+    case RMGUI_A11Y_ELEMENT_TABLE:
+        return rmgui_a11y_from_table(b->element, b->item, RMGUI_MODEL_NO_ROW, NULL, out);
+    case RMGUI_A11Y_ELEMENT_SPLITTER:
+    case RMGUI_A11Y_ELEMENT_TOGGLE:
+    case RMGUI_A11Y_ELEMENT_SPINBOX:
+    case RMGUI_A11Y_ELEMENT_TOOLBAR:
+    case RMGUI_A11Y_ELEMENT_MENUBAR:
+        return rmgui__a11y_control_record(b, out);
     default:
-        return -1;
+        return rmgui__a11y_widget_record(b, out);
     }
 }
 
 static rmgui_input_result_t send(const rmgui_a11y_binding_t *b, const rmgui_input_t *in)
 {
-    rmgui_input_result_t none = {0};
     switch (b->kind) {
     case RMGUI_A11Y_ELEMENT_BUTTON:
         return rmgui_button_input(b->element, b->rect, in);
@@ -58,8 +72,14 @@ static rmgui_input_result_t send(const rmgui_a11y_binding_t *b, const rmgui_inpu
         return rmgui_context_menu_input(b->element, b->style, b->rect, in);
     case RMGUI_A11Y_ELEMENT_WINDOW_FRAME:
         return rmgui_window_frame_input(b->element, b->window, in);
+    case RMGUI_A11Y_ELEMENT_SPLITTER:
+    case RMGUI_A11Y_ELEMENT_TOGGLE:
+    case RMGUI_A11Y_ELEMENT_SPINBOX:
+    case RMGUI_A11Y_ELEMENT_TOOLBAR:
+    case RMGUI_A11Y_ELEMENT_MENUBAR:
+        return rmgui__a11y_control_focus(b, in);
     default:
-        return none;
+        return rmgui__a11y_widget_focus(b, in);
     }
 }
 
@@ -159,22 +179,22 @@ static int press_point(const rmgui_a11y_binding_t *b, rmgui_input_t *in)
         count = self->visible_count;
         break;
     }
-    case RMGUI_A11Y_ELEMENT_CONTEXT_MENU:
+    case RMGUI_A11Y_ELEMENT_CONTEXT_MENU: {
+        rmgui_size_t size;
         if (b->style == NULL || b->style->border_width < 0 ||
             b->style->padding_y < 0 || b->style->separator_gap < 0 ||
             b->style->item_height <= 0 ||
             2 * (int64_t)b->style->border_width >= b->rect.w ||
-            2 * ((int64_t)b->style->border_width + b->style->padding_y) +
-                RMGUI_CONTEXT_MENU_ACTION_COUNT * (int64_t)b->style->item_height +
-                b->style->separator_gap > b->rect.h ||
             (int64_t)b->rect.x + b->rect.w > INT_MAX ||
             (int64_t)b->rect.y + b->rect.h > INT_MAX) return -1;
-        rect = rmgui_context_menu_action_rect(b->style, b->rect,
-                    (rmgui_context_menu_action_t)b->item);
+        size = rmgui_context_menu_measure(b->element, b->style);
+        if (size.h <= 0 || size.h > b->rect.h) return -1;
+        rect = rmgui_context_menu_action_rect(b->element, b->style, b->rect, b->item);
         if (rect.w <= 0 || rect.h <= 0) return -1;
         in->u.pointer.x = rect.x;
         in->u.pointer.y = rect.y;
         return contains(b->rect, rect.x, rect.y) ? 0 : -1;
+    }
     default:
         return -1;
     }
@@ -370,10 +390,10 @@ int rmgui_a11y_perform(rmgui_layout_t *layout, const rmgui_a11y_binding_t *bindi
     rmgui_input_t in = {0};
     size_t i, index;
     if (bindings == NULL || action == NULL || out == NULL || id == 0 ||
-        (unsigned)action->kind > RMGUI_A11Y_ACTION_SHOW_MENU) return -1;
+        (unsigned)action->kind > RMGUI_A11Y_ACTION_ACTIVATE) return -1;
     for (i = 0; i < count; ++i) {
         if (bindings[i].id == 0 ||
-            (unsigned)bindings[i].kind > RMGUI_A11Y_ELEMENT_WINDOW_FRAME) return -1;
+            (unsigned)bindings[i].kind > RMGUI_A11Y_ELEMENT_MENUBAR) return -1;
         if (bindings[i].id == id) {
             if (binding != NULL) return -1;
             binding = &bindings[i];
@@ -381,7 +401,10 @@ int rmgui_a11y_perform(rmgui_layout_t *layout, const rmgui_a11y_binding_t *bindi
     }
     if (binding == NULL || binding_record(binding, &value) != 0) return -1;
     if ((action->kind == RMGUI_A11Y_ACTION_FOCUS ||
-         action->kind == RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW) && layout == NULL) return -1;
+         action->kind == RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW) && layout == NULL &&
+        binding->kind != RMGUI_A11Y_ELEMENT_MODEL_LIST &&
+        binding->kind != RMGUI_A11Y_ELEMENT_TREE &&
+        binding->kind != RMGUI_A11Y_ELEMENT_TABLE) return -1;
     if (layout != NULL && rmgui_layout_find(layout, id, &index) == 0) {
         node = rmgui_layout_snapshot_node(layout, index);
         if (node != NULL && node->id == id && node->a11y != NULL)
@@ -393,6 +416,19 @@ int rmgui_a11y_perform(rmgui_layout_t *layout, const rmgui_a11y_binding_t *bindi
         *out = result;
         return 0;
     }
+    if (binding->kind == RMGUI_A11Y_ELEMENT_MODEL_LIST ||
+        binding->kind == RMGUI_A11Y_ELEMENT_TREE ||
+        binding->kind == RMGUI_A11Y_ELEMENT_TABLE)
+        return rmgui__a11y_model_action(binding, action, out);
+    if (binding->kind >= RMGUI_A11Y_ELEMENT_SPLITTER &&
+        action->kind != RMGUI_A11Y_ACTION_FOCUS &&
+        action->kind != RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW)
+        return rmgui__a11y_control_action(binding, action, out);
+    if (binding->kind >= RMGUI_A11Y_ELEMENT_COMBO &&
+        binding->kind <= RMGUI_A11Y_ELEMENT_RICHTEXT &&
+        action->kind != RMGUI_A11Y_ACTION_FOCUS &&
+        action->kind != RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW)
+        return rmgui__a11y_widget_action(binding, action, out);
     switch (action->kind) {
     case RMGUI_A11Y_ACTION_FOCUS:
         return perform_focus(layout, bindings, count, binding, out);
@@ -415,6 +451,11 @@ int rmgui_a11y_perform(rmgui_layout_t *layout, const rmgui_a11y_binding_t *bindi
             *out = send(binding, &in);
         }
         return 0;
+    case RMGUI_A11Y_ACTION_EXPAND:
+    case RMGUI_A11Y_ACTION_COLLAPSE:
+    case RMGUI_A11Y_ACTION_SELECT:
+    case RMGUI_A11Y_ACTION_ACTIVATE:
+        return 1;
     default:
         return -1;
     }

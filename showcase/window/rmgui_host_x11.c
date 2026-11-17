@@ -21,7 +21,7 @@
  *             root window's RESOURCE_MANAGER, followed when it changes.
  *   input     pointer, wheel (buttons 4-7), keys (Xutf8LookupString through
  *             an input method), Ctrl+A / Ctrl+C as page commands, Ctrl+V as
- *             a paste of the CLIPBOARD selection.
+ *             a paste of CLIPBOARD; modified character chords retain Alt/Meta.
  *   clipboard every copy the page makes becomes this window's CLIPBOARD
  *             selection (UTF8_STRING).
  *   cursor    while rmgui_showcase_cursor_hidden() reads 1 (a page paints
@@ -768,6 +768,20 @@ static void key_press(XKeyEvent *event)
         }
         if (base == XK_v) {
             request_paste();
+            return;
+        }
+    }
+    if (ctrl || other) {
+        KeySym base = XLookupKeysym(event, 0);
+        uint32_t scalar = base >= 0x01000000UL && base <= 0x0110ffffUL ?
+            (uint32_t)(base - 0x01000000UL) :
+            base >= 0x20 && base <= 0xff ? (uint32_t)base : 0;
+        if (scalar > 0x20) {
+            unsigned chord = mods |
+                ((event->state & Mod1Mask) ? RMGUI_INPUT_MOD_ALT : 0u) |
+                ((event->state & Mod4Mask) ? RMGUI_INPUT_MOD_META : 0u);
+            rmgui_showcase_character(scalar, chord);
+            want_frame = 1;
             return;
         }
     }

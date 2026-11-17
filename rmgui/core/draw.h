@@ -220,14 +220,16 @@ typedef enum { RMGUI_DRAW_FILL_NONZERO, RMGUI_DRAW_FILL_EVEN_ODD }
 typedef struct {
     int64_t column;
     int delta, exact;
-    int32_t block_min_y, block_max_y;
-    size_t block_contour;
+    int32_t ax, ay, bx, by;
+    size_t contour, order, edge, horizontal_next;
+    int64_t winding;
+    int boundary;
 } rmgui_draw_crossing_t;
 /* Paint arbitrary, possibly self-intersecting contours once at 16x16
  * coverage. Scratch capacity must be >= count, including empty clips.
- * No allocation; fixed stack coverage is 256 uint16_t values. Work is
- * bounded by visible pixels and sorting active crossings per sample row;
- * cached Y bounds skip edge groups that cannot meet that sample row.
+ * No allocation; fixed stack coverage is 1024 uint16_t values. Edges are
+ * scheduled by their Y bounds in caller scratch; each sample row visits
+ * only edges overlapping its pixel row and repairs their crossing order.
  * Returns -1 unchanged on NULL, missing initial MOVE, invalid rule/mode,
  * or insufficient scratch; zero vertices paints nothing. */
 int rmgui_draw_aa_contours(rmgui_fb_t *, rmgui_rect_t,

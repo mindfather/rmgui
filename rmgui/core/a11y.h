@@ -15,6 +15,14 @@
 #include "context_menu.h"
 #include "section.h"
 #include "window_frame.h"
+#include "tree.h"
+#include "table.h"
+#include "splitter.h"
+#include "toggle.h"
+#include "spinbox.h"
+#include "toolbar.h"
+#include "menubar.h"
+#include "tooltip.h"
 /* One included semantic node. Children are visits with parent_id == id;
  * their visit order defines sibling order. Unannotated containers are
  * flattened; depth counts annotated ancestors. rect is rect intersect clip
@@ -59,6 +67,32 @@ int rmgui_a11y_from_progress(const rmgui_progress_t *, const char *name, rmgui_a
 int rmgui_a11y_from_context_menu(const rmgui_context_menu_t *, size_t item, const char *name, rmgui_a11y_record_t *out);
 int rmgui_a11y_from_section(const char *name, rmgui_a11y_record_t *out);
 int rmgui_a11y_from_window_frame(const rmgui_window_frame_t *, const char *name, rmgui_a11y_record_t *out);
+/* Virtual model builders: item=NO_ROW builds a container. Table column=NO_ROW
+ * builds a row, item=NO_ROW with a column builds a header. Metadata's uint32
+ * level/set fields impose a UINT32_MAX row/depth ceiling; refusal leaves out
+ * unchanged. Names must be NUL terminated (model text spans are not borrowed
+ * as names). Tree rows must supply valid sibling pos_in_set/set_size metadata. */
+int rmgui_a11y_from_list_view(const rmgui_model_view_t *, size_t item,
+    const char *name, rmgui_a11y_record_t *);
+int rmgui_a11y_from_tree(const rmgui_tree_t *, size_t item,
+    const char *name, rmgui_a11y_record_t *);
+int rmgui_a11y_from_table(const rmgui_table_t *, size_t item, size_t column,
+    const char *name, rmgui_a11y_record_t *);
+/* Control builders borrow names and leave out unchanged on invalid state.
+ * Toolbar/menubar item SIZE_MAX builds the container; otherwise one item.
+ * Splitter describes one divider; tooltip visibility becomes HIDDEN. */
+int rmgui_a11y_from_splitter(const rmgui_splitter_t *, size_t divider,
+    const char *name, rmgui_a11y_record_t *);
+int rmgui_a11y_from_toggle(const rmgui_toggle_t *, const char *name,
+    rmgui_a11y_record_t *);
+int rmgui_a11y_from_spinbox(const rmgui_spinbox_t *, const char *name,
+    rmgui_a11y_record_t *);
+int rmgui_a11y_from_toolbar(const rmgui_toolbar_t *, size_t item,
+    const char *name, rmgui_a11y_record_t *);
+int rmgui_a11y_from_menubar(const rmgui_menubar_t *, size_t item,
+    const char *name, rmgui_a11y_record_t *);
+int rmgui_a11y_from_tooltip(const rmgui_tooltip_group_t *,
+    const rmgui_tooltip_t *, const char *name, rmgui_a11y_record_t *);
 
 /* UTF-8 byte offsets, never codepoint or UTF-16 indices. caret_rect is empty
  * when the caret is outside the visible layout. Borrowed text lasts until
@@ -85,7 +119,9 @@ int rmgui_a11y_text_line(const rmgui_field_t *, const rmgui_field_layout_t *,
 typedef enum { RMGUI_A11Y_ACTION_PRESS, RMGUI_A11Y_ACTION_FOCUS,
     RMGUI_A11Y_ACTION_INCREMENT, RMGUI_A11Y_ACTION_DECREMENT,
     RMGUI_A11Y_ACTION_SET_VALUE, RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW,
-    RMGUI_A11Y_ACTION_SHOW_MENU } rmgui_a11y_action_kind_t;
+    RMGUI_A11Y_ACTION_SHOW_MENU, RMGUI_A11Y_ACTION_EXPAND,
+    RMGUI_A11Y_ACTION_COLLAPSE, RMGUI_A11Y_ACTION_SELECT,
+    RMGUI_A11Y_ACTION_ACTIVATE } rmgui_a11y_action_kind_t;
 /* SET_VALUE uses value for numeric elements, text/length for a field.
  * text is borrowed for this call only. Other actions ignore these fields. */
 typedef struct { rmgui_a11y_action_kind_t kind; int64_t value;
@@ -96,7 +132,15 @@ typedef enum { RMGUI_A11Y_ELEMENT_GENERIC, RMGUI_A11Y_ELEMENT_BUTTON,
     RMGUI_A11Y_ELEMENT_LIST_ROW, RMGUI_A11Y_ELEMENT_DROPDOWN,
     RMGUI_A11Y_ELEMENT_TAB, RMGUI_A11Y_ELEMENT_FIELD,
     RMGUI_A11Y_ELEMENT_PROGRESS, RMGUI_A11Y_ELEMENT_CONTEXT_MENU,
-    RMGUI_A11Y_ELEMENT_SECTION, RMGUI_A11Y_ELEMENT_WINDOW_FRAME
+    RMGUI_A11Y_ELEMENT_SECTION, RMGUI_A11Y_ELEMENT_WINDOW_FRAME,
+    RMGUI_A11Y_ELEMENT_MODEL_LIST, RMGUI_A11Y_ELEMENT_TREE,
+    RMGUI_A11Y_ELEMENT_TABLE,
+    RMGUI_A11Y_ELEMENT_COMBO, RMGUI_A11Y_ELEMENT_DATEPICKER,
+    RMGUI_A11Y_ELEMENT_COLORPICKER, RMGUI_A11Y_ELEMENT_TOAST,
+    RMGUI_A11Y_ELEMENT_RICHTEXT,
+    RMGUI_A11Y_ELEMENT_SPLITTER, RMGUI_A11Y_ELEMENT_TOGGLE,
+    RMGUI_A11Y_ELEMENT_SPINBOX, RMGUI_A11Y_ELEMENT_TOOLBAR,
+    RMGUI_A11Y_ELEMENT_MENUBAR
 } rmgui_a11y_element_t;
 /* Caller-owned action routing. id is unique and nonzero; element points to
  * the tagged public state (NULL only for GENERIC/SECTION). item identifies
@@ -126,6 +170,10 @@ typedef struct {
  * Grouped FOCUS addresses the current input-focus item (selected tab);
  * other items report unsupported instead of activating/changing selection.
  * SCROLL_INTO_VIEW reveals through the nearest bound scroll ancestor.
+ * Virtual model bindings use item as row index and rect as viewport; FOCUS
+ * and SCROLL_INTO_VIEW need no layout for these bindings. Model list element
+ * points to rmgui_model_view_t. SELECT, ACTIVATE, EXPAND and COLLAPSE map to
+ * public operations; ACTIVATE reports host intent without changing selection.
  * No OS API/allocation. */
 int rmgui_a11y_perform(rmgui_layout_t *layout,
     const rmgui_a11y_binding_t *bindings, size_t count, uint64_t id,

@@ -839,8 +839,8 @@ extern const named_t FIELD_GLYPHS_MODE_NAMES[2];
 extern const named_t FIELD_SLOT_NAMES[2];
 extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
-extern const named_t INPUT_KEY_NAMES[14];
-extern const named_t INPUT_MOD_NAMES[2];
+extern const named_t INPUT_KEY_NAMES[15];
+extern const named_t INPUT_MOD_NAMES[4];
 extern const named_t INPUT_RESULT_NAMES[8];
 extern const named_t LAYER_FILTER_NAMES[2];
 extern const named_t LAYOUT_ALIGN_NAMES[4];
@@ -891,6 +891,19 @@ extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
     BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE, PROGRESS_PAGE,
     SKINS_PAGE, TASKBAR_PAGE, INPUT_PAGE, IMAGE_FORMATS_PAGE, LAYOUT_STORAGE_PAGE,
     STYLE_CONFIG_PAGE, A11Y_PAGE, TRACKS_PAGE;
+extern const page_hooks_t WIDGETS_PAGE;
+extern const page_hooks_t SHAPING_PAGE;
+extern const page_hooks_t MODELS_PAGE;
+extern const page_hooks_t CONTROLS_PAGE;
+int widgets_gallery_init(void);
+void widgets_gallery_leave(void);
+void *widgets_gallery_object(unsigned kind);
+int widgets_gallery_record(unsigned kind, const char *name, rmgui_a11y_record_t *out);
+int controls_gallery_init(void);
+void *controls_gallery_object(unsigned kind);
+int controls_gallery_record(unsigned kind, const char *name, rmgui_a11y_record_t *out);
+rmgui_input_result_t controls_gallery_event(unsigned kind, rmgui_rect_t, const rmgui_input_t *);
+void controls_gallery_paint(unsigned kind, rmgui_target_t *, int prepare, rmgui_rect_t, rmgui_rect_t);
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role

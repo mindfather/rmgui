@@ -6,9 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 
+static const rmgui_context_menu_item_t MENU_ITEMS[] = {
+    {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+    {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+    {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+    {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+};
+
 enum { TARGET, ACTION, PERFORM, ROLE, STATE, LIVE, ORIENTATION, LINES, SNAPSHOT,
-       CONTROL_COUNT, SAMPLE = 16, TREE = 40, VIEWPORT, BODY, GROUP, SUMMARY = 48 };
-enum { ELEMENT_COUNT = RMGUI_A11Y_ELEMENT_WINDOW_FRAME + 1, TREE_CAPACITY = 32, TEXT_CAPACITY = 192 };
+       CONTROL_COUNT, SAMPLE = 16, TREE = 64, VIEWPORT, BODY, GROUP, SUMMARY = 72 };
+enum { ELEMENT_COUNT = RMGUI_A11Y_ELEMENT_MENUBAR + 1, TREE_CAPACITY = 64, TEXT_CAPACITY = 192 };
 static const named_t roles[] = {
     NAMED(RMGUI_A11Y_ROLE_GENERIC), NAMED(RMGUI_A11Y_ROLE_BUTTON),
     NAMED(RMGUI_A11Y_ROLE_CHECKBOX), NAMED(RMGUI_A11Y_ROLE_RADIO),
@@ -29,7 +36,7 @@ static const named_t roles[] = {
     NAMED(RMGUI_A11Y_ROLE_DIALOG), NAMED(RMGUI_A11Y_ROLE_ALERT),
     NAMED(RMGUI_A11Y_ROLE_STATUS), NAMED(RMGUI_A11Y_ROLE_WINDOW),
     NAMED(RMGUI_A11Y_ROLE_LINK), NAMED(RMGUI_A11Y_ROLE_COMBOBOX),
-    NAMED(RMGUI_A11Y_ROLE_OPTION)
+    NAMED(RMGUI_A11Y_ROLE_OPTION), NAMED(RMGUI_A11Y_ROLE_GRID)
 };
 static const named_t states[] = {
     NAMED(RMGUI_A11Y_STATE_FOCUSABLE), NAMED(RMGUI_A11Y_STATE_FOCUSED),
@@ -53,7 +60,9 @@ static const named_t actions[] = {
     NAMED(RMGUI_A11Y_ACTION_PRESS), NAMED(RMGUI_A11Y_ACTION_FOCUS),
     NAMED(RMGUI_A11Y_ACTION_INCREMENT), NAMED(RMGUI_A11Y_ACTION_DECREMENT),
     NAMED(RMGUI_A11Y_ACTION_SET_VALUE), NAMED(RMGUI_A11Y_ACTION_SCROLL_INTO_VIEW),
-    NAMED(RMGUI_A11Y_ACTION_SHOW_MENU)
+    NAMED(RMGUI_A11Y_ACTION_SHOW_MENU), NAMED(RMGUI_A11Y_ACTION_EXPAND),
+    NAMED(RMGUI_A11Y_ACTION_COLLAPSE), NAMED(RMGUI_A11Y_ACTION_SELECT),
+    NAMED(RMGUI_A11Y_ACTION_ACTIVATE)
 };
 static const named_t elements[] = {
     NAMED(RMGUI_A11Y_ELEMENT_GENERIC), NAMED(RMGUI_A11Y_ELEMENT_BUTTON),
@@ -61,7 +70,14 @@ static const named_t elements[] = {
     NAMED(RMGUI_A11Y_ELEMENT_LIST_ROW), NAMED(RMGUI_A11Y_ELEMENT_DROPDOWN),
     NAMED(RMGUI_A11Y_ELEMENT_TAB), NAMED(RMGUI_A11Y_ELEMENT_FIELD),
     NAMED(RMGUI_A11Y_ELEMENT_PROGRESS), NAMED(RMGUI_A11Y_ELEMENT_CONTEXT_MENU),
-    NAMED(RMGUI_A11Y_ELEMENT_SECTION), NAMED(RMGUI_A11Y_ELEMENT_WINDOW_FRAME)
+    NAMED(RMGUI_A11Y_ELEMENT_SECTION), NAMED(RMGUI_A11Y_ELEMENT_WINDOW_FRAME),
+    NAMED(RMGUI_A11Y_ELEMENT_MODEL_LIST), NAMED(RMGUI_A11Y_ELEMENT_TREE),
+    NAMED(RMGUI_A11Y_ELEMENT_TABLE), NAMED(RMGUI_A11Y_ELEMENT_COMBO),
+    NAMED(RMGUI_A11Y_ELEMENT_DATEPICKER), NAMED(RMGUI_A11Y_ELEMENT_COLORPICKER),
+    NAMED(RMGUI_A11Y_ELEMENT_TOAST), NAMED(RMGUI_A11Y_ELEMENT_RICHTEXT),
+    NAMED(RMGUI_A11Y_ELEMENT_SPLITTER), NAMED(RMGUI_A11Y_ELEMENT_TOGGLE),
+    NAMED(RMGUI_A11Y_ELEMENT_SPINBOX), NAMED(RMGUI_A11Y_ELEMENT_TOOLBAR),
+    NAMED(RMGUI_A11Y_ELEMENT_MENUBAR)
 };
 static const char *const control_names[] = {
     "a11y-target", "a11y-action", "a11y-perform", "a11y-role",
@@ -74,12 +90,16 @@ static const char *const control_labels[] = {
 static const char *const sample_names[] = {
     "Semantic gallery", "Announce", "Include details", "Volume", "First row",
     "Options", "First tab", "UTF-8 editor", "Completion", "Copy command",
-    "Details section", "Example window"
+    "Details section", "Example window", "Indexed list row", "Lazy tree root", "Indexed table row",
+    "Editable quest combo", "Calendar grid", "Hue slider", "Status notification", "Formatted help",
+    "Pane divider", "Music switch", "Integer coins", "Action toolbar", "Main menus"
 };
 static const char *const sample_hotspots[] = {
     "a11y-generic", "a11y-button", "a11y-choice", "a11y-slider", "a11y-list",
     "a11y-dropdown", "a11y-tab", "a11y-field", "a11y-progress", "a11y-menu",
-    "a11y-section", "a11y-window"
+    "a11y-section", "a11y-window", "a11y-model-list", "a11y-model-tree", "a11y-model-table",
+    "a11y-combo", "a11y-datepicker", "a11y-colorpicker", "a11y-toast", "a11y-richtext",
+    "a11y-splitter", "a11y-toggle", "a11y-spinbox", "a11y-toolbar", "a11y-menubar"
 };
 static struct {
     int entered, rc, hit_x, hit_y, have_pointer, inspect;
@@ -101,6 +121,12 @@ static struct {
     rmgui_progress_t progress;
     rmgui_context_menu_t menu;
     rmgui_window_frame_t window;
+    rmgui_model_t model;
+    rmgui_model_view_t model_list;
+    rmgui_tree_t model_tree;
+    rmgui_table_t model_table;
+    uint64_t model_ids[3];
+    int model_width, model_minimum, model_maximum, model_expanded;
     rmgui_a11y_record_t records[ELEMENT_COUNT], control_records[CONTROL_COUNT], group_record;
     uint64_t relations[2];
     char text[TEXT_CAPACITY + 1], announcement[160], receipt[512];
@@ -120,6 +146,35 @@ static int collect_node(const rmgui_a11y_node_t *node, void *user);
 static uint64_t sample_id(unsigned sample)
 {
     return node_id(TAG_EXHIBIT, SAMPLE + sample);
+}
+
+static int gallery_model_get(void *user, size_t row, size_t column, rmgui_model_row_t *out)
+{
+    rmgui_model_row_t item = {0};
+    (void)user;
+    if (row || column) return -1;
+    item.id = 1; item.has_children = 1;
+    item.pos_in_set = item.set_size = 1;
+    item.expanded = (unsigned char)ap.model_expanded;
+    item.text = "Caller-owned row"; item.length = strlen(item.text);
+    *out = item;
+    return 0;
+}
+static int gallery_model_find(void *user, uint64_t id, size_t *row)
+{
+    (void)user;
+    *row = id == 1 ? 0 : RMGUI_MODEL_NO_ROW;
+    return 0;
+}
+static int gallery_model_expand(void *user, uint64_t id, int expanded)
+{
+    (void)user;
+    if (id != 1) return -1;
+    int before = ap.model_expanded;
+    ap.model_expanded = expanded;
+    int rc = rmgui_model_rows_changed(&ap.model, 0, 1, RMGUI_MODEL_STATE);
+    if (rc) ap.model_expanded = before;
+    return rc;
 }
 
 static int enter_page(void)
@@ -144,8 +199,21 @@ static int enter_page(void)
         rmgui_field_bind(&ap.field, ap.text, TEXT_CAPACITY) != 0 ||
         rmgui_progress_init(&ap.progress, 100, 35, RMGUI_PROGRESS_DETERMINATE,
                             RMGUI_PROGRESS_HORIZONTAL, "Completion") != 0 ||
-        rmgui_context_menu_init(&ap.menu, 0) != 0)
+        rmgui_context_menu_init(&ap.menu, MENU_ITEMS, RMGUI_CONTEXT_MENU_ACTION_COUNT) != 0)
         return -1;
+    static const char *const column_names[] = {"Name"};
+    rmgui_table_columns_t columns = {&ap.model_width, &ap.model_minimum,
+        &ap.model_maximum, column_names, NULL, 1};
+    ap.model_width = 180; ap.model_minimum = 40; ap.model_maximum = 400;
+    if (rmgui_model_init(&ap.model, NULL, 1, 28, gallery_model_get, gallery_model_find, NULL))
+        return -1;
+    ap.model.expand = gallery_model_expand;
+    if (rmgui_model_view_init(&ap.model_list, &ap.model, RMGUI_MODEL_SELECT_SINGLE, ap.model_ids, 1) ||
+        rmgui_tree_init(&ap.model_tree, &ap.model, 16, RMGUI_MODEL_SELECT_SINGLE, ap.model_ids + 1, 1) ||
+        rmgui_table_init(&ap.model_table, &ap.model, &columns, 20,
+            RMGUI_MODEL_SELECT_SINGLE, ap.model_ids + 2, 1)) return -1;
+    if (widgets_gallery_init() != 0) return -1;
+    if (controls_gallery_init() != 0) return -1;
     rmgui_field_select_all(&ap.field);
     (void)snprintf(ap.announcement, sizeof ap.announcement, "Ready. Announce or Perform action updates this live status.");
     ap.entered = 1;
@@ -188,8 +256,15 @@ static int refresh_records(void)
         SHOW(rmgui_a11y_from_progress)(&ap.progress, NULL, &r[8]) != 0 ||
         SHOW(rmgui_a11y_from_context_menu)(&ap.menu, RMGUI_CONTEXT_MENU_ACTION_COPY, sample_names[9], &r[9]) != 0 ||
         SHOW(rmgui_a11y_from_section)(sample_names[10], &r[10]) != 0 ||
-        SHOW(rmgui_a11y_from_window_frame)(&ap.window, sample_names[11], &r[11]) != 0)
+        SHOW(rmgui_a11y_from_window_frame)(&ap.window, sample_names[11], &r[11]) != 0 ||
+        SHOW(rmgui_a11y_from_list_view)(&ap.model_list, 0, sample_names[12], &r[12]) != 0 ||
+        SHOW(rmgui_a11y_from_tree)(&ap.model_tree, 0, sample_names[13], &r[13]) != 0 ||
+        SHOW(rmgui_a11y_from_table)(&ap.model_table, 0, RMGUI_MODEL_NO_ROW, sample_names[14], &r[14]) != 0)
         return -1;
+    for (unsigned i = RMGUI_A11Y_ELEMENT_COMBO; i <= RMGUI_A11Y_ELEMENT_RICHTEXT; ++i)
+        if (widgets_gallery_record(i, sample_names[i], &r[i]) != 0) return -1;
+    for (unsigned i = RMGUI_A11Y_ELEMENT_SPLITTER; i <= RMGUI_A11Y_ELEMENT_MENUBAR; ++i)
+        if (controls_gallery_record(i, sample_names[i], &r[i]) != 0) return -1;
     r[10].role = RMGUI_A11Y_ROLE_STATUS;
     r[10].live = (rmgui_a11y_live_t)lives[ap.live].value;
     r[10].value_text = ap.announcement;
@@ -212,7 +287,7 @@ static int add_cell(int parent, unsigned serial, int cell, int height, size_t *i
         rmgui_style_resolved_t style;
         if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, 0, &style) != 0)
             return -1;
-        node.preferred_h = rmgui_context_menu_measure(&style).h;
+        node.preferred_h = rmgui_context_menu_measure(&ap.menu, &style).h;
     }
     node.focusable = cell != TREE && cell != VIEWPORT && cell != SUMMARY;
     return exhibit_node(&node, parent, cell, index);
@@ -314,14 +389,25 @@ static int field_geometry(rmgui_style_resolved_t *style)
 
 static int perform_action(void)
 {
-    rmgui_a11y_binding_t bindings[ELEMENT_COUNT] = {{0}};
+    static rmgui_a11y_binding_t bindings[ELEMENT_COUNT];
     static rmgui_style_resolved_t slider_style, menu_style, field_style, window_style;
     rmgui_window_frame_window_t window = {0};
     rmgui_input_result_t result = {0};
-    rmgui_rect_t items[ELEMENT_COUNT];
+    static rmgui_rect_t items[ELEMENT_COUNT];
     void *const objects[ELEMENT_COUNT] = {
         NULL, &ap.button, &ap.choice, &ap.slider, &ap.list, &ap.dropdown,
-        &ap.tab, &ap.field, &ap.progress, &ap.menu, NULL, &ap.window
+        &ap.tab, &ap.field, &ap.progress, &ap.menu, NULL, &ap.window,
+        &ap.model_list, &ap.model_tree, &ap.model_table,
+        widgets_gallery_object(RMGUI_A11Y_ELEMENT_COMBO),
+        widgets_gallery_object(RMGUI_A11Y_ELEMENT_DATEPICKER),
+        widgets_gallery_object(RMGUI_A11Y_ELEMENT_COLORPICKER),
+        widgets_gallery_object(RMGUI_A11Y_ELEMENT_TOAST),
+        widgets_gallery_object(RMGUI_A11Y_ELEMENT_RICHTEXT),
+        controls_gallery_object(RMGUI_A11Y_ELEMENT_SPLITTER),
+        controls_gallery_object(RMGUI_A11Y_ELEMENT_TOGGLE),
+        controls_gallery_object(RMGUI_A11Y_ELEMENT_SPINBOX),
+        controls_gallery_object(RMGUI_A11Y_ELEMENT_TOOLBAR),
+        controls_gallery_object(RMGUI_A11Y_ELEMENT_MENUBAR)
     };
     static const char replacement[] = "Caf\xc3\xa9 d\xc3\xa9j\xc3\xa0 vu\nAccessibility action\n";
     rmgui_a11y_action_t action = {
@@ -329,6 +415,7 @@ static int perform_action(void)
         ap.target == RMGUI_A11Y_ELEMENT_SLIDER ? 75 : 0,
         replacement, sizeof replacement - 1
     };
+    memset(bindings, 0, sizeof bindings);
     ap.rc = -1;
     if (resolve(RMGUI_STYLE_CLASS_SLIDER, ap.slider.states, &slider_style) != 0 ||
         resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, 0, &menu_style) != 0 ||
@@ -353,6 +440,8 @@ static int perform_action(void)
     bindings[RMGUI_A11Y_ELEMENT_FIELD].field_layout = &ap.field_layout;
     bindings[RMGUI_A11Y_ELEMENT_WINDOW_FRAME].item = RMGUI_WINDOW_FRAME_CONTROL_CLOSE;
     bindings[RMGUI_A11Y_ELEMENT_WINDOW_FRAME].window = &window;
+    bindings[RMGUI_A11Y_ELEMENT_DATEPICKER].item = SIZE_MAX;
+    bindings[RMGUI_A11Y_ELEMENT_RICHTEXT].item = SIZE_MAX;
     ap.rc = SHOW(rmgui_a11y_perform)(&g.kernel, bindings, ELEMENT_COUNT,
                                      sample_id(ap.target), &action, &result);
     note_result("a11y-perform", result);
@@ -448,6 +537,13 @@ static int page_event(size_t index, int cell, const rmgui_input_t *input)
                 result = rmgui_window_frame_input(&ap.window, &window, input);
             break;
         }
+        case RMGUI_A11Y_ELEMENT_SPLITTER:
+        case RMGUI_A11Y_ELEMENT_TOGGLE:
+        case RMGUI_A11Y_ELEMENT_SPINBOX:
+        case RMGUI_A11Y_ELEMENT_TOOLBAR:
+        case RMGUI_A11Y_ELEMENT_MENUBAR:
+            result = controls_gallery_event(sample, rect, input);
+            break;
         default:
             if (input->kind == RMGUI_INPUT_KIND_POINTER_RELEASE ||
                 (input->kind == RMGUI_INPUT_KIND_KEY && input->u.key.key == RMGUI_INPUT_KEY_ENTER)) {
@@ -666,11 +762,11 @@ static void page_paint(rmgui_target_t *target, int prepare, size_t index,
         int valid = 1;
         for (unsigned i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) {
             if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU,
-                rmgui_context_menu_states(&ap.menu, (rmgui_context_menu_action_t)i), &action_styles[i]) != 0)
+                rmgui_context_menu_states(&ap.menu, i), &action_styles[i]) != 0)
                 valid = 0;
         }
         if (valid)
-            showcase_rmgui_context_menu_paint(target, prepare, &g.font, &style,
+            showcase_rmgui_context_menu_paint(target, prepare, &g.font, &ap.menu, &style,
                 action_styles, node->rect, node->clip);
         break;
     }
@@ -682,6 +778,13 @@ static void page_paint(rmgui_target_t *target, int prepare, size_t index,
                 node->clip, sample_names[sample], &ap.window);
         break;
     }
+    case RMGUI_A11Y_ELEMENT_SPLITTER:
+    case RMGUI_A11Y_ELEMENT_TOGGLE:
+    case RMGUI_A11Y_ELEMENT_SPINBOX:
+    case RMGUI_A11Y_ELEMENT_TOOLBAR:
+    case RMGUI_A11Y_ELEMENT_MENUBAR:
+        controls_gallery_paint(sample, target, prepare, node->rect, node->clip);
+        break;
     default: {
         shown_line_t line = {0};
         shown_line_name(&line, elements, NAMES_COUNT(elements), elements[sample].value,
@@ -711,7 +814,8 @@ static int page_hotspots(void)
     rmgui_style_resolved_t style;
     size_t caret = 0, start = 0, end = 0;
     int text_rc = -1;
-    tree_store_t store = {0};
+    static tree_store_t store;
+    memset(&store, 0, sizeof store);
     int walk_rc = SHOW(rmgui_a11y_walk)(rmgui_layout_snapshot(&g.kernel), collect_node, &store);
     uint64_t focus_id = 0;
     if (field_geometry(&style) == 0)
@@ -760,6 +864,7 @@ static int page_command(int command)
 static void page_leave(void)
 {
     ap.entered = 0;
+    widgets_gallery_leave();
 }
 
 const page_hooks_t A11Y_PAGE = {

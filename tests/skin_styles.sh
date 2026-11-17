@@ -10,7 +10,7 @@ schemes='default gruvbox-dark solarized-light catppuccin-latte'
 mkdir -p "$out"
 "$host" --receipt > "$out/pages.txt"
 pages=$(awk '/^rmgui-showcase: target=/ { for(i=1;i<=NF;i++) if($i ~ /^pages=/) { sub(/^pages=/,"",$i); print $i; exit } }' "$out/pages.txt")
-[ "$pages" = 30 ] || { echo "skin-styles: expected 30 pages, got $pages" >&2; exit 1; }
+[ "$pages" = 34 ] || { echo "skin-styles: expected 34 pages, got $pages" >&2; exit 1; }
 for style in $styles; do
     for scheme in $schemes; do
         page=0

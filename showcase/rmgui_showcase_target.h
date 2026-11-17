@@ -305,22 +305,24 @@ static inline void showcase_rmgui_scroll_paint(rmgui_target_t *target, int prepa
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_context_menu_paint(rmgui_target_t *target, int prepare,
     rmgui_font_t *font,
+    const rmgui_context_menu_t *self,
     const rmgui_style_resolved_t *rs,
-    const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
+    const rmgui_style_resolved_t *actions,
     rmgui_rect_t rect,
     rmgui_rect_t clip)
 {
+    if (self == NULL || (self->count != 0 && actions == NULL)) return;
     if (prepare) {
-        int i;
-        for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) {
-            const char *label = rmgui_context_menu_action_label((rmgui_context_menu_action_t)i);
+        size_t i;
+        for (i = 0; i < self->count; ++i) {
+            const char *label = self->items[i].label;
             if (rmgui_font_prepare_to(font, target, label, strlen(label), actions[i].font_px) != 0 ||
                 rmgui_font_prepare_to(font, target, "\xe2\x80\xa6", 3, actions[i].font_px) != 0) return;
         }
         return;
     }
     exhibit("rmgui_context_menu_paint_to");
-    rmgui_context_menu_paint_to(target, font, rs, actions, show_local_rect(target, rect), show_scope_clip(target, clip));
+    rmgui_context_menu_paint_to(target, font, self, rs, actions, show_local_rect(target, rect), show_scope_clip(target, clip));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */

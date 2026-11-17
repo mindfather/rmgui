@@ -758,6 +758,14 @@
         settle();
         return;
       }
+      if ((event.ctrlKey || event.altKey || event.metaKey) &&
+          Array.from(name).length === 1) {
+        event.preventDefault();
+        module._rmgui_showcase_character(name.codePointAt(0),
+          modsOf(event) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0));
+        settle();
+        return;
+      }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (Array.from(event.key).length !== 1) return;
       event.preventDefault();

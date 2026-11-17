@@ -269,11 +269,20 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         break;
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
+        static const rmgui_context_menu_item_t items[] = {
+            {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+            {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+            {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+            {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+        };
+        rmgui_context_menu_t menu;
         rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
         size_t action;
+        if (rmgui_context_menu_init(&menu, items, RMGUI_CONTEXT_MENU_ACTION_COUNT) != 0)
+            break;
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             actions[action] = *rs;
-        rmgui_context_menu_paint(fb, &rmgui_conf_font, rs, actions, r, r);
+        rmgui_context_menu_paint(fb, &rmgui_conf_font, &menu, rs, actions, r, r);
         break;
     }
     case RMGUI_STYLE_CLASS_CHART: {

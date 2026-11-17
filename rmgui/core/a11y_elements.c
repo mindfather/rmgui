@@ -129,8 +129,6 @@ int rmgui_a11y_from_tab(const rmgui_tab_t *self, size_t item, const char *name,
         self->disabled == NULL || self->selected >= self->count ||
         self->visible_count == 0 || self->visible_count > self->count ||
         self->first_visible > self->count - self->visible_count ||
-        self->selected < self->first_visible ||
-        self->selected - self->first_visible >= self->visible_count ||
         !index_or_none(self->hover, self->count, RMGUI_TAB_NONE) ||
         !index_or_none(self->pressed, self->count, RMGUI_TAB_NONE)) return -1;
     if (self->disabled[item] > 1 || self->items[item].tab_id == 0 ||
@@ -194,14 +192,19 @@ int rmgui_a11y_from_context_menu(const rmgui_context_menu_t *self, size_t item,
                                  const char *name, rmgui_a11y_record_t *out)
 {
     rmgui_a11y_record_t value = record(RMGUI_A11Y_ROLE_MENUITEM, name);
-    if (self == NULL || out == NULL || item >= RMGUI_CONTEXT_MENU_ACTION_COUNT ||
-        (self->disabled >> RMGUI_CONTEXT_MENU_ACTION_COUNT) != 0 ||
-        !index_or_none(self->hover, RMGUI_CONTEXT_MENU_ACTION_COUNT, RMGUI_CONTEXT_MENU_NONE) ||
-        !index_or_none(self->pressed, RMGUI_CONTEXT_MENU_ACTION_COUNT, RMGUI_CONTEXT_MENU_NONE) ||
-        !index_or_none(self->focus, RMGUI_CONTEXT_MENU_ACTION_COUNT, RMGUI_CONTEXT_MENU_NONE)) return -1;
-    value.states = states(rmgui_context_menu_states(self, (rmgui_context_menu_action_t)item), 1);
+    size_t i;
+    if (self == NULL || out == NULL || !group_count(self->count) ||
+        self->items == NULL || item >= self->count ||
+        !index_or_none(self->hover, self->count, RMGUI_CONTEXT_MENU_NONE) ||
+        !index_or_none(self->pressed, self->count, RMGUI_CONTEXT_MENU_NONE) ||
+        !index_or_none(self->focus, self->count, RMGUI_CONTEXT_MENU_NONE)) return -1;
+    for (i = 0; i < self->count; ++i)
+        if (self->items[i].label == NULL || self->items[i].disabled > 1 ||
+            self->items[i].separator_before > 1) return -1;
+    if (name == NULL) value.name = self->items[item].label;
+    value.states = states(rmgui_context_menu_states(self, item), 1);
     value.pos_in_set = (uint32_t)item + 1u;
-    value.set_size = RMGUI_CONTEXT_MENU_ACTION_COUNT;
+    value.set_size = (uint32_t)self->count;
     *out = value;
     return 0;
 }

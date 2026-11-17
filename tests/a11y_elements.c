@@ -33,6 +33,12 @@ static void builders(void)
     rmgui_field_t field = {0};
     rmgui_progress_t progress;
     rmgui_context_menu_t menu;
+    const rmgui_context_menu_item_t menu_items[] = {
+        {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+        {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 1, 0},
+        {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+        {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+    };
     rmgui_window_frame_t window = {0};
     uint8_t selected[] = {0, 1, 0}, disabled[] = {0, 0, 1};
     uint64_t saved[3];
@@ -119,11 +125,11 @@ static void builders(void)
     assert(rmgui_a11y_from_progress(&progress, "Override", &out) == 0);
     assert(!out.has_numeric && (out.states & RMGUI_A11Y_STATE_BUSY));
     assert(strcmp(out.name, "Override") == 0);
-    assert(rmgui_context_menu_init(&menu, 1u << RMGUI_CONTEXT_MENU_ACTION_COPY) == 0);
+    assert(rmgui_context_menu_init(&menu, menu_items, RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0);
     for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) {
         assert(rmgui_a11y_from_context_menu(&menu, i, NULL, &out) == 0);
         assert(out.role == RMGUI_A11Y_ROLE_MENUITEM && out.pos_in_set == i + 1);
-        assert(out.set_size == RMGUI_CONTEXT_MENU_ACTION_COUNT && out.name[0] == '\0');
+        assert(out.set_size == menu.count && strcmp(out.name, menu_items[i].label) == 0);
         assert(!!(out.states & RMGUI_A11Y_STATE_DISABLED) == (i == RMGUI_CONTEXT_MENU_ACTION_COPY));
     }
     assert(rmgui_a11y_from_section(NULL, &out) == 0);
@@ -200,6 +206,12 @@ static void actions(void)
     rmgui_field_t field = {0}, field_before;
     rmgui_progress_t progress;
     rmgui_context_menu_t menu;
+    rmgui_context_menu_item_t menu_items[] = {
+        {"Cut", RMGUI_CONTEXT_MENU_ACTION_CUT, 0, 0},
+        {"Copy", RMGUI_CONTEXT_MENU_ACTION_COPY, 0, 0},
+        {"Paste", RMGUI_CONTEXT_MENU_ACTION_PASTE, 0, 0},
+        {"Select all", RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL, 0, 1}
+    };
     rmgui_window_frame_t window = {0};
     rmgui_window_frame_window_t arranged = {0};
     rmgui_style_resolved_t style = {0};
@@ -299,13 +311,13 @@ static void actions(void)
     assert(act(NULL, &b, RMGUI_A11Y_ACTION_SHOW_MENU, 0, NULL, 0).kind == RMGUI_INPUT_RESULT_REFUSED);
     assert(memcmp(&dropdown, &dropdown_before, sizeof dropdown) == 0);
 
-    assert(rmgui_context_menu_init(&menu, 0) == 0);
+    assert(rmgui_context_menu_init(&menu, menu_items, RMGUI_CONTEXT_MENU_ACTION_COUNT) == 0);
     style.border_width = 1; style.padding_y = 1; style.item_height = 20;
     b.kind = RMGUI_A11Y_ELEMENT_CONTEXT_MENU; b.element = &menu;
     b.rect = (rmgui_rect_t){0, 0, 100, 84}; b.item = RMGUI_CONTEXT_MENU_ACTION_PASTE;
     out = act(NULL, &b, RMGUI_A11Y_ACTION_PRESS, 0, NULL, 0);
     assert(out.kind == RMGUI_INPUT_RESULT_ACTION && out.value == RMGUI_CONTEXT_MENU_ACTION_PASTE);
-    menu.disabled = 1u << RMGUI_CONTEXT_MENU_ACTION_PASTE;
+    menu_items[RMGUI_CONTEXT_MENU_ACTION_PASTE].disabled = 1;
     assert(act(NULL, &b, RMGUI_A11Y_ACTION_PRESS, 0, NULL, 0).kind == RMGUI_INPUT_RESULT_REFUSED);
     arranged.flags = RMGUI_WINDOW_FRAME_CLOSE;
     arranged.close_button = (rmgui_rect_t){0, 0, 20, 20};
@@ -438,11 +450,53 @@ static void focus_and_scroll(void)
     digest_scalar((uint64_t)state->offset_y);
 }
 
+static void context_model(void)
+{
+    rmgui_context_menu_item_t items[300];
+    rmgui_context_menu_t menu;
+    rmgui_a11y_record_t out = {0}, before;
+    rmgui_a11y_binding_t binding = {0};
+    rmgui_a11y_action_t action = {RMGUI_A11Y_ACTION_PRESS, 0, NULL, 0};
+    rmgui_input_result_t result;
+    rmgui_style_resolved_t style = {0};
+    size_t i;
+    for (i = 0; i < 300; ++i)
+        items[i] = (rmgui_context_menu_item_t){"Custom command", -17, 0, 0};
+    items[299].separator_before = 1;
+    assert(rmgui_context_menu_init(&menu, items, 300) == 0);
+    menu.focus = 299;
+    assert(rmgui_a11y_from_context_menu(&menu, 299, NULL, &out) == 0);
+    assert(out.set_size == 300 && out.pos_in_set == 300 &&
+           strcmp(out.name, "Custom command") == 0 &&
+           (out.states & RMGUI_A11Y_STATE_FOCUSED));
+    assert(rmgui_a11y_from_context_menu(&menu, 299, "Override", &out) == 0);
+    assert(strcmp(out.name, "Override") == 0);
+    before = out;
+    items[299].disabled = 2;
+    assert(rmgui_a11y_from_context_menu(&menu, 0, NULL, &out) == -1);
+    assert(memcmp(&out, &before, sizeof out) == 0);
+    items[299].disabled = 0;
+    style.item_height = 10;
+    style.separator_gap = 4;
+    binding.id = 1;
+    binding.kind = RMGUI_A11Y_ELEMENT_CONTEXT_MENU;
+    binding.element = &menu;
+    binding.style = &style;
+    binding.rect = (rmgui_rect_t){0, 0, 100, 3004};
+    binding.item = 299;
+    assert(rmgui_a11y_perform(NULL, &binding, 1, 1, &action, &result) == 0);
+    assert(result.kind == RMGUI_INPUT_RESULT_ACTION && result.value == -17);
+    items[299].disabled = 1;
+    assert(rmgui_a11y_perform(NULL, &binding, 1, 1, &action, &result) == 0);
+    assert(result.kind == RMGUI_INPUT_RESULT_REFUSED);
+}
+
 int main(int argc, char **argv)
 {
     builders();
     actions();
     focus_and_scroll();
+    context_model();
     if (argc == 2 && strcmp(argv[1], "--digest") == 0)
         printf("digest=%08x\n", (unsigned)digest);
     else

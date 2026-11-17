@@ -78,7 +78,7 @@
  * supporting machinery. Each bank uses host-provided tab storage. Page numbers
  * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 30
+#define RMGUI_SHOWCASE_PAGE_COUNT 34
 #define RMGUI_SHOWCASE_KERNEL_PAGE 15
 #define RMGUI_SHOWCASE_NODE_CAPACITY 512
 #define RMGUI_SHOWCASE_LABEL_CAP 96
@@ -969,6 +969,11 @@ typedef enum {
  * ignored). A `key` outside rmgui_showcase_key_t is ignored.
  */
 void rmgui_showcase_key(int key, unsigned mods);
+/* A Unicode scalar KEY/CHAR event, never text insertion. SHIFT/CTRL/ALT/META
+ * are retained. Invalid scalars and calls before init are ignored. Deliver to
+ * the focused element first; an unconsumed Alt chord may reach the live page's
+ * exhibit controls even without focus. Settings keeps its own input scope. */
+void rmgui_showcase_character(uint32_t codepoint, unsigned mods);
 /*
  * Printable input, as UTF-8 bytes: the browser forwards a length-1 `keydown`
  * key and the CLI host `--text STRING`. Goes to whichever entry holds the
