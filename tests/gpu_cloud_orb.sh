@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+rmgui_cppflags=$(make -s --no-print-directory print-include-flags)
 
 usage() {
     echo 'usage: gpu_cloud_orb.sh <test-executable>' >&2
@@ -37,8 +38,8 @@ fi
 emcc=$2
 browser=$3
 "$emcc" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DSOKOL_GLES3 \
-    -Ibuild/wasm/include -isystem vendor/sokol -Irmgui/core -Irmgui/gpu \
-    tests/gpu_cloud_orb.c rmgui/gpu/gpu_cloud_orb.c rmgui/core/geom.c -lm \
+    -Ibuild/wasm/include -isystem vendor/sokol $rmgui_cppflags \
+    tests/gpu_cloud_orb.c rmgui/gpu/sokol/gpu_cloud_orb.c rmgui/core/geom.c -lm \
     -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
     -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sSINGLE_FILE=1 \
     -sEXIT_RUNTIME=1 -o "$out/gpu-cloud-orb.js"

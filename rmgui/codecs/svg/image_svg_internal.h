@@ -1,7 +1,7 @@
 #ifndef RMGUI_IMAGE_SVG_INTERNAL_H
 #define RMGUI_IMAGE_SVG_INTERNAL_H
 #include "image_svg.h"
-#include "../paths/path.h"
+#include "path.h"
 #include "gradient.h"
 #include <math.h>
 #include <stddef.h>

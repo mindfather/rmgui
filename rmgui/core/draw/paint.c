@@ -7,7 +7,7 @@
 
 #include "draw.h"
 #include "font.h"
-#include "../gpu/target_font.h"
+#include "target_font.h"
 #include "paint_internal.h"
 #include "skin.h"
 #include "skin_internal.h"

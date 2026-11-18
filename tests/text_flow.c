@@ -1,5 +1,5 @@
 #include <rmgui/rmgui.h>
-#include "../rmgui/core/font_internal.h"
+#include "font_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

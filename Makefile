@@ -247,7 +247,7 @@ SHOWCASE_SRCS = \
 # stack, which is what keeps the wasm host inside SHOWCASE_WEB_LDFLAGS's
 # STACK_SIZE.
 SHOWCASE_CFLAGS = -Wframe-larger-than=4096
-SHOWCASE_CPPFLAGS = -Irmgui/core
+SHOWCASE_CPPFLAGS = $(RMGUI_INCLUDE_FLAGS)
 SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
 GEN = build/gen
 SHOWCASE_FACES_SRC = $(GEN)/showcase_faces.c
@@ -374,197 +374,13 @@ $(S)/libckdl.a: $(S_CKDL_OBJS)
 	rm -f $@
 	$(NATIVE_AR) rcs $@ $(S_CKDL_OBJS)
 
-$(N)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
+define rmgui_install_headers
+$(1)/include/rmgui/$(notdir $(2)): $(2)
+	@mkdir -p $$(@D)
+	cp $$< $$@
+endef
+$(foreach prefix,$(N) $(W) $(E) $(X) $(M) $(S),$(foreach header,$(RMGUI_PUBLIC_HEADERS),$(eval $(call rmgui_install_headers,$(prefix),$(header)))))
 
-$(N)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/core/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/elements/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/effects/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/mesh/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/gpu/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/codecs/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(N)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(W)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(E)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(X)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(M)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
-
-$(S)/include/rmgui/%.h: rmgui/paths/%.h
-	@mkdir -p $(@D)
-	cp $< $@
 
 $(N)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(N) native '$(NATIVE_CC)' '$(RMGUI_CFLAGS)'
@@ -667,7 +483,7 @@ $(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a $(
 # Fault injection compiles the private decoder with local substitutions;
 # every other PNG test remains an installed-header consumer.
 $(N)/tests/image_png_alloc.o: tests/image_png_alloc.c tests/image_png.c \
-                            rmgui/core/image.c vendor/stb/stb_image.h $(N_HEADERS)
+                            rmgui/core/image/image.c vendor/stb/stb_image.h $(N_HEADERS)
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
 	    -MMD -MP -c $< -o $@
@@ -717,9 +533,6 @@ FX_TESTS += target_effects target_record_layer target_record_total target_record
 FX_TESTS += target_mutations
 FX_ARGS_target_mutations = $(RMGUI_TEST_FONT)
 FX_TESTS += target_stream_image
-$(N)/tests/target_mutations.o $(W)/tests/target_mutations.o \
-$(E)/tests/target_mutations.o $(S)/tests/target_mutations.o: \
-    private RMGUI_CFLAGS += -Irmgui/core -Irmgui/gpu
 FX_TESTS += chart_candles
 FX_TESTS += chart_plot
 FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
@@ -943,9 +756,13 @@ print-modules:
 
 check-modules: native $(RMGUI_TEST_FONT)
 	$(MAKE) -s --no-print-directory print-modules > $(N)/modules.table
+
 	sh tests/modules.sh '$(NATIVE_NM)' $(N)/obj $(N)/modules.table
 	sh tests/module_subsets.sh '$(MAKE)' '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' '$(NATIVE_NM)' \
 	    $(RMGUI_TEST_FONT) $(N)
+.PHONY: print-include-flags
+print-include-flags:
+	@printf '%s\n' '$(RMGUI_INCLUDE_FLAGS)'
 
 # The consumer and the effects tests under both sanitizers, each made fatal:
 # UBSan recovers and exits 0 unless halt_on_error is set.
@@ -964,12 +781,12 @@ $(N)/tests/skin_styles.o $(N)/tests/skin_chrome.o \
 $(N)/tests/skin_arrange.o $(N)/tests/skin_perf.o $(N)/tests/tray_icons.o: \
     private RMGUI_CFLAGS += $(SHOWCASE_CPPFLAGS)
 
-$(N)/showcase/%.o: showcase/%.c $(N_HEADERS) rmgui/core/skin_art_internal.h
+$(N)/showcase/%.o: showcase/%.c $(N_HEADERS) rmgui/core/skin/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include \
 	    -I$(N)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
-$(E)/showcase/%.o: showcase/%.c $(E_HEADERS) rmgui/core/skin_art_internal.h
+$(E)/showcase/%.o: showcase/%.c $(E_HEADERS) rmgui/core/skin/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
 	    -I$(E)/include -I$(E)/include/rmgui $(SHOWCASE_CPPFLAGS) \
@@ -1009,7 +826,7 @@ $(N)/test-showcase_report: tests/showcase_report.c \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(N_LINK) -o $@
 
 # Keep ASan-expanded helper lifetimes in separate frames under the stack bound.
-$(S)/showcase/%.o: showcase/%.c $(S_HEADERS) rmgui/core/skin_art_internal.h
+$(S)/showcase/%.o: showcase/%.c $(S_HEADERS) rmgui/core/skin/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) -fno-inline \
 	    -I$(S)/include -I$(S)/include/rmgui $(SHOWCASE_CPPFLAGS) \
@@ -1033,7 +850,7 @@ X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
 # staged yet.
 X_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
 $(X_SHOWCASE_SRC_OBJS): $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS) \
-                                           rmgui/core/skin_art_internal.h
+                                           rmgui/core/skin/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
 	    -I$(X)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
@@ -1053,7 +870,7 @@ MS_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o) \
                    $(M)/obj/showcase/faces.o
 MS_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o)
 $(MS_SHOWCASE_SRC_OBJS): $(M)/obj/showcase/%.o: showcase/%.c $(M_HEADERS) \
-                                           rmgui/core/skin_art_internal.h
+                                           rmgui/core/skin/skin_art_internal.h
 	@mkdir -p $(@D)
 	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
 	    -I$(M)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
@@ -1325,21 +1142,21 @@ docs:
 # ---------------------------------------------------------- Sokol GPU
 
 GPU_PACKAGE_DIRS = $(N) $(W) $(E) $(X) $(M) $(S)
-GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
-GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
-GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
-GPU_STORE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c))
-GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c rmgui/gpu/native_geometry.c,$(RMGUI_SRCS))))
-GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/obj/rmgui/gpu/native_text.o)
-GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_gradient.c rmgui/gpu/native_image.c rmgui/gpu/native_sprites.c))
-GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_effects.c rmgui/gpu/native_blur.c rmgui/gpu/native_layer.c))
+GPU_OBJS = $(addsuffix /obj/rmgui/gpu/sokol/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
+GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/sokol/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
+GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/sokol/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
+GPU_STORE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native/native_resources.c rmgui/gpu/native/native_atlas.c))
+GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native/native_gpu.c rmgui/gpu/native/native_registry.c rmgui/gpu/native/native_frame.c rmgui/gpu/native/native_batch.c rmgui/gpu/native/native_backend.c rmgui/gpu/native/native_geometry.c,$(RMGUI_SRCS))))
+GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/obj/rmgui/gpu/native/native_text.o)
+GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native/native_gradient.c rmgui/gpu/native/native_image.c rmgui/gpu/native/native_sprites.c))
+GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native/native_effects.c rmgui/gpu/native/native_blur.c rmgui/gpu/native/native_layer.c))
 GPU_NATIVE_CONFIG = $(addsuffix /native-gpu.config,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
 GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_cloud_orb.h native_gpu.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
 ifeq ($(origin RMGUI_GPU_SHADER),undefined)
-$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o \
-$(M)/obj/rmgui/gpu/gpu_cloud_orb.o $(M)/rmgui.target \
+$(M)/obj/rmgui/gpu/sokol/gpu_sokol.o $(M)/obj/rmgui/gpu/sokol/gpu_mesh.o \
+$(M)/obj/rmgui/gpu/sokol/gpu_cloud_orb.o $(M)/rmgui.target \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -1348,41 +1165,41 @@ SOKOL_SHDC ?= build/tools/sokol-shdc
 $(GPU_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_SHADER_HEADER=\"gpu_sokol_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_SHADER_DESC=rmgui_gpu$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_quad_shader_desc
-$(GPU_OBJS): rmgui/gpu/gpu_sokol.h vendor/sokol/sokol_gfx.h \
-             rmgui/gpu/gpu_sokol_glsl430_300es.h \
-             rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
+$(GPU_OBJS): rmgui/gpu/sokol/gpu_sokol.h vendor/sokol/sokol_gfx.h \
+             rmgui/gpu/sokol/gpu_sokol_glsl430_300es.h \
+             rmgui/gpu/sokol/gpu_sokol_glsl410_300es.h Makefile
 $(GPU_MESH_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_MESH_SHADER_HEADER=\"gpu_mesh_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_MESH_SHADER_DESC=rmgui_gpu_mesh$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_mesh_shader_desc
-$(GPU_MESH_OBJS): rmgui/gpu/gpu_mesh.h vendor/sokol/sokol_gfx.h \
-                  rmgui/gpu/gpu_mesh_glsl430_300es.h \
-                  rmgui/gpu/gpu_mesh_glsl410_300es.h Makefile
-$(GPU_MESH_OBJS): %/obj/rmgui/gpu/gpu_mesh.o: %/gpu-sokol.shader
+$(GPU_MESH_OBJS): rmgui/gpu/sokol/gpu_mesh.h vendor/sokol/sokol_gfx.h \
+                  rmgui/gpu/sokol/gpu_mesh_glsl430_300es.h \
+                  rmgui/gpu/sokol/gpu_mesh_glsl410_300es.h Makefile
+$(GPU_MESH_OBJS): %/obj/rmgui/gpu/sokol/gpu_mesh.o: %/gpu-sokol.shader
 $(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol
-$(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native_resources.h \
-    rmgui/gpu/native_gpu.h vendor/sokol/sokol_gfx.h Makefile
+$(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native/native_resources.h \
+    rmgui/gpu/native/native_gpu.h vendor/sokol/sokol_gfx.h Makefile
 ifeq ($(RMGUI_NATIVE_GPU),1)
-$(GPU_NATIVE_OBJS): rmgui/gpu/native_gpu.h rmgui/gpu/native_internal.h
-$(GPU_NATIVE_OBJS): rmgui/gpu/native_frame.h
-$(GPU_NATIVE_OBJS): rmgui/gpu/native_effects.h rmgui/gpu/native_blur.h
-$(filter %/obj/rmgui/gpu/native_backend.o,$(GPU_NATIVE_OBJS)): \
-    rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
-$(filter %/obj/rmgui/gpu/native_gradient.o %/obj/rmgui/gpu/native_image.o %/obj/rmgui/gpu/native_geometry.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
-$(filter %/obj/rmgui/gpu/native_effects.o %/obj/rmgui/gpu/native_blur.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
+$(GPU_NATIVE_OBJS): rmgui/gpu/native/native_gpu.h rmgui/gpu/native/native_internal.h
+$(GPU_NATIVE_OBJS): rmgui/gpu/native/native_frame.h
+$(GPU_NATIVE_OBJS): rmgui/gpu/native/native_effects.h rmgui/gpu/native/native_blur.h
+$(filter %/obj/rmgui/gpu/native/native_backend.o,$(GPU_NATIVE_OBJS)): \
+    rmgui/gpu/native/native_programs_glsl410_300es.h rmgui/gpu/native/native_programs_glsl330.h
+$(filter %/obj/rmgui/gpu/native/native_gradient.o %/obj/rmgui/gpu/native/native_image.o %/obj/rmgui/gpu/native/native_geometry.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native/native_programs_glsl410_300es.h rmgui/gpu/native/native_programs_glsl330.h
+$(filter %/obj/rmgui/gpu/native/native_effects.o %/obj/rmgui/gpu/native/native_blur.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native/native_programs_glsl410_300es.h rmgui/gpu/native/native_programs_glsl330.h
 endif
 $(GPU_CLOUD_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_HEADER=\"gpu_cloud_orb_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_DESC=rmgui_gpu_cloud_orb$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_orb_shader_desc
-$(GPU_CLOUD_OBJS): rmgui/gpu/gpu_cloud_orb.h vendor/sokol/sokol_gfx.h \
-                   rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
-                   rmgui/gpu/gpu_cloud_orb_glsl410_300es.h Makefile
-$(GPU_CLOUD_OBJS): %/obj/rmgui/gpu/gpu_cloud_orb.o: %/gpu-sokol.shader
+$(GPU_CLOUD_OBJS): rmgui/gpu/sokol/gpu_cloud_orb.h vendor/sokol/sokol_gfx.h \
+                   rmgui/gpu/sokol/gpu_cloud_orb_glsl430_300es.h \
+                   rmgui/gpu/sokol/gpu_cloud_orb_glsl410_300es.h Makefile
+$(GPU_CLOUD_OBJS): %/obj/rmgui/gpu/sokol/gpu_cloud_orb.o: %/gpu-sokol.shader
 $(GPU_METADATA): vendor/sokol/sokol_gfx.h \
-                 rmgui/gpu/gpu_sokol_glsl430_300es.h \
-                 rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
-$(GPU_OBJS): %/obj/rmgui/gpu/gpu_sokol.o: %/gpu-sokol.shader
+                 rmgui/gpu/sokol/gpu_sokol_glsl430_300es.h \
+                 rmgui/gpu/sokol/gpu_sokol_glsl410_300es.h Makefile
+$(GPU_OBJS): %/obj/rmgui/gpu/sokol/gpu_sokol.o: %/gpu-sokol.shader
 $(GPU_METADATA): %/rmgui.target: %/gpu-sokol.shader
-$(GPU_METADATA): rmgui/gpu/native_programs.glsl
+$(GPU_METADATA): rmgui/gpu/native/native_programs.glsl
 $(addsuffix /librmgui.a,$(GPU_PACKAGE_DIRS)): %/librmgui.a: %/native-gpu.config
 $(GPU_METADATA): %/rmgui.target: %/native-gpu.config
 
@@ -1396,18 +1213,6 @@ $(GPU_CONFIG): gpu-sokol-force
 	@printf '%s\n' '$(RMGUI_GPU_SHADER)' > $@.tmp; \
 	    if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
-$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_sokol.h): rmgui/gpu/gpu_sokol.h
-	@mkdir -p $(@D)
-	cp $< $@
-$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_mesh.h): rmgui/gpu/gpu_mesh.h
-	@mkdir -p $(@D)
-	cp $< $@
-$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_cloud_orb.h): rmgui/gpu/gpu_cloud_orb.h
-	@mkdir -p $(@D)
-	cp $< $@
-$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/native_gpu.h): rmgui/gpu/native_gpu.h
-	@mkdir -p $(@D)
-	cp $< $@
 
 GPU_PROVIDER_OBJS = $(addsuffix /tests/gpu_sokol_provider.o,$(GPU_PACKAGE_DIRS))
 $(GPU_PROVIDER_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol

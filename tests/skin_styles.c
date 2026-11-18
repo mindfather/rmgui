@@ -5,7 +5,7 @@
  * text-bearing surfaces/states >=2:1, including semantic accent backgrounds.
  */
 #include "../showcase/rmgui_showcase_internal.h"
-#include "../rmgui/core/skin_internal.h"
+#include "skin_internal.h"
 #include "../showcase/rmgui_showcase_chrome.h"
 #include "../showcase/rmgui_showcase_skin_internal.h"
 #include "../showcase/rmgui_showcase_desktop_art.h"

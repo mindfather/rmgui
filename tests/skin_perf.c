@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../showcase/rmgui_showcase.h"
 #include "../showcase/rmgui_showcase_desktop_shell.h"
-#include "../rmgui/core/image_fill_internal.h"
+#include "image_fill_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

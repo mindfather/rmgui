@@ -2,7 +2,7 @@
 #define RMGUI_IMAGE_FILL_INTERNAL_H
 
 #include "image_fill.h"
-#include "../gpu/draw_target.h"
+#include "draw_target.h"
 
 /* Source luminance selects low..high; source alpha multiplies endpoint alpha.
  * Geometry, ownership, rounding and refusal rules match image_fill.h. */

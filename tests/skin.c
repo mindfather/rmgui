@@ -1,6 +1,6 @@
 #include <rmgui/style_kdl.h>
 #include <rmgui/rmgui.h>
-#include "../rmgui/core/skin_internal.h"
+#include "skin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -883,8 +883,8 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_clear counted_skin_cache_clear
 #define rmgui_skin_cache_scope counted_skin_cache_scope
 #define rmgui_skin_recipe counted_skin_recipe
-#include "../rmgui/core/style_resolve.c"
-#include "../rmgui/core/image_fill.c"
+#include "../rmgui/core/style/style_resolve.c"
+#include "../rmgui/core/image/image_fill.c"
 #undef rmgui__fill_sprite
 static size_t skin_fill_calls;
 static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
@@ -897,7 +897,7 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
         origin_x, origin_y);
 }
 #define rmgui__fill_sprite measured_fill_sprite
-#include "../rmgui/core/skin.c"
+#include "../rmgui/core/skin/skin.c"
 #undef rmgui_skin_paint_to
 #undef rmgui__draw_nine_patch_ramp_to
 #undef rmgui__draw_tile_ramp_to

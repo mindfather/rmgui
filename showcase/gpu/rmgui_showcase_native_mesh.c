@@ -1,6 +1,6 @@
 #include "rmgui_showcase_native_mesh.h"
 #include <rmgui/gpu_mesh.h>
-#include "../../rmgui/mesh/mesh_render.h"
+#include "mesh_render.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>

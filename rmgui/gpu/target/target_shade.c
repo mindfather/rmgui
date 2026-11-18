@@ -1,5 +1,5 @@
 #include "target_shade.h"
-#include "../core/image_fill_internal.h"
+#include "image_fill_internal.h"
 
 #include <string.h>
 

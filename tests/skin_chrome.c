@@ -3,7 +3,7 @@
 #include "../showcase/rmgui_showcase_chrome.h"
 #include "../showcase/rmgui_showcase_desktop_art.h"
 #include "../showcase/rmgui_showcase_skin_internal.h"
-#include "../rmgui/core/skin_internal.h"
+#include "skin_internal.h"
 #include <stdio.h>
 #include <math.h>
 #include <string.h>

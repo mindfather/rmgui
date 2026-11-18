@@ -2,7 +2,7 @@
 #include "image_fill_internal.h"
 #include "draw.h"
 #include "skin_internal.h"
-#include "../gpu/draw_target.h"
+#include "draw_target.h"
 #include "draw_math.h"
 #include "recipe_internal.h"
 

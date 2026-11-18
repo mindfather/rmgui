@@ -1,4 +1,4 @@
-// Reproduce the Unicode 17.0.0 tables in rmgui/core/bidi.c. No crates or
+// Reproduce the Unicode 17.0.0 tables in rmgui/core/text/bidi.c. No crates or
 // checked-in UCD files. Run from the repository root:
 // rustc tools/gen-bidi.rs -o build/gen-bidi && build/gen-bidi
 // Network inputs are version-pinned official Unicode files; @missing defaults
@@ -71,7 +71,7 @@ fn main() {
         writeln!(generated, "    {{0x{:x}, 0x{:x}}},", cp, other).unwrap();
     }
     generated.push_str("};\n/* END GENERATED UNICODE TABLES */");
-    let path = "rmgui/core/bidi.c";
+    let path = "rmgui/core/text/bidi.c";
     let source = fs::read_to_string(path).expect("run from repository root");
     let begin = source.find("/* BEGIN GENERATED UNICODE TABLES */").unwrap();
     let end = source.find("/* END GENERATED UNICODE TABLES */").unwrap()

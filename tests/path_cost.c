@@ -4,7 +4,7 @@
 
 static uint64_t visits;
 #define RMGUI_CONTOUR_VISIT() (++visits)
-#include "../rmgui/core/draw.c"
+#include "../rmgui/core/draw/draw.c"
 
 enum { WIDTH = 32, ROWS = 2048, EDGES = ROWS * 4 };
 static uint8_t pixels[WIDTH * ROWS * 4];

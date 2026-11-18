@@ -18,7 +18,7 @@ static void *test_calloc(size_t n, size_t size)
 }
 #define malloc test_malloc
 #define calloc test_calloc
-#include "../rmgui/core/font_draw.c"
+#include "../rmgui/core/text/font_draw.c"
 #undef malloc
 #undef calloc
 

@@ -1,6 +1,6 @@
 #include <rmgui/style_kdl.h>
 #include <rmgui/rmgui.h>
-#include "../rmgui/core/skin_internal.h"
+#include "skin_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

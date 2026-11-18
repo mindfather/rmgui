@@ -15,8 +15,8 @@
 #include "font_internal.h"
 #include "font_cache_internal.h"
 #include "draw_math.h"
-#include "../gpu/target_font.h"
-#include "../gpu/target_composite.h"
+#include "target_font.h"
+#include "target_composite.h"
 
 #include <limits.h>
 #include <stdatomic.h>

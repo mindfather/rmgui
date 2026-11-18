@@ -2,7 +2,7 @@
  * linkage, so the archive exports no stbi_ symbol. */
 #include "image.h"
 #include "fb_internal.h"
-#include "../gpu/target_composite.h"
+#include "target_composite.h"
 
 #include <limits.h>
 #include <stdlib.h>

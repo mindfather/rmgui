@@ -39,7 +39,7 @@ case $sokol_shader in
     430_300es|410_300es) ;;
     *) echo "stage-meta: unsupported Sokol shader '$sokol_shader'" >&2; exit 1 ;;
 esac
-sokol_header=rmgui/gpu/gpu_sokol_glsl$sokol_shader.h
+sokol_header=rmgui/gpu/sokol/gpu_sokol_glsl$sokol_shader.h
 sokol_shader_languages=$(sed -n \
     's/^static const uint8_t .*_vs_source_\([a-z0-9_]*\)\[.*/\1/p' \
     "$sokol_header" | paste -sd, -)
@@ -55,7 +55,7 @@ native_shader_programs=0
 native_shader_languages=none
 if [ "$native_gpu" -eq 1 ]; then
     native_shader_programs=$(awk '$1 == "@program" { count++ } END { print count+0 }' \
-        rmgui/gpu/native_programs.glsl)
+        rmgui/gpu/native/native_programs.glsl)
     if [ "$native_shader_programs" -gt 0 ]; then
         native_shader_languages=glsl330,glsl300es,hlsl5,metal_macos
     fi

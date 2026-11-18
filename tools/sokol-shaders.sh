@@ -23,11 +23,11 @@ for module in sokol mesh cloud_orb; do
     esac
     for glsl in 430 410; do
         header=gpu_${module}_glsl${glsl}_300es.h
-        "$shdc" -i "rmgui/gpu/gpu_${module}.glsl" -o "$work/$header" \
+        "$shdc" -i "rmgui/gpu/sokol/gpu_${module}.glsl" -o "$work/$header" \
             -l "glsl${glsl}:glsl300es:hlsl5:metal_macos" \
             -m "${namespace}${glsl}" --no-log-cmdline
         if [ "$check" -eq 1 ]; then
-            diff -u "rmgui/gpu/$header" "$work/$header"
+            diff -u "rmgui/gpu/sokol/$header" "$work/$header"
             "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
                 -isystem vendor/sokol -I"$work" \
                 "-DRMGUI_GPU_SHADER_HEADER=\"$header\"" \
@@ -35,7 +35,7 @@ for module in sokol mesh cloud_orb; do
                 tests/gpu_sokol_shaders.c -o "$work/check-${module}-${glsl}"
             "$work/check-${module}-${glsl}"
         else
-            cp "$work/$header" "rmgui/gpu/$header"
+            cp "$work/$header" "rmgui/gpu/sokol/$header"
         fi
     done
     if cmp -s "$work/gpu_${module}_glsl430_300es.h" "$work/gpu_${module}_glsl410_300es.h"; then
@@ -50,7 +50,7 @@ for module in sokol mesh cloud_orb; do
 done
 
 # Native family stages share one inventory and the same pinned compiler.
-native_input=rmgui/gpu/native_programs.glsl
+native_input=rmgui/gpu/native/native_programs.glsl
 native_programs=$(awk '$1 == "@program" { print $2 }' "$native_input")
 if [ -n "$native_programs" ]; then
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
@@ -61,7 +61,7 @@ if [ -n "$native_programs" ]; then
             -l "glsl${glsl}:glsl300es:hlsl5:metal_macos" \
             -m "rmgui_native${glsl}" --no-log-cmdline
         if [ "$check" -eq 1 ]; then
-            diff -u "rmgui/gpu/$header" "$work/$header"
+            diff -u "rmgui/gpu/native/$header" "$work/$header"
             for program in $native_programs; do
                 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
                     -isystem vendor/sokol -I"$work" \
@@ -71,15 +71,15 @@ if [ -n "$native_programs" ]; then
                 "$work/check-native-${program}-${glsl}"
             done
         else
-            cp "$work/$header" "rmgui/gpu/$header"
+            cp "$work/$header" "rmgui/gpu/native/$header"
         fi
     done
     "$work/native-shader330" "$work/native_programs_glsl410_300es.h" \
         "$work/native_programs_glsl330.h"
     if [ "$check" -eq 1 ]; then
-        diff -u rmgui/gpu/native_programs_glsl330.h "$work/native_programs_glsl330.h"
+        diff -u rmgui/gpu/native/native_programs_glsl330.h "$work/native_programs_glsl330.h"
     else
-        cp "$work/native_programs_glsl330.h" rmgui/gpu/native_programs_glsl330.h
+        cp "$work/native_programs_glsl330.h" rmgui/gpu/native/native_programs_glsl330.h
     fi
 else
     echo 'sokol-shaders: native inventory has zero active programs; no shader payloads'

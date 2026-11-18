@@ -1,5 +1,5 @@
 #include <rmgui/rmgui.h>
-#include "../rmgui/core/skin_builtin_internal.h"
+#include "skin_builtin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>

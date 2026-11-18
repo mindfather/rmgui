@@ -1,8 +1,8 @@
 #include "image_fill_internal.h"
 
 #include "draw_math.h"
-#include "../gpu/draw_target.h"
-#include "../gpu/target_shade.h"
+#include "draw_target.h"
+#include "target_shade.h"
 
 typedef struct {
     int64_t start, extent, period, origin;

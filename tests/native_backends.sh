@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+rmgui_cppflags=$(make -s --no-print-directory print-include-flags)
 
 [ "$#" -eq 2 ] || { echo 'usage: native_backends.sh <d3d11|metal> <compiler>' >&2; exit 2; }
 backend=$1
@@ -22,7 +23,7 @@ if [ "${RMGUI_NATIVE_GPU:-1}" -eq 1 ]; then
 fi
 for unit in $units; do
     "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -D"$define" \
-        -isystem vendor/sokol -Irmgui/gpu -Irmgui/core -Irmgui/effects \
-        -c "rmgui/gpu/$unit.c" -o "$work/$unit.o"
+        -isystem vendor/sokol $rmgui_cppflags \
+        -c "rmgui/gpu/native/$unit.c" -o "$work/$unit.o"
 done
 echo "PASS native $backend: all enabled native units and generated shader descriptors compiled; not linked or executed"

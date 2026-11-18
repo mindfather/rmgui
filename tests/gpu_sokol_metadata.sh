@@ -20,7 +20,7 @@ for variant in 430_300es 410_300es; do
             languages=none
             if [ "$native_gpu" -eq 1 ]; then
                 programs=$(awk '$1 == "@program" { count++ } END { print count+0 }' \
-                    rmgui/gpu/native_programs.glsl)
+                    rmgui/gpu/native/native_programs.glsl)
                 if [ "$programs" -gt 0 ]; then
                     languages=glsl330,glsl300es,hlsl5,metal_macos
                 fi

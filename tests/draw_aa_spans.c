@@ -1,6 +1,6 @@
 /* Exact stepped line-rectangle spans against the original half-plane
  * solver, including round-cap hulls, sample ties and clipping. */
-#include "../rmgui/core/draw_math.h"
+#include "draw_math.h"
 
 #include <limits.h>
 #include <stdio.h>

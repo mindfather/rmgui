@@ -1,9 +1,9 @@
 RMGUI_MODULES += model
-RMGUI_MOD_model_SRCS = rmgui/elements/model.c
-RMGUI_MOD_model_HEADERS = rmgui/elements/model.h
+RMGUI_MOD_model_SRCS = rmgui/elements/model/model.c
+RMGUI_MOD_model_HEADERS = rmgui/elements/model/model.h
 RMGUI_MOD_model_PRIVATE =
 RMGUI_MOD_model_DEPS = base style
 RMGUI_MOD_list_row_DEPS += model
-RMGUI_MOD_a11y_SRCS += rmgui/core/a11y_models.c
+RMGUI_MOD_a11y_SRCS += rmgui/core/a11y/a11y_models.c
 RMGUI_MOD_a11y_DEPS += model tree table
-RMGUI_MOD_a11y_PRIVATE += rmgui/core/a11y_models_internal.h
+RMGUI_MOD_a11y_PRIVATE += rmgui/core/a11y/a11y_models_internal.h

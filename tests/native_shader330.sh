@@ -59,7 +59,7 @@ fi
 grep -q 'requires exactly OpenGL 3.3 core' "$work/wrong-version.log"
 converted=0
 blocked=0
-for header in rmgui/gpu/*glsl410*.h; do
+for header in rmgui/gpu/native/*glsl410*.h rmgui/gpu/sokol/*glsl410*.h; do
     base=${header##*/}
     output="$work/${base%_glsl410_300es.h}_glsl330.h"
     if "$tool" "$header" "$output" 2> "$work/diagnostic"; then

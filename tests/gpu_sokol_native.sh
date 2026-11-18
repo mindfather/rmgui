@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+rmgui_cppflags=$(make -s --no-print-directory print-include-flags)
 
 [ "$#" -eq 2 ] || { echo 'usage: gpu_sokol_native.sh <d3d11|metal> <compiler>' >&2; exit 2; }
 backend=$1
@@ -22,12 +23,12 @@ int main(void) { return (int)sg_query_backend(); }
 EOF
 for glsl in 430 410; do
     "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -D"$define" \
-        -isystem vendor/sokol -Irmgui/gpu -Irmgui/core \
+        -isystem vendor/sokol $rmgui_cppflags \
         "-DRMGUI_GPU_SHADER_HEADER=\"gpu_sokol_glsl${glsl}_300es.h\"" \
         "-DRMGUI_GPU_SHADER_DESC=rmgui_gpu${glsl}_quad_shader_desc" \
-        -c rmgui/gpu/gpu_sokol.c -o "$work/gpu-$glsl.o"
+        -c rmgui/gpu/sokol/gpu_sokol.c -o "$work/gpu-$glsl.o"
 done
-"$cc" -std=c11 -Wall -Wextra -Werror -pedantic -Irmgui/core \
+"$cc" -std=c11 -Wall -Wextra -Werror -pedantic $rmgui_cppflags \
     -c rmgui/core/geom.c -o "$work/geom.o"
 case $backend in
     d3d11)

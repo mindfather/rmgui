@@ -6,7 +6,7 @@
 
 #include "paint_internal.h"
 #include "skin.h"
-#include "../gpu/target_scroll.h"
+#include "target_scroll.h"
 
 static int clamp_int(int64_t value, int low, int high)
 {

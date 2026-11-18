@@ -1,7 +1,7 @@
 #ifndef RMGUI_IMAGE_WEBP_VP8_H
 #define RMGUI_IMAGE_WEBP_VP8_H
 
-#include "../core/fb.h"
+#include "fb.h"
 #include <stdint.h>
 #include <stddef.h>
 

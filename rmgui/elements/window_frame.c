@@ -11,8 +11,8 @@
 #include "skin.h"
 #include "skin_internal.h"
 #include "rounded.h"
-#include "../gpu/target_font.h"
-#include "../gpu/target_layer.h"
+#include "target_font.h"
+#include "target_layer.h"
 
 #define CARD_RADIUS 12
 

@@ -11,7 +11,7 @@ const classNames = metrics.classes.map(row => row.name);
 const REPLACE = classNames.indexOf('REPLACE'), GLYPH = classNames.indexOf('GLYPH');
 
 /** Operations the native registry refuses until their slice integrates.
- * Must equal the REFUSE() set of rmgui/gpu/native_registry.c exactly: an
+ * Must equal the REFUSE() set of rmgui/gpu/native/native_registry.c exactly: an
  * integrated operation leaves this table when the registry changes, never
  * because a page happens to pass. */
 const expectedUnsupported = Object.freeze([

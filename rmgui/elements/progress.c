@@ -11,7 +11,7 @@
 #include "paint_internal.h"
 #include "rounded.h"
 #include "skin.h"
-#include "../gpu/target_effects.h"
+#include "target_effects.h"
 
 #define STRIPE_TILE_PX 8
 

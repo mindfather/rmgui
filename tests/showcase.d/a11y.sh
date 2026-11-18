@@ -87,7 +87,7 @@ for a11y_spec in a11y-role:ROLE a11y-state:STATE a11y-live:LIVE \
     a11y_control=${a11y_spec%:*}
     a11y_enum=${a11y_spec#*:}
     a11y_count=$(grep -ho "RMGUI_A11Y_${a11y_enum}_[A-Z_]*" \
-        rmgui/core/a11y_types.h rmgui/core/a11y.h |
+        rmgui/core/layout/a11y_types.h rmgui/core/a11y/a11y.h |
         sort -u | grep -v '_COUNT$' | wc -l | tr -d ' ')
     a11y_i=0
     while [ "$a11y_i" -lt "$a11y_count" ]; do
@@ -98,7 +98,7 @@ done
 show x-a11y-gallery "$@" --receipt || fail "accessibility: enum gallery refused"
 f=$out/x-a11y-gallery.txt
 for symbol in $(grep -ho 'RMGUI_A11Y_\(ROLE\|STATE\|LIVE\|ORIENTATION\|ELEMENT\|ACTION\)_[A-Z_]*' \
-    rmgui/core/a11y_types.h rmgui/core/a11y.h | sort -u); do
+    rmgui/core/layout/a11y_types.h rmgui/core/a11y/a11y.h | sort -u); do
     grep -q "^rmgui-showcase: EXHIBIT name=$symbol pages=" "$f" ||
         fail "accessibility: gallery did not visibly apply $symbol"
 done

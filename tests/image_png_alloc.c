@@ -73,7 +73,7 @@ static void fault_free(void *pointer)
 int rmgui_fault_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
     const rmgui_image_limits_t *limits);
 #ifndef PNG_DECODER_SOURCE
-#define PNG_DECODER_SOURCE "../rmgui/core/image.c"
+#define PNG_DECODER_SOURCE "image.c"
 #endif
 #include PNG_DECODER_SOURCE
 #undef rmgui_image_decode_png

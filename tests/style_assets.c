@@ -1,7 +1,7 @@
 #include <rmgui/style_kdl.h>
 #include <rmgui/skin.h>
 #include <rmgui/style_schema.h>
-#include "../rmgui/core/style_internal.h"
+#include "style_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

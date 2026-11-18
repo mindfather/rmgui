@@ -157,14 +157,14 @@ skeletons=$(grep -l '^ \* Skeleton:' showcase/*.c || true)
 [ -z "$skeletons" ] ||
     fail "page sources are still skeletons: $(echo $skeletons)"
 
-CLASSES=$(sed -n '/RMGUI_STYLE_CLASS_BUTTON/,/RMGUI_STYLE_CLASS_COUNT/p' rmgui/core/style.h |
+CLASSES=$(sed -n '/RMGUI_STYLE_CLASS_BUTTON/,/RMGUI_STYLE_CLASS_COUNT/p' rmgui/core/style/style.h |
     grep -o 'RMGUI_STYLE_CLASS_[A-Z_]*' | grep -v '^RMGUI_STYLE_CLASS_COUNT$' |
     sed 's/^RMGUI_STYLE_CLASS_//')
 # The flag names every receipt's `names=` field is spelled from.
 STATES=$(sed -n '/const char \*const FLAGS\[RMGUI_STYLE_STATE_FLAG_COUNT\]/,/};/p' \
-    rmgui/core/style_resolve.c | grep -o '"[A-Z_]*"' | tr -d '"')
+    rmgui/core/style/style_resolve.c | grep -o '"[A-Z_]*"' | tr -d '"')
 KINDS=$(sed -n '/typedef enum { RMGUI_LAYOUT_NODE_KIND_FIXED/,/RMGUI_LAYOUT_NODE_KIND_COUNT/p' \
-    rmgui/core/layout.h | grep -o 'RMGUI_LAYOUT_NODE_KIND_[A-Z_]*' |
+    rmgui/core/layout/layout.h | grep -o 'RMGUI_LAYOUT_NODE_KIND_[A-Z_]*' |
     sed 's/^RMGUI_LAYOUT_NODE_KIND_//' | grep -v '^COUNT$')
 NODE_CAP=$(sed -n 's/^#define RMGUI_SHOWCASE_NODE_CAPACITY \([0-9]*\).*/\1/p' showcase/rmgui_showcase.h)
 class_count=$(printf '%s\n' "$CLASSES" | wc -l | tr -d ' ')

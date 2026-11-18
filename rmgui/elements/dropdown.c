@@ -8,7 +8,7 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin_internal.h"
-#include "../gpu/target_font.h"
+#include "target_font.h"
 
 enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
 

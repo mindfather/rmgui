@@ -16,9 +16,9 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin.h"
-#include "../gpu/target_font.h"
-#include "../gpu/target_scroll.h"
-#include "../gpu/target_effects.h"
+#include "target_font.h"
+#include "target_scroll.h"
+#include "target_effects.h"
 
 #define NO_ROW UINT32_MAX
 #define ROW_NONE UINT16_MAX

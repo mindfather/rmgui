@@ -1,5 +1,5 @@
 #include "gpu_mesh.h"
-#include "../mesh/mesh_render.h"
+#include "mesh_render.h"
 
 #include <float.h>
 #include <limits.h>
