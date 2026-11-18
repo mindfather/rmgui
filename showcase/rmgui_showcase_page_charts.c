@@ -1146,61 +1146,62 @@ static int add_chart_rows(int parent, chart_rows_t *rows)
     return 0;
 }
 
-/* The chart cells and the readout in the rows `rows`. */
-static int add_chart_cells(const chart_rows_t *rows)
+/* One fixed cell, flexed unless flex is zero. Each cell is built in its own
+ * call so only one layout node is live at a time: nine of them in one frame
+ * exceeded the 4096-byte sanitizer frame limit under GCC 13. */
+__attribute__((noinline)) static int add_flex_cell(size_t parent, unsigned cell, int flex,
+                                                   int preferred_w)
 {
-    rmgui_layout_node_t plot =
-        node_new(node_id(TAG_EXHIBIT, CELL_PLOT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t ghost =
-        node_new(node_id(TAG_EXHIBIT, CELL_GHOST), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t spark =
-        node_new(node_id(TAG_EXHIBIT, CELL_SPARK), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t bars =
-        node_new(node_id(TAG_EXHIBIT, CELL_BARS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t flame =
-        node_new(node_id(TAG_EXHIBIT, CELL_FLAME), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t candles =
-        node_new(node_id(TAG_EXHIBIT, CELL_CANDLES), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t heat =
-        node_new(node_id(TAG_EXHIBIT, CELL_HEAT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t node =
+        node_new(node_id(TAG_EXHIBIT, cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    if (flex != 0) {
+        node.flex = flex;
+        node.min_w = 0;
+    }
+    if (preferred_w != 0)
+        node.preferred_w = preferred_w;
+    return add_cell(&node, (int)parent, cell);
+}
+
+__attribute__((noinline)) static int add_run_cell(size_t parent)
+{
     rmgui_layout_node_t run =
         node_new(node_id(TAG_EXHIBIT, CELL_RUN), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    rmgui_layout_node_t readout =
-        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_style_resolved_t button_rs;
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
         return -1;
-    plot.flex = 3;
-    plot.min_w = 0;
-    ghost.flex = 1;
-    ghost.min_w = 0;
-    spark.preferred_w = dpx(SPARK_W);
-    bars.flex = 1;
-    bars.min_w = 0;
-    flame.flex = 1;
-    flame.min_w = 0;
-    candles.flex = 1;
-    candles.min_w = 0;
-    heat.flex = 1;
-    heat.min_w = 0;
     run.preferred_w = SHOW(rmgui_button_measure)(&g.font, &button_rs, RUN_LABEL, 0).w;
     run.preferred_h = dpx(HEAT_H - 10);
     run.focusable = 1;
+    return add_cell(&run, (int)parent, CELL_RUN);
+}
+
+__attribute__((noinline)) static int add_readout_cell(size_t parent)
+{
+    rmgui_layout_node_t readout =
+        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+
     readout.flex = 1;
     readout.min_w = 0;
     readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
                           2 * dpx(READOUT_PAD);
-    if (add_cell(&plot, (int)rows->top, CELL_PLOT) != 0 ||
-        add_cell(&spark, (int)rows->top, CELL_SPARK) != 0 ||
-        add_cell(&ghost, (int)rows->ghost, CELL_GHOST) != 0 ||
-        add_cell(&bars, (int)rows->mid, CELL_BARS) != 0 ||
-        add_cell(&flame, (int)rows->mid, CELL_FLAME) != 0 ||
-        add_cell(&candles, (int)rows->mid, CELL_CANDLES) != 0 ||
-        add_cell(&heat, (int)rows->heat, CELL_HEAT) != 0 ||
-        add_cell(&run, (int)rows->heat, CELL_RUN) != 0 ||
+    return add_cell(&readout, (int)parent, CELL_READOUT);
+}
+
+/* The chart cells and the readout in the rows `rows`. */
+static int add_chart_cells(const chart_rows_t *rows)
+{
+    if (add_flex_cell(rows->top, CELL_PLOT, 3, 0) != 0 ||
+        add_flex_cell(rows->top, CELL_SPARK, 0, dpx(SPARK_W)) != 0 ||
+        add_flex_cell(rows->ghost, CELL_GHOST, 1, 0) != 0 ||
+        add_flex_cell(rows->mid, CELL_BARS, 1, 0) != 0 ||
+        add_flex_cell(rows->mid, CELL_FLAME, 1, 0) != 0 ||
+        add_flex_cell(rows->mid, CELL_CANDLES, 1, 0) != 0 ||
+        add_flex_cell(rows->heat, CELL_HEAT, 1, 0) != 0 ||
+        add_run_cell(rows->heat) != 0 ||
         add_chart_specimen((int)rows->foot, dpx(150), dpx(64)) != 0 ||
-        add_cell(&readout, (int)rows->foot, CELL_READOUT) != 0)
+        add_readout_cell(rows->foot) != 0)
         return -1;
     return 0;
 }
