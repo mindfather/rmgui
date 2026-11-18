@@ -2,30 +2,20 @@
 
 ## Layout and snapshot storage
 
-The layout kernel borrows all storage from its caller. For example,
-`RMGUI_LAYOUT_STORAGE(arena, 3, 0, 0, 0, 128, 256, 8)` declares three nodes,
-no grid/scroll/overlay records, 128 integer work slots, 256 text-scratch bytes
-and eight damage rectangles; initialize with
-`rmgui_layout_init(&kernel, &arena.storage)` and check its return value.
-The descriptor also accepts separately allocated arrays (including both
-snapshot buffers), so heap-backed large trees need no library rebuild.
-There is no fixed node, child, depth, column or flex-weight cap; record and
-traversal-scratch exhaustion return `-1`, preserve output arguments, and never
-replace a published snapshot. Grid columns are borrowed immutable arrays
-that must remain alive until reset. Borrowed text and retained line buffers
-must also outlive every snapshot that uses them.
+| Attribute | Rule |
+| --- | --- |
+| Storage | Caller-owned arrays, including two snapshot buffers. Sizes are not compile-time limits. |
+| Borrowed data | Grid columns stay immutable until reset; text and retained lines outlive every snapshot that uses them. |
+| Refusal | Exhausted records or scratch return `-1` without changing outputs or replacing a published snapshot. |
+| Invalidation | Setters invalidate affected declarations and ancestor measurements. Setting text invalidates even when the pointer is unchanged. Invalid setters do not mutate. |
+| Damage | Repaint the scene clipped to `kernel.damage[0..damage_count)`, not just the changed node. No changes means zero rectangles; exhaustion collapses to one union and sets `damage_collapsed`. |
 
-Field setters (`rmgui_layout_set_text`, `_set_hidden`, `_set_preferred_size`,
-`_set_min_size`, `_set_max_size`, `_set_padding`, `_set_margin`, `_set_flex`,
-`_set_visual`) invalidate only the affected declaration and ancestor
-measurements; invalid calls refuse without mutation. Setting text invalidates
-even when its borrowed pointer is unchanged. After arrangement,
-`kernel.damage[0..damage_count)` describes repaint regions; unchanged passes
-publish zero damage, and exhausted damage storage collapses to one union
-with `damage_collapsed` set. Repaint the scene clipped to each region, not
-just the changed node. The showcase owns its 512-node capacity and its
-Layout storage / damage page demonstrates smaller storage, exhaustion,
-setters and an unchanged pass interactively.
+`RMGUI_LAYOUT_STORAGE(arena, 3, 0, 0, 0, 128, 256, 8)` reserves three
+nodes, no grid/scroll/overlay records, 128 integer work slots, 256 text
+scratch bytes and eight damage rectangles. Initialize with
+`rmgui_layout_init(&kernel, &arena.storage)` and check its result.
+
+[Layout contract](../contracts/layout.md) · **Layout storage / damage** in the [showcase](showcase.md)
 
 ## Value types across modules
 
@@ -123,88 +113,47 @@ The host owns platform registration, announcements and event delivery.
 
 ## Docking
 
-`<rmgui/dock.h>` provides a retained tree in caller-supplied node, tab-ID
-and aspect-lock arrays. The host chooses the window and node capacities.
-The library owns each ID's unique docked-tab or floating-group membership,
-active tab, split ratio, floating frame, stacking order and optional
-content aspect lock. The host owns content, labels, eligibility,
-persistence, and any native OS windows. Arrangement gives every group one
-header, its strip: `title_height` tall for a single window (paint it as
-that window's title bar), `tab_height` tall for several (paint only the
-tab strip; a single window's `tab` is a zero rectangle). The rest is
-`content`, allocated before chrome. Frame move/resize gestures can use
-`rmgui_window_frame_drag` and pass its result to `rmgui_dock_float_frame`.
-`rmgui_dock_aspect` locks an ID's content to a width:height ratio (0:0
-unlocks); `rmgui_dock_content_fit` fits that lock inside the client the
-host is left with after its own chrome and clipping, as the largest whole
-multiple of the reduced ratio, centred — never stretched, and 0x0 when not
-even one ratio step fits; an unlocked ID gets the client unchanged.
+`<rmgui/dock.h>` arranges docked and floating panels. The host supplies
+storage, labels, content, eligibility, persistence and native windows.
 
-On the showcase's DOCKING page a single panel shows only its WINDOW title
-and several panels share one TAB strip. Click a tab to select it; dragging
-a tab never docks, and Ctrl only arms a tab that is already active. Hold
-Ctrl and drag the active tab to move that panel alone, or a title or the
-empty part of a tab strip to move the whole group with its order and
-active tab: onto a title or strip to merge, onto a content edge to split,
-or outside the groups to float. Keep Ctrl held until release; releasing
-it early cancels the dock gesture. A floating group's header moves its
-frame without Ctrl; its resize corner resizes even with Ctrl. Editor's
-content keeps 3:4 and Inspector's 1:1 through every move and resize.
-Escape cancels a held gesture, Delete removes the current panel, and
-right-click restores closed panels.
+![Two split panels with the left client's 4:3 content centred in its allocation](images/dock-layout.png)
 
 ```c
-#include <rmgui/dock.h>
+rmgui_dock_t dock;
+rmgui_dock_node_t nodes[3];
+uint64_t ids[6];
+rmgui_dock_aspect_t aspects[2];
+if (rmgui_dock_init(&dock, nodes, 3, ids, 6, aspects, 2) ||
+    rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0, (rmgui_rect_t){0}) ||
+    rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0, (rmgui_rect_t){0}) ||
+    rmgui_dock_aspect(&dock, 101, 4, 3) ||
+    rmgui_dock_arrange(&dock, viewport, 24, 28, 6, (rmgui_size_t){80, 60}))
+    return -1;
 
-int example(void)
-{
-    rmgui_dock_t dock;
-    rmgui_dock_node_t nodes[3];
-    uint64_t ids[3 * 2];
-    rmgui_dock_aspect_t aspects[2];
+for (uint64_t id = 101; id <= 102; ++id) {
     rmgui_dock_window_t panel;
     rmgui_dock_node_t group;
-    rmgui_dock_preview_t preview;
-    rmgui_rect_t client;
-    if (rmgui_dock_init(&dock, nodes, 3, ids, 6, aspects, 2) != 0)
+    rmgui_rect_t fit;
+    if (rmgui_dock_window(&dock, id, &panel) ||
+        rmgui_dock_node(&dock, panel.group, &group) ||
+        rmgui_dock_content_fit(&dock, id, panel.content, &fit))
         return -1;
-    if (rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0,
-                       (rmgui_rect_t){0}) != 0 ||
-        rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0,
-                       (rmgui_rect_t){0}) != 0 ||
-        rmgui_dock_aspect(&dock, 101, 4, 3) != 0 ||
-        rmgui_dock_arrange(&dock, (rmgui_rect_t){0, 0, 800, 500},
-                           24, 28, 6, (rmgui_size_t){80, 60}) != 0 ||
-        rmgui_dock_window(&dock, 101, &panel) != 0 ||
-        rmgui_dock_node(&dock, panel.group, &group) != 0 ||
-        rmgui_dock_drag_begin_group(&dock, 102) != 0)
-        return -1;
-    /* 101 is alone, so its strip is its title: merge 102's group there. */
-    if (rmgui_dock_drag_hover(&dock, group.strip.x + group.strip.w/2,
-                              group.strip.y + group.strip.h/2, &preview) != 0) {
-        rmgui_dock_drag_cancel(&dock);
-        return -1;
-    }
-    rmgui_dock_drag_cancel(&dock); /* or check rmgui_dock_drag_commit */
-    /* 101's content at 4:3 inside a 2 px inset of its allocation. */
-    client = (rmgui_rect_t){panel.content.x + 2, panel.content.y,
-                            panel.content.w - 4, panel.content.h - 2};
-    return rmgui_dock_content_fit(&dock, 101, client, &client);
+    paint_panel(fb, group.strip, panel.content, fit, id);  /* Host painter */
 }
 ```
 
-Pass nonzero stable IDs. Splits accept a target ID in a docked group;
-TAB merges into the target's group, FLOAT detaches to a positive frame.
-`rmgui_dock_move_group` and `rmgui_dock_drag_begin_group` move the entire
-group holding an ID with its member order and active tab; a group dropped
-on its own strip is unchanged and cannot split against itself.
-Drag hover only describes a destination; commit refuses a target made
-stale by intervening model mutation. An empty dock root offers TAB on
-its unoccupied viewport so floating windows can redock. Outside drops
-produce visible viewport-clamped frames with source-derived sizes. Cancel
-does not change membership, order, ratio or frame. Invalid IDs, capacity,
-placement or geometry return `-1` without changing the model. Removing a
-final tab collapses its group and parent split; the root may be empty.
+| Attribute | Rule |
+| --- | --- |
+| Identity | Nonzero stable ID; unique docked-tab or floating-group membership. |
+| Header | A single window gets a `title_height` strip and zero tab rect; a group gets a `tab_height` strip. Paint only the one strip. |
+| Aspect | `0:0` unlocks. Fit the largest whole multiple of the reduced ratio inside the available client, centred; return an empty fit if no step fits. |
+| Float frame | Use `rmgui_window_frame_drag` for movement and sizing; apply with `rmgui_dock_float_frame`. |
+| Drag | Hover previews a destination; commit refuses a stale model. Cancel leaves membership, order, ratio and frame unchanged. |
+| Placement | TAB merges, an edge splits a docked group, outside floats to a visible frame. An empty root offers TAB. A group cannot split against itself. |
+| Refusal | Invalid IDs, capacity, placement or geometry do not mutate the model. Removing the last tab collapses its group and parent split. |
+
+Try the **DOCKING** page in the [showcase](showcase.md). For group dragging,
+placement, storage and edge cases, see the [dock contract](../contracts/dock.md).
 
 ### Capacity
 

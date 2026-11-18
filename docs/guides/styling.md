@@ -1,19 +1,16 @@
 # Style, skins and paint recipes
 
-`style` owns plain snapshots, typed schema access, extension classes, schemes
-and palette data; it contains no text codec or ckdl dependency. `style_kdl`
-owns the KDL codecs and is the only style module requiring ckdl. `style_json`
-is an allocation-free strict RFC 8259 front end over the same schema.
-Include their respective headers when using individual modules.
+| Module | Includes |
+| --- | --- |
+| `style` | Plain snapshots, schema access, extension classes, schemes and palette data. No codec. |
+| `style_kdl` | KDL read/write, the only style module requiring ckdl. |
+| `style_json` | Allocation-free strict RFC 8259 front end over the same schema. |
 
-Schema rows are addressable as section/leaf pairs or `section.leaf` paths.
-The neutral tagged-value API preserves spacing/colour token identities and
-rejects incompatible types, unknown names and out-of-range integers with
-diagnostics rather than clamping. A walk emits scheme metadata and every row
-once; the extension walk additionally emits registered properties and authored
-overlays. Decode operations take a per-call byte budget; zero chooses
-`RMGUI_STYLE_DEFAULT_MAX_BYTES`, not a library-imposed maximum. Outputs remain
-unchanged on refusal; diagnostics use the caller's buffer and capacity.
+| Attribute | Rule |
+| --- | --- |
+| Address | Use section/leaf pairs or `section.leaf`. Walks visit each row once; the extension walk also visits registered properties and overlays. |
+| Value | Typed reads and writes preserve token references. Unknown, incompatible or out-of-range values refuse; they are not clamped. |
+| Decode | Caller sets a byte budget (`0` uses `RMGUI_STYLE_DEFAULT_MAX_BYTES`) and diagnostic storage. Refusal leaves outputs unchanged. |
 
 Style JSON is an object with `"schema":3`, optional `"scheme":"nord"`,
 `"spacing":{...}`, `"font-size-delta":{...}`, `"colors":{...}`,
@@ -119,10 +116,12 @@ caller pane capacity and 64 bytes; a refused Apply retains the live style.
 `rmgui_style_palette_builtin` read the same role and syntax examples; the
 default example takes its roles from `rmgui_style_builtin()`. Copies are
 independent, and all roles and non-plain syntax overlays are masked in.
-Use role references to apply edited role data rather than Base16 slots:
+Use role references to apply edited role data rather than Base16 slots.
+
+![Accent and background swatches from an edited Nord palette](images/palette.png)
 
 ```c
-int authored_palette(rmgui_style_snapshot_t *sheet)
+static int authored_palette(rmgui_style_snapshot_t *sheet)
 {
     rmgui_style_palette_t palette;
     rmgui_style_palette_refs_t refs = {0};

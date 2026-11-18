@@ -2,59 +2,44 @@
 
 ## Element motion
 
-Element motion recipes are exposed read-only as
-`rmgui_element_motion_recipes[RMGUI_ELEMENT_MOTION_RECIPE_COUNT]`, ordered
-hover, press, lift, attention, refusal, sway. The maps, waves, envelope ease
-and sway constants are the data evaluated by the built-ins; scale and colour
-endpoints still come from the current resolved style. Spring maps divide
-the raw Q16 position by 16 before mixing, preserving overshoot and the
-spring's rest threshold. `rmgui_motion_wave` rounds the amplitude/wave mix
-before the decay mix, in the amplitude's units (whole device pixels for
-element shakes); replacing it with one Q16 product changes the result.
-Retiming preserves envelope fraction, not wave phase. Motion state remains
-caller-owned and allocation-free; recipe data has static lifetime.
+`rmgui_element_motion_recipes` lists six read-only recipes: hover, press,
+lift, attention, refusal and sway.
+
+| Attribute | Rule |
+| --- | --- |
+| Endpoints | Scale and colour come from the current resolved style. |
+| Springs | Divide raw Q16 position by 16 before mixing; preserve overshoot and the rest threshold. |
+| Waves | `rmgui_motion_wave` rounds the amplitude/wave mix before applying decay, in the amplitude's units. Element shakes use whole device pixels. |
+| Retiming | Preserves envelope fraction, not wave phase. |
+| Storage | The host owns state. Recipes have static lifetime. No allocation. |
+
+[Element motion contract](../contracts/element_motion.md)
 
 ## Tracks
 
-`tracks` provides caller-owned Q16 property animation: tweens, springs, borrowed
-keyframes, decaying noise, staged sine/noise envelopes, trigger tables,
-sequence/parallel groups and centre/edge stagger. Channels cover layer
-transforms, tint, glow/shadow and corner radius; IDs from `RMGUI_TRACK_USER`
-animate any host property. Mixing follows play order with override, saturating
-add or Q16 multiply. `rmgui_tracks_layer` maps the built-in channels into
-ordinary layer values without painting or allocating. `RMGUI_TRACK_WAVE`
-uses `spec.wave` period/cell and `spec.ease` decay, with independently rounded
-amplitude and envelope mixes, shared with the element attention/refusal recipes.
-Track slots and polled completion/emitter requests use caller-sized arrays.
-Drain `event_count` after consuming requests; a full queue refuses the whole
-advance without mutation. Held slots must be cleared before reuse. Hosts
-advance milliseconds, set pause/time scale, seek, or retarget to a
-velocity-preserving spring. Durations/delays are uint32 milliseconds; values
-are signed Q16 (roughly ±32768), with no library-imposed pool bound.
-Game-feel presets are ordinary `rmgui_track_feel_recipe_t` authoring data:
-`rmgui_tracks_feel_recipe` borrows a static template, and `rmgui_tracks_feel`
-fills its dynamic channel/endpoints/duration using the same data. Copy and edit
-either form; playback has no knowledge of preset names. Flash/pop divide the
-duration by two and yoyo; punch computes a saturated velocity kick and returns
-to its starting value. `rmgui_tracks_finish` provides reduced motion: call after
-play and when preference changes, instead of advancing. It atomically queues
-completion events, snaps springs to target, zeros shakes/waves, and evaluates
-other endpoints, preserving finite yoyo direction; infinite loops finish their
-first cycle. It ignores pause and respects hold; event-capacity refusal changes
-nothing. Drain the event queue before finishing another group.
+| Need | `tracks` behavior |
+| --- | --- |
+| Animate | Tweens, springs, borrowed keyframes, noise and sine envelopes. Sequence, parallel and stagger groups. |
+| Channels | Built-in transforms, tint, glow/shadow and radius; IDs from `RMGUI_TRACK_USER` are host properties. |
+| Mix | Play order; override, saturating add or Q16 multiply. |
+| Time and values | Host advances in uint32 milliseconds. Values are signed Q16. Pause, scale time, seek or retarget to a velocity-preserving spring. |
+| Waves | `spec.wave` sets period/cell; `spec.ease` sets decay. The two mixes round independently. |
+| Storage | Caller-owned slots and events. Clear held slots before reuse. Drain `event_count` after consuming requests; a full queue refuses the advance without mutation. |
+| Presets | `rmgui_tracks_feel_recipe` borrows the static template; `rmgui_tracks_feel` fills dynamic values. Copy and edit either. Flash/pop halve duration and yoyo; punch applies a saturated kick and returns to its start. |
+| Reduced motion | Use `rmgui_tracks_finish` after play or a preference change. It atomically queues completions, snaps springs, zeros waves, respects hold and finite yoyo direction, and finishes the first cycle of infinite loops. It ignores pause. |
 
-`tracks_style` leaves animation independent of codecs and class vocabulary.
-`rmgui_track_property_t` maps four arbitrary channel IDs to a scalar or normalized
-RGBA. `rmgui_tracks_style_field` projects into any schema row, resolves and
-unlinks references, floors scalar Q16, checks row bounds, and rounds/clamps
-colour channels to bytes; cross-field validation remains separate.
-`rmgui_tracks_ext_property` projects into one resolved extension property,
-validating INT/LENGTH/ENUM bounds against its descriptor. Supply the resolution's
-scale (1..400); LENGTH channels use device pixels. Neither function allocates,
-paints or changes registry descriptors. Numeric bases must fit -32768..32767;
-invalid pointers, rows, properties, scales or values return -1 unchanged.
-Use a fresh paint snapshot/resolved copy to avoid editing authored application
-state, and reproject after stepping, seeking or finishing tracks. The Motion
-tracks page lists all ten feel templates and six element
-recipes, compares named and data evaluations with scrub/play controls, edits
-custom keyframes live, and applies them to both a schema and extension radius.
+`rmgui_tracks_layer` writes built-in layer values without painting or allocating.
+See the [tracks contract](../contracts/tracks.md).
+
+## Paint with track values
+
+| `tracks_style` API | Output |
+| --- | --- |
+| `rmgui_track_property_t` | Map arbitrary channels to a scalar or normalized RGBA. |
+| `rmgui_tracks_style_field` | Resolve and unlink a schema reference, floor scalar Q16, check row bounds, round/clamp RGBA. Validate cross-field rules separately. |
+| `rmgui_tracks_ext_property` | Project into a resolved extension property and check INT/LENGTH/ENUM bounds. Supply the resolve scale (1–400); lengths use device pixels. |
+
+Project into a fresh paint snapshot after step, seek or finish. Numeric
+bases must fit `-32768..32767`; invalid input returns `-1` unchanged.
+See the [projection contract](../contracts/tracks_style.md) or try **Motion
+tracks** in the [showcase](showcase.md).

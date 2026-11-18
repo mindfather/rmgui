@@ -2,21 +2,14 @@
 
 ## Module map
 
-    rmgui/core       geom, fb, draw (+gradient, rounded, image_fill), mask, image,
-                     font, text, style(+schema,extensions), style_kdl, style_json, palettes,
-                     skin.h (skins, bound sheets), layout kernel, scroll (+parts),
-                     focus, input, paint
-    rmgui/effects    motion, element motion (+keyed store), layers,
-                     particles, backdrops, patterns, emboss — built on core
-    rmgui/elements   widget painters (button, image button, choice, slider, progress,
-                     dropdown, list row, field, tab, context menu, section,
-                     window frame (+caption controls, shadow), charts)
-                     and the dock tree — built on core
-    rmgui/gpu        explicit CPU/record targets and target-aware painting;
-                     gpu_sokol.h: host-owned sokol_gfx pass (outside umbrella)
-    rmgui/mesh       bounded GLB scenes, Hover animation, badge UV instances,
-                     allocation-free orthographic CPU cel painter
-    rmgui/rmgui.h    the umbrella: the whole public surface except gpu_sokol.h
+| Directory | Public surface |
+| --- | --- |
+| `rmgui/core` | Geometry, framebuffer, drawing, masks, images, text, style codecs/palettes, skins, layout, scroll, focus, input and paint |
+| `rmgui/elements` | Widgets, chart painters and dock tree |
+| `rmgui/effects` | Motion, layers, particles, backdrops, patterns and emboss |
+| `rmgui/gpu` | CPU/record targets and native rendering; `gpu_sokol.h` integrates a host-owned sokol_gfx pass |
+| `rmgui/mesh` | Bounded GLB scenes, animation, UV instances and CPU cel painting |
+| `rmgui/rmgui.h` | Umbrella header, except `gpu_sokol.h` |
 
 ## Modules
 

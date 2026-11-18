@@ -46,9 +46,15 @@ showcase=$tmp/rmgui-0.11.2-showcase-web-b23c290a0694
 )
 
 mkdir -- "$out"
-cp "$root/docs/site/index.html" "$root/docs/site/examples.html" "$root/docs/site/site.css" "$out/"
+cp "$root/docs/site/examples.html" "$root/docs/site/site.css" "$out/"
+awk -f "$root/docs/examples/snippets.awk" \
+    "$root/docs/guides/first-examples.md" "$root/docs/site/index.html" \
+    > "$out/index.html"
 cp "$root/docs/examples/meters.c" "$out/"
-cp -R "$root/docs/site/assets" "$out/assets"
+mkdir -- "$out/assets"
+for name in button slider chart rich-text; do
+    cp "$root/docs/guides/images/$name.png" "$out/assets/"
+done
 cp -R "$tmp/reference/html" "$out/docs"
 cp -R "$showcase" "$out/showcase"
 printf 'Site assembled at %s\n' "$out"

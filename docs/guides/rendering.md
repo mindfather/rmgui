@@ -2,56 +2,38 @@
 
 ## Charts
 
-Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
-`chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_plot.h`,
-`chart_spark.h`: series, axis, bars, flame, heat, candles, plot, spark)
-include a caller-owned series ring with per-column downsampling and plot
-painters that write only within the intersection of `clip` and `rect` and
-allocate nothing.
+| Need | Headers under `<rmgui/…>` |
+| --- | --- |
+| Store samples | `chart_series.h` — caller-owned ring |
+| Plot with axes | `chart_plot.h`, `chart_axis.h` — per-column downsampling |
+| Other views | `chart_bars.h`, `chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_spark.h` |
 
-CPU anti-aliased lines step their rectangle's exact integer edge bounds
-between sample rows rather than solving every edge again per pixel row.
-The fixed stack state allocates nothing and preserves the 16x16 strict
-sample coverage, clipping, round-cap hull and blending rules byte-for-byte;
-RECORD commands and native analytic lines are unchanged.
+Painters allocate nothing and draw only in `clip ∩ rect`.
+Start with the [illustrated chart](first-examples.md).
 
 ## Rounded geometry and shadows
 
-A shadow follows the rounded rect of the face it is cast from. Share one
-`rmgui_corner_radii_t` value between the face and `shadow.radii`; its fields
-are `top_left`, `top_right`, `bottom_right`, `bottom_left`, in device pixels:
+Give a face and its casting shadow the same device-pixel radii.
+
+![Blue face with four different corner radii](images/rounded-face.png)
 
 ```c
 rmgui_corner_radii_t radii = {12, 4, 16, 0};
-shadow.radii = radii;
-rmgui_draw_fill_rounded_corners(fb, clip, rect, radii, color, RMGUI_DRAW_MODE_OVER);
+if (rmgui_draw_fill_rounded_corners(fb, clip, rect, radii, color,
+                                   RMGUI_DRAW_MODE_OVER) != 0)
+    return -1;
 ```
 
-For motion-generated lift shadows and hover glows, pass that same value to
-`rmgui_element_motion_visual(m, rs, radii, t, shadow)`, after the resolved
-style and before the transform output. The radii already match the fill's
-device pixels; motion does not scale them again. A casting layer requires
-all four radii to be nonnegative; a non-casting shadow ignores them. Each
-radius is clamped independently to `floor(min(w, h) / 2)`, so adjacent radii
-sum to no more than their shared edge. Use the same values and face extent
-for fill and shadow so their clamped geometry agrees. Positional shadow
-initializers retain field order but nest the radii:
-`{offset_x, offset_y, {tl, tr, br, bl}, blur_px, color, mode}`.
+| Attribute | Rule |
+| --- | --- |
+| Order | Top left, top right, bottom right, bottom left. |
+| Limits | For a casting shadow, set `shadow.radii = radii`. Nonnegative values clamp to half the shorter edge, rounded down. Use the same face and shadow extent. |
+| Motion | Call `rmgui_element_motion_visual(m, rs, radii, t, shadow)`. Device-pixel radii are not scaled again. |
+| Uniform faces | Use `rmgui_corner_radii_uniform(rs.corner_radius)` for resolved controls. Progress has an authored radius; radio indicators use half their width; checkboxes are square. |
+| Sampling | `rmgui_draw_fill_rounded` uses binary scanlines. `_rounded_corners` antialiases; asymmetric shadows follow that coverage. Uniform shadows retain their legacy silhouette. |
+| Shadow initializer | `{offset_x, offset_y, {tl, tr, br, bl}, blur_px, color, mode}` |
 
-`rmgui_corner_radii_uniform(radius)` produces four equal radii. Built-in
-button, dropdown, list-row, text-field, tab, window and context-menu faces
-use the resolved `rs.corner_radius`, including the silhouette of bound skin
-art from `rmgui_style_resolve_with_skins`; progress uses its authored radius.
-Their motion callers can share `rmgui_corner_radii_uniform(rs.corner_radius)`.
-Choice indicators are separate faces: a radio indicator uses half its width,
-and a checkbox indicator is square. A layout node's snapshot likewise shares
-its clamped uniform radius between painting, hit testing and shadowing.
-
-Raster coverage has one deliberate distinction: `rmgui_draw_fill_rounded`
-uses binary scanlines, while `rmgui_draw_fill_rounded_corners` antialiases its
-edges. Uniform layer shadows preserve the legacy binary silhouette and
-raster digests; asymmetric shadows use the exact antialiased silhouette of
-`rmgui_draw_fill_rounded_corners`.
+[Rounded geometry contract](../contracts/rounded.md)
 
 ## Paths, fills and coverage
 

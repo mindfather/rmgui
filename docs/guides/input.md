@@ -1,56 +1,58 @@
 # Input, editing and gestures
 
-Input is host-routed: primary pointer presses/releases keep their original
-meaning; `u.pointer.mods` carries SHIFT/CTRL/ALT/META and `clicks` is the
-press count (zero means one). Non-primary buttons use AUX events; contacts
-use TOUCH events with stable IDs. `KEY_CHAR` carries a Unicode scalar for
-shortcuts only, never committed text. `TEXT` commits UTF-8; `COMPOSITION`
-borrows preedit UTF-8 and byte-boundary cursor/selection offsets for one call.
-Hosts route keys, text and composition to the focused element.
+## Route events
 
-The `host` module's optional `rmgui_host_t` services are borrowed per field,
-never global: clipboard get/set copy UTF-8 byte spans into caller storage,
-text-input rectangles position IME candidates, and cursor requests let the
-host arbitrate the OS cursor. `rmgui_input_result_t.cursor == NONE` makes no
-request; an explicit ARROW restores the default. Fields request TEXT over
-their text region. Missing services refuse the operation, not the event loop.
+Send keys, committed text and composition to the focused element. Route
+captured pointer events to the capturing element until capture is cleared.
 
-Fields borrow optional history records and `capacity * stride` byte storage
-from `rmgui_field_history_t`; no editing allocation occurs. Adjacent typing
-and same-direction deletions coalesce until navigation or another command.
-Full rings overwrite their oldest edit; edits larger than one slot clear
-history but still edit the text. Undo then editing discards redo. Attach
-history before binding; adopt/bind clear its contents. Clipboard paste uses
-the field's caller-owned clipboard scratch and refuses invalid UTF-8 or a
-paste that does not fit in full. `rmgui_field_command` exposes copy, cut,
-paste, select-all, undo and redo directly; CTRL/META + CHAR A/C/X/V/Z/Y
-provides the shortcuts (SHIFT+Z redoes).
+| Event | Payload |
+| --- | --- |
+| Pointer | Primary button; `mods` holds SHIFT/CTRL/ALT/META. `clicks == 0` means one press. |
+| AUX / TOUCH | Non-primary buttons / contacts with stable IDs. |
+| `KEY_CHAR` | Unicode scalar for shortcuts; never inserts text. |
+| `TEXT` | Commit UTF-8. |
+| `COMPOSITION` | Borrow preedit UTF-8 for one call. Cursor and selection are UTF-8 byte boundaries. |
 
-CTRL/ALT + LEFT/RIGHT or BACKSPACE/DELETE moves/deletes words; SHIFT extends
-selection. ALT + HOME/END moves to a newline-delimited paragraph edge;
-plain HOME/END retains text-edge motion. Word runs group ASCII letters,
-digits/underscore, Latin-1 and
-Latin Extended letters (excluding multiplication/division), whitespace and
-punctuation separately. Other scripts, including CJK, are single-codepoint
-words; this is a deterministic tier, not Unicode word-break segmentation.
-Double-click selects that run, triple-click the newline-delimited paragraph;
-shift-click and captured dragging extend selection. Caller-owned preedit
-storage preserves composition between calls: the run is underlined inline
-on the caret row, horizontally clipped without changing committed wrapping
-until TEXT commits. ESC or focus loss cancels it. The field reports the IME
-caret rectangle through the optional host callback. Glyph LAND/WIPE records
-committed edits, including clipboard and undo/redo edits.
+| Optional `rmgui_host_t` service | Host action |
+| --- | --- |
+| Clipboard | Copy UTF-8 byte spans using caller storage. |
+| Text-input rectangle | Position IME candidates at the field caret. |
+| Cursor | Arbitrate requests: NONE keeps the current cursor, ARROW restores the default, TEXT denotes editable text. |
 
-The `gesture` module consumes TOUCH events in caller-owned contact storage.
-`rmgui_gesture_init` copies configurable pixel slops and millisecond
-thresholds; `rmgui_gesture_input` receives nondecreasing host timestamps,
-or NULL events for long-press timer ticks. Its plain result combines tap,
-double-tap, long-press, pan and pinch flags with signed Q16 positions,
-translation, scale and clockwise rotation in turns. Cancellation drains
-remaining contacts without synthetic end gestures; excess contacts refuse
-without changing state. Integer square root and CORDIC preserve native/wasm
-results without floating point. The INPUT showcase page provides a clipboard
-shim, composition simulator, modifier/click monitor and mouse-driven gesture
-pad without depending on a platform clipboard or touch device. In Pinch mode,
-horizontal dragging changes separation; Alt + vertical dragging rotates the
-visible contact pair while panning it.
+Services are borrowed per field, not global. A missing service refuses the
+operation, not the event loop. See the [input contract](../contracts/input.md)
+and [host contract](../contracts/host.md).
+
+## Edit a field
+
+| Input | Effect |
+| --- | --- |
+| CTRL/META + A, C, X, V, Z, Y | Select all, copy, cut, paste, undo, redo. SHIFT+Z also redoes. Call `rmgui_field_command` to invoke commands directly. |
+| CTRL/ALT + arrows or BACKSPACE/DELETE | Move or delete by word. SHIFT extends selection. |
+| ALT + HOME/END | Move to the newline-delimited paragraph edge. Plain HOME/END goes to the text edge. |
+| Double / triple click | Select the word run / newline-delimited paragraph. Shift-click or captured drag extends selection. |
+| Preedit | Underlined inline, clipped horizontally without rewrapping. TEXT commits; ESC or focus loss cancels. |
+
+| Caller storage | What happens |
+| --- | --- |
+| History | Attach before binding. Adopt/bind clear it. Adjacent typing and same-direction deletions coalesce until another command or navigation; full rings replace the oldest edit. An oversize edit clears history but still applies. Editing after undo discards redo. |
+| Clipboard scratch | Invalid UTF-8 or a paste that does not fit is refused in full. |
+| Preedit | Persists between calls; separate from committed edits and their LAND/WIPE effects. |
+
+Word runs group ASCII letters, digits/underscore, Latin-1 and Latin Extended
+letters (except multiplication/division), whitespace and punctuation. Other
+scripts, including CJK, use single-codepoint words, not Unicode word breaks.
+See the [field contract](../contracts/field.md).
+
+## Recognize touch gestures
+
+| API or field | Use |
+| --- | --- |
+| `rmgui_gesture_init` | Provide caller-owned contact storage, pixel slops and millisecond thresholds. |
+| `rmgui_gesture_input` | Send TOUCH events with nondecreasing timestamps; pass NULL for long-press timer ticks. |
+| Result | Tap, double-tap, long-press, pan and pinch flags; signed Q16 position, translation, scale and clockwise turns. |
+| Cancel / full storage | Cancel drains remaining contacts without synthetic end gestures. Excess contacts refuse without mutation. |
+
+The integer recognizer agrees on native and wasm. Try the clipboard, IME and
+gesture controls on **INPUT** in the [showcase](showcase.md).
+See the [gesture contract](../contracts/gesture.md).

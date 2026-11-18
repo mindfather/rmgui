@@ -10,6 +10,7 @@ INPUT                  = $(RMGUI_PUBLIC_HEADERS) docs/index.md docs/guides docs/
 USE_MDFILE_AS_MAINPAGE = docs/index.md
 RECURSIVE              = NO
 FULL_PATH_NAMES        = NO
+IMAGE_PATH             = docs/guides/images
 
 OPTIMIZE_OUTPUT_FOR_C  = YES
 TYPEDEF_HIDES_STRUCT   = YES

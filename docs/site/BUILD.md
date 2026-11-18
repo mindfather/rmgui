@@ -1,7 +1,7 @@
 # Building the project site
 
 The project site is static. It has no effect on the library, packages or CI.
-Assemble it with `sh`, Doxygen, `tar` and `sha256sum`. Download these two
+Assemble it with `sh`, `awk`, Doxygen, `tar` and `sha256sum`. Download these two
 archives from [the v0.11.2 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2):
 
 - `rmgui-0.11.2-native-b23c290a0694.tar.gz`, for the installed public headers.
@@ -20,17 +20,23 @@ unmodified web showcase with its license notices. It does not compile,
 start a server, publish or deploy anything. A static host must preserve the
 output directory tree and serve `.wasm` as `application/wasm`.
 
-The landing page and examples picker are plain HTML/CSS. Guides and public
-contracts come from `docs/guides/` and `docs/contracts/`; Doxygen generates
-HTML under `docs/` in the assembled site. The editable C meter sample is
-`docs/examples/meters.c` in the source tree. The checked-in images are
-captures, not site build products:
+The homepage is plain HTML/CSS. `build.sh` takes its C snippets from
+[Four small RMGui examples](../guides/first-examples.md); Doxygen renders
+the guides and public contracts under `docs/` in the assembled site.
 
-- `meters.png`: compile and run `meters.c` with the native archive as in
-  [Getting started](../guides/getting-started.md).
-- `docking.png`: run the released Linux showcase CLI with
-  `--size 960x560 --page 9 --sheet docking.rgba`, then run
-  `magick -size 960x560 -depth 8 rgba:docking.rgba docking.png`.
+## Refresh example images
+
+The gallery images show only the example output. To rerender them with
+the same snippet source, unpack the native archive and run:
+
+```sh
+sh docs/examples/render.sh /path/to/extracted-native-package /tmp/rmgui-captures
+```
+
+The command uses a C11 compiler, the released archive, the bundled Noto
+fonts and ImageMagick. Review the PNGs before replacing the images
+in `docs/guides/images/`. For `meters.png`, follow
+[Getting started](../guides/getting-started.md).
 
 For a new release, update the guide and contract content, header and web
 archive pins, download links and demo page numbers against the new tag.

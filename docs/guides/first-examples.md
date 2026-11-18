@@ -1,0 +1,111 @@
+# Four small RMGui examples
+
+The host supplies an RGBA8 `fb`, device-pixel `box` and `clip`, and the
+inputs listed below. The images are rendered by v0.11.2.
+[Set up the library](getting-started.md).
+
+## Button
+
+![A Save changes button in its hover state](images/button.png)
+
+```c
+rmgui_input_result_t result = rmgui_button_input(button, box, event);
+
+rmgui_style_resolved_t style;
+if (rmgui_style_resolve(theme, RMGUI_STYLE_CLASS_BUTTON, button->states,
+                        17, 100, &style) != 0)
+    return -1;
+rmgui_button_paint(fb, font, &style, box, clip, "Save changes");
+return result.kind == RMGUI_INPUT_RESULT_ACTIVATE;
+```
+
+| Host supplies | How to use it |
+| --- | --- |
+| `button` | Zero-initialize once; retain it across events. |
+| `event` | Route pointer or focused keyboard input. Use `NULL` to repaint only. |
+| `theme`, `font` | A validated style snapshot and an initialized font. |
+| Result | `1`: run the save action. `0`: no activation. `-1`: style refused. |
+
+[Button contract](../contracts/button.md)
+
+## Slider
+
+![A horizontal slider at 65 with three marked positions](images/slider.png)
+
+```c
+rmgui_slider_t slider;
+const int detents[] = {25, 50, 75};
+rmgui_style_resolved_t style;
+
+if (rmgui_slider_init(&slider, 0, 100, 65) != 0 ||
+    rmgui_style_resolve(theme, RMGUI_STYLE_CLASS_SLIDER, slider.states,
+                        17, 100, &style) != 0)
+    return -1;
+rmgui_slider_paint(fb, &style, box, clip, &slider, detents, 3);
+```
+
+| Attribute | Value |
+| --- | --- |
+| Range / initial value | `0`–`100` / `65` |
+| Detents | Draw marks; they do not snap input. |
+| Input | In a live host, initialize once, retain the slider, call `rmgui_slider_input`, and re-resolve the paint style from `slider.states`. |
+
+[Slider contract](../contracts/slider.md)
+
+## Chart
+
+![A filled time-series chart rising over six seconds](images/chart.png)
+
+```c
+rmgui_chart_sample_t slots[7];
+rmgui_chart_series_t series;
+const int32_t samples[] = {12, 32, 24, 61, 53, 78, 68};
+rmgui_chart_series_init(&series, slots, 7);
+for (uint32_t i = 0; i < 7; ++i) {
+    if (rmgui_chart_series_push(&series, i * 1000, samples[i]) != 0)
+        return -1;
+}
+
+const rmgui_chart_view_t view = {.v0 = 0, .v1 = 100, .t1 = 6000};
+rmgui_chart_plot_samples(fb, box, clip, &view, chart_style, &series, 0,
+                         RMGUI_CHART_PLOT_AREA);
+rmgui_chart_axis_paint(fb, box, clip, &view, chart_style, font, 13);
+```
+
+| Attribute | Value |
+| --- | --- |
+| X / Y | Milliseconds / caller-defined value units |
+| `slots` | Caller-owned ring; when full, a new sample replaces the oldest. |
+| `chart_style` | Resolve `RMGUI_STYLE_CLASS_CHART`; index `0` selects its first series color. |
+| `RMGUI_CHART_PLOT_AREA` | Fill down to the baseline, then draw the line. |
+
+[Series contract](../contracts/chart_series.md) · [Plot contract](../contracts/chart_plot.md)
+
+## Rich text
+
+![Field notes with bold, italic, code, a bullet and a link](images/rich-text.png)
+
+```c
+static const char markdown[] = "# Field notes\n"
+    "**Bold**, *italic*, and `inline code`.\n"
+    "- Read the [release notes](notes).";
+
+if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
+    return -1;
+if (rmgui_richtext_layout(&parsed->document, fonts, style, box.w, layout))
+    return -1;
+
+rmgui_richtext_t rich;
+if (rmgui_richtext_init(&rich, layout) != 0)
+    return -1;
+rmgui_richtext_paint(fb, &rich, box, clip, NULL, NULL);
+```
+
+| Host supplies | What it stores |
+| --- | --- |
+| `parsed` | Separate output text, span, and paragraph buffers. Link targets borrow `markdown`. |
+| `fonts`, `style` | Real font variants and paint metrics. Missing variants use regular. |
+| `layout` | Caller-owned line array sized for the whole document. |
+| Lifetimes | Keep source, parsed buffers, fonts, and line storage alive and unchanged through paint and input. |
+
+[Rich-text and Markdown contracts](../contracts/richtext.md)

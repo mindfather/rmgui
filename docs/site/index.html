@@ -12,7 +12,8 @@
       <strong>RMGui</strong>
       <a href="#download">Download</a>
       <a href="docs/index.html">Documentation</a>
-      <a href="examples.html">Examples</a>
+      <a href="#examples">Examples</a>
+      <a href="showcase/index.html">Live showcase</a>
       <a href="https://git.youssefamahmoud.com/mindfather/rmgui/src/tag/v0.11.2">Source</a>
     </nav>
   </header>
@@ -23,7 +24,52 @@
       an RGBA8 framebuffer or record draw commands for a host renderer.</p>
     <p><a href="#download">Get v0.11.2</a> ·
       <a href="docs/index.html">Read the docs</a> ·
-      <a href="examples.html">Try it in your browser</a></p>
+      <a href="showcase/index.html">Open the live showcase</a></p>
+
+    <h2 id="examples">Examples</h2>
+    <p>These C snippets use a host-supplied framebuffer, geometry and fonts.
+      <a href="docs/index.html">Read the documentation</a> for setup and
+      storage requirements.</p>
+
+    <section id="button">
+      <h3>Button</h3>
+      <p>Route an event, resolve the resulting style and paint a button.</p>
+      <div class="example">
+        <img src="assets/button.png" width="420" height="104"
+             alt="Save changes button in its hover state">
+        <!-- snippet:button -->
+      </div>
+    </section>
+    <section id="slider">
+      <h3>Slider</h3>
+      <p>Draw a 0–100 slider at 65 with three marked positions.</p>
+      <div class="example">
+        <img src="assets/slider.png" width="420" height="104"
+             alt="Slider at 65 with marks at 25, 50 and 75">
+        <!-- snippet:slider -->
+      </div>
+    </section>
+    <section id="chart">
+      <h3>Chart</h3>
+      <p>Plot seven samples with a filled area and a time grid.</p>
+      <div class="example">
+        <img src="assets/chart.png" width="420" height="156"
+             alt="Blue filled time-series chart with a rising trend">
+        <!-- snippet:chart -->
+      </div>
+    </section>
+    <section id="rich-text">
+      <h3>Rich text</h3>
+      <p>Parse a small Markdown document, lay it out and paint it.</p>
+      <div class="example">
+        <img src="assets/rich-text.png" width="420" height="156"
+             alt="Field notes with bold, italic, code, a bullet and a link">
+        <!-- snippet:rich-text -->
+      </div>
+    </section>
+
+    <p><a href="examples.html">Choose a demo in the live showcase</a> ·
+      <a href="meters.c" download>Download a complete C example</a></p>
 
     <h2 id="download">Download v0.11.2 <small>(ABI 11)</small></h2>
     <p>Static library, C headers and target-specific link flags:</p>
@@ -36,22 +82,6 @@
     </ul>
     <p><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2">Release notes, desktop demos and other packages</a> ·
       <a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/SHA256SUMS">SHA-256 checksums</a></p>
-
-    <h2>Draw into memory you own</h2>
-    <pre><code>rmgui_draw_fill_rounded_corners(&amp;fb, clip, bar, round, inks[i],
-    RMGUI_DRAW_MODE_OVER);</code></pre>
-    <figure>
-      <img src="assets/meters.png" width="360" height="156" alt="Three rounded meter bars at different fill levels">
-      <figcaption>Pixels written by <a href="meters.c">the complete C example</a>.</figcaption>
-    </figure>
-
-    <h2>Try the widgets</h2>
-    <p><a href="examples.html">Drag a slider, dock a panel or edit a style</a>
-      using the released RMGui WebAssembly showcase.</p>
-    <figure>
-      <a href="showcase/index.html?page=9"><img src="assets/docking.png" width="960" height="560" loading="lazy" alt="Docking showcase with a split workspace, tabbed panels and a floating window"></a>
-      <figcaption>Docking in the native showcase. Select the screenshot to open the live docking example.</figcaption>
-    </figure>
   </main>
   <footer>RMGui is MIT-licensed. This site describes v0.11.2.</footer>
 </body>
