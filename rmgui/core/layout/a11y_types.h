@@ -1,11 +1,9 @@
-/* Plain accessibility metadata; no operating-system bridge or allocation. */
 #ifndef RMGUI_A11Y_TYPES_H
 #define RMGUI_A11Y_TYPES_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* Semantic role; GENERIC is an unnamed structural container by default. */
 typedef enum {
     RMGUI_A11Y_ROLE_GENERIC, RMGUI_A11Y_ROLE_BUTTON, RMGUI_A11Y_ROLE_CHECKBOX,
     RMGUI_A11Y_ROLE_RADIO, RMGUI_A11Y_ROLE_SWITCH, RMGUI_A11Y_ROLE_SLIDER,
@@ -24,8 +22,6 @@ typedef enum {
     RMGUI_A11Y_ROLE_COUNT
 } rmgui_a11y_role_t;
 
-/* Independent semantic states; contradictory expanded/collapsed or
- * checked/mixed pairs are refused by layout attachment. */
 typedef enum {
     RMGUI_A11Y_STATE_FOCUSABLE = 1u << 0, RMGUI_A11Y_STATE_FOCUSED = 1u << 1,
     RMGUI_A11Y_STATE_DISABLED = 1u << 2, RMGUI_A11Y_STATE_SELECTED = 1u << 3,
@@ -37,22 +33,12 @@ typedef enum {
     RMGUI_A11Y_STATE_MODAL = 1u << 14, RMGUI_A11Y_STATE_MULTILINE = 1u << 15
 } rmgui_a11y_state_t;
 
-/* NONE means that no orientation applies. */
 typedef enum { RMGUI_A11Y_ORIENTATION_NONE, RMGUI_A11Y_ORIENTATION_HORIZONTAL,
                RMGUI_A11Y_ORIENTATION_VERTICAL } rmgui_a11y_orientation_t;
-/* Hosts decide when/how to announce a changed live region. */
 typedef enum { RMGUI_A11Y_LIVE_OFF, RMGUI_A11Y_LIVE_POLITE,
                RMGUI_A11Y_LIVE_ASSERTIVE } rmgui_a11y_live_t;
-/* Borrowed relation targets; count zero permits NULL, every target is nonzero.
- * Targets may be outside the current snapshot. Order is significant. */
 typedef struct { const uint64_t *ids; size_t count; } rmgui_a11y_ids_t;
 
-/* Names, description and value_text are borrowed NUL-terminated UTF-8;
- * NULL means absent. Numeric values use caller-defined integer units:
- * when has_numeric is 1, minimum <= value <= maximum and step >= 0.
- * level/pos_in_set/set_size are one-based, or zero when unspecified;
- * pos_in_set cannot exceed a nonzero set_size. Relations and strings must
- * outlive every snapshot borrowing them, even after record replacement. */
 typedef struct {
     rmgui_a11y_role_t role;
     const char *name, *description, *value_text;

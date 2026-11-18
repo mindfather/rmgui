@@ -60,8 +60,8 @@
 #                       native compile flags plus the staged
 #                       build/native/include, which it stages first
 #                       (convenience; the build never reads it)
-#   make docs          README.md and the public headers' contract comments
-#                       as HTML in build/docs/html/ (needs doxygen)
+#   make docs          Public API declarations, contracts and guides as HTML
+#                       in build/docs/html/ (needs doxygen)
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
 # include/rmgui/*.h (public headers only), licenses/ (the notices of all code
@@ -1102,8 +1102,9 @@ compile-commands: $(N_HEADERS)
 # rmgui/rmgui.h defines.
 docs:
 	@command -v doxygen >/dev/null 2>&1 || { \
-	    echo "docs: doxygen is not installed (renders the header contracts to build/docs/html)" >&2; \
+	    echo "docs: doxygen is not installed (renders the API reference to build/docs/html)" >&2; \
 	    exit 1; }
+	@mkdir -p build
 	RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \
 	RMGUI_VERSION_STRING="$$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)" \
 	    doxygen Doxyfile
