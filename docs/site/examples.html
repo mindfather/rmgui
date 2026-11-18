@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interactive examples — RMGui</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="Project">
+      <a href="index.html">RMGui</a>
+      <a href="index.html#download">Download</a>
+      <a href="docs/index.html">Documentation</a>
+      <strong>Examples</strong>
+    </nav>
+  </header>
+  <main>
+    <h1>Interactive examples</h1>
+    <p>Choose a demo below. The frame runs the released v0.11.2 C showcase
+      in WebAssembly, using the software renderer.</p>
+    <ul>
+      <li><a href="showcase/index.html?page=0" target="example">Button</a>:
+        activate Submit, or choose Shapes for nonrectangular hit regions.</li>
+      <li><a href="showcase/index.html?page=2" target="example">Slider</a>:
+        drag the thumb or move it with the arrow keys.</li>
+      <li><a href="showcase/index.html?page=9" target="example">Docking</a>:
+        hold Ctrl and drag a title onto a panel edge to split, or onto
+        another title to merge.</li>
+      <li><a href="showcase/index.html?page=27" target="example">Style config</a>:
+        edit a KDL or JSON declaration and apply it to the live sample.</li>
+    </ul>
+    <p><a href="showcase/index.html">Open the full showcase outside the frame</a></p>
+    <iframe name="example" src="showcase/index.html?page=0" title="RMGui interactive showcase"></iframe>
+  </main>
+  <footer><a href="docs/index.html">RMGui documentation</a></footer>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RMGui — retained-mode UI for C</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="Project">
+      <strong>RMGui</strong>
+      <a href="#download">Download</a>
+      <a href="docs/index.html">Documentation</a>
+      <a href="examples.html">Examples</a>
+      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/src/tag/v0.11.2">Source</a>
+    </nav>
+  </header>
+  <main>
+    <h1>RMGui</h1>
+    <p>A retained-mode UI library for C11. Use its layout, widgets, text and
+      styling with your own window, event loop and display backend. Paint into
+      an RGBA8 framebuffer or record draw commands for a host renderer.</p>
+    <p><a href="#download">Get v0.11.2</a> ·
+      <a href="docs/index.html">Read the docs</a> ·
+      <a href="examples.html">Try it in your browser</a></p>
+
+    <h2 id="download">Download v0.11.2 <small>(ABI 11)</small></h2>
+    <p>Static library, C headers and target-specific link flags:</p>
+    <ul>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-native-b23c290a0694.tar.gz">Linux x86-64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-windows-x86_64-b23c290a0694.tar.gz">Windows x86-64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-macos-arm64-b23c290a0694.tar.gz">macOS arm64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-b23c290a0694.tar.gz">WebAssembly</a>
+        (<a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-eh-b23c290a0694.tar.gz">WebAssembly EH</a>)</li>
+    </ul>
+    <p><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2">Release notes, desktop demos and other packages</a> ·
+      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/SHA256SUMS">SHA-256 checksums</a></p>
+
+    <h2>Draw into memory you own</h2>
+    <pre><code>rmgui_draw_fill_rounded_corners(&amp;fb, clip, bar, round, inks[i],
+    RMGUI_DRAW_MODE_OVER);</code></pre>
+    <figure>
+      <img src="assets/meters.png" width="360" height="156" alt="Three rounded meter bars at different fill levels">
+      <figcaption>Pixels written by <a href="meters.c">the complete C example</a>.</figcaption>
+    </figure>
+
+    <h2>Try the widgets</h2>
+    <p><a href="examples.html">Drag a slider, dock a panel or edit a style</a>
+      using the released RMGui WebAssembly showcase.</p>
+    <figure>
+      <a href="showcase/index.html?page=9"><img src="assets/docking.png" width="960" height="560" loading="lazy" alt="Docking showcase with a split workspace, tabbed panels and a floating window"></a>
+      <figcaption>Docking in the native showcase. Select the screenshot to open the live docking example.</figcaption>
+    </figure>
+  </main>
+  <footer>RMGui is MIT-licensed. This site describes v0.11.2.</footer>
+</body>
+</html>
