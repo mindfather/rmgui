@@ -116,6 +116,8 @@ static uint32_t word_edge(const rmgui_field_t *self, uint32_t at, int right)
 {
     unsigned c;
     uint32_t next;
+    if (self->mask.codepoint != 0)
+        return right ? next_boundary(self->text, self->length, at) : prev_boundary(self->text, at);
     if (right) {
         if (at == self->length) return at;
         c = word_class(self->text, self->length, at);
@@ -536,7 +538,7 @@ static int field_command(rmgui_field_t *self, rmgui_field_command_t command,
         return 0;
     }
     if (command == RMGUI_FIELD_COMMAND_COPY || command == RMGUI_FIELD_COMMAND_CUT) {
-        if (a == b || host == NULL || host->clipboard_set == NULL ||
+        if (self->mask.codepoint != 0 || a == b || host == NULL || host->clipboard_set == NULL ||
             host->clipboard_set(host->context, self->text + a, b - a) != 0) return -1;
         history_break(self);
         if (command == RMGUI_FIELD_COMMAND_CUT)
@@ -567,11 +569,114 @@ int rmgui_field_command(rmgui_field_t *self, rmgui_field_command_t command)
 
 /* --------------------------------------------------------- the text flow */
 
+static unsigned mask_encode(uint32_t cp, char utf8[4])
+{
+    unsigned n;
+
+    if (cp == 0 || cp > 0x10ffffu || (cp >= 0xd800u && cp <= 0xdfffu)) return 0;
+    if (cp < 0x80u) {
+        utf8[0] = (char)cp;
+        return 1;
+    }
+    n = cp < 0x800u ? 2u : cp < 0x10000u ? 3u : 4u;
+    for (unsigned i = n - 1u; i != 0; --i) {
+        utf8[i] = (char)(0x80u | (cp & 0x3fu));
+        cp >>= 6;
+    }
+    utf8[0] = (char)((n == 2 ? 0xc0u : n == 3 ? 0xe0u : 0xf0u) | cp);
+    return n;
+}
+
+/* Retained field offsets are source bytes; font and shaper offsets are
+ * display bytes. The table includes the source end boundary. */
+static uint32_t source_byte(const rmgui_field_layout_t *layout, size_t display)
+{
+    return layout->mask_bytes ? layout->mask.offsets[display / layout->mask_bytes] :
+        (uint32_t)display;
+}
+
+static uint32_t display_byte(const rmgui_field_layout_t *layout, uint32_t source)
+{
+    if (layout->mask_bytes == 0) return source;
+    size_t low = 0, high = layout->mask_length / layout->mask_bytes;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (layout->mask.offsets[mid] < source) low = mid + 1;
+        else high = mid;
+    }
+    return (uint32_t)(low * layout->mask_bytes);
+}
+
+static int mask_preedit(rmgui_field_layout_t *layout, const char *text, size_t length,
+                         size_t cursor, size_t start, size_t end)
+{
+    size_t count = 0, c = 0, a = 0, b = 0, bytes = layout->mask_bytes;
+    char *display = layout->mask.utf8 + layout->mask_length;
+    char glyph[4];
+
+    for (size_t i = 0; i < length; ++i) {
+        if (is_continuation((unsigned char)text[i])) continue;
+        ++count;
+        c += i < cursor;
+        a += i < start;
+        b += i < end;
+    }
+    if (count > (layout->mask.utf8_capacity - layout->mask_length) / bytes) return -1;
+    if (count != 0) {
+        if (mask_encode(layout->mask.codepoint, glyph) != bytes) return -1;
+        for (size_t i = 0; i < count; ++i) memcpy(display + i * bytes, glyph, bytes);
+    }
+    layout->mask_preedit_length = count * bytes;
+    layout->mask_cursor = c * bytes;
+    layout->mask_start = a * bytes;
+    layout->mask_end = b * bytes;
+    return 0;
+}
+
+static int mask_prepare(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    const rmgui_field_mask_t *mask = &self->mask;
+    size_t count = 0, limit;
+    char glyph[4];
+
+    layout->mask_bytes = 0;
+    layout->mask.codepoint = mask->codepoint;
+    if (mask->codepoint == 0) return 0;
+    unsigned bytes = mask_encode(mask->codepoint, glyph);
+    if (bytes == 0 || mask->offsets == NULL || mask->offset_capacity == 0 || mask->utf8 == NULL)
+        return -1;
+    limit = mask->utf8_capacity / bytes;
+    if (limit >= mask->offset_capacity) limit = mask->offset_capacity - 1u;
+    for (uint32_t at = 0; at < self->length; at = next_boundary(self->text, self->length, at)) {
+        if (count == limit) return -1;
+        mask->offsets[count] = (uint16_t)at;
+        memcpy(mask->utf8 + count * bytes, glyph, bytes);
+        ++count;
+    }
+    mask->offsets[count] = (uint16_t)self->length;
+    layout->mask = *mask;
+    layout->mask_bytes = (uint8_t)bytes;
+    layout->mask_length = count * bytes;
+    return mask_preedit(layout, self->preedit, self->preedit_length,
+        self->preedit_cursor, self->preedit_start, self->preedit_end);
+}
+
+static const char *display_preedit(const rmgui_field_t *self, const rmgui_field_layout_t *layout)
+{
+    return layout->mask_bytes ? layout->mask.utf8 + layout->mask_length : self->preedit;
+}
+
+static size_t display_preedit_length(const rmgui_field_t *self, const rmgui_field_layout_t *layout)
+{
+    return layout->mask_bytes ? layout->mask_preedit_length : self->preedit_length;
+}
+
 typedef struct {
     const char *text;
     uint32_t length;
     const rmgui_field_metrics_t *metrics;
     int wrap_w;
+    const rmgui_field_layout_t *layout;
 } field_flow_t;
 
 static int metrics_valid(const rmgui_field_metrics_t *m)
@@ -655,8 +760,10 @@ static void place_actions(const rmgui_field_actions_t *actions, int filled,
 
 static field_flow_t flow_of(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
-    field_flow_t flow = {self->text, self->length, &layout->metrics, layout->wrap_w};
-    return flow;
+    if (layout->mask_bytes != 0)
+        return (field_flow_t){layout->mask.utf8, (uint32_t)layout->mask_length,
+            &layout->metrics, layout->wrap_w, layout};
+    return (field_flow_t){self->text, self->length, &layout->metrics, layout->wrap_w, layout};
 }
 
 /* Wrap the row starting at `start`; *next is the following row's start or
@@ -665,25 +772,26 @@ static int flow_row(const field_flow_t *f, uint32_t start, rmgui_field_row_t *ro
                     uint32_t *next)
 {
     rmgui_text_line_t line;
+    uint32_t display = display_byte(f->layout, start);
 
-    if (start >= f->length) {
-        row->start = row->end = (uint16_t)f->length;
+    if (display >= f->length) {
+        row->start = row->end = (uint16_t)start;
         row->width = 0;
         *next = NO_ROW;
         return 0;
     }
-    if (rmgui_text_flow_line_prefix(f->text, f->length, start, f->metrics->font_px,
+    if (rmgui_text_flow_line_prefix(f->text, f->length, display, f->metrics->font_px,
                                     f->wrap_w, rmgui_font_measure_layout,
                                     rmgui_font_measure_prefix, f->metrics->font,
                                     NULL, 0, &line) != 0 ||
-        line.next <= start || line.next > f->length || line.end < start ||
+        line.next <= display || line.next > f->length || line.end < display ||
         line.end > line.next)
         return -1;
     row->start = (uint16_t)start;
-    row->end = (uint16_t)line.end;
+    row->end = (uint16_t)source_byte(f->layout, line.end);
     row->width = line.width;
-    if (line.next < f->length) *next = (uint32_t)line.next;
-    else if (f->text[f->length - 1] == '\n') *next = f->length;
+    if (line.next < f->length) *next = source_byte(f->layout, line.next);
+    else if (f->text[f->length - 1] == '\n') *next = source_byte(f->layout, f->length);
     else *next = NO_ROW;
     return 0;
 }
@@ -704,8 +812,8 @@ static int measure_span(const rmgui_font_t *font, int font_px, const char *text,
 static int span_width(const field_flow_t *f, uint32_t start, uint32_t end, void *cursor,
                       int *width)
 {
-    return measure_span(f->metrics->font, f->metrics->font_px, f->text, f->length, start, end,
-                        cursor, width);
+    return measure_span(f->metrics->font, f->metrics->font_px, f->text, f->length,
+        display_byte(f->layout, start), display_byte(f->layout, end), cursor, width);
 }
 
 /* Rows the box can show: content height in rows, 1..RMGUI_FIELD_VISIBLE_MAX. */
@@ -757,9 +865,12 @@ static int flow_count(const field_flow_t *f, unsigned limit, unsigned *rows)
  * same small public viewport cache used by scrolling and accessibility. */
 static int shaped_flow(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
+    const char *text = layout->mask_bytes ? layout->mask.utf8 : self->text;
+    size_t length = layout->mask_bytes ? layout->mask_length : self->length;
+
     layout->wrap_w = layout->content.w > 0 ? layout->content.w : 0;
     layout->has_bar = 0;
-    if (rmgui_text_shape(layout->metrics.font, self->text, self->length,
+    if (rmgui_text_shape(layout->metrics.font, text, length,
         layout->metrics.font_px, layout->wrap_w, self->text_options, &layout->shaped) != 0)
         return -1;
     if (layout->shaped.line_count == 0 || layout->shaped.line_count > UINT16_MAX) return -1;
@@ -768,7 +879,7 @@ static int shaped_flow(rmgui_field_layout_t *layout, const rmgui_field_t *self)
         layout->content.w > bar_width(&layout->metrics)) {
         layout->wrap_w = layout->content.w - bar_width(&layout->metrics);
         layout->has_bar = 1;
-        if (rmgui_text_shape(layout->metrics.font, self->text, self->length,
+        if (rmgui_text_shape(layout->metrics.font, text, length,
             layout->metrics.font_px, layout->wrap_w, self->text_options, &layout->shaped) != 0)
             return -1;
     }
@@ -1003,9 +1114,10 @@ static void place_bar(rmgui_field_layout_t *layout)
 
 static int shaped_auxiliary(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
-    const char *text = self->preedit_length ? self->preedit :
+    const char *text = self->preedit_length ? display_preedit(self, layout) :
         (self->length == 0 ? self->hint : NULL);
-    size_t length = self->preedit_length ? self->preedit_length : (text ? strlen(text) : 0);
+    size_t length = self->preedit_length ? display_preedit_length(self, layout) :
+        (text ? strlen(text) : 0);
     if (length == 0) {
         memset(&layout->shaped_aux, 0, sizeof layout->shaped_aux);
         layout->auxiliary_text_options = self->auxiliary_text_options;
@@ -1029,13 +1141,14 @@ static int shaped_sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     int x, y, height = layout->metrics.font_px + 2;
     unsigned row, visible = visible_of(layout), first = layout->first;
     unsigned max_first = layout->rows > visible ? layout->rows - visible : 0;
-    size_t a = self->caret < self->anchor ? self->caret : self->anchor;
-    size_t b = self->caret < self->anchor ? self->anchor : self->caret;
+    size_t a = display_byte(layout, self->caret < self->anchor ? self->caret : self->anchor);
+    size_t b = display_byte(layout, self->caret < self->anchor ? self->anchor : self->caret);
     size_t count = 0;
     const rmgui_text_shaped_t *selected = &layout->shaped;
 
     if (shaped_auxiliary(layout, self) != 0 ||
-        rmgui_text_caret(&layout->shaped, self->caret, self->affinity, &x, &y) != 0)
+        rmgui_text_caret(&layout->shaped, display_byte(layout, self->caret),
+                        self->affinity, &x, &y) != 0)
         return -1;
     row = (unsigned)(y / height);
     if (row >= layout->rows) return -1;
@@ -1052,11 +1165,11 @@ static int shaped_sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     if (layout->count > RMGUI_FIELD_ROWS_CAP) layout->count = RMGUI_FIELD_ROWS_CAP;
     for (unsigned i = 0; i < layout->count; ++i) {
         const rmgui_text_shaped_line_t *line = &layout->shaped.lines[layout->base + i];
-        layout->row[i] = (rmgui_field_row_t){(uint16_t)line->start,
-            (uint16_t)line->end, line->width};
+        layout->row[i] = (rmgui_field_row_t){(uint16_t)source_byte(layout, line->start),
+            (uint16_t)source_byte(layout, line->end), line->width};
     }
     layout->tail = (unsigned)layout->base + layout->count < layout->rows ?
-        (uint16_t)layout->shaped.lines[layout->base + layout->count].start : 0;
+        (uint16_t)source_byte(layout, layout->shaped.lines[layout->base + layout->count].start) : 0;
     layout->caret = self->caret;
     layout->anchor = self->anchor;
     layout->affinity = self->affinity;
@@ -1068,7 +1181,8 @@ static int shaped_sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     layout->caret_y = ((int)row - (int)first) * layout->metrics.line_height;
     if (self->preedit_length != 0) {
         selected = &layout->shaped_aux;
-        a = self->preedit_start; b = self->preedit_end;
+        a = layout->mask_bytes ? layout->mask_start : self->preedit_start;
+        b = layout->mask_bytes ? layout->mask_end : self->preedit_end;
     }
     if (rmgui_text_selection(selected, a, b, self->selection_rects,
         self->selection_rect_capacity, &count) != 0 ||
@@ -1083,11 +1197,12 @@ static int shaped_sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 static int preedit_offset(const rmgui_field_t *self, const rmgui_field_layout_t *layout)
 {
     int x = 0, y;
+    size_t cursor = layout->mask_bytes ? layout->mask_cursor : self->preedit_cursor;
     if (self->text_options != NULL)
-        (void)rmgui_text_caret(&layout->shaped_aux, self->preedit_cursor,
+        (void)rmgui_text_caret(&layout->shaped_aux, cursor,
             RMGUI_TEXT_AFFINITY_AFTER, &x, &y);
-    else x = rmgui_font_measure(layout->metrics.font, self->preedit,
-        self->preedit_cursor, layout->metrics.font_px);
+    else x = rmgui_font_measure(layout->metrics.font, display_preedit(self, layout),
+        cursor, layout->metrics.font_px);
     return x;
 }
 
@@ -1111,13 +1226,19 @@ static int sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 
 static int layout_current(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
-    return layout->valid && layout->text == self->text && layout->length == self->length &&
-           layout->revision == self->revision && layout->text_options == self->text_options;
+    if (!layout->valid || layout->length != self->length || layout->revision != self->revision ||
+        layout->text_options != self->text_options || layout->mask.codepoint != self->mask.codepoint)
+        return 0;
+    if (self->mask.codepoint == 0) return layout->text == self->text;
+    return layout->mask.utf8 == self->mask.utf8 &&
+        layout->mask.utf8_capacity == self->mask.utf8_capacity &&
+        layout->mask.offsets == self->mask.offsets &&
+        layout->mask.offset_capacity == self->mask.offset_capacity;
 }
 
 static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 {
-    layout->text = self->text;
+    layout->text = layout->mask_bytes ? layout->mask.utf8 : self->text;
     layout->length = self->length;
     layout->revision = self->revision;
     layout->text_options = self->text_options;
@@ -1129,13 +1250,14 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
 {
     rmgui_field_layout_t next;
     rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX], content;
-    int rewrap;
+    int current, rewrap;
 
     if (self == NULL || metrics == NULL || layout == NULL || self->text == NULL ||
         !metrics_valid(metrics) || !actions_valid(self->actions))
         return -1;
     place_actions(self->actions, self->length > 0, metrics, box, rect, &content);
-    rewrap = !layout_current(layout, self) || !metrics_equal(&layout->metrics, metrics) ||
+    current = layout_current(layout, self);
+    rewrap = !current || !metrics_equal(&layout->metrics, metrics) ||
              content.w != layout->content.w || content.h != layout->content.h;
     if (!rewrap && content.x == layout->content.x && content.y == layout->content.y &&
         self->caret == layout->caret && self->anchor == layout->anchor &&
@@ -1145,8 +1267,8 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
           self->selection_rect_capacity == layout->selection_rect_capacity &&
           self->auxiliary_text_options == layout->auxiliary_text_options &&
           (self->preedit_length != 0 ?
-           (layout->shaped_aux.text == self->preedit &&
-            layout->shaped_aux.length == self->preedit_length) :
+           (layout->shaped_aux.text == display_preedit(self, layout) &&
+            layout->shaped_aux.length == display_preedit_length(self, layout)) :
            (self->length != 0 || self->hint == NULL || self->hint[0] == '\0' ||
             (layout->shaped_aux.text == self->hint &&
              layout->shaped_aux.length == strlen(self->hint)))))) &&
@@ -1161,9 +1283,14 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
     next.box = box;
     next.content = content;
     memcpy(next.action, rect, sizeof rect);
-    if (!layout_current(layout, self)) next.first = 0;
-    if (self->text_options != NULL && rewrap)
+    if (!current) {
+        next.first = 0;
+        if (mask_prepare(&next, self) != 0) return -1;
+    }
+    if (rewrap && (self->text_options != NULL || next.mask_bytes != 0))
         memset(&next.shaped_aux, 0, sizeof next.shaped_aux);
+    if (rewrap && self->text_options == NULL && next.mask_bytes != 0)
+        memset(&next.shaped, 0, sizeof next.shaped);
     if (rewrap && flow_full(&next, self) != 0) return -1;
     stamp(&next, self);
     if (sync(&next, self) != 0) return -1;
@@ -1295,7 +1422,7 @@ static void layout_after_edit(rmgui_field_layout_t *layout, const rmgui_field_t 
     int status = 1, flipped = 0;
 
     if (!was_current) return;
-    if (self->text_options != NULL) {
+    if (self->text_options != NULL || self->mask.codepoint != 0) {
         rmgui_field_metrics_t metrics = layout->metrics;
         rmgui_rect_t box = layout->box;
         if (rmgui_field_layout(self, &metrics, box, layout) != 0) layout->valid = 0;
@@ -1400,7 +1527,7 @@ static void invert(rmgui_target_t *target, rmgui_rect_t box)
 }
 
 static void paint_row(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
-                      const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                      const rmgui_field_layout_t *layout,
                       unsigned index, rmgui_rect_t clip)
 {
     const rmgui_field_row_t *row = &layout->row[index - layout->base];
@@ -1410,9 +1537,11 @@ static void paint_row(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_
     uint32_t b = layout->caret < layout->anchor ? layout->anchor : layout->caret;
     uint32_t start = row->start, end = row->end;
 
-    if (end > start)
-        rmgui_font_draw_to(font, fb, clip, layout->content.x, y, self->text + start,
-                        end - start, layout->metrics.font_px, rs->text);
+    if (end > start) {
+        uint32_t from = display_byte(layout, start), to = display_byte(layout, end);
+        rmgui_font_draw_to(font, fb, clip, layout->content.x, y, layout->text + from,
+                          to - from, layout->metrics.font_px, rs->text);
+    }
     if ((a > start ? a : start) < (b < end ? b : end)) {
         int x0 = a > start ? layout->sel_x0 : 0;
         int x1 = b < end ? layout->sel_x1 : row->width;
@@ -1430,25 +1559,28 @@ static void paint_preedit_row(rmgui_target_t *fb, rmgui_font_t *font,
                               unsigned index, rmgui_rect_t clip)
 {
     const rmgui_field_row_t *row = &layout->row[index - layout->base];
-    uint32_t at = self->caret < row->end ? self->caret : row->end;
+    uint32_t at = display_byte(layout, self->caret < row->end ? self->caret : row->end);
+    uint32_t start = display_byte(layout, row->start), end = display_byte(layout, row->end);
+    const char *preedit = display_preedit(self, layout);
+    size_t length = display_preedit_length(self, layout);
+    size_t selection_start = layout->mask_bytes ? layout->mask_start : self->preedit_start;
+    size_t selection_end = layout->mask_bytes ? layout->mask_end : self->preedit_end;
     int px = layout->metrics.font_px;
     int y = layout->content.y + (int)(index - layout->first) * layout->metrics.line_height;
     int x = layout->content.x;
     int width, sel0, sel1;
-    rmgui_font_draw_to(font, fb, clip, x, y, self->text + row->start,
-                       at - row->start, px, rs->text);
-    x += rmgui_font_measure(font, self->text + row->start, at - row->start, px);
-    width = rmgui_font_measure(font, self->preedit, self->preedit_length, px);
-    rmgui_font_draw_to(font, fb, clip, x, y, self->preedit, self->preedit_length, px, rs->text);
+    rmgui_font_draw_to(font, fb, clip, x, y, layout->text + start, at - start, px, rs->text);
+    x += rmgui_font_measure(font, layout->text + start, at - start, px);
+    width = rmgui_font_measure(font, preedit, length, px);
+    rmgui_font_draw_to(font, fb, clip, x, y, preedit, length, px, rs->text);
     rmgui__paint_rule_to(fb, x, y + layout->metrics.line_height - 1, width, 1, clip, rs->text);
-    sel0 = rmgui_font_measure(font, self->preedit, self->preedit_start, px);
-    sel1 = rmgui_font_measure(font, self->preedit, self->preedit_end, px);
+    sel0 = rmgui_font_measure(font, preedit, selection_start, px);
+    sel1 = rmgui_font_measure(font, preedit, selection_end, px);
     if (sel1 > sel0) {
         rmgui_rect_t selected = {x + sel0, y, sel1 - sel0, layout->metrics.line_height};
         invert(fb, rmgui_rect_intersect(selected, clip));
     }
-    rmgui_font_draw_to(font, fb, clip, x + width, y, self->text + at,
-                       row->end - at, px, rs->text);
+    rmgui_font_draw_to(font, fb, clip, x + width, y, layout->text + at, end - at, px, rs->text);
 }
 
 static void paint_shaped_row(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
@@ -1835,7 +1967,7 @@ static void paint_row_glyphs(rmgui_target_t *fb, rmgui_font_t *font, const rmgui
     for (i = 0; i < g->count; ++i)
         if (ghost_on_row(layout, &g->glyph[i], local)) ghosts |= (uint32_t)1u << i;
     if (paint_glyph_row(&p, start, end, ghosts, layout->content.x, y, &shift) != 0) {
-        paint_row(fb, font, rs, self, layout, index, clip);
+        paint_row(fb, font, rs, layout, index, clip);
         return;
     }
     if ((a > start ? a : start) < (b < end ? b : end)) {
@@ -1910,7 +2042,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
         paint_actions(fb, font, rs, self, layout, visible);
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
-    if (self->text_options != NULL) glyphs = NULL; /* Reduced shaped motion. */
+    if (self->text_options != NULL || self->mask.codepoint != 0) glyphs = NULL;
     if (self->length == 0 && self->hint != NULL && self->preedit_length == 0) {
         if (self->text_options != NULL) {
             if (layout->shaped_aux.length != 0)
@@ -1929,7 +2061,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
         else if (glyphs != NULL && row_animated(glyphs, layout, (int)(index - layout->base)))
             paint_row_glyphs(fb, font, rs, self, layout, index, text_clip, glyphs, mode);
         else
-            paint_row(fb, font, rs, self, layout, index, text_clip);
+            paint_row(fb, font, rs, layout, index, text_clip);
     }
     caret_x = layout->caret_x;
     if (self->preedit_length != 0)
@@ -2013,16 +2145,19 @@ static uint32_t row_byte_at(const field_flow_t *f, const rmgui_field_row_t *row,
 {
     rmgui_text_prefix_cursor_t cursor;
     int previous = 0;
-    uint32_t at;
+    uint32_t start, end;
 
     if (dx <= 0) return row->start;
+    start = display_byte(f->layout, row->start);
+    end = display_byte(f->layout, row->end);
     memset(&cursor, 0, sizeof cursor);
-    for (at = row->start; at < row->end;) {
-        uint32_t next = next_boundary(f->text, row->end, at);
+    for (uint32_t at = start; at < end;) {
+        uint32_t next = next_boundary(f->text, end, at);
         int width = 0;
-        if (span_width(f, row->start, next, cursor.bytes, &width) != 0 ||
+        if (measure_span(f->metrics->font, f->metrics->font_px, f->text, f->length,
+                         start, next, cursor.bytes, &width) != 0 ||
             dx < previous + (width - previous) / 2)
-            return at;
+            return source_byte(f->layout, at);
         previous = width;
         at = next;
     }
@@ -2042,10 +2177,10 @@ static uint32_t byte_at(const rmgui_field_layout_t *layout, rmgui_field_t *self,
     if (index < layout->base) index = layout->base;
     if (index > last) index = last;
     if (self->text_options != NULL) {
-        size_t offset = self->caret;
+        size_t offset = display_byte(layout, self->caret);
         (void)rmgui_text_hit(&layout->shaped, x - layout->content.x,
             layout->shaped.lines[index].y, &offset, &self->affinity);
-        return (uint32_t)offset;
+        return source_byte(layout, offset);
     }
     return row_byte_at(&f, &layout->row[index - layout->base], x - layout->content.x);
 }
@@ -2207,7 +2342,17 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
     self->preedit_length = 0;
     self->caret = byte_at(layout, self, x, y);
     if (!(in->u.pointer.mods & RMGUI_INPUT_MOD_SHIFT)) self->anchor = self->caret;
-    if (in->u.pointer.clicks >= 3) {
+    if (self->mask.codepoint != 0 && in->u.pointer.clicks >= 2) {
+        if (in->u.pointer.clicks >= 3) {
+            self->anchor = 0;
+            self->caret = self->length;
+        } else {
+            uint32_t at = self->caret;
+            if (at == self->length) at = prev_boundary(self->text, at);
+            self->anchor = at;
+            self->caret = next_boundary(self->text, self->length, at);
+        }
+    } else if (in->u.pointer.clicks >= 3) {
         self->anchor = self->caret;
         while (self->anchor > 0 && self->text[self->anchor - 1] != '\n') --self->anchor;
         while (self->caret < self->length && self->text[self->caret] != '\n') ++self->caret;
@@ -2295,8 +2440,9 @@ static void move_caret(rmgui_field_t *self, const rmgui_field_layout_t *layout,
             self->affinity = caret == low ? RMGUI_TEXT_AFFINITY_AFTER : RMGUI_TEXT_AFFINITY_BEFORE;
             if (self->text_options->caret_policy != RMGUI_TEXT_CARET_LOGICAL) {
                 int lx, ly, hx, hy;
-                if (rmgui_text_caret(&layout->shaped, low, RMGUI_TEXT_AFFINITY_AFTER,
-                    &lx, &ly) != 0 || rmgui_text_caret(&layout->shaped, high,
+                if (rmgui_text_caret(&layout->shaped, display_byte(layout, low),
+                    RMGUI_TEXT_AFFINITY_AFTER, &lx, &ly) != 0 ||
+                    rmgui_text_caret(&layout->shaped, display_byte(layout, high),
                     RMGUI_TEXT_AFFINITY_BEFORE, &hx, &hy) != 0) return;
                 int low_left = ly < hy || (ly == hy && lx <= hx);
                 int choose_low = key == RMGUI_INPUT_KEY_LEFT ? low_left : !low_left;
@@ -2305,10 +2451,10 @@ static void move_caret(rmgui_field_t *self, const rmgui_field_layout_t *layout,
             }
         } else {
             size_t offset;
-            if (rmgui_text_move(&layout->shaped, caret, self->affinity,
+            if (rmgui_text_move(&layout->shaped, display_byte(layout, caret), self->affinity,
                 key == RMGUI_INPUT_KEY_LEFT ? -1 : 1, self->text_options->caret_policy,
                 &offset, &self->affinity) != 0) return;
-            caret = (uint32_t)offset;
+            caret = source_byte(layout, offset);
         }
         self->caret = caret;
         if (!extend) self->anchor = caret;
@@ -2317,11 +2463,11 @@ static void move_caret(rmgui_field_t *self, const rmgui_field_layout_t *layout,
     }
     if (self->text_options != NULL) self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
     if (key == RMGUI_INPUT_KEY_HOME) {
-        if (mods & RMGUI_INPUT_MOD_ALT)
+        if ((mods & RMGUI_INPUT_MOD_ALT) && self->mask.codepoint == 0)
             while (caret > 0 && self->text[caret - 1] != '\n') --caret;
         else caret = 0;
     } else if (key == RMGUI_INPUT_KEY_END) {
-        if (mods & RMGUI_INPUT_MOD_ALT)
+        if ((mods & RMGUI_INPUT_MOD_ALT) && self->mask.codepoint == 0)
             while (caret < self->length && self->text[caret] != '\n') ++caret;
         else caret = self->length;
     } else if (!extend && low != high) caret = key == RMGUI_INPUT_KEY_LEFT ? low : high;
@@ -2351,18 +2497,19 @@ static int move_row(rmgui_field_t *self, const rmgui_field_layout_t *layout, int
     if (self->text_options != NULL) {
         int x, y;
         size_t offset;
-        if (rmgui_text_caret(&layout->shaped, self->caret, self->affinity, &x, &y) != 0)
+        if (rmgui_text_caret(&layout->shaped, display_byte(layout, self->caret),
+                             self->affinity, &x, &y) != 0)
             return -1;
         index = (unsigned)(y / (layout->metrics.font_px + 2));
         if (!self->nav_set) { self->nav_x = x; self->nav_set = 1; }
         if (!down && index == 0) {
             offset = 0; self->affinity = RMGUI_TEXT_AFFINITY_AFTER;
         } else if (down && index + 1u >= layout->rows) {
-            offset = self->length; self->affinity = RMGUI_TEXT_AFFINITY_BEFORE;
+            offset = layout->shaped.length; self->affinity = RMGUI_TEXT_AFFINITY_BEFORE;
         } else if (rmgui_text_hit(&layout->shaped, self->nav_x,
             layout->shaped.lines[down ? index + 1u : index - 1u].y,
             &offset, &self->affinity) != 0) return -1;
-        self->caret = (uint32_t)offset;
+        self->caret = source_byte(layout, offset);
         if (!(mods & RMGUI_INPUT_MOD_SHIFT)) self->anchor = self->caret;
         self->view_explicit = 0;
         return 0;
@@ -2430,7 +2577,12 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
                           RMGUI_FIELD_COMMAND_REDO : RMGUI_FIELD_COMMAND_UNDO; break;
         default: result->consumed = 0; return;
         }
-        if (field_command(self, command, glyphs) != 0) return;
+        if (field_command(self, command, glyphs) != 0) {
+            if (self->mask.codepoint != 0 &&
+                (command == RMGUI_FIELD_COMMAND_COPY || command == RMGUI_FIELD_COMMAND_CUT))
+                result->kind = RMGUI_INPUT_RESULT_REFUSED;
+            return;
+        }
         if (revision != self->revision) {
             rmgui_field_metrics_t metrics = layout->metrics;
             rmgui_rect_t box = layout->box;
@@ -2573,16 +2725,23 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
             (cursor < n && is_continuation((unsigned char)text[cursor])) ||
             (a < n && is_continuation((unsigned char)text[a])) ||
             (b < n && is_continuation((unsigned char)text[b]))) break;
+        if (n != 0 && (self->text_options != NULL || self->mask.codepoint != 0) &&
+            !layout_current(layout, self)) break;
+        if (self->text_options != NULL && n != 0 &&
+            (self->auxiliary_text_options == NULL ||
+             self->auxiliary_text_options->storage == self->text_options->storage)) break;
+        if (self->mask.codepoint != 0 && n != 0 && mask_preedit(layout, text, n, cursor, a, b) != 0)
+            break;
         if (self->text_options != NULL && n != 0) {
             rmgui_text_shaped_t shaped;
-            if (!layout_current(layout, self) || self->auxiliary_text_options == NULL ||
-                self->auxiliary_text_options->storage == self->text_options->storage) break;
-            if (rmgui_text_shape(layout->metrics.font, text, n, layout->metrics.font_px, 0,
+            const char *display = layout->mask_bytes ? display_preedit(self, layout) : text;
+            size_t length = layout->mask_bytes ? layout->mask_preedit_length : n;
+            if (rmgui_text_shape(layout->metrics.font, display, length, layout->metrics.font_px, 0,
                 self->auxiliary_text_options, &shaped) != 0) {
                 layout->valid = 0;
                 break;
             }
-            shaped.text = self->preedit;
+            shaped.text = display_preedit(self, layout);
             layout->shaped_aux = shaped;
             layout->auxiliary_text_options = self->auxiliary_text_options;
         }
@@ -2614,7 +2773,7 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
         break;
     }
     if (self->text_options != NULL && layout_current(layout, self) &&
-        self->preedit_length == 0 && layout->shaped_aux.text == self->preedit &&
+        self->preedit_length == 0 && layout->shaped_aux.text == display_preedit(self, layout) &&
         layout->shaped_aux.length != 0 && sync(layout, self) != 0)
         layout->valid = 0;
     result.captured = self->capture != CAPTURE_NONE;
@@ -2654,6 +2813,10 @@ rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgu
 
     if (glyphs == NULL || self == NULL || layout == NULL || in == NULL || self->text == NULL)
         return result;
+    if (self->mask.codepoint != 0) {
+        if (glyphs->text != NULL) memset(glyphs, 0, sizeof *glyphs);
+        return field_input(self, layout, rect, in, NULL);
+    }
     if (!glyphs_current(glyphs, self)) {
         glyphs->count = 0;
         glyphs_stamp(glyphs, self);

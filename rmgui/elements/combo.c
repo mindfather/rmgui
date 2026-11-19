@@ -33,7 +33,7 @@ int rmgui_combo_bind(rmgui_combo_t *s, const rmgui_field_t *field,
     char *saved, size_t saved_capacity, size_t visible)
 {
     rmgui_combo_t next = {0};
-    if (!s || !field || !field->text || field->multiline || !saved ||
+    if (!s || !field || !field->text || field->multiline || field->mask.codepoint != 0 || !saved ||
         saved == field->text || saved_capacity <= field->capacity || !visible ||
         count > INT_MAX || capacity < count || (count && (!entries || !indices))) return -1;
     for (size_t i = 0; i < count; ++i)

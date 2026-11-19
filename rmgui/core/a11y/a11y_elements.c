@@ -164,7 +164,7 @@ int rmgui_a11y_from_field(const rmgui_field_t *self, const char *name,
     value = record(RMGUI_A11Y_ROLE_TEXTBOX, name != NULL ? name : self->hint);
     value.states = states(self->states, 1);
     if (self->multiline) value.states |= RMGUI_A11Y_STATE_MULTILINE;
-    value.value_text = self->text;
+    if (self->mask.codepoint == 0) value.value_text = self->text;
     *out = value;
     return 0;
 }

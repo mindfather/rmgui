@@ -56,6 +56,14 @@ typedef struct {
 } rmgui_field_actions_t;
 
 typedef struct {
+    uint32_t codepoint;
+    char *utf8;
+    size_t utf8_capacity;
+    uint16_t *offsets;
+    size_t offset_capacity;
+} rmgui_field_mask_t;
+
+typedef struct {
     char *text;
     const char *hint;
     const rmgui_field_actions_t *actions;
@@ -73,6 +81,7 @@ typedef struct {
     rmgui_rect_t *selection_rects;
     size_t selection_rect_capacity;
     const rmgui_text_options_t *auxiliary_text_options;
+    rmgui_field_mask_t mask;
 } rmgui_field_t;
 
 typedef struct {
@@ -101,6 +110,9 @@ typedef struct {
     rmgui_rect_t *selection_rects;
     size_t selection_rect_capacity, selection_rect_count;
     uint16_t shaped_full_rows;
+    rmgui_field_mask_t mask;
+    size_t mask_length, mask_preedit_length, mask_cursor, mask_start, mask_end;
+    uint8_t mask_bytes;
 } rmgui_field_layout_t;
 
 int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity);

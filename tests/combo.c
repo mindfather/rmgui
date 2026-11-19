@@ -18,6 +18,13 @@ int main(int argc, char **argv)
     memset(saved,42,sizeof saved);
     assert(rmgui_combo_bind(&combo,&field,labels,5,indices,4,saved,sizeof saved,3)==-1);
     assert(memcmp(&combo,&before,sizeof combo)==0 && saved[0]==42);
+    char mask_bytes[64];
+    uint16_t mask_offsets[65];
+    field.mask = (rmgui_field_mask_t){'*', mask_bytes, sizeof mask_bytes, mask_offsets, 65};
+    indices[0] = 42;
+    assert(rmgui_combo_bind(&combo,&field,labels,5,indices,5,saved,sizeof saved,3)==-1);
+    assert(memcmp(&combo,&before,sizeof combo)==0 && saved[0]==42 && indices[0]==42);
+    field.mask.codepoint = 0;
     assert(rmgui_combo_bind(&combo,&field,labels,5,indices,5,saved,sizeof saved,3)==0);
     assert(combo.match_count==2 && indices[0]==0 && indices[1]==1);
     combo.flags=RMGUI_COMBO_AUTOCOMPLETE;

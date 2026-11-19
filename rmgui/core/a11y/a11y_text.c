@@ -10,7 +10,8 @@ static int boundary(const rmgui_field_t *field, size_t offset)
 
 static int current(const rmgui_field_t *field, const rmgui_field_layout_t *layout)
 {
-    return field && layout && field->text && field->length <= field->capacity &&
+    return field && layout && field->mask.codepoint == 0 && layout->mask.codepoint == 0 &&
+        field->text && field->length <= field->capacity &&
         field->text[field->length] == '\0' && layout->valid &&
         layout->text == field->text && layout->length == field->length &&
         layout->caret == field->caret && layout->anchor == field->anchor &&
