@@ -150,11 +150,12 @@ int rmgui_table_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_table
     if (!target || !t || !style || !header || body_rect(t, rect, &body) ||
         rmgui_model_visible(&t->view, body, &first, &end)) return -1;
     clip = rmgui_rect_intersect(rect, clip);
-    /* Frozen column is painted last, covering horizontally scrolled cells. */
+    /* Frozen column is painted last; scrolling columns are clipped to the
+     * area right of it so nothing paints beneath a transparent gutter. */
     for (size_t pass = 0; pass < t->columns.count; ++pass) {
         size_t s = t->frozen_first ? (pass + 1) % t->columns.count : pass;
         size_t c = column_at(t, s);
-        rmgui_rect_t cell, cell_clip;
+        rmgui_rect_t cell, cell_clip, lane = clip;
         rmgui_model_row_t label = {0};
         rmgui_model_view_t header_view = t->view;
         if (t->frozen_first && pass + 1 == t->columns.count) start = 0;
@@ -162,9 +163,17 @@ int rmgui_table_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_table
         if (column_rect(t, rect, s, start, &cell)) return -1;
         start += cell.w;
         cell.h = t->header_height;
-        cell_clip = rmgui_rect_intersect(cell, clip);
-        if ((int64_t)cell.x + cell.w <= clip.x ||
-            (int64_t)cell.x >= (int64_t)clip.x + clip.w) continue;
+        if (t->frozen_first && s != 0 && t->columns.count > 1) {
+            int64_t edge = (int64_t)rect.x + t->columns.widths[column_at(t, 0)];
+            int64_t right = (int64_t)lane.x + lane.w;
+            if (edge > lane.x) {
+                lane.x = edge > right ? (int)right : (int)edge;
+                lane.w = (int)(right - lane.x);
+            }
+        }
+        cell_clip = rmgui_rect_intersect(cell, lane);
+        if ((int64_t)cell.x + cell.w <= lane.x ||
+            (int64_t)cell.x >= (int64_t)lane.x + lane.w) continue;
         label.id = RMGUI_MODEL_NO_ID; label.text = t->columns.names[c];
         label.length = label.text ? strlen(label.text) : 0;
         header_view.focused = 0; header_view.selected_count = 0;
@@ -183,7 +192,7 @@ int rmgui_table_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_table
                 rmgui_model_row_rect(&t->view, body, i, &row)) return -1;
             row.x = cell.x; row.w = cell.w;
             rmgui_list_view_cell_to(target, font, &t->view, style, &item, i, c, row,
-                rmgui_rect_intersect(body, clip), painter);
+                rmgui_rect_intersect(body, lane), painter);
         }
     }
     return target->kind == RMGUI_TARGET_RECORD &&

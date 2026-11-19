@@ -312,6 +312,39 @@ static void painters(void)
     for (size_t i = 0; i < sizeof record_pixels; ++i) assert(record_pixels[i] == 0x77);
 }
 
+typedef struct { size_t calls; int bad; } gutter_probe_t;
+static void gutter_row(void *user, rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_model_row_t *item, size_t row, size_t column,
+    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_model_style_t *style)
+{
+    gutter_probe_t *p = user;
+    (void)target; (void)font; (void)item; (void)row; (void)rect; (void)style;
+    ++p->calls;
+    if (column != 0 && clip.x < 60) p->bad = 1;
+    if (column == 0 && (clip.x != 4 || clip.w != 56)) p->bad = 1;
+}
+static void frozen_gutter_clip(void)
+{
+    data_t d;
+    rmgui_table_t table;
+    uint64_t ids[4];
+    int widths[] = {56, 112, 112}, minimum[] = {20, 20, 20}, maximum[] = {200, 200, 200};
+    const char *names[] = {"", "", ""};
+    rmgui_table_columns_t cols = {widths, minimum, maximum, names, NULL, 3};
+    rmgui_model_style_t style = {{10, 20, 30, 255}, {230, 240, 250, 255},
+        {60, 70, 80, 255}, {50, 90, 130, 255}, {20, 30, 40, 255}, {180, 190, 200, 255}, 2, 12};
+    rmgui_fb_t cpu = {128, 96, cpu_pixels};
+    rmgui_target_t target = rmgui_target_cpu(&cpu);
+    rmgui_rect_t rect = {4, 5, 168, 74};
+    gutter_probe_t probe = {0};
+    rmgui_model_painter_t painter = {&probe, NULL, gutter_row};
+    setup(&d, 3, 0);
+    assert(rmgui_table_init(&table, &d.model, &cols, 18, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
+    table.frozen_first = 1; table.view.scroll_x = 112;
+    memset(cpu_pixels, 0, sizeof cpu_pixels);
+    assert(rmgui_table_paint_to(&target, NULL, &table, &style, &style, rect, rect, &painter) == 0);
+    assert(probe.calls > 0 && !probe.bad);
+}
 static void refusals_and_hash_identity(void)
 {
     data_t d;
@@ -348,6 +381,7 @@ static void refusals_and_hash_identity(void)
 int main(int argc, char **argv)
 {
     virtual_rows(); selections(); input_and_identity(); trees_and_tables(); painters();
+    frozen_gutter_clip();
     refusals_and_hash_identity();
     if (argc == 2 && !strcmp(argv[1], "--digest")) printf("digest=%08x\n", digest);
     else puts("models: virtual ranges, identity, selection, tree, table and record parity pass");
