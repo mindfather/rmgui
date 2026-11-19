@@ -1,13 +1,22 @@
 # RMGui
 
-A retained-mode C11 UI library for layout, widgets, text and styling.
-Your application owns the window, events and display backend.
+Retained UI for games and interactive media, in C11. Build layouts that
+stay put, animate the parts that should move, and keep your own game loop.
 
 [Download v0.11.2](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2)
 · [Quick start](docs/guides/getting-started.md)
 · [Examples](docs/guides/first-examples.md)
 · [Documentation](docs/index.md)
 · [Showcase](docs/guides/showcase.md)
+
+## A reward HUD
+
+Refused equip shakes the card. Successful equip pops it, bursts confetti,
+and retargets the charge meter without moving hit targets.
+
+![Three loadout cards shake, pop, emit confetti, and switch from blue glass to stepped amber hardware.](docs/examples/reward-hud/reward.gif)
+
+[Build, play, or replay this example](docs/examples/reward-hud/README.md).
 
 ## A mixer strip
 

@@ -1,0 +1,28 @@
+# Milliseconds; pointer positions and viewport dimensions are logical pixels.
+0 mark start
+160 down 100 130
+210 up 100 130
+288 mark refused
+400 right
+480 enter
+608 mark first-spring
+640 right
+656 enter
+704 mark retargeted
+800 mark ion-burst
+864 mark before-skin
+864 theme
+864 mark after-skin
+928 resize 560 300
+928 mark resized
+960 focus-out
+992 mark unfocused
+1024 focus-in
+1152 mark nova-burst
+1360 motion
+1360 mark reduced
+1440 left
+1456 enter
+1456 mark instant
+1920 mark settled
+2016 end

@@ -19,9 +19,10 @@
   </header>
   <main>
     <h1>RMGui</h1>
-    <p>A retained-mode UI library for C11. Use its layout, widgets, text and
-      styling with your own window, event loop and display backend. Paint into
-      an RGBA8 framebuffer or record draw commands for a host renderer.</p>
+    <p>Retained UI for games and interactive media, in C11. Build layouts that
+      stay put, animate the parts that should move, and keep your own game
+      loop. Paint into an RGBA8 framebuffer or record draw commands for a
+      host renderer.</p>
     <p><a href="#download">Get v0.11.2</a> ·
       <a href="docs/">Read the docs</a> ·
       <a href="showcase/">Open the live showcase</a></p>
@@ -30,6 +31,25 @@
     <p>These C snippets use a host-supplied framebuffer, geometry and fonts.
       <a href="docs/">Read the documentation</a> for setup and
       storage requirements.</p>
+
+    <section id="reward-hud">
+      <h3>Reward HUD</h3>
+      <p>A refused equip shakes the card. A successful equip pops it, requests
+        confetti and retargets the meter. The hit targets stay put.</p>
+      <img src="assets/reward.gif" width="600" height="300"
+           alt="Loadout cards shake, pop, burst confetti and switch faces">
+      <pre><code>rmgui_track_spec_t pop;
+if (rmgui_tracks_feel(&amp;pop, RMGUI_TRACK_FEEL_FLOAT_POP, channel,
+                      one, one + one / 12, duration_ms))
+    return -1;
+
+pop.hold = 0;
+pop.burst = &amp;confetti;
+pop.burst_count = 22;
+return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code></pre>
+      <p><a href="reward-hud.tar.gz" download>Download the complete C example</a>
+        · <a href="showcase/?page=29">Try Motion tracks in the showcase</a></p>
+    </section>
 
     <section id="button">
       <h3>Button</h3>

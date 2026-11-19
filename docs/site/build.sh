@@ -55,6 +55,13 @@ mkdir -- "$out/assets"
 for name in button slider chart rich-text; do
     cp "$root/docs/guides/images/$name.png" "$out/assets/"
 done
+hud=$root/docs/examples/reward-hud
+cp "$hud/reward.gif" "$out/assets/"
+tar -czf "$out/reward-hud.tar.gz" -C "$root" LICENSE \
+    -C "$root/docs/examples" reward-hud/README.md reward-hud/reward.trace \
+    reward-hud/build.sh reward-hud/capture.sh reward-hud/hud.h \
+    reward-hud/main.c reward-hud/hud.c reward-hud/paint.c reward-hud/faces.c \
+    reward-hud/replay.c reward-hud/window.c
 cp -R "$tmp/reference/html" "$out/docs"
 cp -R "$showcase" "$out/showcase"
 printf 'Site assembled at %s\n' "$out"
