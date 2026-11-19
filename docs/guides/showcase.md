@@ -119,6 +119,9 @@ includes the protrusion. Other icons begin to its right. Taskbar icons raise,
 minimize or restore their windows; the globe reopens closed windows.
 Click the count inside Notifications to dismiss one; the −/+ controls adjust
 its 0–99 count.
+The desktop reuses each icon's sampled pose while its animation time is
+unchanged. Scene preparation still captures glyphs for each recorded frame;
+reusing a pose does not reuse or rasterize the native scene.
 
 Settings > INTERFACE pairs Colour scheme with Skin (`none`, `bevel-classic`,
 `flat-hairline`, `pixel-retro`, `experience`, `lion`); the scripted host also

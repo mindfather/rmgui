@@ -125,6 +125,9 @@ typedef struct {
 } sk_geo_t;
 
 static sk_geo_t sk_geo;
+static uint64_t sk_geometry_style;
+static unsigned sk_geometry_font;
+static int sk_geometry_scale;
 static int sk_org_x, sk_org_y;
 
 static rmgui_rect_t sk_at(rmgui_rect_t r)
@@ -222,6 +225,10 @@ static int sk_layout_column(int w)
     int cx, cy, cw, x, y, i, row, dd, inner_h, list_w, right, bar_w, content_h;
     int slot = 0;
 
+    if (sk_geometry_scale == g.scale_percent && sk_geo.w == w &&
+        sk_geometry_style == g.style_generation && sk_geometry_font == g.font_generation)
+        return 0;
+    sk_geometry_scale = 0;
     memset(&sk_geo, 0, sizeof sk_geo);
     memset(&win, 0, sizeof win);
     if (sk_measure(&m) != 0 ||
@@ -317,6 +324,9 @@ static int sk_layout_column(int w)
     }
     sk_geo.tier_label_y = y + dpx(56) + dpx(2);
     sk_geo.h = sk_geo.tier_label_y + lh + gap;
+    sk_geometry_style = g.style_generation;
+    sk_geometry_font = g.font_generation;
+    sk_geometry_scale = g.scale_percent;
     return 0;
 }
 
@@ -613,11 +623,14 @@ static void sk_paint_atlas(rmgui_target_t *target, int prepare, const rmgui_layo
         swatch = (rmgui_rect_t){node->rect.x + (n % per) * (sw + gap),
                                 node->rect.y + lh + dpx(ROW_GAP) + (n / per) * (sh + gap),
                                 sw, sh};
-        showcase_rmgui_fb_fill_rect(target, prepare, rmgui_rect_intersect(swatch, clip), chip);
+        ++n;
+        rmgui_rect_t visible = rmgui_rect_intersect(swatch, clip);
+        if (visible.w <= 0 || visible.h <= 0)
+            continue;
+        showcase_rmgui_fb_fill_rect(target, prepare, visible, chip);
         (void)((void)SHOW(rmgui_skin_paint), showcase_rmgui_skin_paint)(target, prepare, &rs, (rmgui_skin_target_t)e->target,
                                      (rmgui_skin_part_t)e->part, e->states, swatch, clip,
                                      swatch.x, swatch.y);
-        ++n;
     }
 }
 

@@ -2079,12 +2079,16 @@ static void paint_window_shadow(rmgui_target_t *target, int prepare,
                                   const rmgui_window_frame_window_t *window,
                                   rmgui_rect_t clip)
 {
-    rmgui_rect_t covered = opaque_window_rect(rs, window, clip);
-    rmgui_rect_t strips[4];
-    if (prepare || target->kind != RMGUI_TARGET_CPU || covered.w <= 0 || covered.h <= 0) {
+    if (prepare || target->kind != RMGUI_TARGET_CPU) {
         showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, window, clip);
         return;
     }
+    rmgui_rect_t covered = opaque_window_rect(rs, window, clip);
+    if (covered.w <= 0 || covered.h <= 0) {
+        showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, window, clip);
+        return;
+    }
+    rmgui_rect_t strips[4];
     strips[0] = (rmgui_rect_t){clip.x, clip.y, clip.w, covered.y - clip.y};
     strips[1] = (rmgui_rect_t){clip.x, covered.y + covered.h, clip.w,
         clip.y + clip.h - covered.y - covered.h};
@@ -2107,17 +2111,13 @@ static void paint_window_uncached(rmgui_target_t *target, int prepare, int id, r
 {
     const rmgui_window_frame_window_t *w = window_of(id);
     rmgui_window_frame_kind_t kind = WINDOWS[id].kind;
-    const char *caption = caption_of(kind);
-    int line_h = rmgui_font_line_height(body_px());
-    rmgui_rect_t text = {w->content.x + dpx(CAPTION_PAD), w->content.y + dpx(CAPTION_PAD),
-                         text_w(caption, body_px()), line_h};
-    rmgui_rect_t second;
+    const int period = period_shell();
+    const int tiger = period && showcase_chrome_active() == SHOWCASE_CHROME_TIGER;
     rmgui_style_resolved_t rs;
     if (resolve_window_style(id, &rs) != 0) return;
     ((void)SHOW(rmgui_window_frame_paint_shadow), paint_window_shadow)(target, prepare, &rs, w, clip);
     (void)SHOW(rmgui_window_frame_shadow_bounds)(&rs, w);
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
-        text.y = w->content.y + (w->content.h - 2 * line_h) / 2;
         if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD,
                             rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             rounded(target, prepare, w->frame, w->card_radius, clip, opaque(rs.title_button));
@@ -2131,37 +2131,42 @@ static void paint_window_uncached(rmgui_target_t *target, int prepare, int id, r
                             rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->frame, clip, backdrop(&g.style));
         ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip,
-            period_shell() ? shell_frame.windows[id].title : WINDOWS[id].title,
+            period ? shell_frame.windows[id].title : WINDOWS[id].title,
                                       desk.chrome_window == id ? &desk.chrome : NULL);
         if (!frame_only && g.skin != 0 &&
             showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                             rs.states, w->content, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->content, clip, backdrop(&g.style));
     }
-    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+    if (tiger)
         desktop_tiger_paint_window_frame(target, prepare, &shell_frame, &shell_layout, id, clip);
     if (frame_only) return;
-    if (period_shell()) {
-        if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+    if (period) {
+        if (tiger)
             desktop_tiger_paint_window(target, prepare, &shell_frame, &shell_layout, id, clip);
         else
             desktop_vista_paint_window(target, prepare, &shell_frame, &shell_layout, id, clip);
         return;
     }
-    second = (rmgui_rect_t){text.x, text.y + line_h,
-                            text_w(controls_of(id), body_px()), line_h};
-    label(target, prepare, rmgui_rect_intersect(text, w->content), clip, caption, body_px(),
+    const char *caption = caption_of(kind), *controls = controls_of(id);
+    int font_px = body_px(), line_h = rmgui_font_line_height(font_px);
+    int y = kind == RMGUI_WINDOW_FRAME_KIND_CARD ?
+        w->content.y + (w->content.h - 2 * line_h) / 2 : w->content.y + dpx(CAPTION_PAD);
+    rmgui_rect_t text = {w->content.x + dpx(CAPTION_PAD), y,
+        text_w(caption, font_px), line_h};
+    rmgui_rect_t second = {text.x, text.y + line_h, text_w(controls, font_px), line_h};
+    label(target, prepare, rmgui_rect_intersect(text, w->content), clip, caption, font_px,
           g.style.colors.text);
-    label(target, prepare, rmgui_rect_intersect(second, w->content), clip, controls_of(id),
-          body_px(), g.style.colors.text_muted);
+    label(target, prepare, rmgui_rect_intersect(second, w->content), clip, controls, font_px,
+          g.style.colors.text_muted);
     if (desktop_is_taskbar() && id == 1) {
         char notifications[48];
         (void)snprintf(notifications, sizeof notifications, "%d notifications - click to dismiss",
                        taskbar_notification_count());
         text.y += 2 * line_h;
-        text.w = text_w(notifications, body_px());
+        text.w = text_w(notifications, font_px);
         label(target, prepare, rmgui_rect_intersect(text, w->content), clip, notifications,
-              body_px(), rs.text);
+              font_px, rs.text);
     }
     if (rect_inside(text, w->content) && rect_inside(text, catalog.desktop_fill) &&
         rect_inside(text, clip) && !covered(id, text))
@@ -2198,15 +2203,18 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
 {
     const rmgui_window_frame_window_t *w = window_of(id);
     rmgui_rect_t affected = rmgui_rect_intersect(desktop_window_bounds(id), clip);
-    if (!prepare && (affected.w <= 0 || affected.h <= 0)) return;
+    if (affected.w <= 0 || affected.h <= 0) return;
+    if (prepare || target->kind != RMGUI_TARGET_CPU || clients_uncached ||
+        WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
+        paint_window_uncached(target, prepare, id, clip, 0);
+        return;
+    }
     desktop_client_t *client = &desk.clients[id];
     rmgui_rect_t content = w->content;
     rmgui_rect_t visible = rmgui_rect_intersect(content, clip);
     rmgui_rect_t strips[4];
     int active = id == active_window() && !settings_is_open();
-    if (prepare || target->kind != RMGUI_TARGET_CPU || clients_uncached ||
-        WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD ||
-        !rect_inside(content, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) ||
+    if (!rect_inside(content, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) ||
         content.w <= 0 || content.h <= 0) {
         paint_window_uncached(target, prepare, id, clip, 0);
         return;

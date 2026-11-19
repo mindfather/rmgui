@@ -32,6 +32,8 @@ static const rmgui_mesh_limits_t MESH_LIMITS = {
 static struct {
     rmgui_mesh_large_model_t *models[ICONS];
     rmgui_mesh_large_instance_t *poses[ICONS];
+    float sampled_at[ICONS];
+    unsigned sampled;
     rmgui_mesh_model_t *compatibility_model;
     rmgui_mesh_instance_t *compatibility_pose;
     rmgui_mesh_large_instance_t *bake_pose;
@@ -286,6 +288,7 @@ int taskbar_mesh_prepare(void)
     int i;
     if (tb.loaded)
         return size_scratch();
+    tb.sampled = 0;
     if (!tb.models_ready) {
         tb.embedded_bytes = 0;
         tb.model_record_bytes = 0;
@@ -645,7 +648,17 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
                 style.bands[band][channel] = style.bands[band][channel] * 0.4f + disabled[channel] * 0.6f;
     }
     seconds = hovered && (icon == 0 || icon >= 2) ? (float)elapsed_ms() / 1000.0f : 0;
-    tb.paint_result = SHOW(rmgui_mesh_large_sample)(tb.poses[icon], seconds, 1);
+    const unsigned bit = 1u << icon;
+    if ((tb.sampled & bit) && tb.sampled_at[icon] == seconds) {
+        exhibit("rmgui_mesh_large_sample");
+        tb.paint_result = RMGUI_MESH_OK;
+    } else {
+        tb.paint_result = SHOW(rmgui_mesh_large_sample)(tb.poses[icon], seconds, 1);
+        if (tb.paint_result == RMGUI_MESH_OK) {
+            tb.sampled_at[icon] = seconds;
+            tb.sampled |= bit;
+        }
+    }
     if (tb.paint_result == RMGUI_MESH_OK) {
         if (presenter.enabled) {
             if (!prepare)

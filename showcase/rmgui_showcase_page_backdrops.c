@@ -979,18 +979,22 @@ static void paint_tiles(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmg
 
     int d = drift_px(PATTERN_MS);
     int band_h = r.h / 3;
+    rmgui_rect_t dots = {r.x, r.y + 2 * band_h, r.w, r.h - 2 * band_h};
+    rmgui_rect_t dots_vis = rmgui_rect_intersect(dots, vis);
     int i;
 
+    /* The bands are disjoint, so the dot ground can precede all three tiles. */
+    if (dots_vis.w > 0 && dots_vis.h > 0)
+        showcase_rmgui_fb_fill_rect(target, prepare, dots_vis,
+                           mix(with_alpha(g.style.colors.background, 255),
+                               with_alpha(g.style.colors.text, 255), 6));
+
     for (i = 0; i < PATTERNS; ++i) {
-        rmgui_rect_t band = {r.x, r.y + i * band_h, r.w, i == PATTERNS - 1 ? r.h - 2 * band_h
-                                                                            : band_h};
-        rmgui_rect_t in = rmgui_rect_intersect(band, vis);
+        rmgui_rect_t band = i == PATTERN_DOTS ? dots :
+            (rmgui_rect_t){r.x, r.y + i * band_h, r.w, band_h};
+        rmgui_rect_t in = i == PATTERN_DOTS ? dots_vis : rmgui_rect_intersect(band, vis);
         if (in.w <= 0 || in.h <= 0)
             continue;
-        if (i == PATTERN_DOTS)
-            showcase_rmgui_fb_fill_rect(target, prepare, in,
-                               mix(with_alpha(g.style.colors.background, 255),
-                                   with_alpha(g.style.colors.text, 255), 6));
         tile_at(target, prepare, fb, in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
                 i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
     }
@@ -1064,16 +1068,21 @@ static void paint_blend(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmg
 
     static const rmgui_draw_mode_t MODES[2] = {RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD};
     int half = r.w / 2;
+    rmgui_rect_t sides[2] = {{r.x, r.y, half, r.h}, {r.x + half, r.y, r.w - half, r.h}};
+    rmgui_rect_t clips[2] = {rmgui_rect_intersect(sides[0], vis), rmgui_rect_intersect(sides[1], vis)};
     int i;
 
     (void)SHOW(RMGUI_DRAW_MODE_OVER);
     (void)SHOW(RMGUI_DRAW_MODE_ADD);
+    /* The two bases can be painted together: each effect stays in its own half. */
+    for (i = 0; i < 2; ++i)
+        if (clips[i].w > 0 && clips[i].h > 0)
+            paint_ramp(target, prepare, fb, clips[i], sides[i], &bd.focus_ramp, FOCUS_AT, 0);
     for (i = 0; i < 2; ++i) {
-        rmgui_rect_t side = {r.x + i * half, r.y, i == 0 ? half : r.w - half, r.h};
-        rmgui_rect_t in = rmgui_rect_intersect(side, vis);
+        rmgui_rect_t side = sides[i];
+        rmgui_rect_t in = clips[i];
         if (in.w <= 0 || in.h <= 0)
             continue;
-        paint_ramp(target, prepare, fb, in, side, &bd.focus_ramp, FOCUS_AT, 0);
         showcase_rmgui_backdrop_radial(target, prepare, in, side.x + side.w / 2, side.y + side.h / 2,
                               dpx(CELL_GLOW_RADIUS), &bd.glow, MODES[i]);
         tile_at(target, prepare, fb, in, side, &bd.near, 0, 0, MODES[i]);

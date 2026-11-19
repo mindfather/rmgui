@@ -40,10 +40,13 @@ static struct {
     const char *entry_ptrs[5000]; size_t matches[5000], clipboard_length;
     rmgui_datepicker_t date;
     rmgui_datepicker_layout_t calendar;
+    rmgui_datepicker_zoom_t calendar_zoom;
+    int calendar_iso_weeks, calendar_time_row;
     rmgui_colorpicker_t colour;
     rmgui_colorpicker_fields_t colour_fields;
     char colour_bytes[8][16];
     rmgui_rect_t colour_rects[8];
+    rmgui_rect_t colour_bounds;
     rmgui_color_t recent[12];
     rmgui_toast_t toast;
     rmgui_toast_item_t notifications[16];
@@ -64,6 +67,10 @@ static struct {
     rmgui_style_ext_resolved_property_t resolved_properties[5][9];
     rmgui_style_ext_resolved_t resolved[5];
     rmgui_style_resolved_t field_style, normal_style, active_style, toast_styles[4];
+    uint64_t style_generation, rich_style_generation;
+    rmgui_style_states_t style_states[3];
+    int style_scale, rich_width, rich_scale;
+    font_class_t font_class;
     size_t nodes[64], viewport;
     uint32_t scroll, next_toast;
     char vocabulary_lines[(NAMES_COUNT(vocabulary)+2)/3][192];
@@ -114,15 +121,18 @@ static int register_rich(void)
 }
 static int styles(void)
 {
+    const rmgui_style_states_t states[]={widgets.combo.field.states,widgets.date.states,widgets.colour.states};
+    if (widgets.style_scale==g.scale_percent && widgets.style_generation==g.style_generation &&
+        memcmp(widgets.style_states,states,sizeof states)==0) return 0;
+    widgets.style_scale=0;
+    int px=body_px();
     for (int i=0;i<5;++i) {
         widgets.resolved[i].properties=widgets.resolved_properties[i]; widgets.resolved[i].capacity=9;
-        rmgui_style_states_t states=i==0?widgets.combo.field.states:i==1?widgets.date.states:
-            i==2?widgets.colour.states:0;
-        if (rmgui_style_resolve_class(&g.style,&widgets.extensions,widgets.class_ids[i],states,
-            body_px(),g.scale_percent,&widgets.resolved[i])!=0) return -1;
+        if (rmgui_style_resolve_class(&g.style,&widgets.extensions,widgets.class_ids[i],i<3?states[i]:0,
+            px,g.scale_percent,&widgets.resolved[i])!=0) return -1;
     }
     memset(&widgets.field_style,0,sizeof widgets.field_style);
-    widgets.field_style.font_px=body_px(); widgets.field_style.padding_x=dpx(6);
+    widgets.field_style.font_px=px; widgets.field_style.padding_x=dpx(6);
     widgets.field_style.padding_y=dpx(5); widgets.field_style.min_height=dpx(32);
     widgets.field_style.background=widgets.resolved[0].properties[0].color;
     widgets.field_style.text=widgets.resolved[0].properties[1].color;
@@ -132,7 +142,7 @@ static int styles(void)
     rmgui_style_ext_resolved_property_t selected_properties[3];
     rmgui_style_ext_resolved_t selected={.properties=selected_properties,.capacity=3};
     if (rmgui_style_resolve_class(&g.style,&widgets.extensions,widgets.class_ids[0],
-        RMGUI_STYLE_STATE_SELECTED,body_px(),g.scale_percent,&selected)!=0) return -1;
+        RMGUI_STYLE_STATE_SELECTED,px,g.scale_percent,&selected)!=0) return -1;
     widgets.active_style.background=selected.properties[0].color;
     widgets.active_style.text=selected.properties[1].color;
     widgets.active_style.border=selected.properties[2].color;
@@ -143,15 +153,24 @@ static int styles(void)
         widgets.toast_styles[i].text=widgets.resolved[3].properties[1].color;
         widgets.toast_styles[i].border=palette[i];
     }
+    widgets.style_generation=g.style_generation;
+    memcpy(widgets.style_states,states,sizeof states);
+    widgets.style_scale=g.scale_percent;
     return 0;
 }
 static int rich_layout(int width)
 {
+    if (width>0 && widgets.rich_width==width && widgets.rich_scale==g.scale_percent &&
+        widgets.rich_style_generation==g.style_generation) return 0;
+    widgets.rich_width=0;
     rmgui_richtext_fonts_t fonts={&g.font,&widgets.bold,&widgets.italic,&widgets.bold,&widgets.mono};
     rmgui_richtext_style_t defaults={body_px(),dpx(4),g.style.colors.text,g.style.colors.background,
         g.style.colors.accent,g.style.colors.accent}, style;
     if (SHOW(rmgui_richtext_style)(&widgets.resolved[4],&defaults,&style)!=0) return -1;
     if (SHOW(rmgui_richtext_layout)(NULL,&widgets.markdown.document,&fonts,&style,width,&widgets.rich_layout)!=0) return -1;
+    widgets.rich_style_generation=g.style_generation;
+    widgets.rich_scale=g.scale_percent;
+    widgets.rich_width=width;
     return 0;
 }
 static void inline_gem(void *user,rmgui_target_t *target,rmgui_rect_t box,rmgui_rect_t clip,unsigned glyph)
@@ -163,6 +182,7 @@ static void inline_gem(void *user,rmgui_target_t *target,rmgui_rect_t box,rmgui_
 }
 static int parse(void)
 {
+    widgets.rich_width=0;
     if (SHOW(rmgui_richtext_markdown)(widgets.editor.text,widgets.editor.length,body_px(),&widgets.markdown)!=0)
         return -1;
     for (size_t i=0;i<widgets.markdown.document.span_count;++i) {
@@ -193,7 +213,8 @@ static int parse(void)
 }
 static int refresh_fonts(void)
 {
-    if (widgets.font_live==3 && widgets.font_generation==g.font_generation) return 0;
+    if (widgets.font_live==3 && widgets.font_generation==g.font_generation &&
+        widgets.font_class==g.interface_class) return 0;
     if (widgets.font_live>=1) rmgui_font_fini(&widgets.bold);
     if (widgets.font_live>=2) rmgui_font_fini(&widgets.italic);
     if (widgets.font_live>=3) rmgui_font_fini(&widgets.mono);
@@ -204,6 +225,10 @@ static int refresh_fonts(void)
     widgets.font_live=2;
     if (init_font(&widgets.mono,FONT_CLASS_MONO,FONT_VARIANT_REGULAR)!=0) return -1;
     widgets.font_live=3; widgets.font_generation=g.font_generation;
+    widgets.font_class=g.interface_class;
+    widgets.rich_width=0;
+    widgets.combo_layout.valid=widgets.editor_layout.valid=0;
+    for (int i=0;i<8;++i) widgets.colour_fields.layout[i].valid=0;
     return 0;
 }
 static int enter(void)
@@ -308,34 +333,78 @@ static rmgui_rect_t toast_area(rmgui_rect_t r)
 { r=content(r); r.y+=dpx(72); r.h=dpx(130); return r; }
 static rmgui_field_metrics_t metrics(void)
 { return (rmgui_field_metrics_t){&g.font,body_px(),dpx(22),1,g.scale_percent,1,&g.style}; }
+/* These fields have no layout actions, mask, or shaping storage. */
+static int field_view_current(const rmgui_field_t *field,const rmgui_field_layout_t *layout)
+{
+    return layout->valid && layout->text==field->text && layout->revision==field->revision &&
+        layout->length==field->length && layout->caret==field->caret && layout->anchor==field->anchor &&
+        layout->view_explicit==field->view_explicit &&
+        (!field->view_explicit || layout->view_row==field->view_row);
+}
 static int field_layout(rmgui_field_t *field,rmgui_field_layout_t *layout,rmgui_rect_t r)
 {
-    rmgui_field_metrics_t m=metrics();
     rmgui_paint_inset_t inset={widgets.field_style.padding_x+1,widgets.field_style.padding_y+1};
-    return rmgui_field_layout(field,&m,rmgui_paint_content_box(r,inset),layout);
+    rmgui_rect_t box=rmgui_paint_content_box(r,inset);
+    if (layout->metrics.scale_percent==g.scale_percent && memcmp(&layout->box,&box,sizeof box)==0 &&
+        field_view_current(field,layout)) return 0;
+    rmgui_field_metrics_t m=metrics();
+    return rmgui_field_layout(field,&m,box,layout);
 }
 static int colour_layout(rmgui_rect_t r)
 {
-    rmgui_field_metrics_t m=metrics(); r=content(r);
-    int width=r.w/4;
-    for (int i=0;i<8;++i) widgets.colour_rects[i]=(rmgui_rect_t){r.x+(i%4)*width,
-        r.y+dpx(226+(i/4)*35),width-dpx(3),dpx(30)};
-    return SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour,&m,&widgets.field_style,widgets.colour_rects);
+    if (widgets.colour_fields.layout[0].metrics.scale_percent==g.scale_percent &&
+        memcmp(&widgets.colour_bounds,&r,sizeof r)==0) {
+        int i=0;
+        while (i<8 && field_view_current(&widgets.colour_fields.field[i],&widgets.colour_fields.layout[i])) ++i;
+        if (i==8) return 0;
+    }
+    widgets.colour_bounds=(rmgui_rect_t){0};
+    rmgui_field_metrics_t m=metrics(); rmgui_rect_t box=content(r);
+    int width=box.w/4;
+    for (int i=0;i<8;++i) widgets.colour_rects[i]=(rmgui_rect_t){box.x+(i%4)*width,
+        box.y+dpx(226+(i/4)*35),width-dpx(3),dpx(30)};
+    if (SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour,&m,&widgets.field_style,widgets.colour_rects)!=0) return -1;
+    widgets.colour_bounds=r;
+    return 0;
 }
 static rmgui_rect_t colour_area(rmgui_rect_t r)
 { r=content(r); r.h=dpx(178); r.w=r.w*2/3; return r; }
+static int calendar_layout(rmgui_rect_t box)
+{
+    if (box.w>0 && box.h>0 && memcmp(&widgets.calendar.bounds,&box,sizeof box)==0 &&
+        widgets.calendar_zoom==widgets.date.zoom &&
+        widgets.calendar_iso_weeks==widgets.date.config.iso_weeks &&
+        widgets.calendar_time_row==widgets.date.config.time_row) return 0;
+    if (SHOW(rmgui_datepicker_layout)(&widgets.date,box,&widgets.calendar)!=0) return -1;
+    widgets.calendar_zoom=widgets.date.zoom;
+    widgets.calendar_iso_weeks=widgets.date.config.iso_weeks;
+    widgets.calendar_time_row=widgets.date.config.time_row;
+    return 0;
+}
 static void title(rmgui_target_t *target,int prepare,rmgui_rect_t r,rmgui_rect_t clip,const char *text)
 { showcase_rmgui_paint_text(target,prepare,&g.font,r,clip,r.x+dpx(6),r.y+dpx(4),text,strlen(text),body_px(),g.style.colors.text); }
 static int prepare_text(rmgui_target_t *target,rmgui_font_t *font,const char *text,int px)
 { return rmgui_font_prepare_to(font,target,text,strlen(text),px); }
+static int prepare_calendar(rmgui_target_t *target)
+{
+    int px=body_px();
+    if (prepare_text(target,&g.font,"0123456789 :-+<>/",px)!=0) return -1;
+    if (widgets.date.zoom==RMGUI_DATEPICKER_MONTH) {
+        if (prepare_text(target,&g.font,months[widgets.date.month-1],px)!=0) return -1;
+        for (int i=0;i<7;++i) if (prepare_text(target,&g.font,weekdays[i],px)!=0) return -1;
+    } else if (widgets.date.zoom==RMGUI_DATEPICKER_YEAR) {
+        for (int i=0;i<12;++i) if (prepare_text(target,&g.font,months[i],px)!=0) return -1;
+    }
+    return 0;
+}
 static void paint_toasts(rmgui_target_t *target,int prepare,rmgui_rect_t r,rmgui_rect_t clip)
 {
     widgets.toast.width=r.w<dpx(440)?r.w:dpx(440);
     widgets.toast.height=dpx(38); widgets.toast.gap=dpx(4);
     if (SHOW(rmgui_toast_arrange)(&widgets.toast,r)!=0) return;
     if (prepare) {
-        if (prepare_text(target,&g.font,"xUndo",body_px())!=0) return;
-        for (size_t i=0;i<widgets.toast.count;++i)
+        if (!widgets.toast.count || prepare_text(target,&g.font,"xUndo",body_px())!=0) return;
+        for (size_t i=0;i<widgets.toast.count && i<widgets.toast.max_visible;++i)
             if (prepare_text(target,&g.font,widgets.notifications[i].text,body_px())!=0) return;
     } else if (target->kind==RMGUI_TARGET_CPU) {
         exhibit("rmgui_toast_paint_to");
@@ -364,17 +433,20 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         if (field_layout(&widgets.combo.field,&widgets.combo_layout,row)!=0) return;
         if (prepare) {
             showcase_rmgui_field_paint(target,1,&g.font,&widgets.field_style,row,clip,&widgets.combo.field,&widgets.combo_layout,RMGUI_FIELD_CARET_SHOWN);
-            for (size_t i=0;i<widgets.combo.visible_rows && widgets.combo.first+i<widgets.combo.match_count;++i)
-                if (prepare_text(target,&g.font,widgets.entry_ptrs[widgets.matches[widgets.combo.first+i]],body_px())!=0) return;
+            if (widgets.combo.open) {
+                for (size_t i=0;i<widgets.combo.visible_rows && widgets.combo.first+i<widgets.combo.match_count;++i)
+                    if (prepare_text(target,&g.font,widgets.entry_ptrs[widgets.matches[widgets.combo.first+i]],body_px())!=0) return;
+                const char *suggestion=SHOW(rmgui_combo_suggestion)(&widgets.combo);
+                if (suggestion && prepare_text(target,&g.font,suggestion,body_px())!=0) return;
+            }
         } else if (target->kind==RMGUI_TARGET_CPU) {
             exhibit("rmgui_combo_paint_to");
+            exhibit("rmgui_combo_suggestion");
             SHOW(rmgui_combo_paint)(target->destination.cpu,&g.font,&widgets.field_style,&widgets.normal_style,&widgets.active_style,row,popup,clip,&widgets.combo,&widgets.combo_layout,caret);
         } else SHOW(rmgui_combo_paint_to)(target,&g.font,&widgets.field_style,&widgets.normal_style,&widgets.active_style,row,popup,clip,&widgets.combo,&widgets.combo_layout,caret);
         char status[128]; (void)snprintf(status,sizeof status,"%zu matches / %s / %s",widgets.combo.match_count,
             widgets.combo.flags&RMGUI_COMBO_FREE_TEXT?"free text":"restricted",widgets.combo.mode==RMGUI_COMBO_PREFIX?"prefix":"substring");
         rmgui_rect_t status_rect=r; status_rect.y+=dpx(230); title(target,prepare,status_rect,clip,status);
-        const char *suggestion=SHOW(rmgui_combo_suggestion)(&widgets.combo);
-        if (suggestion && prepare && prepare_text(target,&g.font,suggestion,body_px())!=0) return;
         if (!widgets.combo.open) paint_toasts(target,prepare,toast_area(r),clip);
     } else if (cell==DATE) {
         rmgui_date_t civil; rmgui_iso_week_t week; char caption[128];
@@ -383,11 +455,9 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         (void)snprintf(caption,sizeof caption,"Calendar / %04d-%02d-%02d / ISO %d W%02d; weekends disabled",
             civil.year,civil.month,civil.day,week.year,week.week);
         title(target,prepare,r,clip,caption);
-        if (SHOW(rmgui_datepicker_layout)(&widgets.date,content(r),&widgets.calendar)!=0) return;
+        if (calendar_layout(content(r))!=0) return;
         if (prepare) {
-            if (prepare_text(target,&g.font,"0123456789 :-+<>/",body_px())!=0) return;
-            for (int i=0;i<12;++i) if (prepare_text(target,&g.font,months[i],body_px())!=0) return;
-            for (int i=0;i<7;++i) if (prepare_text(target,&g.font,weekdays[i],body_px())!=0) return;
+            if (prepare_calendar(target)!=0) return;
         } else if (target->kind==RMGUI_TARGET_CPU) {
             exhibit("rmgui_datepicker_paint_to");
             SHOW(rmgui_datepicker_paint)(target->destination.cpu,&g.font,&widgets.resolved[1],body_px(),&widgets.date,&widgets.calendar,clip);
@@ -447,11 +517,13 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         if (prepare) {
             for (size_t i=0;i<widgets.markdown.document.span_count;++i) {
                 const rmgui_richtext_span_t *s=widgets.spans+i;
+                if (s->inline_width>0) continue;
                 rmgui_font_t *font=s->flags&RMGUI_RICHTEXT_MONO?&widgets.mono:
                     s->flags&RMGUI_RICHTEXT_BOLD?&widgets.bold:s->flags&RMGUI_RICHTEXT_ITALIC?&widgets.italic:&g.font;
-                if (rmgui_font_prepare_to(font,target,widgets.plain+s->start,s->length,s->font_px?s->font_px:body_px())!=0) return;
+                if (rmgui_font_prepare_to(font,target,widgets.plain+s->start,s->length,
+                        s->font_px?s->font_px:widgets.rich_layout.style.font_px)!=0) return;
             }
-            if (prepare_text(target,&g.font,"\xe2\x80\xa2",body_px())!=0) return;
+            if (prepare_text(target,&g.font,"\xe2\x80\xa2",widgets.rich_layout.style.font_px)!=0) return;
         } else if (target->kind==RMGUI_TARGET_CPU) {
             exhibit("rmgui_richtext_paint_to");
             SHOW(rmgui_richtext_paint)(target->destination.cpu,&widgets.rich,box,clip,inline_gem,NULL);
@@ -629,7 +701,7 @@ static int hotspots(void)
     widgets.toast.width=stack.w<dpx(440)?stack.w:dpx(440);
     widgets.toast.height=dpx(38); widgets.toast.gap=dpx(4);
     if (styles()!=0 || SHOW(rmgui_toast_arrange)(&widgets.toast,stack)!=0 ||
-        SHOW(rmgui_datepicker_layout)(&widgets.date,content(node_rect(widgets.nodes[DATE])),&widgets.calendar)!=0 ||
+        calendar_layout(content(node_rect(widgets.nodes[DATE])))!=0 ||
         colour_layout(node_rect(widgets.nodes[COLOUR]))!=0 ||
         rich_layout(content(node_rect(widgets.nodes[HELP])).w)!=0) return -1;
     (void)snprintf(state,sizeof state,"matches=%zu selected=%zu date=%d range=%d colour=#%02x%02x%02x%02x queue=%zu link=%d clipboard=%zu rc=%d help=%zu draft=%.64s",
