@@ -13,12 +13,12 @@ receipt_has "$f" 4 'HOT hotspot=recipes-state .*parity=0 diff=0 .*gradient=2 ' &
 receipt_has "$f" 5 'HOT hotspot=recipes-state .*parity=0 diff=0 .*gradient=3 ' || fail "recipes: parameters or CPU/record parity changed"
 set -- --page "$recipes_page" --receipt
 recipes_i=0
-while [ "$recipes_i" -lt 11 ]; do
+while [ "$recipes_i" -lt 12 ]; do
     set -- "$@" --click recipes-operation --receipt
     recipes_i=$((recipes_i + 1))
 done
 show x-recipes-operations "$@" || fail "recipes: primitive cycle refused"
-for recipes_symbol in FILL STROKE GLOW LINEAR RADIAL CONIC IMAGE NINE_PATCH TILE CONTOURS INK; do
+for recipes_symbol in FILL STROKE GLOW LINEAR RADIAL CONIC IMAGE NINE_PATCH TILE CONTOURS INK TILE_PREMUL; do
     grep -q "EXHIBIT name=RMGUI_RECIPE_$recipes_symbol pages=" "$out/x-recipes-operations.txt" || fail "recipes: no primitive $recipes_symbol"
 done
 for recipes_api in rmgui_recipe_paint_to rmgui_style_ext_bind_recipes rmgui_style_resolve_recipes rmgui_skin_recipe; do

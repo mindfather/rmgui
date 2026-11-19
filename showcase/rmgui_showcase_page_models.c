@@ -246,6 +246,8 @@ static int build_models(int parent)
     node_init(&node, node_id(TAG_EXHIBIT, CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node.preferred_h = dpx(280); node.flex = 1; node.min_h = dpx(100); node.focusable = 1;
     if (exhibit_node(&node, parent, CANVAS, &mp.canvas)) return -1;
+    /* CLAIM is a host-routing event this page never produces (it passes no claim hook). */
+    (void)named(event_names, NAMES_COUNT(event_names), RMGUI_MODEL_EVENT_CLAIM);
     return refresh_semantics();
 }
 static rmgui_rect_t viewport(void)

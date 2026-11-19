@@ -879,7 +879,7 @@ extern const named_t SKIN_MODE_NAMES[2];
 extern const named_t SKIN_TINT_NAMES[5];
 extern const named_t STYLE_COLOR_ROLE_NAMES[RMGUI_STYLE_ROLE_COUNT];
 extern const named_t STYLE_PALETTE_REF_KIND_NAMES[3];
-extern const named_t RECIPE_OP_NAMES[11];
+extern const named_t RECIPE_OP_NAMES[12];
 /* Every public value macro, in name order. */
 #define LIMIT_ROWS 45
 extern const limit_t LIMITS[LIMIT_ROWS];

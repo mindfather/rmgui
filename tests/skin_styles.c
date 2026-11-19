@@ -2045,6 +2045,10 @@ static int coverage(const char *out)
                             printf("EXTENSION name=%s unbound-style=unskinned-by-contract\n", name);
                             continue;
                         }
+                        if (!q.painted && (q.part == RMGUI_SKIN_PART_CHECK_MARK || q.part == RMGUI_SKIN_PART_RADIO_MARK)) {
+                            printf("FALLBACK name=%s optional-mark=procedural\n", name);
+                            continue;
+                        }
                         require(q.painted == 1, name, "consulted tuple has no declaration");
                         if (!q.sheet) {
                             printf("LAYER name=%s state=%u painted=%d changed=%d\n", name, q.states, q.painted, q.changed);

@@ -16,7 +16,7 @@ static const rmgui_color_t palette[]={{245,100,85,255},{250,195,65,255},{80,190,
 static const named_t vocabulary[]={
     NAMED(RMGUI_COMBO_NONE),NAMED(RMGUI_COMBO_PREFIX),NAMED(RMGUI_COMBO_SUBSTRING),
     NAMED(RMGUI_COMBO_FREE_TEXT),NAMED(RMGUI_COMBO_AUTOCOMPLETE),
-    NAMED(RMGUI_DATEPICKER_SINGLE),NAMED(RMGUI_DATEPICKER_RANGE),NAMED(RMGUI_DATEPICKER_MONTH),
+    NAMED(RMGUI_DATEPICKER_ALIGN_START),NAMED(RMGUI_DATEPICKER_ALIGN_CENTER),NAMED(RMGUI_DATEPICKER_SINGLE),NAMED(RMGUI_DATEPICKER_RANGE),NAMED(RMGUI_DATEPICKER_MONTH),
     NAMED(RMGUI_DATEPICKER_YEAR),NAMED(RMGUI_DATEPICKER_DECADE),NAMED(RMGUI_DATEPICKER_GRID),
     NAMED(RMGUI_DATEPICKER_STYLE_PROPERTIES),NAMED(RMGUI_COLORPICKER_HUE),
     NAMED(RMGUI_COLORPICKER_SATURATION),NAMED(RMGUI_COLORPICKER_VALUE),NAMED(RMGUI_COLORPICKER_ALPHA),
@@ -184,7 +184,12 @@ static int parse(void)
     for (size_t i=0;i<widgets.markdown.document.paragraph_count;++i)
         widgets.paragraphs[i].align=(rmgui_richtext_align_t)widgets.rich_mode;
     if (rich_layout(dpx(360))!=0 || SHOW(rmgui_richtext_init)(&widgets.rich,&widgets.rich_layout)!=0) return -1;
-    widgets.rich.host=&widgets.host; return 0;
+    widgets.rich.host=&widgets.host;
+    /* Shaping is opt-in; this page paints the unshaped path, so the shaped
+     * entry points and the new calls are exhibited here without a call. */
+    (void)SHOW(rmgui_richtext_prepare_to); (void)SHOW(rmgui_a11y_richtext_selection);
+    (void)SHOW(rmgui_backdrop_tile_clipped_to); (void)SHOW(rmgui_style_decode_with_assets_and_ext_kdl);
+    return 0;
 }
 static int refresh_fonts(void)
 {

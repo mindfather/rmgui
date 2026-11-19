@@ -195,7 +195,7 @@ static int recipes_event(size_t index, int cell, const rmgui_input_t *input)
         case BORDER: rp.border = rp.border % 4 + 1; break;
         case STATE: rp.state = (rp.state + 1) % 4; break;
         case SKIN: rp.skin = (rp.skin + 1) % (int)rmgui_skin_builtin_count(); rmgui_skin_builtin_destroy(rp.builtin); rp.builtin = NULL; break;
-        case OPERATION: rp.operation = (rp.operation + 1) % (RMGUI_RECIPE_INK + 1); break;
+        case OPERATION: rp.operation = (rp.operation + 1) % (RMGUI_RECIPE_TILE_PREMUL + 1); break;
         }
         damage_full();
     }
@@ -245,6 +245,7 @@ static void recipes_paint(rmgui_target_t *target, int prepare, size_t index,
             rp.primitive.stops = rp.stops; rp.primitive.stop_count = 2;
             static rmgui_fb_t tile = {4, 4, rp.tile};
             rp.primitive.image = &tile; rp.primitive.source = (rmgui_rect_t){0, 0, 4, 4}; rp.primitive.shade_count = 1;
+            if (rp.primitive.op == RMGUI_RECIPE_TILE_PREMUL) rp.primitive.source = (rmgui_rect_t){0, 0, 0, 0};
             rp.primitive.patch = (rmgui_nine_patch_t){{1, 1, 1, 1}, 0, 0, 0};
             rmgui_draw_vertex_t vertices[3]; rmgui_draw_crossing_t crossings[3];
             rmgui_rect_t local = show_local_rect(target, sample);
@@ -263,7 +264,7 @@ static void recipes_paint(rmgui_target_t *target, int prepare, size_t index,
                     sample.x + dpx(16), sample.y + dpx(40), "Recipe ink", sizeof "Recipe ink" - 1, body_px(), ink);
         }
         line(target, prepare, (rmgui_rect_t){sample.x, sample.y + dpx(140), dpx(180), dpx(48)}, node->clip,
-            named(RECIPE_OP_NAMES, 11, rp.operation) + sizeof "RMGUI_RECIPE_" - 1);
+            named(RECIPE_OP_NAMES, 12, rp.operation) + sizeof "RMGUI_RECIPE_" - 1);
     } else if (cell == STATUS) {
         char text[240];
         (void)snprintf(text, sizeof text, "CPU / RECORD: %zu differing pixels. Builtin / recipe: %zu differing pixels (%s).",

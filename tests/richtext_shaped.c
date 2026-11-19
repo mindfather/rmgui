@@ -2,11 +2,13 @@
 #include <rmgui/richtext.h>
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CAP 64
+static uint32_t digest=UINT32_C(2166136261);
 static rmgui_font_t regular, mono;
 static const rmgui_richtext_fonts_t fonts={.regular=&regular,.mono=&mono};
 static const rmgui_richtext_style_t style={.font_px=16,.line_gap=2,
@@ -167,6 +169,7 @@ static void rendering(rmgui_richtext_t *widget)
     const unsigned char *bottom=pixels+(size_t)(widget->layout->lines[0].height-1)*110*4;
     assert(bottom[4*49+1]==200 && bottom[4*89+1]==200);
     assert(bottom[4*65+1]!=200 && bottom[4*85+1]!=200);
+    for(size_t i=0;i<sizeof pixels;++i) digest=(digest^pixels[i])*UINT32_C(16777619);
 }
 
 static void refusal_and_null(void)
@@ -224,7 +227,8 @@ int main(int argc,char **argv)
     char language[]="und";
     const rmgui_shaper_t shaper={.shape=host_shape,.user=language};
     const rmgui_text_options_t options={.shaper=&shaper,.script=42,.language=language,.caret_policy=RMGUI_TEXT_CARET_VISUAL};
-    unsigned char *a=load(&regular,argc>1?argv[1]:"assets/fonts/NotoSans-Regular.ttf");
+    int digest_mode=argc>1 && !strcmp(argv[1],"--digest");
+    unsigned char *a=load(&regular,argc>1+digest_mode?argv[1+digest_mode]:"assets/fonts/NotoSans-Regular.ttf");
     unsigned char *b=load(&mono,"assets/fonts/NotoSansMono-Regular.ttf");
     rmgui_richtext_line_t lines[8];
     rmgui_richtext_layout_t layout={.lines=lines,.capacity=8};
@@ -236,6 +240,7 @@ int main(int argc,char **argv)
     refusal_and_null();
     fallback();
     rmgui_font_fini(&mono);rmgui_font_fini(&regular);free(b);free(a);
-    puts("PASS richtext_shaped");
+    if(digest_mode) printf("digest=%08x\n",(unsigned)digest);
+    else puts("PASS richtext_shaped");
     return 0;
 }
