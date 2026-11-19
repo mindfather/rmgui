@@ -28,6 +28,27 @@ The optional window uses SDL2 and `pkg-config`. It is not needed for replay.
 | M | Toggle reduced motion. Complete the same application action without confetti. |
 | Escape | Close the window. |
 
+## Play in a browser
+
+On the assembled project site, open `/reward-hud/`. The browser runs the
+same C HUD and painter as the SDL window, using the released Wasm archive.
+Use the Face and Reduce motion controls or their keyboard shortcuts; the
+browser starts with your system motion preference.
+
+Watch **Painted frames** stop when the HUD settles. Turn on **Repaint
+entire HUD** and repeat a click to compare the submitted area. The host
+counts only its Canvas writes; these numbers don't measure GPU/compositor
+work or frame time.
+
+To build just the browser program, use Emscripten 6.0.9 and pass the
+unpacked [v0.11.2 Wasm archive](https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-b23c290a0694.tar.gz):
+
+```sh
+sh build-web.sh "$WASM_PACKAGE" /tmp/reward-hud-web
+```
+
+The site builder adds the HTML, font and licenses.
+
 ## Reproduce a frame
 
 ```sh
@@ -70,6 +91,7 @@ sh capture.sh "$PACKAGE" "$FONT" /tmp/reward.gif
 | `faces.c` | Face layers, state masks and colors. Rounded glass vs stepped hardware changes the paint recipe, not the input or layout. |
 | `paint.c` | Card painting and how motion values project to paint rectangles. |
 | `window.c` / `replay.c` | Live input and display vs deterministic input and pixel comparison. |
+| `browser.c` / `browser.mjs` | Link the same C model to DOM input, a host clock and a dirty Canvas upload. |
 
 The two faces are C tables. Change their colors, insets and radii there;
 this example does not load themes or artwork files at runtime. The footprint

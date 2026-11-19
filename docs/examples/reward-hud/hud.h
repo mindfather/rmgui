@@ -61,6 +61,7 @@ int hud_init(hud_t *hud, rmgui_layout_storage_t *storage, int scale,
              uint32_t seed);
 int hud_resize(hud_t *hud, int width, int height);
 int hud_input(hud_t *hud, rmgui_input_t event);
+int hud_options(hud_t *hud, int theme, int reduced);
 int hud_running(const hud_t *hud);
 int hud_advance(hud_t *hud, uint32_t ms);
 int hud_paint(const hud_t *hud, rmgui_fb_t *fb, rmgui_font_t *font,

@@ -76,3 +76,33 @@ iframe {
   height: 38rem;
   border: 1px solid ButtonBorder;
 }
+
+.reward-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  touch-action: manipulation;
+}
+
+.reward-canvas:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 3px;
+}
+
+.reward-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+
+.reward-stats {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: .25rem 1rem;
+}
+
+.reward-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

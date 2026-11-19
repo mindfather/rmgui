@@ -1,22 +1,27 @@
 # Building the project site
 
 The project site is static. It has no effect on the library, packages or CI.
-Assemble it with `sh`, `awk`, Doxygen, `tar` and `sha256sum`. Download these two
-archives from [the v0.11.2 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2):
+Assemble it with `sh`, `awk`, Doxygen, `tar`, `sha256sum` and Emscripten
+6.0.9 (`emcc` on `PATH`). Download these three archives from
+[the v0.11.2 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2):
 
 - `rmgui-0.11.2-native-b23c290a0694.tar.gz`, for the installed public headers.
-- `rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz`, for interactive examples.
+- `rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz`, for the full showcase.
+- `rmgui-0.11.2-wasm-b23c290a0694.tar.gz`, to build the standalone reward HUD.
 
-From the repository root, with both archives in the current directory:
+From the repository root, with the three archives in the current directory:
 
 ```sh
 sh docs/site/build.sh rmgui-0.11.2-native-b23c290a0694.tar.gz \
-  rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz /tmp/rmgui-site
+  rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz \
+  rmgui-0.11.2-wasm-b23c290a0694.tar.gz /tmp/rmgui-site
 ```
 
-The destination must not exist. The script checks both published digests,
-uses the released headers for Doxygen and copies the unmodified web showcase
-with its licenses. It does not compile, start a server or publish anything.
+The destination must not exist. The script checks the published digests,
+uses the released headers for Doxygen, copies the unmodified web showcase,
+and links the reward HUD against the released Wasm archive. It does not
+build the library, start a server or publish anything. Use a private
+Emscripten cache (`EM_CACHE`) when building on a shared machine.
 
 ## Serve the assembled site
 
@@ -29,14 +34,15 @@ not `showcase/`.
 | `/examples.html` | `examples.html` (interactive demo picker) |
 | `/docs/` | `docs/index.html` (Doxygen reference) |
 | `/showcase/` | `showcase/index.html` (released WebAssembly showcase) |
+| `/reward-hud/` | `reward-hud/index.html` (standalone demo with live repaint counters) |
 | `/reward-hud.tar.gz` | Downloadable C11 example, build instructions and replay trace |
 | `/showcase/?page=2` | Same showcase entry point with the Slider page selected |
 
-Use normal directory indexes. Redirect `/showcase` to `/showcase/` and
-`/docs` to `/docs/`, preserving query strings. The homepage links to
-`showcase/`; the showcase resolves its JS and Wasm beside that entry point.
-Keep those files under `showcase/`, serve `.wasm` as `application/wasm`, and
-return 404 for missing assets rather than serving the homepage as a fallback.
+Use normal directory indexes. Redirect `/showcase`, `/reward-hud` and
+`/docs` to their slash-terminated paths, preserving query strings. The
+showcase and reward HUD load JS and Wasm beside their own entry points.
+Serve `.mjs` as JavaScript and `.wasm` as `application/wasm`. Return 404 for
+missing assets rather than serving the homepage as a fallback.
 The site uses relative links so the same directory can also be served under
 a path prefix ending in `/`.
 
@@ -65,6 +71,13 @@ follow [Getting started](../guides/getting-started.md).
 The Reward HUD clip uses its own trace, not the showcase. See
 `docs/examples/reward-hud/README.md` (also in the site download) to build
 the example, regenerate the clip or reproduce an individual frame.
+
+The homepage shows a still frame so nothing starts moving on page load.
+To regenerate that frame after refreshing the clip:
+
+```sh
+magick reward.gif -coalesce -delete '0-20,22--1' -strip poster.png
+```
 
 For a new release, update the guide and contract content, header and web
 archive pins, download links and demo page numbers against the new tag.

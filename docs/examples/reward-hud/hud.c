@@ -161,6 +161,16 @@ static int finish_motion(hud_t *h)
     return 0;
 }
 
+int hud_options(hud_t *h, int theme, int reduced)
+{
+    if (theme == h->theme && reduced == h->reduced) return 0;
+    int finish = reduced && !h->reduced;
+    h->theme = theme;
+    h->reduced = reduced;
+    h->dirty = h->view;
+    return finish ? finish_motion(h) : 0;
+}
+
 static int equip(hud_t *h, int item)
 {
     const int points = hud_items[item].points;
@@ -234,12 +244,9 @@ int hud_input(hud_t *h, rmgui_input_t event)
                 return -1;
             sync_focus(h, node);
         } else if (key == RMGUI_INPUT_KEY_CHAR && event.u.key.codepoint == 't') {
-            h->theme ^= 1;
-            h->dirty = h->view;
+            return hud_options(h, !h->theme, h->reduced);
         } else if (key == RMGUI_INPUT_KEY_CHAR && event.u.key.codepoint == 'm') {
-            h->reduced ^= 1;
-            h->dirty = h->view;
-            if (h->reduced) return finish_motion(h);
+            return hud_options(h, h->theme, !h->reduced);
         } else if (h->focus >= 0) {
             int i = h->focus;
             if (rmgui_button_input(&h->buttons[i], hud_rect(h, h->cards[i]),

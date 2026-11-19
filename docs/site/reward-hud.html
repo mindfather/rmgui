@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reward HUD — RMGui</title>
+  <link rel="stylesheet" href="../site.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="Project">
+      <a href="../">RMGui</a>
+      <a href="../examples.html">Examples</a>
+      <a href="../docs/">Documentation</a>
+      <a href="../showcase/">Live showcase</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Reward HUD</h1>
+    <p id="controls">Click or tap a card, or focus the HUD and use the left or
+      right arrow and Enter. The locked card shakes; equipping either of the
+      others charges the meter. Equip both before the meter settles to retarget
+      the spring in flight.</p>
+    <canvas class="reward-canvas" width="600" height="300"
+            aria-label="Loadout: Bolt drive, Ion link, Nova core"
+            aria-describedby="controls">
+      The HUD requires a browser with Canvas and WebAssembly support.
+    </canvas>
+    <p class="reward-options">
+      <button id="face" type="button" disabled>Face: Orbital</button>
+      <label><input id="reduced" type="checkbox" disabled> Reduce motion</label>
+      <label><input id="full" type="checkbox" disabled> Repaint entire HUD</label>
+    </p>
+    <p><a href="../reward-hud.tar.gz" download>Download the C example</a>
+      · <a href="../assets/reward.gif">View the recorded clip</a></p>
+    <h2>What the host repaints</h2>
+    <p>Watch the counts stop at rest, or change the repaint mode and repeat an
+      interaction. These are canvas writes by this example, not timings or a
+      count of browser compositor work.</p>
+    <dl class="reward-stats">
+      <dt>Status</dt><dd id="status">Loading…</dd>
+      <dt>Painted frames</dt><dd id="frames">0</dd>
+      <dt>Submitted pixels</dt><dd id="pixels">0</dd>
+      <dt>Last region (pixels)</dt><dd id="damage">—</dd>
+    </dl>
+    <noscript><p>Enable JavaScript to play, or use the source download or clip.</p></noscript>
+    <script type="module" src="browser.mjs"></script>
+  </main>
+  <footer><a href="licenses/noto-OFL.txt">Noto Sans license</a></footer>
+</body>
+</html>
