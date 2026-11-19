@@ -37,6 +37,9 @@ void rmgui_backdrop_noise_to(rmgui_target_t *, rmgui_rect_t rect,
     const rmgui_backdrop_palette_t *, rmgui_draw_mode_t);
 void rmgui_backdrop_tile_to(rmgui_target_t *, rmgui_rect_t rect,
     const rmgui_fb_t *tile, int offset_x, int offset_y, rmgui_draw_mode_t);
+void rmgui_backdrop_tile_clipped_to(rmgui_target_t *, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    rmgui_draw_mode_t);
 void rmgui_backdrop_tile_shaped_to(rmgui_target_t *, rmgui_rect_t rect,
     const rmgui_fb_t *tile, int offset_x, int offset_y,
     const rmgui_mask_t *shape, rmgui_draw_mode_t);

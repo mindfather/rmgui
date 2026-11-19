@@ -244,6 +244,63 @@ static void fill_lowering_cases(void)
     rmgui_target_discard(&stream);
 }
 
+static void premul_tile_cases(rmgui_style_resolved_t *style, rmgui_style_ext_resolved_t *properties)
+{
+    static unsigned char tile_px[4 * 4 * 4];
+    rmgui_fb_t tile = {4, 4, tile_px}, a = {96, 64, pixels[0]}, b = {96, 64, pixels[1]};
+    rmgui_target_t ta = rmgui_target_cpu(&a), tb = rmgui_target_cpu(&b);
+    rmgui_recipe_step_t step = {.op = RMGUI_RECIPE_TILE_PREMUL, .image = &tile,
+        .mode = RMGUI_DRAW_MODE_OVER, .origin_x = 1, .origin_y = 2};
+    rmgui_recipe_t recipe = {&step, 1};
+    const rmgui_rect_t part = {20, 14, 30, 20};
+    for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
+        unsigned alpha = (unsigned)(x + 1) * 40, i = (unsigned)(y * 4 + x) * 4;
+        tile_px[i] = (unsigned char)(200 * alpha / 255); tile_px[i + 1] = (unsigned char)(60 * alpha / 255);
+        tile_px[i + 2] = (unsigned char)(30 * alpha / 255); tile_px[i + 3] = (unsigned char)alpha;
+    }
+    parity(&recipe, style, properties);
+    /* Clipped phase equals the unclipped phase; outside the clip is untouched. */
+    memset(pixels[0], 43, sizeof pixels[0]); memset(pixels[1], 43, sizeof pixels[1]);
+    assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, clip, NULL, NULL) == 0);
+    assert(rmgui_recipe_paint_to(&tb, &recipe, style, properties, bounds, part, NULL, NULL) == 0);
+    for (int y = 0; y < 64; ++y) for (int x = 0; x < 96; ++x) {
+        int in = x >= part.x && x < part.x + part.w && y >= part.y && y < part.y + part.h;
+        const unsigned char *pa = pixels[0] + ((size_t)y * 96 + x) * 4, *pb = pixels[1] + ((size_t)y * 96 + x) * 4;
+        if (in) assert(memcmp(pa, pb, 4) == 0);
+        else assert(pb[0] == 43 && pb[1] == 43 && pb[2] == 43 && pb[3] == 43);
+    }
+    assert(memcmp(pixels[0] + ((size_t)20 * 96 + 24) * 4, (unsigned char[]){43, 43, 43, 43}, 4) != 0);
+    {
+        rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 64,
+            .resources = resources, .resource_capacity = 8, .payload = payload, .payload_capacity = sizeof payload};
+        rmgui_target_t record = rmgui_target_record(&stream, 96, 64);
+        memcpy(pixels[0], pixels[1], sizeof pixels[0]);
+        memset(pixels[1], 43, sizeof pixels[1]);
+        assert(rmgui_recipe_paint_to(&record, &recipe, style, properties, bounds, part, NULL, NULL) == 0);
+        assert(rmgui_target_finish(&stream) == RMGUI_TARGET_OK);
+        assert(rmgui_target_submit(&stream, &b, NULL, 0) == RMGUI_TARGET_OK);
+        memset(pixels[0], 43, sizeof pixels[0]);
+        assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, part, NULL, NULL) == 0);
+        assert(memcmp(pixels[0], pixels[1], sizeof pixels[0]) == 0);
+        memset(pixels[0], 43, sizeof pixels[0]);
+        assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, clip, NULL, NULL) == 0);
+    }
+    /* Same bytes as the premultiplied backdrop primitive with the anchored phase. */
+    memset(pixels[1], 43, sizeof pixels[1]);
+    rmgui_backdrop_tile(&b, bounds, &tile, 1, 2, RMGUI_DRAW_MODE_OVER);
+    for (int y = bounds.y; y < bounds.y + bounds.h; ++y)
+        assert(memcmp(pixels[0] + ((size_t)y * 96 + bounds.x) * 4,
+            pixels[1] + ((size_t)y * 96 + bounds.x) * 4, (size_t)bounds.w * 4) == 0);
+    /* Refusals leave the destination untouched. */
+    memset(pixels[0], 43, sizeof pixels[0]); memcpy(pixels[1], pixels[0], sizeof pixels[0]);
+    step.mode = (rmgui_draw_mode_t)99;
+    assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, clip, NULL, NULL) == -1);
+    step.mode = RMGUI_DRAW_MODE_OVER; step.source = (rmgui_rect_t){0, 0, 2, 2};
+    assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, clip, NULL, NULL) == -1);
+    step.source = (rmgui_rect_t){0}; step.image = NULL;
+    assert(rmgui_recipe_paint_to(&ta, &recipe, style, properties, bounds, clip, NULL, NULL) == -1);
+    assert(memcmp(pixels[0], pixels[1], sizeof pixels[0]) == 0);
+}
 int main(void)
 {
     rmgui_style_ext_t ext;
@@ -292,6 +349,7 @@ int main(void)
     registry_cases(&ext, id, &properties, &style);
     refusal_cases(&style);
     mapping_cases(&style);
+    premul_tile_cases(&style, &properties);
     for (int scale = 100; scale <= 200; scale += 50) {
         assert(rmgui_style_resolve_recipes(rmgui_style_builtin(), &ext, id, RMGUI_STYLE_CLASS_BUTTON,
             RMGUI_STYLE_STATE_DISABLED, 16, scale, &properties, &style) == 0);

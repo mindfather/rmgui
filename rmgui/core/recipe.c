@@ -81,7 +81,7 @@ static int step_to(rmgui_target_t *target, const rmgui_recipe_step_t *s,
     rmgui_color_t c[3];
     rmgui_rect_t r;
     rmgui_draw_point_t from = {0}, to = {0};
-    if ((unsigned)s->op > RMGUI_RECIPE_INK ||
+    if ((unsigned)s->op > RMGUI_RECIPE_TILE_PREMUL ||
         ((s->require | s->exclude) & ~RMGUI_STYLE_STATE_ALL)) return -1;
     if ((style->states & s->require) != s->require || (style->states & s->exclude)) return 0;
     for (int i = 0; i < 4; ++i)
@@ -128,6 +128,14 @@ static int step_to(rmgui_target_t *target, const rmgui_recipe_step_t *s,
         return rmgui_draw_aa_contours_to(target, clip, s->vertices, s->vertex_count,
             s->rule, c[0], s->mode, scratch->crossings, scratch->capacity);
     case RMGUI_RECIPE_INK: *ink = c[0]; return 0;
+    case RMGUI_RECIPE_TILE_PREMUL:
+        /* Premultiplied repeating tile: unscaled, phase anchored to r. */
+        if (!s->image || !s->image->pixels || s->image->width <= 0 || s->image->height <= 0 ||
+            (uint64_t)s->image->width * (unsigned)s->image->height > SIZE_MAX / 4 ||
+            (s->mode != RMGUI_DRAW_MODE_OVER && s->mode != RMGUI_DRAW_MODE_ADD) ||
+            (s->source.w | s->source.h) != 0) return -1;
+        rmgui_backdrop_tile_clipped_to(target, r, clip, s->image, s->origin_x, s->origin_y, s->mode);
+        return 0;
     }
     return -1;
 }
@@ -163,7 +171,7 @@ int rmgui_recipe_paint_to(rmgui_target_t *target, const rmgui_recipe_t *recipe,
     for (size_t i = 0; i < recipe->count; ++i) {
         const rmgui_recipe_step_t *s = &recipe->steps[i];
         if (target->kind == RMGUI_TARGET_CPU &&
-            s->op >= RMGUI_RECIPE_IMAGE && s->op <= RMGUI_RECIPE_TILE &&
+            ((s->op >= RMGUI_RECIPE_IMAGE && s->op <= RMGUI_RECIPE_TILE) || s->op == RMGUI_RECIPE_TILE_PREMUL) &&
             (style->states & s->require) == s->require && !(style->states & s->exclude) &&
             aliases(target->destination.cpu, s->image)) return -1;
         if (step_to(&dry, s, style, properties, bounds, clip, scratch, &selected)) return -1;

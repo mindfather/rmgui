@@ -325,6 +325,35 @@ void rmgui_backdrop_tile_to(rmgui_target_t *t, rmgui_rect_t rect,
     tile_to(t, rect, tile, offset_x, offset_y, NULL, 0, mode);
 }
 
+void rmgui_backdrop_tile_clipped_to(rmgui_target_t *t, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    rmgui_draw_mode_t mode)
+{
+    if (t == NULL)
+        return;
+    if (t->kind == RMGUI_TARGET_CPU) {
+        rmgui__backdrop_tile_clipped(t->destination.cpu, rect, clip, tile,
+            offset_x, offset_y, mode);
+        return;
+    }
+    if (!mode_valid(mode)) {
+        invalid(t, "backdrop tile mode");
+        return;
+    }
+    clip = rmgui_rect_intersect(clip, extent(t));
+    {
+        rmgui_rect_t shown = rmgui_rect_intersect(rect, clip);
+        if (shown.w <= 0 || shown.h <= 0)
+            return;
+    }
+    uint32_t resource = rmgui_target_source(t, tile, 0);
+    if (resource == UINT32_MAX)
+        return;
+    rmgui_target_backdrop_tile_args_t p = {offset_x, offset_y, UINT32_MAX};
+    (void)record_value(t, RMGUI_CMD_BACKDROP_TILE, rect, clip, resource,
+        (unsigned)mode, &p, sizeof p, _Alignof(rmgui_target_backdrop_tile_args_t));
+}
+
 void rmgui_backdrop_tile_shaped_to(rmgui_target_t *t, rmgui_rect_t rect,
     const rmgui_fb_t *tile, int offset_x, int offset_y,
     const rmgui_mask_t *shape, rmgui_draw_mode_t mode)
