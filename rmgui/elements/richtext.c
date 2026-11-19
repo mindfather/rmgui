@@ -1,4 +1,5 @@
 #include "richtext.h"
+#include "text_shape_internal.h"
 #include "target_font.h"
 #include <limits.h>
 #include <string.h>
@@ -138,20 +139,128 @@ static int flow(const measure_t *m,int width,rmgui_richtext_line_t *lines,size_t
     }
     *count=k;*height=(int)y;return 0;
 }
-int rmgui_richtext_layout(const rmgui_richtext_document_t *d,const rmgui_richtext_fonts_t *f,const rmgui_richtext_style_t *st,int width,rmgui_richtext_layout_t *out)
+typedef struct {
+    const rmgui_richtext_layout_t *layout;
+    size_t start;
+} shape_style_t;
+
+static rmgui__text_run_style_t shape_style_at(const void *user,size_t offset)
 {
-    measure_t m={.d=d,.f=f,.st=st};size_t count;int height;rmgui_richtext_layout_t v;
+    const shape_style_t *style=user;
+    const rmgui_richtext_layout_t *l=style->layout;
+    const rmgui_richtext_span_t *span=l->document->spans+span_at(l->document,style->start+offset);
+    return (rmgui__text_run_style_t){font_for(&l->fonts,span->flags),
+        span->start+span->length-style->start,px_for(span,&l->style),span->inline_width};
+}
+
+static int shaped_height(const rmgui_richtext_layout_t *l,size_t start,size_t end)
+{
+    int height=rmgui_font_line_height(l->style.font_px);
+    for(size_t i=span_at(l->document,start);start<end;i++){
+        const rmgui_richtext_span_t *s=l->document->spans+i;
+        int h=inline_span(s)?s->inline_height:rmgui_font_line_height(px_for(s,&l->style));
+        if(h>height)height=h;
+        start=s->start+s->length;
+    }
+    return height;
+}
+
+static int64_t paragraph_indent(const rmgui_richtext_layout_t *l,const rmgui_richtext_paragraph_t *p)
+{return (int64_t)p->indent+(p->bullet?l->style.font_px:0);}
+
+static int paragraph_width(const rmgui_richtext_layout_t *l,int64_t indent)
+{return l->width>indent?l->width-(int)indent:1;}
+
+static const char bullet_text[]="\xe2\x80\xa2";
+
+static int shape_bullet(rmgui_richtext_layout_t *l)
+{
+    rmgui_shaper_run_t run={.text=bullet_text,.length=sizeof bullet_text-1,
+        .font=l->fonts.regular,.font_px=l->style.font_px,.direction=RMGUI_SHAPER_LTR};
+    size_t count;
+    return rmgui_shaper_simple(NULL,&run,&l->shaped_bullet,1,&count)||count!=1?-1:0;
+}
+
+static int shape_document(rmgui_richtext_layout_t *l)
+{
+    rmgui_text_shape_storage_t *work=l->shape_workspace;
+    rmgui_text_options_t options=*l->text_options;
+    const rmgui_richtext_document_t *d=l->document;
+    const char *text=d->text?d->text:"";
+    size_t lines=0,glyphs=0;
+    int y=0,widest=0;
+    if(!work||!work->glyphs||!work->lines||options.paragraph<RMGUI_BIDI_AUTO||
+        options.paragraph>RMGUI_BIDI_RTL||options.caret_policy<RMGUI_TEXT_CARET_AUTO||
+        options.caret_policy>RMGUI_TEXT_CARET_VISUAL||l->style.font_px>INT_MAX-2||
+        work->glyph_capacity>SIZE_MAX/sizeof *work->glyphs||
+        work->line_capacity>SIZE_MAX/sizeof *work->lines)return -1;
+    for(size_t pi=0;pi<d->paragraph_count;pi++){
+        const rmgui_richtext_paragraph_t *p=d->paragraphs+pi;
+        if(p->bullet&&!l->shaped_bullet.end&&shape_bullet(l))return -1;
+        rmgui_text_shape_storage_t chunk=*work;
+        rmgui_text_shaped_t shaped;
+        shape_style_t style={l,p->start};
+        chunk.glyphs+=glyphs;chunk.glyph_capacity-=glyphs;
+        chunk.lines+=lines;chunk.line_capacity-=lines;
+        options.storage=&chunk;
+        if(rmgui__text_shape_styled(l->fonts.regular,text+p->start,p->end-p->start,
+            l->style.font_px,paragraph_width(l,paragraph_indent(l,p)),&options,
+            shape_style_at,&style,&shaped))return -1;
+        for(size_t i=0;i<shaped.line_count;i++){
+            rmgui_text_shaped_line_t *line=chunk.lines+i;
+            line->start+=p->start;line->end+=p->start;line->next+=p->start;
+            int64_t next=(int64_t)y+shaped_height(l,line->start,line->end)+l->style.line_gap;
+            if(next>INT_MAX)return -1;
+            for(size_t j=line->first;j<line->first+line->count;j++){
+                rmgui_text_glyph_t *g=chunk.glyphs+j;
+                g->line+=lines;g->y=y;g->glyph.cluster+=p->start;g->glyph.end+=p->start;
+            }
+            line->first+=glyphs;line->y=y;y=(int)next;
+        }
+        lines+=shaped.line_count;glyphs+=shaped.glyph_count;
+        if(shaped.width>widest)widest=shaped.width;
+    }
+    if(lines>l->capacity||(lines&&!l->lines))return -1;
+    l->shaped=(rmgui_text_shaped_t){text,d->length,work->glyphs,glyphs,work->lines,lines,
+        widest,y,l->style.font_px};
+    l->count=lines;l->height=y;
+    for(size_t i=0,pi=0;i<lines;i++){
+        const rmgui_text_shaped_line_t *line=work->lines+i;
+        while(pi+1<d->paragraph_count&&line->start>=d->paragraphs[pi].end)pi++;
+        const rmgui_richtext_paragraph_t *p=d->paragraphs+pi;
+        int64_t indent=paragraph_indent(l,p);
+        int extra=paragraph_width(l,indent)-line->width;
+        if(p->align==RMGUI_RICHTEXT_CENTER)extra/=2;
+        else if(p->align==RMGUI_RICHTEXT_LEFT)extra=0;
+        int next=i+1<lines?work->lines[i+1].y:y;
+        l->lines[i]=(rmgui_richtext_line_t){line->start,line->end,line->next,
+            span_at(d,line->start),pi,sat(indent+extra),line->y,line->width,next-line->y-l->style.line_gap};
+    }
+    return 0;
+}
+
+int rmgui_richtext_layout(const rmgui_richtext_t *s,const rmgui_richtext_document_t *d,
+    const rmgui_richtext_fonts_t *f,const rmgui_richtext_style_t *st,int width,rmgui_richtext_layout_t *out)
+{
     if(!out||!f||!f->regular||!st||st->font_px<1||st->line_gap<0||width<1||!valid(d))return -1;
-    if(flow(&m,width,NULL,&count,&height)||count>out->capacity||(count&&!out->lines))return -1;
-    v=*out;v.count=count;v.width=width;v.height=height;v.document=d;v.fonts=*f;v.style=*st;
-    /* Immutable, validated providers cannot fail on the identical second pass. */
-    if(flow(&m,width,v.lines,&count,&height))return -1;
+    rmgui_richtext_layout_t v={.lines=out->lines,.capacity=out->capacity,
+        .width=width,.document=d,.fonts=*f,.style=*st};
+    if(s&&s->text_options){
+        v.text_options=s->text_options;
+        v.shape_workspace=s->shape_workspace?s->shape_workspace:s->text_options->storage;
+        if(shape_document(&v))return -1;
+    }else{
+        measure_t m={.d=d,.f=f,.st=st};
+        if(flow(&m,width,NULL,&v.count,&v.height)||v.count>v.capacity||(v.count&&!v.lines))return -1;
+        if(flow(&m,width,v.lines,&v.count,&v.height))return -1;
+    }
     *out=v;return 0;
 }
 int rmgui_richtext_init(rmgui_richtext_t *s,const rmgui_richtext_layout_t *l)
 {
     if(!s||!l||!l->document||(l->count&&!l->lines))return -1;
-    *s=(rmgui_richtext_t){.layout=l,.hover_span=SIZE_MAX,.pressed_span=SIZE_MAX};return 0;
+    *s=(rmgui_richtext_t){.layout=l,.hover_span=SIZE_MAX,.pressed_span=SIZE_MAX,
+        .text_options=l->text_options,.shape_workspace=l->shape_workspace};return 0;
 }
 static size_t line_y(const rmgui_richtext_layout_t *l,int y)
 {
@@ -160,12 +269,47 @@ static size_t line_y(const rmgui_richtext_layout_t *l,int y)
 }
 static int range_width(const rmgui_richtext_layout_t *l,size_t a,size_t b)
 {measure_t m={.d=l->document,.f=&l->fonts,.st=&l->style};int w=0,h;prefix(&m,NULL,0,a,b,0,NULL,&w,&h);return w;}
+
+static rmgui_text_shaped_t shaped_row(const rmgui_richtext_layout_t *l,size_t i,
+    rmgui_text_shaped_line_t *line)
+{
+    *line=l->shaped.lines[i];
+    const rmgui_text_glyph_t *glyphs=l->shaped.glyphs+line->first;
+    line->first=0;
+    return (rmgui_text_shaped_t){.text=l->shaped.text,.length=l->shaped.length,
+        .glyphs=glyphs,.glyph_count=line->count,.lines=line,.line_count=1,.font_px=l->shaped.font_px};
+}
+
+static int shaped_hit(const rmgui_richtext_layout_t *l,size_t i,int x,int y,rmgui_richtext_hit_t *out)
+{
+    rmgui_text_shaped_line_t line;
+    rmgui_text_shaped_t shaped=shaped_row(l,i,&line);
+    const rmgui_richtext_line_t *r=l->lines+i;
+    int local=sat((int64_t)x-r->x);
+    rmgui_richtext_hit_t hit={.line=i};
+    if(rmgui_text_hit(&shaped,local,y,&hit.offset,&hit.affinity))return -1;
+    size_t at=hit.offset-(hit.offset&&hit.affinity==RMGUI_TEXT_AFFINITY_BEFORE);
+    if(local>=0&&local<r->width&&y>=r->y&&(int64_t)y<(int64_t)r->y+r->height){
+        size_t lo=0,hi=shaped.glyph_count;
+        while(lo<hi){
+            size_t m=lo+(hi-lo)/2;
+            const rmgui_text_glyph_t *g=shaped.glyphs+m;
+            if(g->x+g->glyph.advance_x<=local)lo=m+1;
+            else hi=m;
+        }
+        if(lo<shaped.glyph_count)at=shaped.glyphs[lo].glyph.cluster;
+        hit.span=span_at(l->document,at);
+        if(hit.span<l->document->span_count)hit.link_id=l->document->spans[hit.span].link_id;
+    }else hit.span=span_at(l->document,at);
+    *out=hit;return 0;
+}
 int rmgui_richtext_hit(const rmgui_richtext_layout_t *l,int x,int y,rmgui_richtext_hit_t *out)
 {
     size_t i,p,q,sp;int last=0;const rmgui_richtext_line_t *r;rmgui_richtext_hit_t v;
     if(!l||!l->document||!out)return -1;
-    if(!l->count){*out=(rmgui_richtext_hit_t){0,SIZE_MAX,0,0};return 0;}
+    if(!l->count){*out=(rmgui_richtext_hit_t){.span=SIZE_MAX};return 0;}
     i=line_y(l,y);if(i==l->count)i--;
+    if(l->text_options)return shaped_hit(l,i,x,y,out);
     r=l->lines+i;p=r->start;
     sp=span_at(l->document,p);
     while(p<r->end){int w;q=step(l->document->text,l->document->length,p);w=range_width(l,r->start,q);
@@ -175,12 +319,15 @@ int rmgui_richtext_hit(const rmgui_richtext_layout_t *l,int x,int y,rmgui_richte
         if((int64_t)x-r->x<w)break;
         last=w;
     }
-    v=(rmgui_richtext_hit_t){p,sp,i,0};
+    v=(rmgui_richtext_hit_t){.offset=p,.span=sp,.line=i};
     if(sp<l->document->span_count && x>=r->x && (int64_t)x<(int64_t)r->x+r->width && y>=r->y && (int64_t)y<(int64_t)r->y+r->height)v.link_id=l->document->spans[sp].link_id;
     *out=v;return 0;
 }
 int rmgui_richtext_select(rmgui_richtext_t *s,size_t a,size_t c)
-{if(!s||!s->layout||!boundary(s->layout->document,a)||!boundary(s->layout->document,c))return -1;s->anchor=a;s->caret=c;return 0;}
+{
+    if(!s||!s->layout||!boundary(s->layout->document,a)||!boundary(s->layout->document,c))return -1;
+    s->anchor=a;s->caret=c;s->affinity=RMGUI_TEXT_AFFINITY_AFTER;return 0;
+}
 int rmgui_richtext_copy(const rmgui_richtext_t *s,char *dst,size_t cap,size_t *length)
 {
     size_t a,b,n;if(!s||!s->layout||!dst||!length)return -1;
@@ -191,12 +338,19 @@ int rmgui_richtext_copy(const rmgui_richtext_t *s,char *dst,size_t cap,size_t *l
 }
 static int scroll_limit(const rmgui_richtext_layout_t *l,int h){return l->height>h?sat((int64_t)l->height-h):0;}
 static int clamp_scroll(int64_t n,int max){return n<0?0:n>max?max:(int)n;}
-static size_t caret_line(const rmgui_richtext_layout_t *l,size_t c)
-{size_t lo=0,hi=l->count;while(lo<hi){size_t m=lo+(hi-lo)/2;if(l->lines[m].start<=c)lo=m+1;else hi=m;}return lo?lo-1:0;}
+static size_t caret_line(const rmgui_richtext_layout_t *l,size_t c,rmgui_text_affinity_t affinity)
+{
+    size_t lo=0,hi=l->count;
+    while(lo<hi){size_t m=lo+(hi-lo)/2;if(l->lines[m].start<=c)lo=m+1;else hi=m;}
+    size_t i=lo?lo-1:0;
+    if(l->text_options&&affinity==RMGUI_TEXT_AFFINITY_BEFORE&&i&&
+        l->lines[i].start==c&&l->lines[i-1].end==c)i--;
+    return i;
+}
 static void reveal(rmgui_richtext_t *s,int h)
 {
     const rmgui_richtext_layout_t *l=s->layout;const rmgui_richtext_line_t *r;if(!l->count)return;
-    r=l->lines+caret_line(l,s->caret);
+    r=l->lines+caret_line(l,s->caret,s->affinity);
     if(r->y<s->scroll_y)s->scroll_y=r->y;
     if((int64_t)r->y+r->height>(int64_t)s->scroll_y+h)s->scroll_y=sat((int64_t)r->y+r->height-h);
     s->scroll_y=clamp_scroll(s->scroll_y,scroll_limit(l,h));
@@ -214,13 +368,17 @@ rmgui_input_result_t rmgui_richtext_input(rmgui_richtext_t *s,rmgui_rect_t rect,
         s->scroll_y=clamp_scroll((int64_t)s->scroll_y+(int64_t)in->u.wheel.notches_y*l->style.font_px*3,scroll_limit(l,rect.h));out.consumed=s->scroll_y!=old_scroll;
     }else if(in->kind==RMGUI_INPUT_KIND_POINTER_MOVE||in->kind==RMGUI_INPUT_KIND_POINTER_PRESS||in->kind==RMGUI_INPUT_KIND_POINTER_RELEASE){
         int hit=inside(rect,in->u.pointer.x,in->u.pointer.y);rmgui_richtext_hit_t h;
-        rmgui_richtext_hit(l,sat((int64_t)in->u.pointer.x-rect.x),sat((int64_t)in->u.pointer.y-rect.y+s->scroll_y),&h);
+        if(rmgui_richtext_hit(l,sat((int64_t)in->u.pointer.x-rect.x),
+            sat((int64_t)in->u.pointer.y-rect.y+s->scroll_y),&h)){
+            out.kind=RMGUI_INPUT_RESULT_REFUSED;return out;
+        }
         s->hover_span=hit?h.span:SIZE_MAX;out.cursor=hit?(h.link_id?RMGUI_CURSOR_POINTER:RMGUI_CURSOR_TEXT):RMGUI_CURSOR_ARROW;
         if(s->disabled){if(hit&&in->kind==RMGUI_INPUT_KIND_POINTER_PRESS){out.kind=RMGUI_INPUT_RESULT_REFUSED;out.consumed=1;}s->capture=0;}
-        else if(hit&&in->kind==RMGUI_INPUT_KIND_POINTER_PRESS){s->capture=1;s->focused=1;s->pressed_span=h.link_id?h.span:SIZE_MAX;s->caret=h.offset;if(!(in->u.pointer.mods&RMGUI_INPUT_MOD_SHIFT))s->anchor=h.offset;out.consumed=1;out.repaint=1;}
-        else if(s->capture){s->caret=h.offset;out.consumed=1;if(in->kind==RMGUI_INPUT_KIND_POINTER_RELEASE){s->capture=0;if(hit&&s->pressed_span==h.span&&h.link_id&&s->anchor==s->caret){out.kind=RMGUI_INPUT_RESULT_ACTIVATE;out.value=h.link_id;}s->pressed_span=SIZE_MAX;}reveal(s,rect.h);}
+        else if(hit&&in->kind==RMGUI_INPUT_KIND_POINTER_PRESS){s->capture=1;s->focused=1;s->pressed_span=h.link_id?h.span:SIZE_MAX;s->caret=h.offset;s->affinity=h.affinity;if(!(in->u.pointer.mods&RMGUI_INPUT_MOD_SHIFT))s->anchor=h.offset;out.consumed=1;out.repaint=1;}
+        else if(s->capture){s->caret=h.offset;s->affinity=h.affinity;out.consumed=1;if(in->kind==RMGUI_INPUT_KIND_POINTER_RELEASE){s->capture=0;if(hit&&s->pressed_span==h.span&&h.link_id&&s->anchor==s->caret){out.kind=RMGUI_INPUT_RESULT_ACTIVATE;out.value=h.link_id;}s->pressed_span=SIZE_MAX;}reveal(s,rect.h);}
     }else if(in->kind==RMGUI_INPUT_KIND_KEY&&s->focused&&!s->disabled){
         unsigned mods=in->u.key.mods;size_t c=s->caret;int handled=1;int ctrl=!!(mods&(RMGUI_INPUT_MOD_CTRL|RMGUI_INPUT_MOD_META));
+        rmgui_text_affinity_t affinity=s->affinity;
         if(ctrl&&in->u.key.key==RMGUI_INPUT_KEY_CHAR&&(in->u.key.codepoint=='c'||in->u.key.codepoint=='C')){
             size_t a=s->anchor<c?s->anchor:c,b=s->anchor>c?s->anchor:c;
             out.kind=RMGUI_INPUT_RESULT_ACTION;out.value=RMGUI_RICHTEXT_COPY;
@@ -228,19 +386,31 @@ rmgui_input_result_t rmgui_richtext_input(rmgui_richtext_t *s,rmgui_rect_t rect,
                 out.kind=RMGUI_INPUT_RESULT_REFUSED;out.value=0;
             }
         }
-        else if(ctrl&&in->u.key.key==RMGUI_INPUT_KEY_CHAR&&(in->u.key.codepoint=='a'||in->u.key.codepoint=='A')){s->anchor=0;c=d->length;mods|=RMGUI_INPUT_MOD_SHIFT;}
+        else if(ctrl&&in->u.key.key==RMGUI_INPUT_KEY_CHAR&&(in->u.key.codepoint=='a'||in->u.key.codepoint=='A')){s->anchor=0;c=d->length;affinity=RMGUI_TEXT_AFFINITY_BEFORE;mods|=RMGUI_INPUT_MOD_SHIFT;}
+        else if(l->text_options&&l->count&&(in->u.key.key==RMGUI_INPUT_KEY_LEFT||in->u.key.key==RMGUI_INPUT_KEY_RIGHT)){
+            handled=!rmgui_text_move(&l->shaped,c,affinity,in->u.key.key==RMGUI_INPUT_KEY_LEFT?-1:1,
+                l->text_options->caret_policy,&c,&affinity);
+        }
         else if(in->u.key.key==RMGUI_INPUT_KEY_LEFT){if(c){c--;while(c&&((unsigned char)d->text[c]&192)==128)c--;}}
         else if(in->u.key.key==RMGUI_INPUT_KEY_RIGHT){c=step(d->text,d->length,c);}
-        else if(in->u.key.key==RMGUI_INPUT_KEY_HOME)c=ctrl?0:l->count?l->lines[caret_line(l,c)].start:0;
-        else if(in->u.key.key==RMGUI_INPUT_KEY_END)c=ctrl?d->length:l->count?l->lines[caret_line(l,c)].end:0;
+        else if(in->u.key.key==RMGUI_INPUT_KEY_HOME){c=ctrl?0:l->count?l->lines[caret_line(l,c,affinity)].start:0;affinity=RMGUI_TEXT_AFFINITY_AFTER;}
+        else if(in->u.key.key==RMGUI_INPUT_KEY_END){c=ctrl?d->length:l->count?l->lines[caret_line(l,c,affinity)].end:0;affinity=RMGUI_TEXT_AFFINITY_BEFORE;}
         else if((in->u.key.key==RMGUI_INPUT_KEY_UP||in->u.key.key==RMGUI_INPUT_KEY_DOWN||in->u.key.key==RMGUI_INPUT_KEY_PAGE_UP||in->u.key.key==RMGUI_INPUT_KEY_PAGE_DOWN)&&l->count){
-            size_t i=caret_line(l,c);const rmgui_richtext_line_t *r=l->lines+i;rmgui_richtext_hit_t h;
-            int delta=in->u.key.key==RMGUI_INPUT_KEY_UP?-1:in->u.key.key==RMGUI_INPUT_KEY_DOWN?1:in->u.key.key==RMGUI_INPUT_KEY_PAGE_UP?-rect.h:rect.h;
+            size_t i=caret_line(l,c,affinity);const rmgui_richtext_line_t *r=l->lines+i;rmgui_richtext_hit_t h;
+            int delta=in->u.key.key==RMGUI_INPUT_KEY_PAGE_UP?sat(-(int64_t)rect.h):rect.h;
             int y=in->u.key.key==RMGUI_INPUT_KEY_UP?(i?l->lines[i-1].y:r->y):in->u.key.key==RMGUI_INPUT_KEY_DOWN?(i+1<l->count?l->lines[i+1].y:r->y):sat((int64_t)r->y+delta);
-            rmgui_richtext_hit(l,sat((int64_t)r->x+range_width(l,r->start,c<r->end?c:r->end)),y,&h);c=h.offset;
-        }else if(in->u.key.key==RMGUI_INPUT_KEY_ENTER){size_t sp=span_at(d,c);if(sp<d->span_count&&d->spans[sp].link_id){out.kind=RMGUI_INPUT_RESULT_ACTIVATE;out.value=d->spans[sp].link_id;}else handled=0;}
+            int x;
+            if(l->text_options){
+                rmgui_text_shaped_line_t line;
+                rmgui_text_shaped_t shaped=shaped_row(l,i,&line);
+                int caret_y;
+                handled=!rmgui_text_caret(&shaped,c,affinity,&x,&caret_y);
+            }else x=range_width(l,r->start,c<r->end?c:r->end);
+            if(handled&&!rmgui_richtext_hit(l,sat((int64_t)r->x+x),y,&h)){c=h.offset;affinity=h.affinity;}
+            else handled=0;
+        }else if(in->u.key.key==RMGUI_INPUT_KEY_ENTER){size_t sp=span_at(d,c-(c&&l->text_options&&affinity==RMGUI_TEXT_AFFINITY_BEFORE));if(sp<d->span_count&&d->spans[sp].link_id){out.kind=RMGUI_INPUT_RESULT_ACTIVATE;out.value=d->spans[sp].link_id;}else handled=0;}
         else handled=0;
-        if(handled){s->caret=c;if(!(mods&RMGUI_INPUT_MOD_SHIFT)&&out.kind==RMGUI_INPUT_RESULT_NONE)s->anchor=c;out.consumed=1;reveal(s,rect.h);}
+        if(handled){s->caret=c;if(l->text_options)s->affinity=affinity;if(!(mods&RMGUI_INPUT_MOD_SHIFT)&&out.kind==RMGUI_INPUT_RESULT_NONE)s->anchor=c;out.consumed=1;reveal(s,rect.h);}
     }
     out.captured=s->capture;
     out.repaint|=old_a!=s->anchor||old_c!=s->caret||old_hover!=s->hover_span||old_scroll!=s->scroll_y;
@@ -251,6 +421,146 @@ rmgui_input_result_t rmgui_richtext_input(rmgui_richtext_t *s,rmgui_rect_t rect,
 }
 static void fill(rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,rmgui_color_t c)
 {r=rmgui_rect_intersect(r,clip);if(r.w>0&&r.h>0&&c.a)rmgui_draw_fill_rect_to(t,r,c);}
+
+static int glyph_right(const rmgui_text_glyph_t *g)
+{return g->x+g->glyph.advance_x;}
+
+static const rmgui_richtext_span_t *glyph_run(const rmgui_richtext_layout_t *l,
+    size_t first,size_t limit,size_t *next)
+{
+    const rmgui_text_glyph_t *g=l->shaped.glyphs;
+    const rmgui_richtext_span_t *s=l->document->spans+span_at(l->document,g[first].glyph.cluster);
+    size_t end=s->start+s->length,i=first+1;
+    while(i<limit&&g[i].glyph.cluster>=s->start&&g[i].glyph.cluster<end)i++;
+    *next=i;return s;
+}
+
+static int prepare_glyph(rmgui_font_t *font,rmgui_target_t *t,const rmgui_shaped_glyph_t *g,
+    int px,int verify)
+{
+    if(!g->advance_x&&!g->glyph)return 0;
+    return verify?!rmgui__font_glyph_ready(font,t,g->glyph,px):
+        rmgui__font_prepare_glyph(font,t,g->glyph,px);
+}
+
+static int prepare_shaped(const rmgui_richtext_layout_t *l,rmgui_target_t *t,int verify)
+{
+    size_t limit=l->shaped.glyph_count;
+    if(l->shaped_bullet.end&&prepare_glyph(l->fonts.regular,t,&l->shaped_bullet,l->style.font_px,verify))
+        return -1;
+    for(size_t i=0,next;i<limit;i=next){
+        const rmgui_richtext_span_t *s=glyph_run(l,i,limit,&next);
+        if(inline_span(s))continue;
+        int px=px_for(s,&l->style);
+        for(size_t j=i;j<next;j++){
+            const rmgui_text_glyph_t *g=l->shaped.glyphs+j;
+            if(prepare_glyph((rmgui_font_t *)(void *)g->font,t,&g->glyph,px,verify))return -1;
+        }
+    }
+    return 0;
+}
+
+int rmgui_richtext_prepare_to(const rmgui_richtext_t *s,rmgui_target_t *t)
+{
+    if(!s||!s->layout||!s->layout->text_options||!t)return -1;
+    return prepare_shaped(s->layout,t,0)||(t->kind==RMGUI_TARGET_CPU&&prepare_shaped(s->layout,t,1))?-1:0;
+}
+
+static int intersects(const rmgui_text_glyph_t *g,size_t a,size_t b)
+{return g->glyph.cluster<b&&g->glyph.end>a;}
+
+static int selection_piece(const rmgui_text_glyph_t *g,size_t *i,size_t limit,size_t a,size_t b,
+    int *left,int *width)
+{
+    while(*i<limit){
+        while(*i<limit&&!intersects(g+*i,a,b))++*i;
+        if(*i==limit)break;
+        *left=g[*i].x;
+        do{++*i;}while(*i<limit&&intersects(g+*i,a,b));
+        *width=glyph_right(g+(*i-1))-*left;
+        if(*width)return 1;
+    }
+    return 0;
+}
+
+static size_t selection_boxes(const rmgui_richtext_layout_t *l,size_t a,size_t b,rmgui_rect_t *rects)
+{
+    size_t count=0;
+    if(a==b)return 0;
+    for(size_t i=caret_line(l,a,RMGUI_TEXT_AFFINITY_AFTER);i<l->count&&l->lines[i].start<b;i++){
+        const rmgui_richtext_line_t *r=l->lines+i;
+        if(a>=r->end)continue;
+        if(l->text_options){
+            const rmgui_text_shaped_line_t *line=l->shaped.lines+i;
+            size_t j=line->first,limit=j+line->count;
+            int x,w;
+            while(selection_piece(l->shaped.glyphs,&j,limit,a,b,&x,&w)){
+                if(rects)rects[count]=(rmgui_rect_t){sat((int64_t)r->x+x),r->y,w,r->height};
+                count++;
+            }
+        }else{
+            int x=range_width(l,r->start,a>r->start?a:r->start);
+            int w=range_width(l,r->start,b<r->end?b:r->end)-x;
+            if(w<=0)continue;
+            if(rects)rects[count]=(rmgui_rect_t){sat((int64_t)r->x+x),r->y,w,r->height};
+            count++;
+        }
+    }
+    return count;
+}
+
+int rmgui_a11y_richtext_selection(const rmgui_richtext_t *s,size_t start,size_t end,
+    rmgui_rect_t *rects,size_t capacity,size_t *count)
+{
+    if(!s||!s->layout||!count||start>end||!boundary(s->layout->document,start)||
+        !boundary(s->layout->document,end))return -1;
+    size_t n=selection_boxes(s->layout,start,end,NULL);
+    if(rects&&capacity<n)return -1;
+    if(rects&&n)selection_boxes(s->layout,start,end,rects);
+    *count=n;return 0;
+}
+
+static void paint_shaped_row(rmgui_target_t *t,const rmgui_richtext_layout_t *l,size_t row,
+    int x,int y,int origin_y,rmgui_rect_t clip,size_t a,size_t b,rmgui_richtext_inline_fn hook,void *ud)
+{
+    const rmgui_richtext_line_t *r=l->lines+row;
+    const rmgui_text_shaped_line_t *line=l->shaped.lines+row;
+    const rmgui_text_glyph_t *g=l->shaped.glyphs;
+    size_t first=line->first,limit=first+line->count;
+    for(size_t i=first,next;i<limit;i=next){
+        const rmgui_richtext_span_t *s=glyph_run(l,i,limit,&next);
+        if(s->flags&RMGUI_RICHTEXT_BACKGROUND)
+            fill(t,(rmgui_rect_t){sat((int64_t)x+g[i].x),y,glyph_right(g+next-1)-g[i].x,r->height},clip,s->background);
+    }
+    if(a<b&&a<r->end&&b>r->start){
+        size_t i=first;
+        int left,w;
+        while(selection_piece(g,&i,limit,a,b,&left,&w))
+            fill(t,(rmgui_rect_t){sat((int64_t)x+left),y,w,r->height},clip,l->style.selection);
+    }
+    for(size_t i=first,next;i<limit;i=next){
+        const rmgui_richtext_span_t *s=glyph_run(l,i,limit,&next);
+        int left=sat((int64_t)x+g[i].x),w=glyph_right(g+next-1)-g[i].x;
+        rmgui_color_t color=s->flags&RMGUI_RICHTEXT_COLOR?s->color:s->link_id?l->style.link:l->style.text;
+        if(inline_span(s)){
+            if(hook)hook(ud,t,(rmgui_rect_t){left,y,s->inline_width,s->inline_height},clip,s->glyph);
+        }else{
+            rmgui_text_shaped_t run={.glyphs=g+i,.glyph_count=next-i,.font_px=px_for(s,&l->style)};
+            rmgui_text_shape_draw_to(&run,t,clip,x,origin_y,color);
+        }
+        if((s->flags&RMGUI_RICHTEXT_UNDERLINE)||s->link_id)fill(t,(rmgui_rect_t){left,sat((int64_t)y+r->height-2),w,1},clip,color);
+        if(s->flags&RMGUI_RICHTEXT_STRIKE)fill(t,(rmgui_rect_t){left,sat((int64_t)y+r->height/2),w,1},clip,color);
+    }
+}
+
+static void paint_shaped_bullet(rmgui_target_t *t,const rmgui_richtext_layout_t *l,
+    rmgui_rect_t clip,int x,int y)
+{
+    rmgui_text_glyph_t g={.glyph=l->shaped_bullet,.font=l->fonts.regular};
+    rmgui_text_shaped_t run={.glyphs=&g,.glyph_count=1,.font_px=l->style.font_px};
+    rmgui_text_shape_draw_to(&run,t,clip,x,y,l->style.text);
+}
+
 void rmgui_richtext_paint_to(rmgui_target_t *t,const rmgui_richtext_t *s,rmgui_rect_t rect,rmgui_rect_t clip,rmgui_richtext_inline_fn hook,void *ud)
 {
     const rmgui_richtext_layout_t *l;const rmgui_richtext_document_t *d;size_t i,a,b;int scroll;
@@ -263,6 +573,12 @@ void rmgui_richtext_paint_to(rmgui_target_t *t,const rmgui_richtext_t *s,rmgui_r
         const rmgui_richtext_line_t *r=l->lines+i;int y=sat((int64_t)rect.y+r->y-scroll);size_t sp=r->span,p=r->start;int x=sat((int64_t)rect.x+r->x);
         const rmgui_richtext_paragraph_t *para=d->paragraphs+r->paragraph;
         if(y>=(int64_t)clip.y+clip.h)break;
+        if(l->text_options){
+            if(para->bullet&&r->start==para->start)
+                paint_shaped_bullet(t,l,clip,sat((int64_t)rect.x+para->indent),y);
+            paint_shaped_row(t,l,i,x,y,sat((int64_t)rect.y-scroll),clip,a,b,hook,ud);
+            continue;
+        }
         if(para->bullet&&r->start==para->start)rmgui_font_draw_to(l->fonts.regular,t,clip,sat((int64_t)rect.x+para->indent),y,"\xe2\x80\xa2",3,l->style.font_px,l->style.text);
         while(p<r->end&&sp<d->span_count){
             const rmgui_richtext_span_t *v=d->spans+sp;size_t e=v->start+v->length;int w; rmgui_color_t color;

@@ -1,7 +1,7 @@
 /* fallback.c — ordered complete-cluster coverage, with atomic preflight. */
-#include "fallback.h"
+#include "fallback_internal.h"
 
-static int covers_cluster(const rmgui_font_t *font, const uint32_t *codepoints,
+int rmgui__fallback_covers(const rmgui_font_t *font, const uint32_t *codepoints,
                           size_t count, int font_px)
 {
     if (!font) return 0;
@@ -10,21 +10,21 @@ static int covers_cluster(const rmgui_font_t *font, const uint32_t *codepoints,
     return 1;
 }
 
-static const rmgui_font_t *choose_font(const rmgui_fallback_request_t *request,
+const rmgui_font_t *rmgui__fallback_choose(const rmgui_fallback_request_t *request,
     const rmgui_font_t *previous, const uint32_t *codepoints,
     size_t count, int font_px)
 {
     if (request->sticky &&
-        covers_cluster(previous, codepoints, count, font_px)) return previous;
+        rmgui__fallback_covers(previous, codepoints, count, font_px)) return previous;
     for (size_t i = 0; i < request->font_count; ++i) {
         const rmgui_font_t *font = request->fonts[i];
         if (request->sticky && font == previous) continue;
-        if (covers_cluster(font, codepoints, count, font_px)) return font;
+        if (rmgui__fallback_covers(font, codepoints, count, font_px)) return font;
     }
     if (request->resolver) {
         const rmgui_font_t *font = request->resolver(request->user,
             codepoints, count, font_px);
-        if (covers_cluster(font, codepoints, count, font_px)) return font;
+        if (rmgui__fallback_covers(font, codepoints, count, font_px)) return font;
     }
     return NULL;
 }
@@ -60,7 +60,7 @@ int rmgui_fallback_resolve(const rmgui_fallback_request_t *request,
     const rmgui_font_t *previous = request->preferred_font;
     for (size_t i = 0; i < cluster_count; ++i) {
         size_t start = cluster_starts[i];
-        const rmgui_font_t *font = choose_font(request, previous,
+        const rmgui_font_t *font = rmgui__fallback_choose(request, previous,
             codepoints + start, cluster_starts[i + 1] - start, font_px);
         if (!font) return -1;
         if (!i || font != previous) {
@@ -76,7 +76,7 @@ int rmgui_fallback_resolve(const rmgui_fallback_request_t *request,
     for (size_t i = 0; i < cluster_count; ++i) {
         size_t start = cluster_starts[i];
         size_t count = cluster_starts[i + 1] - start;
-        const rmgui_font_t *font = choose_font(request, previous,
+        const rmgui_font_t *font = rmgui__fallback_choose(request, previous,
             codepoints + start, count, font_px);
         if (!i || font != previous) {
             runs[written].start = start;

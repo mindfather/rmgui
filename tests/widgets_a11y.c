@@ -68,7 +68,7 @@ int main(int argc,char **argv)
     rmgui_richtext_line_t lines[4]; rmgui_richtext_layout_t cache={.lines=lines,.capacity=4};
     rmgui_richtext_fonts_t fonts={.regular=&font};
     rmgui_richtext_style_t style={.font_px=16,.line_gap=2};
-    assert(rmgui_richtext_layout(&document,&fonts,&style,100,&cache)==0);
+    assert(rmgui_richtext_layout(NULL,&document,&fonts,&style,100,&cache)==0);
     rmgui_richtext_t rich; assert(rmgui_richtext_init(&rich,&cache)==0);
     rmgui_a11y_binding_t bindings[]={
         {.id=1,.kind=RMGUI_A11Y_ELEMENT_COMBO,.element=&combo},

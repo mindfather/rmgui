@@ -64,15 +64,15 @@ static void layout_input(void)
     rmgui_richtext_layout_t l={.lines=lines,.capacity=64},old;rmgui_richtext_t s;rmgui_richtext_hit_t h;rmgui_input_t in={0};rmgui_input_result_t result;
     /* Find paragraph byte boundaries rather than mixing Unicode character and byte counts. */
     paras[0].end=(size_t)(strchr(text,'\n')-text)+1;paras[1].start=paras[0].end;paras[1].end=n;paras[2].start=paras[2].end=n;spans[2].length=n-8;
-    CHECK(!rmgui_richtext_layout(&d,&f,&st,105,&l));CHECK(l.count>=4);CHECK(l.lines[0].x>=19);CHECK(l.lines[l.count-1].start==n);CHECK(!rmgui_richtext_init(&s,&l));
+    CHECK(!rmgui_richtext_layout(NULL,&d,&f,&st,105,&l));CHECK(l.count>=4);CHECK(l.lines[0].x>=19);CHECK(l.lines[l.count-1].start==n);CHECK(!rmgui_richtext_init(&s,&l));
     for(size_t i=0;i<l.count;i++){CHECK(lines[i].start<=lines[i].end);CHECK(lines[i].end<=lines[i].next);if(i)CHECK(lines[i].y>lines[i-1].y);number(lines[i].start);number((size_t)lines[i].width);number((size_t)lines[i].height);}
-    old=l;memcpy(before,lines,sizeof lines);l.capacity=1;{rmgui_richtext_layout_t b=l;CHECK(rmgui_richtext_layout(&d,&f,&st,105,&l)==-1);CHECK(!memcmp(&b,&l,sizeof l));CHECK(!memcmp(before,lines,sizeof lines));}l=old;
-    spans[0].length=2;CHECK(rmgui_richtext_layout(&d,&f,&st,105,&l)==-1);CHECK(!memcmp(before,lines,sizeof lines));spans[0].length=4;
+    old=l;memcpy(before,lines,sizeof lines);l.capacity=1;{rmgui_richtext_layout_t b=l;CHECK(rmgui_richtext_layout(NULL,&d,&f,&st,105,&l)==-1);CHECK(!memcmp(&b,&l,sizeof l));CHECK(!memcmp(before,lines,sizeof lines));}l=old;
+    spans[0].length=2;CHECK(rmgui_richtext_layout(NULL,&d,&f,&st,105,&l)==-1);CHECK(!memcmp(before,lines,sizeof lines));spans[0].length=4;
     CHECK(!rmgui_richtext_select(&s,1,3));CHECK(rmgui_richtext_select(&s,2,3)==-1);CHECK(s.anchor==1&&s.caret==3);
     {char copy[64]="preserved";size_t len=123;CHECK(rmgui_richtext_copy(&s,copy,2,&len)==-1);CHECK(!strcmp(copy,"preserved")&&len==123);CHECK(!rmgui_richtext_copy(&s,copy,sizeof copy,&len));CHECK(len==2&&!strcmp(copy,"é"));}
     CHECK(!rmgui_richtext_hit(&l,INT_MIN,INT_MIN,&h));CHECK(h.offset==0&&!h.link_id);CHECK(!rmgui_richtext_hit(&l,INT_MAX,INT_MAX,&h));CHECK(h.offset==n);
     /* Dedicated unwrapped link line to exercise exact hit span and click. */
-    paras[0].align=RMGUI_RICHTEXT_LEFT;paras[0].bullet=0;paras[0].indent=0;CHECK(!rmgui_richtext_layout(&d,&f,&st,500,&l));
+    paras[0].align=RMGUI_RICHTEXT_LEFT;paras[0].bullet=0;paras[0].indent=0;CHECK(!rmgui_richtext_layout(NULL,&d,&f,&st,500,&l));
     {int x=rmgui_font_measure(&regular,text,4,16)+1;CHECK(!rmgui_richtext_hit(&l,x,1,&h));CHECK(h.span==1&&h.link_id==42);
         in.kind=RMGUI_INPUT_KIND_POINTER_MOVE;in.u.pointer.x=x;in.u.pointer.y=1;result=rmgui_richtext_input(&s,(rmgui_rect_t){0,0,500,50},&in);CHECK(result.cursor==RMGUI_CURSOR_POINTER);
         in.kind=RMGUI_INPUT_KIND_POINTER_PRESS;result=rmgui_richtext_input(&s,(rmgui_rect_t){0,0,500,50},&in);CHECK(result.captured);
@@ -92,7 +92,7 @@ static void layout_input(void)
         clipboard_refuse=1;result=rmgui_richtext_input(&s,(rmgui_rect_t){0,0,500,25},&in);CHECK(result.kind==RMGUI_INPUT_RESULT_REFUSED&&s.anchor==1&&s.caret==3);clipboard_refuse=0;
         in.kind=RMGUI_INPUT_KIND_POINTER_MOVE;in.u.pointer.x=1;in.u.pointer.y=1;rmgui_richtext_input(&s,(rmgui_rect_t){0,0,500,25},&in);CHECK(cursor_calls>0);s.host=NULL;
     }
-    CHECK(rmgui_richtext_layout(NULL,&f,&st,10,&l)==-1);CHECK(rmgui_richtext_select(NULL,0,0)==-1);
+    CHECK(rmgui_richtext_layout(NULL,NULL,&f,&st,10,&l)==-1);CHECK(rmgui_richtext_select(NULL,0,0)==-1);
 }
 static int hooks;
 static void inline_paint(void *ud,rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,unsigned glyph)
@@ -110,7 +110,7 @@ static void painting(void)
     CHECK(!rmgui_richtext_markdown(src,strlen(src),16,&m));
     for(size_t i=0;i<m.document.span_count;i++)if(spans[i].flags&RMGUI_RICHTEXT_BOLD){spans[i].flags|=RMGUI_RICHTEXT_STRIKE|RMGUI_RICHTEXT_BACKGROUND|RMGUI_RICHTEXT_COLOR;spans[i].color=(rmgui_color_t){180,60,10,255};spans[i].background=(rmgui_color_t){240,200,40,180};}
     paras[2].align=RMGUI_RICHTEXT_CENTER;paras[3].align=RMGUI_RICHTEXT_RIGHT;
-    CHECK(!rmgui_richtext_layout(&m.document,&f,&st,160,&l));CHECK(!rmgui_richtext_init(&s,&l));CHECK(!rmgui_richtext_select(&s,3,m.document.length-4));s.scroll_y=5;
+    CHECK(!rmgui_richtext_layout(NULL,&m.document,&f,&st,160,&l));CHECK(!rmgui_richtext_init(&s,&l));CHECK(!rmgui_richtext_select(&s,3,m.document.length-4));s.scroll_y=5;
     memcpy(replay,pixels,sizeof pixels);memcpy(wrapper,pixels,sizeof pixels);record=rmgui_target_record(&stream,180,150);
     for(size_t i=0;i<m.document.span_count;i++){
         rmgui_font_t *font=spans[i].flags&RMGUI_RICHTEXT_MONO?&mono:spans[i].flags&RMGUI_RICHTEXT_BOLD?&bold:spans[i].flags&RMGUI_RICHTEXT_ITALIC?&italic:&regular;
@@ -126,7 +126,7 @@ static void painting(void)
         {.start=4,.length=3,.inline_width=31,.inline_height=24,.glyph=7},{.start=7,.length=1},
         {.start=8,.length=3,.inline_width=31,.inline_height=24,.glyph=7}};
         rmgui_richtext_paragraph_t p[3]={{0,4,0,0,0},{4,8,0,0,0},{8,11,0,0,0}};rmgui_richtext_document_t d={replacement,11,v,5,p,3};
-        CHECK(!rmgui_richtext_layout(&d,&f,&st,100,&l));CHECK(l.lines[0].width==31&&l.lines[0].height==24);CHECK(!rmgui_richtext_init(&s,&l));hooks=0;rmgui_richtext_paint(&fb,&s,(rmgui_rect_t){0,0,100,24},(rmgui_rect_t){0,0,100,24},inline_paint,&hooks);CHECK(hooks==1);
+        CHECK(!rmgui_richtext_layout(NULL,&d,&f,&st,100,&l));CHECK(l.lines[0].width==31&&l.lines[0].height==24);CHECK(!rmgui_richtext_init(&s,&l));hooks=0;rmgui_richtext_paint(&fb,&s,(rmgui_rect_t){0,0,100,24},(rmgui_rect_t){0,0,100,24},inline_paint,&hooks);CHECK(hooks==1);
         s.scroll_y=26;hooks=0;rmgui_richtext_paint(&fb,&s,(rmgui_rect_t){0,0,100,24},(rmgui_rect_t){0,0,100,24},inline_paint,&hooks);CHECK(hooks==1);hash(pixels,sizeof pixels);
     }
 }
@@ -135,6 +135,7 @@ int main(int argc,char **argv)
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
     parser();styling();layout_input();painting();
+    if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;
 }

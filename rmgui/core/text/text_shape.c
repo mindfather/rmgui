@@ -1,4 +1,5 @@
-#include "text_shape.h"
+#include "text_shape_internal.h"
+#include "fallback_internal.h"
 #include "text.h"
 #include <limits.h>
 #include <string.h>
@@ -55,11 +56,12 @@ static size_t index_at(const rmgui_text_shape_storage_t *s, size_t n, size_t byt
     return lo;
 }
 typedef struct {
-    const rmgui_font_t *font;
     const char *text;
     size_t count;
     int px;
     const rmgui_text_options_t *options;
+    rmgui__text_style_at_fn style_at;
+    const void *style_user;
     size_t used, line;
     int y;
 } shape_context_t;
@@ -86,16 +88,26 @@ static int shape_line(shape_context_t *c, size_t begin, size_t end, int commit, 
     if (rmgui_bidi_reorder(s->bidi + first, s->levels + first, last - first,
         base, s->visual, s->capacity) != 0) return -1;
     for (size_t i = first; i < last;) {
-        size_t j = i + 1, n = 0;
-        const rmgui_font_t *font = s->fonts[i];
         if (invisible(s->codepoints[i])) { ++i; continue; }
-        while (j < last && s->fonts[j] == font && s->bidi[j].line_level == s->bidi[i].line_level &&
-            !invisible(s->codepoints[j])) ++j;
-        rmgui_shaper_run_t run = {c->text + s->offsets[i], s->offsets[j] - s->offsets[i],
-            font, c->px, c->options->script,
-            (s->bidi[i].line_level & 1u) ? RMGUI_SHAPER_RTL : RMGUI_SHAPER_LTR, c->options->language};
-        if (rmgui_shaper_shape(c->options->shaper, &run, s->shaped, s->glyph_capacity,
-            s->scratch, s->glyph_capacity, &n) != 0 || n > s->glyph_capacity - used ||
+        size_t j = i + 1, n;
+        const rmgui_font_t *font = s->fonts[i];
+        rmgui__text_run_style_t style = c->style_at ? c->style_at(c->style_user, s->offsets[i]) :
+            (rmgui__text_run_style_t){font, end, c->px, 0};
+        if (style.inline_width) {
+            if (!s->glyph_capacity) return -1;
+            s->shaped[0] = (rmgui_shaped_glyph_t){.advance_x = style.inline_width,
+                .end = s->offsets[j] - s->offsets[i]};
+            n = 1;
+        } else {
+            while (j < last && s->offsets[j] < style.end && s->fonts[j] == font &&
+                s->bidi[j].line_level == s->bidi[i].line_level && !invisible(s->codepoints[j])) ++j;
+            rmgui_shaper_run_t run = {c->text + s->offsets[i], s->offsets[j] - s->offsets[i],
+                font, style.px, c->options->script,
+                (s->bidi[i].line_level & 1u) ? RMGUI_SHAPER_RTL : RMGUI_SHAPER_LTR, c->options->language};
+            if (rmgui_shaper_shape(c->options->shaper, &run, s->shaped, s->glyph_capacity,
+                s->scratch, s->glyph_capacity, &n) != 0) return -1;
+        }
+        if (n > s->glyph_capacity - used ||
             (commit && n > s->glyph_capacity - c->used - used)) return -1;
         for (size_t k = 0; k < n; ++k) {
             rmgui_shaped_glyph_t g = s->shaped[k];
@@ -149,11 +161,44 @@ static int prefix_measure(const void *ud, const char *text, size_t length,
     *height = rmgui_font_line_height(c->px);
     return 0;
 }
-int rmgui_text_shape(const rmgui_font_t *font, const char *text, size_t length,
-    int font_px, int max_w, const rmgui_text_options_t *options, rmgui_text_shaped_t *out)
+static int styled_fonts(const rmgui_text_options_t *options, rmgui__text_style_at_fn style_at,
+    const void *user, size_t clusters)
+{
+    rmgui_text_shape_storage_t *s = options->storage;
+    const rmgui_fallback_request_t *fallback = options->fallback;
+    const rmgui_font_t *previous = NULL;
+    rmgui__text_run_style_t style = {0};
+    if (fallback) {
+        if (fallback->font_count && !fallback->fonts) return -1;
+        for (size_t i = 0; i < fallback->font_count; ++i)
+            if (!fallback->fonts[i]) return -1;
+    }
+    for (size_t i = 0; i < clusters; ++i) {
+        size_t start = s->clusters[i], end = s->clusters[i + 1];
+        if (s->offsets[start] >= style.end) {
+            style = style_at(user, s->offsets[start]);
+            previous = fallback ? fallback->preferred_font : NULL;
+        }
+        const rmgui_font_t *font = style.font;
+        if (fallback && !style.inline_width && !invisible(s->codepoints[start]) &&
+            !rmgui__fallback_covers(font, s->codepoints + start, end - start, style.px)) {
+            font = rmgui__fallback_choose(fallback, previous,
+                s->codepoints + start, end - start, style.px);
+            if (!font) return -1;
+        }
+        for (size_t j = start; j < end; ++j) s->fonts[j] = font;
+        previous = font;
+    }
+    return 0;
+}
+
+int rmgui__text_shape_styled(const rmgui_font_t *font, const char *text, size_t length,
+    int font_px, int max_w, const rmgui_text_options_t *options,
+    rmgui__text_style_at_fn style_at, const void *style_user, rmgui_text_shaped_t *out)
 {
     rmgui_text_shape_storage_t *s;
     size_t n = 0, clusters = 0, runs = 0, at = 0;
+    size_t style_end = 0;
     int widest = 0, line_height;
     if (!font || !text || !options || !(s = options->storage) || !out || font_px < 1 ||
         font_px > INT_MAX - 2 || max_w < 0 || !s->offsets || !s->clusters ||
@@ -163,10 +208,16 @@ int rmgui_text_shape(const rmgui_font_t *font, const char *text, size_t length,
         s->line_capacity > SIZE_MAX / sizeof *s->lines) return -1;
     while (at < length) {
         size_t span;
+        int starts_style = style_at && at == style_end;
+        if (starts_style) {
+            rmgui__text_run_style_t style = style_at(style_user, at);
+            if (style.end <= at || style.px < 1 || style.px > INT_MAX - 2) return -1;
+            style_end = style.end;
+        }
         if (n == s->capacity) return -1;
         s->offsets[n] = at;
         s->codepoints[n] = decode((const unsigned char *)text + at, length - at, &span);
-        if (!n || (!combining(s->codepoints[n]) && s->codepoints[n - 1] != 0x200d))
+        if (!n || starts_style || (!combining(s->codepoints[n]) && s->codepoints[n - 1] != 0x200d))
             s->clusters[clusters++] = n;
         ++n; at += span;
     }
@@ -186,11 +237,14 @@ int rmgui_text_shape(const rmgui_font_t *font, const char *text, size_t length,
     /* Coverage follows L4 glyph selection, not the unmirrored source scalar. */
     for (size_t i = 0; i < n; ++i)
         if (s->levels[i] & 1u) s->codepoints[i] = rmgui_bidi_mirror(s->codepoints[i]);
-    if (options->fallback) {
+    if (style_at) {
+        if (styled_fonts(options, style_at, style_user, clusters) != 0) return -1;
+    } else if (options->fallback) {
         if (rmgui_fallback_resolve(options->fallback, s->codepoints, n, s->clusters,
             clusters, font_px, s->fonts, s->capacity, s->runs, s->capacity, &runs) != 0) return -1;
     } else for (size_t i = 0; i < n; ++i) s->fonts[i] = font;
-    shape_context_t c = {font, text, n, font_px, options, 0, 0, 0};
+    shape_context_t c = {.text = text, .count = n, .px = font_px, .options = options,
+        .style_at = style_at, .style_user = style_user};
     line_height = font_px + 2;
     at = 0;
     do {
@@ -214,11 +268,17 @@ int rmgui_text_shape(const rmgui_font_t *font, const char *text, size_t length,
         ++c.line;
         if (c.y > INT_MAX - line_height) return -1;
         c.y += line_height;
-        if (line.next == length && (!n || !paragraph_break(s->codepoints[n - 1]) || at == length)) break;
+        if (line.next == length && (style_at || !n || !paragraph_break(s->codepoints[n - 1]) || at == length)) break;
         if (line.next <= at && at < length) return -1;
         at = line.next;
     } while (at <= length);
     *out = (rmgui_text_shaped_t){text, length, s->glyphs, c.used, s->lines,
         c.line, widest, c.y, font_px};
     return 0;
+}
+
+int rmgui_text_shape(const rmgui_font_t *font, const char *text, size_t length,
+    int font_px, int max_w, const rmgui_text_options_t *options, rmgui_text_shaped_t *out)
+{
+    return rmgui__text_shape_styled(font, text, length, font_px, max_w, options, NULL, NULL, out);
 }

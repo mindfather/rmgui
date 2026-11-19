@@ -1,10 +1,5 @@
-#include "text_shape.h"
+#include "text_shape_internal.h"
 #include <limits.h>
-
-int rmgui__font_prepare_glyph(rmgui_font_t *, rmgui_target_t *, uint32_t, int);
-int rmgui__font_glyph_ready(rmgui_font_t *, const rmgui_target_t *, uint32_t, int);
-void rmgui__font_draw_glyph(rmgui_font_t *, rmgui_target_t *, rmgui_rect_t,
-    int, int, uint32_t, uint32_t, int, int, rmgui_color_t);
 
 int rmgui_text_shape_prepare_to(const rmgui_text_shaped_t *text, rmgui_target_t *target)
 {

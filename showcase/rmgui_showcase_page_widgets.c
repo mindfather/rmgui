@@ -151,7 +151,7 @@ static int rich_layout(int width)
     rmgui_richtext_style_t defaults={body_px(),dpx(4),g.style.colors.text,g.style.colors.background,
         g.style.colors.accent,g.style.colors.accent}, style;
     if (SHOW(rmgui_richtext_style)(&widgets.resolved[4],&defaults,&style)!=0) return -1;
-    if (SHOW(rmgui_richtext_layout)(&widgets.markdown.document,&fonts,&style,width,&widgets.rich_layout)!=0) return -1;
+    if (SHOW(rmgui_richtext_layout)(NULL,&widgets.markdown.document,&fonts,&style,width,&widgets.rich_layout)!=0) return -1;
     return 0;
 }
 static void inline_gem(void *user,rmgui_target_t *target,rmgui_rect_t box,rmgui_rect_t clip,unsigned glyph)

@@ -2,6 +2,7 @@
 #define RMGUI_RICHTEXT_H
 #include "font.h"
 #include "text.h"
+#include "text_shape.h"
 #include "input.h"
 #include "draw_target.h"
 #include "host.h"
@@ -57,19 +58,30 @@ typedef struct {
     const rmgui_richtext_document_t *document;
     rmgui_richtext_fonts_t fonts;
     rmgui_richtext_style_t style;
+    const rmgui_text_options_t *text_options;
+    rmgui_text_shape_storage_t *shape_workspace;
+    rmgui_text_shaped_t shaped;
+    rmgui_shaped_glyph_t shaped_bullet;
 } rmgui_richtext_layout_t;
-int rmgui_richtext_layout(const rmgui_richtext_document_t *,
-    const rmgui_richtext_fonts_t *, const rmgui_richtext_style_t *, int width,
-    rmgui_richtext_layout_t *cache);
 typedef struct {
     const rmgui_richtext_layout_t *layout;
     const rmgui_host_t *host;
     size_t anchor, caret, hover_span, pressed_span;
     int scroll_y;
     unsigned char focused, disabled, capture;
+    const rmgui_text_options_t *text_options;
+    rmgui_text_shape_storage_t *shape_workspace;
+    rmgui_text_affinity_t affinity;
 } rmgui_richtext_t;
+int rmgui_richtext_layout(const rmgui_richtext_t *,
+    const rmgui_richtext_document_t *, const rmgui_richtext_fonts_t *,
+    const rmgui_richtext_style_t *, int width, rmgui_richtext_layout_t *cache);
 int rmgui_richtext_init(rmgui_richtext_t *, const rmgui_richtext_layout_t *);
-typedef struct { size_t offset, span, line; int link_id; } rmgui_richtext_hit_t;
+typedef struct {
+    size_t offset, span, line;
+    int link_id;
+    rmgui_text_affinity_t affinity;
+} rmgui_richtext_hit_t;
 int rmgui_richtext_hit(const rmgui_richtext_layout_t *, int x, int y,
     rmgui_richtext_hit_t *out);
 int rmgui_richtext_select(rmgui_richtext_t *, size_t anchor, size_t caret);
@@ -78,12 +90,15 @@ int rmgui_richtext_copy(const rmgui_richtext_t *, char *, size_t capacity,
     size_t *length);
 rmgui_input_result_t rmgui_richtext_input(rmgui_richtext_t *, rmgui_rect_t,
     const rmgui_input_t *);
+int rmgui_richtext_prepare_to(const rmgui_richtext_t *, rmgui_target_t *);
 void rmgui_richtext_paint_to(rmgui_target_t *, const rmgui_richtext_t *,
     rmgui_rect_t rect, rmgui_rect_t clip, rmgui_richtext_inline_fn, void *);
 void rmgui_richtext_paint(rmgui_fb_t *, const rmgui_richtext_t *,
     rmgui_rect_t rect, rmgui_rect_t clip, rmgui_richtext_inline_fn, void *);
 int rmgui_a11y_from_richtext(const rmgui_richtext_t *, size_t span,
     const char *name, rmgui_a11y_record_t *out);
+int rmgui_a11y_richtext_selection(const rmgui_richtext_t *, size_t start,
+    size_t end, rmgui_rect_t *rects, size_t capacity, size_t *count);
 int rmgui_richtext_a11y_action(rmgui_richtext_t *, size_t span,
     rmgui_input_result_t *out);
 typedef struct {
