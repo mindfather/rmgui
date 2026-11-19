@@ -558,35 +558,113 @@ static int preflight(reader_t *r, style_decode_t *d, const char *text, size_t le
     if(!d->schema_seen || (palette_document && d->schema_version!=3)) return rmgui__style_fail(d,"missing or mismatched schema");
     return 0;
 }
+static int skin_storage_valid(const rmgui_style_kdl_skin_storage_t *storage,
+                              const rmgui_skin_set_t *set)
+{
+    return (storage->entries ? set != NULL : storage->capacity == 0) &&
+           (storage->names ? set != NULL : storage->names_capacity == 0);
+}
+
+static void publish_skin_storage(const reader_t *r,
+                                 const rmgui_style_kdl_skin_storage_t *storage)
+{
+    size_t i;
+    if (r->names_count) memcpy(storage->names, r->names, r->names_count);
+    for (i = 0; i < r->count; ++i) {
+        rmgui_skin_t *entry = &storage->entries[i];
+        *entry = r->scratch[i];
+        entry->sheet = storage->names + (entry->sheet - r->names);
+    }
+}
+
+static int decode_style(const char *text, size_t length, size_t max_bytes,
+                    const rmgui_style_palette_t *palette,
+                    rmgui_style_snapshot_t *out, rmgui_style_palette_refs_t *refs_out,
+                    const rmgui_style_kdl_skin_storage_t *skin_storage,
+                    const rmgui_style_kdl_skin_storage_t *skin_work,
+                    rmgui_skin_set_t *skins_out,
+                    rmgui_style_ext_t *ext, rmgui_style_ext_t *ext_work,
+                    char *error, size_t error_cap)
+{
+    const rmgui_style_kdl_skin_storage_t empty = {0};
+    style_decode_t d;
+    reader_t r;
+    uint8_t version, scheme;
+    rmgui_skin_set_t set;
+    if (skin_storage == NULL) skin_storage = &empty;
+    if (skin_work == NULL) skin_work = &empty;
+    if (out == NULL || (palette && (refs_out == NULL || !rmgui__style_palette_valid(palette))) ||
+        !skin_storage_valid(skin_storage, skins_out) || !skin_storage_valid(skin_work, skins_out)) {
+        rmgui__style_copy_error(error, error_cap, "invalid asset decode arguments");
+        return -1;
+    }
+    if (preflight(&r, &d, text, length, max_bytes, 0, error, error_cap) != 0)
+        return -1;
+    version = d.schema_version;
+    scheme = d.scheme;
+    if (ext && rmgui_style_ext_copy(ext_work, ext) != 0)
+        return rmgui__style_fail(&d, "invalid or insufficient extension scratch");
+    rmgui__style_decode_begin(&d, (rmgui_style_scheme_t)scheme, error, error_cap);
+    d.schema_version = version;
+    d.palette = palette;
+    reader_begin(&r, &d, text, length);
+    r.extensions = ext_work;
+    r.accept_skins = skins_out != NULL;
+    r.scratch = skin_work->entries;
+    r.capacity = skin_work->capacity < skin_storage->capacity ?
+        skin_work->capacity : skin_storage->capacity;
+    r.names = skin_work->names;
+    r.names_capacity = skin_work->names_capacity < skin_storage->names_capacity ?
+        skin_work->names_capacity : skin_storage->names_capacity;
+    if (parse(&r) != 0 || rmgui__style_decode_finish(&d) != 0) return -1;
+    if (r.count > 1) qsort(r.scratch, r.count, sizeof *r.scratch, rmgui__skin_compare);
+    set = (rmgui_skin_set_t){r.scratch, r.count};
+    if (!rmgui__skin_set_valid(&set)) return rmgui__style_fail(&d, "duplicate skin tuple");
+    if (skin_storage != skin_work && r.names_count > (size_t)PTRDIFF_MAX)
+        return rmgui__style_fail(&d, "skin name capacity exhausted");
+    if (ext && rmgui_style_ext_copy(ext, ext_work) != 0)
+        return rmgui__style_fail(&d, "cannot commit extension decode");
+    if (skin_storage != skin_work) publish_skin_storage(&r, skin_storage);
+    *out = d.candidate;
+    if (refs_out) *refs_out = d.palette_refs;
+    if (skins_out) *skins_out = (rmgui_skin_set_t){skin_storage->entries, r.count};
+    return 0;
+}
+
+int rmgui_style_decode_with_assets_and_ext_kdl(
+                    const char *text, size_t length, size_t max_bytes,
+                    const rmgui_style_palette_t *palette,
+                    rmgui_style_snapshot_t *out, rmgui_style_palette_refs_t *refs_out,
+                    const rmgui_style_kdl_skin_storage_t *skin_storage,
+                    const rmgui_style_kdl_skin_storage_t *skin_work,
+                    rmgui_skin_set_t *skins_out,
+                    rmgui_style_ext_t *ext, rmgui_style_ext_t *ext_work,
+                    char *error, size_t error_cap)
+{
+    if ((skin_storage == NULL) != (skin_work == NULL) ||
+        (skin_storage && (skins_out == NULL || skin_storage == skin_work))) {
+        rmgui__style_copy_error(error, error_cap, "invalid asset decode arguments");
+        return -1;
+    }
+    if ((ext == NULL) != (ext_work == NULL) || (ext && ext == ext_work)) {
+        rmgui__style_copy_error(error, error_cap, "invalid extension decode arguments");
+        return -1;
+    }
+    return decode_style(text, length, max_bytes, palette, out, refs_out,
+                        skin_storage, skin_work, skins_out, ext, ext_work, error, error_cap);
+}
+
 int rmgui_style_decode_with_assets_kdl(const char *text, size_t length, size_t max_bytes,
                     const rmgui_style_palette_t *palette, rmgui_style_snapshot_t *out,
                     rmgui_style_palette_refs_t *refs_out, rmgui_skin_t *skin_scratch,
                     size_t skin_capacity, char *skin_names, size_t skin_names_capacity,
                     rmgui_skin_set_t *skins_out, char *error, size_t error_cap)
 {
-    style_decode_t d;
-    reader_t r;
-    uint8_t version,scheme;
-    rmgui_skin_set_t set;
-    if(out==NULL || (palette && (refs_out==NULL || !rmgui__style_palette_valid(palette))) ||
-       (skin_scratch && !skins_out) || (!skin_scratch && skin_capacity) ||
-       (skin_names && !skins_out) || (!skin_names && skin_names_capacity)) {
-        rmgui__style_copy_error(error,error_cap,"invalid asset decode arguments"); return -1;
-    }
-    if(preflight(&r,&d,text,length,max_bytes,0,error,error_cap)!=0) return -1;
-    version=d.schema_version; scheme=d.scheme;
-    rmgui__style_decode_begin(&d,(rmgui_style_scheme_t)scheme,error,error_cap);
-    d.schema_version=version; d.palette=palette;
-    reader_begin(&r,&d,text,length); r.scratch=skin_scratch; r.capacity=skin_capacity; r.accept_skins=skins_out!=NULL;
-    r.names=skin_names; r.names_capacity=skin_names_capacity;
-    if(parse(&r)!=0 || rmgui__style_decode_finish(&d)!=0) return -1;
-    if(r.count>1) qsort(skin_scratch,r.count,sizeof *skin_scratch,rmgui__skin_compare);
-    set=(rmgui_skin_set_t){skin_scratch,r.count};
-    if(!rmgui__skin_set_valid(&set)) return rmgui__style_fail(&d,"duplicate skin tuple");
-    *out=d.candidate;
-    if(refs_out) *refs_out=d.palette_refs;
-    if(skins_out) *skins_out=set;
-    return 0;
+    const rmgui_style_kdl_skin_storage_t storage = {
+        skin_scratch, skin_capacity, skin_names, skin_names_capacity
+    };
+    return decode_style(text, length, max_bytes, palette, out, refs_out,
+                        &storage, &storage, skins_out, NULL, NULL, error, error_cap);
 }
 int rmgui_style_decode_kdl(const char *text, size_t length, size_t max_bytes,
                             rmgui_style_snapshot_t *out, char *error, size_t error_cap)
@@ -598,29 +676,12 @@ int rmgui_style_decode_with_ext_kdl(const char *text, size_t length,
                     rmgui_style_ext_t *ext, rmgui_style_ext_t *scratch,
                     char *error, size_t error_cap)
 {
-    style_decode_t d;
-    reader_t r;
-    uint8_t version, scheme;
     if (out == NULL || ext == NULL || scratch == NULL) {
         rmgui__style_copy_error(error, error_cap, "invalid extension decode arguments");
         return -1;
     }
-    if (preflight(&r, &d, text, length, max_bytes, 0, error, error_cap) != 0)
-        return -1;
-    version = d.schema_version;
-    scheme = d.scheme;
-    if (rmgui_style_ext_copy(scratch, ext) != 0)
-        return rmgui__style_fail(&d, "invalid or insufficient extension scratch");
-    rmgui__style_decode_begin(&d, (rmgui_style_scheme_t)scheme, error, error_cap);
-    d.schema_version = version;
-    reader_begin(&r, &d, text, length);
-    r.extensions = scratch;
-    if (parse(&r) != 0 || rmgui__style_decode_finish(&d) != 0)
-        return -1;
-    if (rmgui_style_ext_copy(ext, scratch) != 0)
-        return rmgui__style_fail(&d, "cannot commit extension decode");
-    *out = d.candidate;
-    return 0;
+    return decode_style(text, length, max_bytes, NULL, out, NULL,
+                        NULL, NULL, NULL, ext, scratch, error, error_cap);
 }
 
 int rmgui__style_palette_parse(const char *text,size_t length,size_t max_bytes,

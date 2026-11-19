@@ -258,7 +258,7 @@ static void grammar_matrix(void)
     static const struct { const char *target,*part; } tuples[]={
       {"button","face"},{"dropdown","face"},{"slider","track"},{"slider","fill"},{"slider","thumb"},
       {"choice","indicator"},{"list-row","face"},{"text-field","face"},{"tab","face"},
-      {"choice","radio-indicator"},
+      {"choice","radio-indicator"},{"choice","check-mark"},{"choice","radio-mark"},
       {"window","face"},{"window","body"},{"window","card"},{"window","title"},
       {"window","close"},{"window","minimize"},{"window","maximize"},{"window","restore"},
       {"window","close-glyph"},{"window","minimize-glyph"},{"window","maximize-glyph"},{"window","restore-glyph"},
@@ -295,6 +295,8 @@ static void grammar_matrix(void)
     }
     reject("schema 3\nskins { skin button shadow normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
     reject("schema 3\nskins { skin button radio-indicator normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button check-mark selected sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button radio-mark selected sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
     reject("schema 3\nskins { skin button arrow-up normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
     reject("schema 3\nskins { skin button arrow-down normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
     reject("schema 3\nskins { skin button arrow-left normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
@@ -445,9 +447,79 @@ static void sheet_name_storage(void)
         set.count==saved_set.count);
 }
 
+static void unified_decode(void)
+{
+    static const char good[] =
+        "schema 3\ncolors { background base00; }\n"
+        "skins {\n"
+        "  skin window title normal sheet=window tier=100 { source 0 0 1 1; mode tile; }\n"
+        "  skin button face normal sheet=button tier=100 { source 0 0 1 1; mode tile; }\n"
+        "}\nclass custom { width 11; }\n";
+    static const struct { const char *input, *diagnostic; } bad[] = {
+        { "schema 3\ncolors { background base01; }\nclass custom { width 9; }\n"
+          "skins {\n"
+          "  skin button face normal sheet=one tier=100 { source 0 0 1 1; mode tile; }\n"
+          "  skin button face normal sheet=two tier=100 { source 0 0 1 1; mode tile; }\n"
+          "}\n", "duplicate skin tuple" },
+        { "schema 3\ncolors { background base01; }\n"
+          "skins { skin button face normal sheet=one tier=100 { source 0 0 1 1; mode tile; } }\n"
+          "class custom { width 9; width 65; }\n", "invalid extension value" }
+    };
+    static const rmgui_style_ext_property_t width = {"width", RMGUI_STYLE_EXT_INT, 0, 64, NULL, 0};
+    static const rmgui_style_ext_value_t initial = {RMGUI_STYLE_EXT_INT, 4, {0,0,0,0}, NULL};
+    rmgui_style_ext_class_t classes[1], work_classes[1], saved_classes[1];
+    rmgui_style_ext_slot_t slots[1], work_slots[1], saved_slots[1];
+    rmgui_style_ext_t ext, ext_work, saved_ext;
+    rmgui_style_snapshot_t style, saved_style;
+    rmgui_style_palette_t palette;
+    rmgui_style_palette_refs_t refs, saved_refs;
+    rmgui_skin_t entries[2], work_entries[2], saved_entries[2];
+    rmgui_skin_set_t set, saved_set;
+    char sheet_names[14], work_names[14], saved_names[14], error[256];
+    const rmgui_style_kdl_skin_storage_t dst = {entries, 2, sheet_names, sizeof sheet_names};
+    const rmgui_style_kdl_skin_storage_t work = {work_entries, 2, work_names, sizeof work_names};
+    size_t class_id;
+
+    CHECK(rmgui_style_ext_init(&ext, classes, 1, slots, 1) == 0);
+    CHECK(rmgui_style_ext_init(&ext_work, work_classes, 1, work_slots, 1) == 0);
+    CHECK(rmgui_style_ext_register(&ext, "custom", &width, &initial, 1, &class_id) == 0);
+    CHECK(rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_GRUVBOX_DARK, &palette) == 0);
+    CHECK(rmgui_style_decode_with_assets_and_ext_kdl(good, sizeof good - 1, 0, &palette,
+        &style, &refs, &dst, &work, &set, &ext, &ext_work, error, sizeof error) == 0);
+    CHECK(memcmp(&style.colors.background, &palette.base[0], sizeof palette.base[0]) == 0);
+    CHECK(refs.roles[0].kind == RMGUI_STYLE_PALETTE_SLOT && refs.roles[0].slot == 0);
+    CHECK(set.entries == entries && set.count == 2);
+    CHECK(entries[0].target == RMGUI_SKIN_TARGET_BUTTON && entries[0].sheet == sheet_names + 7);
+    CHECK(entries[1].target == RMGUI_SKIN_TARGET_WINDOW && entries[1].sheet == sheet_names);
+    CHECK(strcmp(entries[0].sheet, "button") == 0 && strcmp(entries[1].sheet, "window") == 0);
+    CHECK(ext.class_count == 1 && ext.property_count == 1 && slots[0].values[0].integer == 11);
+    saved_style = style;
+    saved_refs = refs;
+    saved_set = set;
+    saved_ext = ext;
+    memcpy(saved_entries, entries, sizeof entries);
+    memcpy(saved_names, sheet_names, sizeof sheet_names);
+    memcpy(saved_classes, classes, sizeof classes);
+    memcpy(saved_slots, slots, sizeof slots);
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        CHECK(rmgui_style_decode_with_assets_and_ext_kdl(bad[i].input, strlen(bad[i].input), 0,
+            &palette, &style, &refs, &dst, &work, &set, &ext, &ext_work, error, sizeof error) == -1);
+        CHECK(strstr(error, bad[i].diagnostic) != NULL);
+        CHECK(memcmp(&style, &saved_style, sizeof style) == 0);
+        CHECK(memcmp(&refs, &saved_refs, sizeof refs) == 0);
+        CHECK(set.entries == saved_set.entries && set.count == saved_set.count);
+        CHECK(memcmp(entries, saved_entries, sizeof entries) == 0);
+        CHECK(memcmp(sheet_names, saved_names, sizeof sheet_names) == 0);
+        CHECK(ext.class_count == saved_ext.class_count && ext.property_count == saved_ext.property_count);
+        CHECK(memcmp(classes, saved_classes, sizeof classes) == 0);
+        CHECK(memcmp(slots, saved_slots, sizeof slots) == 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
     schema(); limits(); versions(); skins(); grammar_matrix(); caller_storage(); sheet_name_storage();
+    unified_decode();
     if(argc==2 && strcmp(argv[1],"--digest")==0) {
         rmgui_style_snapshot_t snapshot;
         rmgui_skin_set_t set;

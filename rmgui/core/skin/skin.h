@@ -3,6 +3,7 @@
 
 #include "style.h"
 #include "style_palette.h"
+#include "style_ext.h"
 #include "fb.h"
 #include "geom.h"
 #include "draw_target.h"
@@ -35,7 +36,9 @@ typedef enum {
     RMGUI_SKIN_PART_TAB_SEGMENT_LAST = 28,
     RMGUI_SKIN_PART_THUMB_HORIZONTAL = 29,
     RMGUI_SKIN_PART_TRACK_HORIZONTAL = 30,
-    RMGUI_SKIN_PART_COUNT = 31
+    RMGUI_SKIN_PART_CHECK_MARK = 31,
+    RMGUI_SKIN_PART_RADIO_MARK = 32,
+    RMGUI_SKIN_PART_COUNT = 33
 } rmgui_skin_part_t;
 typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
 typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
@@ -102,6 +105,21 @@ int rmgui_style_decode_with_assets_kdl(const char *text, size_t length, size_t m
                     rmgui_skin_t *skin_scratch, size_t skin_capacity,
                     char *skin_names, size_t skin_names_capacity,
                     rmgui_skin_set_t *skins_out,
+                    char *error, size_t error_cap);
+typedef struct {
+    rmgui_skin_t *entries;
+    size_t capacity;
+    char *names;
+    size_t names_capacity;
+} rmgui_style_kdl_skin_storage_t;
+int rmgui_style_decode_with_assets_and_ext_kdl(
+                    const char *text, size_t length, size_t max_bytes,
+                    const rmgui_style_palette_t *palette,
+                    rmgui_style_snapshot_t *out, rmgui_style_palette_refs_t *refs_out,
+                    const rmgui_style_kdl_skin_storage_t *skin_storage,
+                    const rmgui_style_kdl_skin_storage_t *skin_work,
+                    rmgui_skin_set_t *skins_out,
+                    rmgui_style_ext_t *ext, rmgui_style_ext_t *ext_work,
                     char *error, size_t error_cap);
 size_t rmgui_style_encode_with_assets_kdl(const rmgui_style_snapshot_t *snapshot,
                     const rmgui_style_palette_refs_t *refs,

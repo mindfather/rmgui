@@ -698,6 +698,76 @@ static void independent_choice_indicators(void)
     expect(equal(), "missing independent and shared skins retain complete procedural radio");
 }
 
+static void independent_choice_marks(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin choice indicator normal sheet=marks tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin choice indicator selected sheet=marks tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin choice check-mark normal sheet=marks tier=100 { source 3 0 1 1; mode tile; }\n"
+        "skin choice check-mark selected sheet=marks tier=100 { source 1 0 2 1; mode tile; }\n"
+        "skin choice radio-mark normal sheet=marks tier=100 { source 1 0 1 1; mode tile; }\n"
+        "skin choice radio-mark selected sheet=marks tier=100 { source 2 0 2 1; mode tile; }\n"
+        "}\n";
+    static const rmgui_style_states_t states[] = {
+        RMGUI_STYLE_STATE_SELECTED, 0, RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_SELECTED
+    };
+    uint8_t art[] = {29,43,67,255, 47,183,101,255, 0,0,0,0, 88,126,241,255};
+    rmgui_fb_t marks = {4, 1, art};
+    rmgui_skin_image_t marks_image = {"marks", &marks};
+    rmgui_skin_t entries[6];
+    rmgui_skin_bound_t bound[6];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_draw_command_t commands[128];
+    rmgui_draw_resource_t resources[8];
+    _Alignas(max_align_t) unsigned char payload[256];
+    if (decode(text, &style, entries, 6, &set) != 0 ||
+        rmgui_skin_bind(&set, &marks_image, 1, bound, 6, &binding, NULL, 0) != 0) {
+        expect(0, "choice mark decode and bind");
+        return;
+    }
+    for (size_t state = 0; state < sizeof states / sizeof states[0]; ++state) {
+        rmgui_style_resolved_t rs;
+        if (rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_CHOICE,
+                states[state], 14, 100, &rs) != 0) {
+            expect(0, "choice mark resolve");
+            return;
+        }
+        rs.mark = (rmgui_color_t){238,17,174,255};
+        rs.skin_origin_x = 3;
+        rs.skin_origin_y = 5;
+        rmgui_rect_t box = rmgui_choice_indicator_rect(&rs, 100, rect);
+        rmgui_rect_t clip = {box.x + 1, box.y + 1, box.w, box.h};
+        for (int radio = 0; radio < 2; ++radio) {
+            rmgui_choice_kind_t kind = radio ? RMGUI_CHOICE_KIND_RADIO : RMGUI_CHOICE_KIND_CHECK;
+            rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 128,
+                .resources = resources, .resource_capacity = 8,
+                .payload = payload, .payload_capacity = sizeof payload};
+            rmgui_target_t record = rmgui_target_record(&stream, a.width, a.height);
+            ground(&a); ground(&b);
+            rmgui_choice_paint(&a, NULL, &rs, 100, rect, clip, kind, NULL);
+            if (states[state] & RMGUI_STYLE_STATE_DISABLED) {
+                rmgui_style_resolved_t plain = rs;
+                plain.skin = NULL;
+                rmgui_choice_paint(&b, NULL, &plain, 100, rect, clip, kind, NULL);
+            } else {
+                expect(rmgui_draw_tile(&b, clip, box, &marks, (rmgui_rect_t){0,0,1,1},
+                    3, 5, 100, white) == 0, "choice indicator pixel oracle");
+                if (states[state] & RMGUI_STYLE_STATE_SELECTED)
+                    expect(rmgui_draw_tile(&b, clip, box, &marks, (rmgui_rect_t){1+radio,0,2,1},
+                        3, 5, 100, white) == 0, "choice mark pixel oracle");
+            }
+            expect(equal(), "only selected choices paint independent, untinted art or the original fallback");
+            ground(&b);
+            rmgui_choice_paint_to(&record, NULL, &rs, 100, rect, clip, kind, NULL);
+            expect(rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
+                rmgui_target_submit(&stream, &b, NULL, 0) == RMGUI_TARGET_OK &&
+                equal(), "choice marks and their fallback replay pixel-exactly");
+        }
+    }
+}
+
 static void chrome_hooks(void)
 {
     rmgui_skin_t storage[2];
@@ -1584,6 +1654,7 @@ int main(int argc, char **argv)
     chrome_hooks();
     field_chrome_hooks();
     independent_choice_indicators();
+    independent_choice_marks();
     declaration_capacity();
     directional_arrow_hooks();
     sprite_cache_contract();

@@ -11,7 +11,7 @@ const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT] = {
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
     "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
     "toolbar", "status", "tab-segment-first", "tab-segment-last",
-    "thumb-horizontal", "track-horizontal"
+    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark"
 };
 
 _Static_assert(RMGUI_SKIN_PART_ARROW_RIGHT == 24, "existing part values are stable");
@@ -20,7 +20,9 @@ _Static_assert(RMGUI_SKIN_PART_TOOLBAR == 25 && RMGUI_SKIN_PART_STATUS == 26 &&
                RMGUI_SKIN_PART_TAB_SEGMENT_LAST == 28 &&
                RMGUI_SKIN_PART_THUMB_HORIZONTAL == 29 &&
                RMGUI_SKIN_PART_TRACK_HORIZONTAL == 30 &&
-               RMGUI_SKIN_PART_COUNT == 31, "additive skin part vocabulary");
+               RMGUI_SKIN_PART_CHECK_MARK == 31 &&
+               RMGUI_SKIN_PART_RADIO_MARK == 32 &&
+               RMGUI_SKIN_PART_COUNT == 33, "additive skin part vocabulary");
 static int strict_name(const char *name)
 {
     size_t i;
@@ -36,7 +38,9 @@ static int meaningful(unsigned target, unsigned part)
     if (target >= RMGUI_SKIN_TARGET_COUNT || part >= RMGUI_SKIN_PART_COUNT) return 0;
     switch (target) {
     case RMGUI_SKIN_TARGET_SLIDER: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_THUMB;
-    case RMGUI_SKIN_TARGET_CHOICE: return part == RMGUI_SKIN_PART_INDICATOR || part == RMGUI_SKIN_PART_RADIO_INDICATOR;
+    case RMGUI_SKIN_TARGET_CHOICE:
+        return part == RMGUI_SKIN_PART_INDICATOR || part == RMGUI_SKIN_PART_RADIO_INDICATOR ||
+               part == RMGUI_SKIN_PART_CHECK_MARK || part == RMGUI_SKIN_PART_RADIO_MARK;
     case RMGUI_SKIN_TARGET_WINDOW: return part <= RMGUI_SKIN_PART_TITLE || (part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE_GLYPH) || part == RMGUI_SKIN_PART_SHADOW || part == RMGUI_SKIN_PART_TOOLBAR || part == RMGUI_SKIN_PART_STATUS;
     case RMGUI_SKIN_TARGET_TAB: return part == RMGUI_SKIN_PART_FACE || part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST || part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST;
     case RMGUI_SKIN_TARGET_PROGRESS: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_STRIPES;

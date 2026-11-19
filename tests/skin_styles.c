@@ -52,7 +52,7 @@ static const char *const part_names[RMGUI_SKIN_PART_COUNT] = {
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
     "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
     "toolbar", "status", "tab-segment-first", "tab-segment-last",
-    "thumb-horizontal", "track-horizontal"
+    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark"
 };
 static int errors;
 static void require(int ok, const char *name, const char *detail)
@@ -226,10 +226,10 @@ static const rmgui_skin_bound_t *entry(unsigned target, unsigned part, unsigned 
     }
     return NULL;
 }
-#define PART(p) (1u << RMGUI_SKIN_PART_##p)
+#define PART(p) (UINT64_C(1) << RMGUI_SKIN_PART_##p)
 static void tuple_inventory(const char *style)
 {
-    static const unsigned expected[RMGUI_SKIN_TARGET_COUNT] = {
+    static const uint64_t expected[RMGUI_SKIN_TARGET_COUNT] = {
         PART(FACE), PART(FACE), PART(TRACK) | PART(FILL) | PART(THUMB),
         PART(INDICATOR) | PART(RADIO_INDICATOR), PART(FACE), PART(FACE), PART(FACE),
         PART(FACE) | PART(BODY) | PART(CARD) | PART(TITLE) | PART(CLOSE) | PART(MINIMIZE) |
@@ -251,7 +251,7 @@ static void tuple_inventory(const char *style)
     size_t s, t, count = 0;
     for (target = 0; target < RMGUI_SKIN_TARGET_COUNT; ++target)
         for (part = 0; part < RMGUI_SKIN_PART_COUNT; ++part) {
-            unsigned mask = expected[target];
+            uint64_t mask = expected[target];
             if (strcmp(style, "lion") == 0 || strcmp(style, "experience") == 0) {
                 if (target == RMGUI_SKIN_TARGET_WINDOW) mask |= PART(TOOLBAR) | PART(STATUS);
                 if (target == RMGUI_SKIN_TARGET_SCROLLBAR)
@@ -259,7 +259,7 @@ static void tuple_inventory(const char *style)
             }
             if (strcmp(style, "lion") == 0 && target == RMGUI_SKIN_TARGET_TAB)
                 mask |= PART(TRACK) | PART(FILL) | PART(TAB_SEGMENT_FIRST) | PART(TAB_SEGMENT_LAST);
-            if (!(mask & (1u << part))) continue;
+            if (!(mask & (UINT64_C(1) << part))) continue;
             for (inactive = 0; inactive <=
                  (target == RMGUI_SKIN_TARGET_WINDOW || target == RMGUI_SKIN_TARGET_BACKDROP ? 1u : 0u); ++inactive)
                 for (s = 0; s < sizeof states / sizeof states[0]; ++s) {

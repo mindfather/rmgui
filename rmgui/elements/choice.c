@@ -98,7 +98,9 @@ static void paint_radio(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         if (radius >= rim)
             fill_disc(fb, cx, cy, radius - rim, clip, rs->background);
     }
-    if ((rs->states & RMGUI_STYLE_STATE_SELECTED) != 0)
+    if ((rs->states & RMGUI_STYLE_STATE_SELECTED) != 0 &&
+        !rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_RADIO_MARK,
+                            rs->states, box, clip, rs->skin_origin_x, rs->skin_origin_y))
         fill_disc(fb, cx, cy, box.w / 4, clip, rs->mark);
 }
 
@@ -122,7 +124,9 @@ static void paint_check(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
             rmgui__paint_rule_to(fb, box.x + rim, box.y + rim,
                               size - 2 * rim, size - 2 * rim, clip, rs->background);
     }
-    if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
+    if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0 ||
+        rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_CHECK_MARK,
+                           rs->states, box, clip, rs->skin_origin_x, rs->skin_origin_y))
         return;
     for (i = 0; i < size / 3; ++i)
         rmgui__paint_rule_to(fb, box.x + inset + i, box.y + size / 2 + i,
