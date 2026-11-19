@@ -148,7 +148,8 @@ static void owned_revisions(rmgui_native_t *native, uint64_t expected)
 #endif
     CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     sg_end_pass(); sg_commit();
-    picture[0][0]^=127; ++stamps[0].generation;
+    /* Use content not already resident from the public-pin test above. */
+    picture[0][0]^=63; ++stamps[0].generation;
     CHECK(render(native,0,rmgui__target_source_owned,&stats)!=expected);
     CHECK(stats.image_misses==1 && stats.image_upload_bytes);
 }
