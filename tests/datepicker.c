@@ -214,6 +214,115 @@ static void accessibility(void) {
 static rmgui_draw_command_t commands[8192];
 static rmgui_draw_resource_t resources[128];
 static union { max_align_t align; unsigned char bytes[1024*1024]; } payload;
+
+/* Against black, the white text's nonzero coverage is visible directly. */
+static rmgui_rect_t ink_span(const rmgui_fb_t *fb,rmgui_rect_t r) {
+    int left=r.x+r.w,right=r.x;
+    for(int y=r.y;y<r.y+r.h;++y) for(int x=r.x;x<r.x+r.w;++x) {
+        if(!fb->pixels[((size_t)y*fb->width+x)*4]) continue;
+        if(x<left) left=x;
+        if(x>=right) right=x+1;
+    }
+    return (rmgui_rect_t){left,r.y,right>left?right-left:0,r.h};
+}
+static int check_centered(const rmgui_fb_t *fb,rmgui_rect_t cell) {
+    rmgui_rect_t ink=ink_span(fb,cell);
+    if(ink.w<=0 || ink.x!=cell.x+(cell.w-ink.w)/2)
+        fprintf(stderr,"datepicker: cell (%d, %d, %d, %d), ink [%d, %d)\n",
+            cell.x,cell.y,cell.w,cell.h,ink.x,ink.x+ink.w);
+    CHECK(ink.w>0 && ink.x==cell.x+(cell.w-ink.w)/2);
+    return ink.w;
+}
+static void centered_painting(rmgui_font_t *font,rmgui_style_ext_resolved_t *style,
+    rmgui_fb_t *cpu,rmgui_fb_t *target,rmgui_fb_t *replay,const char *ascii) {
+    static const char overhang[]="j   ";
+    static const char *const days[]={"Su","Mo",overhang,"We","Th","Fr","Sa"};
+    const rmgui_color_t black={0,0,0,255},white={255,255,255,255};
+    const int scale=125,px=(16*scale+50)/100,pen=100;
+    rmgui_rect_t canvas={0,0,cpu->width,cpu->height};
+    rmgui_rect_t bounds={5,5,(273*scale+50)/100,(229*scale+50)/100};
+    rmgui_datepicker_config_t c=config();
+    rmgui_datepicker_t s;
+    rmgui_datepicker_layout_t l;
+    size_t bytes=(size_t)canvas.w*canvas.h*4;
+    for(size_t i=0;i<9;++i) style->properties[i].color=
+        i==1 || i==3 || i==4 || i==8 ? white : black;
+    c.align=RMGUI_DATEPICKER_ALIGN_CENTER;
+    c.weekdays=days;
+    CHECK(!rmgui_datepicker_init(&s,&c));
+    rmgui_fb_clear(cpu,black);
+    rmgui_font_draw(font,cpu,canvas,pen,0,overhang,sizeof overhang-1,px,white);
+    rmgui_rect_t reference=ink_span(cpu,canvas);
+    CHECK(reference.w>0 && reference.x<pen);
+
+    for(int zoom=0;zoom<3;++zoom) {
+        CHECK(!rmgui_datepicker_zoom(&s,(rmgui_datepicker_zoom_t)zoom));
+        CHECK(!rmgui_datepicker_layout(&s,bounds,&l));
+        rmgui_fb_clear(cpu,black);
+        rmgui_datepicker_paint(cpu,font,style,px,&s,&l,canvas);
+        check_centered(cpu,l.previous);
+        check_centered(cpu,l.next);
+        for(int i=0;i<6;++i) check_centered(cpu,l.time[i]);
+        for(int i=0;i<(zoom==RMGUI_DATEPICKER_MONTH?42:12);++i)
+            check_centered(cpu,l.cells[i]);
+        if(zoom==RMGUI_DATEPICKER_MONTH) {
+            rmgui_rect_t month=l.title,year=l.title;
+            month.w=l.title.w*2/3; year.x+=month.w; year.w-=month.w;
+            check_centered(cpu,month);
+            check_centered(cpu,year);
+            for(int i=0;i<6;++i) check_centered(cpu,l.weeks[i]);
+            for(int i=0;i<7;++i) check_centered(cpu,l.weekdays[i]);
+            rmgui_rect_t w=l.weekdays[2];
+            CHECK(w.w%2 && check_centered(cpu,w)==reference.w);
+            rmgui_fb_clear(target,black); rmgui_fb_clear(replay,black);
+            s.config.align=RMGUI_DATEPICKER_ALIGN_START;
+            rmgui_datepicker_paint(target,font,style,px,&s,&l,w);
+            rmgui_font_draw(font,replay,w,w.x+2,w.y+(w.h-px)/2,
+                overhang,sizeof overhang-1,px,white);
+            CHECK(!memcmp(target->pixels,replay->pixels,bytes));
+            s.config.align=RMGUI_DATEPICKER_ALIGN_CENTER;
+        } else {
+            check_centered(cpu,l.title);
+        }
+        rmgui_rect_t clips[]={canvas,{l.previous.x+l.previous.w/2,bounds.y+4,bounds.w-60,bounds.h-29}};
+        for(size_t i=0;i<sizeof clips/sizeof clips[0];++i) {
+            rmgui_draw_stream_t stream={.commands=commands,.command_capacity=8192,
+                .resources=resources,.resource_capacity=128,.payload=payload.bytes,
+                .payload_capacity=sizeof payload.bytes};
+            rmgui_target_t t=rmgui_target_record(&stream,canvas.w,canvas.h),ct=rmgui_target_cpu(target);
+            if(zoom==RMGUI_DATEPICKER_MONTH && i==0) {
+                guard=1;
+                rmgui_datepicker_paint_to(&t,font,style,px,&s,&l,canvas);
+                CHECK(stream.status==RMGUI_TARGET_REFUSED);
+                CHECK(!strcmp(stream.operation,"glyph coverage not prepared"));
+                rmgui_target_discard(&stream);
+                guard=0;
+                t=rmgui_target_record(&stream,canvas.w,canvas.h);
+            }
+            CHECK(!rmgui_font_prepare_to(font,&t,ascii,95,px));
+            rmgui_fb_clear(target,black); rmgui_fb_clear(replay,black);
+            guard=1;
+            rmgui_datepicker_paint_to(&ct,font,style,px,&s,&l,clips[i]);
+            rmgui_datepicker_paint_to(&t,font,style,px,&s,&l,clips[i]);
+            CHECK(stream.status==RMGUI_TARGET_OK);
+            CHECK(rmgui_target_submit(&stream,replay,NULL,0)==RMGUI_TARGET_OK);
+            guard=0;
+            CHECK(!memcmp(target->pixels,replay->pixels,bytes));
+            if(i==0) {
+                CHECK(!memcmp(cpu->pixels,target->pixels,bytes));
+            } else {
+                for(int y=0;y<canvas.h;++y) for(int x=0;x<canvas.w;++x) {
+                    size_t off=((size_t)y*canvas.w+x)*4;
+                    int inside=x>=clips[i].x && x<clips[i].x+clips[i].w &&
+                        y>=clips[i].y && y<clips[i].y+clips[i].h;
+                    const void *expected=inside ? (const void *)(cpu->pixels+off) : &black;
+                    CHECK(!memcmp(target->pixels+off,expected,4));
+                }
+            }
+        }
+    }
+}
+
 static void painting(const char *path) {
     FILE *fp=fopen(path,"rb"); CHECK(fp && !fseek(fp,0,SEEK_END)); long len=ftell(fp); CHECK(len>0 && !fseek(fp,0,SEEK_SET));
     unsigned char *data=malloc((size_t)len); CHECK(data && fread(data,1,(size_t)len,fp)==(size_t)len && !fclose(fp));
@@ -247,26 +356,7 @@ static void painting(const char *path) {
         guard=0;
         for(size_t i=0;i<351*297*4;++i) digest=(digest^cpu.pixels[i])*16777619u;
     }
-    /* CENTER: labels sit centred in their own rect; target/record parity holds. */
-    c.align=RMGUI_DATEPICKER_ALIGN_CENTER; c.mode=RMGUI_DATEPICKER_SINGLE;
-    CHECK(!rmgui_datepicker_init(&s,&c)); CHECK(!rmgui_datepicker_layout(&s,(rmgui_rect_t){0,0,351,297},&l));
-    {
-        rmgui_draw_stream_t stream={.commands=commands,.command_capacity=8192,.resources=resources,.resource_capacity=128,.payload=payload.bytes,.payload_capacity=sizeof payload.bytes};
-        rmgui_target_t t=rmgui_target_record(&stream,351,297),ct=rmgui_target_cpu(&target);
-        rmgui_rect_t clip={0,0,351,297}, w=l.weekdays[2];
-        int lo=INT_MAX,hi=-1; rmgui_color_t bg;
-        CHECK(!rmgui_font_prepare_to(&font,&t,ascii,95,14));
-        rmgui_fb_clear(&target,(rmgui_color_t){1,2,3,255}); rmgui_fb_clear(&replay,(rmgui_color_t){1,2,3,255});
-        rmgui_datepicker_paint_to(&ct,&font,&style,14,&s,&l,clip);
-        rmgui_datepicker_paint_to(&t,&font,&style,14,&s,&l,clip); CHECK(stream.status==RMGUI_TARGET_OK);
-        CHECK(rmgui_target_submit(&stream,&replay,NULL,0)==RMGUI_TARGET_OK);
-        CHECK(!memcmp(target.pixels,replay.pixels,351*297*4));
-        memcpy(&bg,target.pixels+((size_t)w.y*351+(size_t)w.x)*4,4);
-        for(int y=w.y;y<w.y+w.h;++y) for(int x=w.x;x<w.x+w.w;++x)
-            if(memcmp(target.pixels+((size_t)y*351+(size_t)x)*4,&bg,4)) { if(x<lo) lo=x; if(x>hi) hi=x; }
-        CHECK(hi>=lo);
-        CHECK(abs((lo-w.x)-(w.x+w.w-1-hi))<=2);
-    }
+    centered_painting(&font,&style,&cpu,&target,&replay,ascii);
     /* Bounded target refusal is latched, not an allocation fallback. */
     rmgui_draw_stream_t small={0}; rmgui_target_t tiny=rmgui_target_record(&small,351,297);
     guard=1;
@@ -279,6 +369,6 @@ int main(int argc,char **argv) {
     int dig=argc>1 && !strcmp(argv[1],"--digest"); const char *font=argc>1+dig?argv[1+dig]:"assets/fonts/NotoSans-Regular.ttf";
     exhaustive(); refusals(); interactions(); accessibility(); painting(font);
     if(dig) printf("digest=%08x\n",digest);
-    else puts("datepicker: Gregorian/ISO 1900..2400, seven week starts, limits, ranges, disabled dates, zoom, input, time, accessibility, allocation guards, CPU/target/record parity PASS");
+    else puts("datepicker: Gregorian/ISO 1900..2400, seven week starts, limits, ranges, disabled dates, zoom, input, time, accessibility, ink centering, allocation guards, CPU/target/record parity PASS");
     return 0;
 }

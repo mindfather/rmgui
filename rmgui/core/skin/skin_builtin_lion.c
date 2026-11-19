@@ -105,7 +105,9 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
         *w = 64; *h = 22; *ix = 18; *iy = 4;
     } else if (e->target == RMGUI_SKIN_TARGET_CHOICE) {
-        *w = *h = 13; *ix = *iy = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 3;
+        *w = *h = 13;
+        *ix = *iy = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 3;
+        if (sk_global_choice_mark(e->part)) { *w = *h = 16; *ix = *iy = 0; }
     } else if (e->target == RMGUI_SKIN_TARGET_SLIDER) {
         *w = 24; *h = 4; *ix = *iy = 1;
         if (e->part == RMGUI_SKIN_PART_THUMB) { *w = *h = 12; *ix = *iy = 5; }
@@ -229,17 +231,32 @@ static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e)
 static void choice_mark(rmgui_fb_t *fb, const rmgui_skin_t *e,
                         const sk_material_palette_t *p)
 {
-    int x, y;
     rmgui_rect_t r = e->source;
-    rmgui_color_t ink = e->states & GD ? p->muted : p->foreground;
-    if (!(e->states & GS)) return;
-    for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
-        int u = x * 13 / r.w, v = y * 13 / r.h;
-        int on = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ?
-            (u - 6) * (u - 6) + (v - 6) * (v - 6) <= 5 :
-            ((u >= 3 && u <= 5 && v - u >= 2 && v - u <= 3) ||
-             (u >= 5 && u <= 10 && u + v >= 13 && u + v <= 14));
-        if (on) sk_put(fb, r.x + x, r.y + y, ink);
+    int disabled = (e->states & GD) != 0;
+    rmgui_color_t ink = disabled ? p->muted : p->foreground;
+    if (e->part == RMGUI_SKIN_PART_CHECK_MARK) {
+        sk_rounded_angle(fb, r, sk_point(r, 16, 35), sk_point(r, 27, 48),
+            sk_point(r, 50, 15), r.w * 6656, ink);
+        return;
+    }
+    /* A centered blue bead with a dark centre and an offset gel highlight.
+     * Distances use sixteenths of a pixel, including the half-pixel rim. */
+    int radius = 4 * r.w;
+    rmgui_color_t core = blend(ink, p->accent, 48);
+    for (int y = 0; y < r.h; ++y) for (int x = 0; x < r.w; ++x) {
+        int dx = (2 * x + 1 - r.w) * 8, dy = (2 * y + 1 - r.h) * 8;
+        int d = (int)sk_isqrt((unsigned)(dx * dx + dy * dy));
+        int coverage = sk_clamp((radius + 8 - d) * 255 / 16, 0, 255);
+        if (coverage == 0) continue;
+        rmgui_color_t c = ink;
+        if (!disabled) {
+            int h = dy + radius / 2;
+            int shine = (int)sk_isqrt((unsigned)(dx * dx + 2 * h * h));
+            c = blend(core, p->accent, sk_clamp(d * 384 / radius - 120, 0, 256));
+            c = blend(c, p->background, sk_clamp(152 - shine * 256 / radius, 0, 152));
+        }
+        c.a = (uint8_t)((c.a * coverage + 127) / 255);
+        sk_put(fb, r.x + x, r.y + y, c);
     }
 }
 
@@ -377,6 +394,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     }
     
     p = context->palette;
+    if (sk_global_choice_mark(e->part)) { choice_mark(fb, e, &p); return 0; }
     s = (sk_material_spec_t){e->tier_percent, 0, 0, radius(e),
         sk_px(1, e->tier_percent), sk_px(4, e->tier_percent), e->states,
         SK_MATERIAL_CORNERS_ALL, 0, 0};
@@ -449,20 +467,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         s.states |= GS;
         s.rounded_corners = SK_MATERIAL_CORNER_TR | SK_MATERIAL_CORNER_BR;
         if (rmgui__skin_aqua_capsule(fb, well, &p, &s) != 0) return -1;
-        {
-            int x, y, unit = sk_px(1, e->tier_percent);
-            int cx = r.x + r.w - sk_px(9, e->tier_percent);
-            int cy = r.y + r.h / 2 - sk_px(6, e->tier_percent);
-            rmgui_color_t ink = e->states & GD ? p.muted : p.foreground;
-            for (y = 0; y < 3 * unit; ++y) for (x = -y; x <= y; ++x)
-                sk_put(fb, cx + x, cy + y, ink);
-            cy = r.y + r.h / 2 - unit;
-            for (y = 0; y < 3 * unit; ++y)
-                for (x = -(3 * unit - 1 - y); x <= 3 * unit - 1 - y; ++x)
-                    sk_put(fb, cx + x, cy + y, ink);
-        }
     }
-    if (e->target == RMGUI_SKIN_TARGET_CHOICE) choice_mark(fb, e, &p);
     if (e->target == RMGUI_SKIN_TARGET_PROGRESS && e->part == RMGUI_SKIN_PART_FILL) {
         int x, y, period = sk_px(12, e->tier_percent);
         for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x)

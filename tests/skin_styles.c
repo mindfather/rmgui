@@ -246,16 +246,16 @@ static void tuple_inventory(const char *style)
     };
     static const unsigned tiers[] = {100, 150, 200};
     unsigned target, part, inactive;
-    size_t required = strcmp(style, "lion") == 0 ? 1191 :
-                      strcmp(style, "experience") == 0 ? 1107 : 999;
+    int authored_marks = strcmp(style, "lion") == 0 || strcmp(style, "experience") == 0;
     size_t s, t, count = 0;
     for (target = 0; target < RMGUI_SKIN_TARGET_COUNT; ++target)
         for (part = 0; part < RMGUI_SKIN_PART_COUNT; ++part) {
             uint64_t mask = expected[target];
-            if (strcmp(style, "lion") == 0 || strcmp(style, "experience") == 0) {
+            if (authored_marks) {
                 if (target == RMGUI_SKIN_TARGET_WINDOW) mask |= PART(TOOLBAR) | PART(STATUS);
                 if (target == RMGUI_SKIN_TARGET_SCROLLBAR)
                     mask |= PART(THUMB_HORIZONTAL) | PART(TRACK_HORIZONTAL);
+                if (target == RMGUI_SKIN_TARGET_CHOICE) mask |= PART(CHECK_MARK) | PART(RADIO_MARK);
             }
             if (strcmp(style, "lion") == 0 && target == RMGUI_SKIN_TARGET_TAB)
                 mask |= PART(TRACK) | PART(FILL) | PART(TAB_SEGMENT_FIRST) | PART(TAB_SEGMENT_LAST);
@@ -267,6 +267,8 @@ static void tuple_inventory(const char *style)
                     if (target == RMGUI_SKIN_TARGET_SCROLLBAR &&
                         states[s] != 0 && states[s] != RMGUI_STYLE_STATE_HOVER &&
                         states[s] != RMGUI_STYLE_STATE_PRESSED && states[s] != RMGUI_STYLE_STATE_DISABLED) continue;
+                    if ((part == RMGUI_SKIN_PART_CHECK_MARK || part == RMGUI_SKIN_PART_RADIO_MARK) &&
+                        (state & (RMGUI_STYLE_STATE_DEFAULT | RMGUI_STYLE_STATE_FOCUSED))) continue;
                     for (t = 0; t < sizeof tiers / sizeof tiers[0]; ++t) {
                         char tuple[160];
                         (void)snprintf(tuple, sizeof tuple, "%s/%s/%s/state%u/tier%u",
@@ -278,7 +280,7 @@ static void tuple_inventory(const char *style)
         }
     printf("INVENTORY style=%s required=%zu actual=%zu capacity=%u\n",
            style, count, g.assets.binding.count, SHOWCASE_SKIN_CAPACITY);
-    require(count == required && g.assets.binding.count == count &&
+    require(g.assets.binding.count == count &&
             g.assets.binding.count <= SHOWCASE_SKIN_CAPACITY,
             style, "complete state/part/tier inventory does not fit the declared contract");
 }

@@ -48,8 +48,11 @@ and indicator strokes round at `scale_percent` (1..400); the resolved
 metrics are not scaled again. Writes only inside rect ∩ clip.
 CHOICE/INDICATOR replaces checkbox chrome; radios first consult
 CHOICE/RADIO_INDICATOR, then the shared CHOICE/INDICATOR when absent.
-Missing skins retain the complete procedural indicator; selected marks
-and labels remain element-owned.
+On a selected option, CHOICE/CHECK_MARK and CHOICE/RADIO_MARK may
+independently replace the procedural `mark` in the same indicator box.
+If the mark part for the current state is absent, the procedural mark
+remains, even when the indicator itself is skinned. Labels remain
+element-owned. Marks do not change layout, hit areas, or input behavior.
 NULL fb/rs or invalid scale paints nothing; NULL label/font omits text.
 
 ## `rmgui_choice_indicator_rect`

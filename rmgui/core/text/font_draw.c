@@ -689,6 +689,85 @@ static uint32_t recorded_glyph(font_state_t *state, const rmgui_target_t *target
     return id;
 }
 
+static const rmgui_fb_t *image_for_step(const font_state_t *, const unsigned char *,
+    const rmgui_font_step_t *, int font_px, int face_height, rmgui_rect_t *fit);
+
+static int ink_column(const unsigned char *coverage, size_t stride, int height)
+{
+    for (int row = 0; row < height; ++row)
+        if (coverage[(size_t)row * stride] != 0)
+            return 1;
+    return 0;
+}
+
+/* Boxes include zero-coverage edge columns. Only examine columns that
+ * could enlarge the run's half-open ink interval. */
+static void grow_ink(long long x, const unsigned char *coverage, int width,
+    int height, size_t stride, long long *left, long long *right)
+{
+    for (int col = 0; col < width && x + col < *left; ++col)
+        if (ink_column(coverage + col, stride, height)) {
+            *left = x + col;
+            break;
+        }
+    for (int col = width; col > 0 && x + col > *right; --col)
+        if (ink_column(coverage + col - 1, stride, height)) {
+            *right = x + col;
+            break;
+        }
+}
+
+static uint16_t step_glyph(const rmgui_font_face_t *face, unsigned slot)
+{
+    return slot >= RMGUI_FONT_GLYPH_TOKEN ?
+        (uint16_t)(slot - RMGUI_FONT_GLYPH_TOKEN) : face->slots[slot].glyph;
+}
+
+static int centered_pen(font_state_t *state, rmgui_target_t *target,
+    rmgui_font_shaper_t shaper, int px, int face_height, int cell_x, int cell_w,
+    long long *origin)
+{
+    long long pen = 0, left = LLONG_MAX, right = LLONG_MIN;
+    rmgui_font_step_t step;
+    while (rmgui__font_shaper_step(&shaper, &step)) {
+        if (step.slot == RMGUI_FONT_ZERO_TOKEN)
+            continue;
+        rmgui_rect_t fit;
+        if (state->image && image_for_step(state, shaper.bytes, &step, px, face_height, &fit)) {
+            long long x = pen + fit.x;
+            if (x < left) left = x;
+            if (x + fit.w > right) right = x + fit.w;
+        } else if (target->kind == RMGUI_TARGET_CPU) {
+            const cached_glyph_t *g = glyph_get(state, step_glyph(shaper.face, step.slot), px);
+            if (g != NULL && g->width && g->height) {
+                const unsigned char *coverage = g->standalone ? g->standalone :
+                    atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
+                grow_ink(pen + g->xoff, coverage, g->width, g->height,
+                    g->standalone ? g->width : PAGE_W, &left, &right);
+            }
+        } else {
+            uint32_t id = recorded_glyph(state, target, step_glyph(shaper.face, step.slot), px);
+            if (id == UINT32_MAX) {
+                rmgui_target_refuse(target, "glyph coverage not prepared");
+                return 0;
+            }
+            const rmgui_draw_stream_t *s = target->destination.record;
+            const rmgui_draw_resource_t *g = &s->resources[id];
+            if (g->width && g->height)
+                grow_ink(pen + g->xoff, s->payload + g->offset, g->width, g->height,
+                    (size_t)g->stride, &left, &right);
+        }
+        if (pen > LLONG_MAX / 2 - step.advance)
+            break;
+        pen += step.advance;
+    }
+    if (left != LLONG_MAX) {
+        long long slack = cell_w - (right - left);
+        *origin = cell_x + (slack - (slack % 2 < 0)) / 2 - left;
+    }
+    return 1;
+}
+
 static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t window,
                        const unsigned char *text, const rmgui_font_step_t *step,
                        int font_px, long long pen, long long top, int face_height, uint8_t alpha);
@@ -696,7 +775,7 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
 static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
                     rmgui_target_t *target, rmgui_rect_t clip,
                     int x, int y, const char *text, size_t length,
-                    int font_px, rmgui_color_t color)
+                    int font_px, rmgui_color_t color, int center_w)
 {
     rmgui_fb_t *fb = target != NULL && target->kind == RMGUI_TARGET_CPU
                          ? target->destination.cpu : NULL;
@@ -730,12 +809,12 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     shaper.metrics = metrics;
+    if (center_w > 0 && !centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen))
+        return;
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;
-        uint16_t glyph_index = step.slot >= RMGUI_FONT_GLYPH_TOKEN ?
-            (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN) :
-            face->slots[step.slot].glyph;
+        uint16_t glyph_index = step_glyph(face, step.slot);
         if (state->image != NULL &&
             paint_image(state, target, window, (const unsigned char *)text, &step, font_px,
                         pen, baseline - rmgui__font_round_float((float)face->ascent * scale),
@@ -785,7 +864,14 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
                         rmgui_rect_t clip, int x, int y, const char *text,
                         size_t length, int font_px, rmgui_color_t color)
 {
-    draw_to(font, NULL, target, clip, x, y, text, length, font_px, color);
+    draw_to(font, NULL, target, clip, x, y, text, length, font_px, color, 0);
+}
+
+void rmgui__font_draw_centered_to(rmgui_font_t *font, rmgui_target_t *target,
+    rmgui_rect_t clip, int cell_x, int cell_w, int y, const char *text,
+    size_t length, int font_px, rmgui_color_t color)
+{
+    draw_to(font, NULL, target, clip, cell_x, y, text, length, font_px, color, cell_w);
 }
 
 void rmgui_font_draw_with_metrics_to(rmgui_font_t *font,
@@ -793,7 +879,7 @@ void rmgui_font_draw_with_metrics_to(rmgui_font_t *font,
     int x, int y, const char *text, size_t length, int font_px,
     rmgui_color_t color)
 {
-    draw_to(font, metrics, target, clip, x, y, text, length, font_px, color);
+    draw_to(font, metrics, target, clip, x, y, text, length, font_px, color, 0);
 }
 
 void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
@@ -918,24 +1004,21 @@ static uint32_t step_codepoint(const unsigned char *text, const rmgui_font_step_
     return 0;
 }
 
-/* Paint the host's colour image for the step's codepoint, if it has one: fit
- * inside the codepoint's advance by the face's ascent-to-descent height,
- * aspect kept and centred, composited with the text colour's alpha only.
- * Returns 1 when it painted (or the clip or a record refusal consumed it). */
-static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t window,
-                       const unsigned char *text, const rmgui_font_step_t *step,
-                       int font_px, long long pen, long long top, int face_height, uint8_t alpha)
+/* Fit a colour image inside the advance and ascent-to-descent height. */
+static const rmgui_fb_t *image_for_step(const font_state_t *state,
+    const unsigned char *text, const rmgui_font_step_t *step,
+    int font_px, int face_height, rmgui_rect_t *fit)
 {
     uint32_t codepoint = step_codepoint(text, step);
     const rmgui_fb_t *image;
-    long long width, height, dest_w, dest_h, x, y;
+    long long width, height, dest_w, dest_h;
 
     if (codepoint == 0)
-        return 0;
+        return NULL;
     image = state->image(state->image_user, codepoint, font_px);
     if (image == NULL || image->pixels == NULL || image->width <= 0 || image->height <= 0 ||
         step->advance <= 0 || face_height <= 0)
-        return 0;
+        return NULL;
     width = image->width;
     height = image->height;
     /* min(advance / width, face_height / height) as one cross-multiplied choice. */
@@ -948,12 +1031,26 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
     }
     if (dest_w < 1) dest_w = 1;
     if (dest_h < 1) dest_h = 1;
-    x = pen + (step->advance - dest_w) / 2;
-    y = top + (face_height - dest_h) / 2;
+    *fit = (rmgui_rect_t){(step->advance - (int)dest_w) / 2,
+        (face_height - (int)dest_h) / 2, (int)dest_w, (int)dest_h};
+    return image;
+}
+
+/* Returns 1 when an image replaces the glyph, even if clipped or refused. */
+static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t window,
+                       const unsigned char *text, const rmgui_font_step_t *step,
+                       int font_px, long long pen, long long top, int face_height, uint8_t alpha)
+{
+    rmgui_rect_t rect;
+    const rmgui_fb_t *image = image_for_step(state, text, step, font_px, face_height, &rect);
+    if (image == NULL)
+        return 0;
+    long long x = pen + rect.x, y = top + rect.y;
     if (x < INT_MIN / 2 || x > INT_MAX / 2 || y < INT_MIN / 2 || y > INT_MAX / 2 ||
-        dest_w > INT_MAX / 2 || dest_h > INT_MAX / 2)
+        rect.w > INT_MAX / 2 || rect.h > INT_MAX / 2)
         return 1;
-    rmgui_rect_t rect = {(int)x, (int)y, (int)dest_w, (int)dest_h};
+    rect.x = (int)x;
+    rect.y = (int)y;
     rmgui_fb_composite_to(target, image, (rmgui_rect_t){0, 0, image->width, image->height},
         rect,
         (rmgui_rect_t){window.left, window.top, window.right - window.left,

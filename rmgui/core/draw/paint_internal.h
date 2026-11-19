@@ -30,6 +30,10 @@ void rmgui__paint_rule_to(rmgui_target_t *, int, int, int, int,
 void rmgui__paint_outline_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
                              rmgui_color_t);
 
+/* Center horizontal glyph coverage in the cell, independent of its clip. */
+void rmgui__font_draw_centered_to(rmgui_font_t *, rmgui_target_t *, rmgui_rect_t clip,
+    int cell_x, int cell_w, int y, const char *, size_t, int font_px, rmgui_color_t);
+
 /* 1 when (x, y) lies inside the half-open rect `r`, else 0. */
 static inline int rmgui__paint_contains(rmgui_rect_t r, int x, int y)
 {

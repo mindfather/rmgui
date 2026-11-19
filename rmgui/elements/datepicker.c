@@ -1,5 +1,5 @@
 #include "datepicker.h"
-#include "paint.h"
+#include "paint_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -465,14 +465,17 @@ static void text(rmgui_target_t *t,rmgui_font_t *f,rmgui_rect_t r,rmgui_rect_t c
                  const char *str,int px,rmgui_color_t c,rmgui_datepicker_align_t align)
 {
     int64_t x, y;
+    size_t len;
     if(!f || !str || r.w<=0 || r.h<=0) return;
     x=(int64_t)r.x+2; y=(int64_t)r.y+(r.h-px)/2;
-    if(align==RMGUI_DATEPICKER_ALIGN_CENTER)
-        x=(int64_t)r.x+((int64_t)r.w-rmgui_font_measure(f,str,strlen(str),px))/2;
-    if(x>INT_MAX) x=INT_MAX;
-    if(x<INT_MIN) x=INT_MIN;
     if(y<INT_MIN) y=INT_MIN;
-    rmgui_paint_text_to(t,f,r,clip,(int)x,(int)y,str,strlen(str),px,c);
+    len=strlen(str);
+    if(align==RMGUI_DATEPICKER_ALIGN_CENTER) {
+        rmgui__font_draw_centered_to(f,t,rmgui_rect_intersect(r,clip),r.x,r.w,(int)y,str,len,px,c);
+        return;
+    }
+    if(x>INT_MAX) x=INT_MAX;
+    rmgui_paint_text_to(t,f,r,clip,(int)x,(int)y,str,len,px,c);
 }
 void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
     const rmgui_style_ext_resolved_t *style,int px,const rmgui_datepicker_t *s,

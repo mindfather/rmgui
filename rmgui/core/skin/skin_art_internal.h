@@ -3,6 +3,7 @@
 
 #include "skin.h"
 #include "draw.h"
+#include "scroll.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -132,6 +133,20 @@ static inline rmgui_draw_point_t sk_point(rmgui_rect_t r, int fx, int fy)
     return p;
 }
 
+/* Two rounded strokes meeting at the same vertex, on transparent artwork. */
+static inline void sk_rounded_angle(rmgui_fb_t *fb, rmgui_rect_t r,
+    rmgui_draw_point_t start, rmgui_draw_point_t elbow, rmgui_draw_point_t end,
+    int32_t width, rmgui_color_t ink)
+{
+    rmgui_draw_aa_line(fb, r, start, elbow, width, RMGUI_DRAW_CAP_ROUND, ink, RMGUI_DRAW_MODE_OVER);
+    rmgui_draw_aa_line(fb, r, elbow, end, width, RMGUI_DRAW_CAP_ROUND, ink, RMGUI_DRAW_MODE_OVER);
+}
+
+static inline int sk_global_choice_mark(unsigned part)
+{
+    return part == RMGUI_SKIN_PART_CHECK_MARK || part == RMGUI_SKIN_PART_RADIO_MARK;
+}
+
 static inline void sk_draw_glyph(rmgui_fb_t *fb, rmgui_rect_t r, int art,
                           rmgui_color_t ink, int tier)
 {
@@ -187,6 +202,9 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
     G_PART(SLIDER, THUMB, G_ALL, 0),
     G_PART(CHOICE, INDICATOR, G_ALL, 0),
     G_PART(CHOICE, RADIO_INDICATOR, G_ALL, 0),
+    /* Selected marks have no perimeter: hover and press resolve to their own mark. */
+    G_PART(CHOICE, CHECK_MARK, GS | GH | GP | GD, 0),
+    G_PART(CHOICE, RADIO_MARK, GS | GH | GP | GD, 0),
     G_PART(LIST_ROW, FACE, G_ALL, 0),
     G_PART(TEXT_FIELD, FACE, G_ALL, 0),
     G_PART(TAB, FACE, G_ALL, 0),
@@ -316,7 +334,7 @@ static inline void sk_global_geometry(const sk_global_style_t *s, int skin, rmgu
     *h = s->height;
     *ix = *iy = radius > s->border ? radius : s->border;
     if (sk_global_arrow(e->part)) {
-        *w = *h = 18;
+        *w = *h = skin >= SK_EXPERIENCE ? RMGUI_SCROLL_BAR_WIDTH : 18;
         *ix = *iy = 0;
     } else if (sk_global_caption(e->part) || sk_global_glyph(e->part)) {
         *w = *h = s->caption;
@@ -378,7 +396,8 @@ static inline int sk_global_part_enabled(const sk_global_part_t *part, int skin)
 {
     if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS ||
          part->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL ||
-         part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL) &&
+         part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ||
+         sk_global_choice_mark(part->part)) &&
         skin != SK_LION && skin != SK_EXPERIENCE) return 0;
     return part->target != RMGUI_SKIN_TARGET_TAB ||
         part->part == RMGUI_SKIN_PART_FACE || skin == SK_LION;
@@ -546,10 +565,39 @@ static inline void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_sk
         }
 }
 
+/* Mirror or transpose an upright arrow about the exact centre of its tile. */
+static inline rmgui_draw_point_t sk_arrow_point(rmgui_rect_t r, unsigned part, int x, int y)
+{
+    if (part == RMGUI_SKIN_PART_ARROW_DOWN) return sk_point(r, x, 64 - y);
+    if (part == RMGUI_SKIN_PART_ARROW_LEFT) return sk_point(r, y, x);
+    if (part == RMGUI_SKIN_PART_ARROW_RIGHT) return sk_point(r, 64 - y, x);
+    return sk_point(r, x, y);
+}
+
+static inline void sk_smooth_scroll_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e,
+    rmgui_color_t ink)
+{
+    rmgui_rect_t r = e->source;
+    unsigned part = e->part;
+    if (skin == SK_EXPERIENCE) {
+        rmgui_draw_point_t points[] = {sk_arrow_point(r, part, 32, 21),
+            sk_arrow_point(r, part, 16, 43), sk_arrow_point(r, part, 48, 43)};
+        rmgui_draw_aa_polygon(fb, r, points, 3, ink, RMGUI_DRAW_MODE_OVER);
+    } else {
+        int32_t width = r.w * (skin == SK_LION ? 5376 : 6400);
+        sk_rounded_angle(fb, r, sk_arrow_point(r, part, 17, 39),
+            sk_arrow_point(r, part, 32, 25), sk_arrow_point(r, part, 47, 39), width, ink);
+    }
+}
+
 static inline void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
     int x, y;
+    if (skin >= SK_EXPERIENCE) {
+        sk_smooth_scroll_arrow(skin, fb, e, sk_grey(255, 255));
+        return;
+    }
     for (y = 0; y < r.h; ++y)
         for (x = 0; x < r.w; ++x) {
             int lx = x * 18 / r.w, ly = y * 18 / r.h;
@@ -577,15 +625,8 @@ static inline void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_sk
                 on = (ly >= 4 && ly <= 9 && dx <= (ly - 4) / 2 * 2 + 1) ||
                      (ly >= 9 && ly <= 13 && dx <= 1);
                 break;
-            case SK_EXPERIENCE:
-                on = dx <= 4 && ly >= 5 + dx && ly <= 6 + dx;
-                break;
             default:
-                on = dx + (ly > 6 ? ly - 6 : 6 - ly) <= 1 ||
-                     (lx >= 5 && lx <= 7 && ly >= 8 && ly <= 10 &&
-                      (lx == 6 || ly == 9)) ||
-                     (lx >= 11 && lx <= 13 && ly >= 8 && ly <= 10 &&
-                      (lx == 12 || ly == 9));
+                on = 0;
                 break;
             }
             if (on)

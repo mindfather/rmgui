@@ -27,6 +27,11 @@ Inputs are borrowed only during this call. No I/O or global style mutation.
 Resolve using matching snapshot role colours; metric-only edits may reuse
 artwork. Role edits require an explicitly created replacement owner.
 
+Lion and Experience keep the indicator chrome and selected marks in separate
+parts, rasterized with antialiasing at each generated tier. With Aqua, Lion
+uses a dark check and shaded blue radio dot; with Aero, Experience uses a
+slate-blue check and dot. Other built-ins keep the procedural selected marks.
+
 ## `rmgui_skin_builtin_create_scaled`
 
 * As rmgui_skin_builtin_create, except that for scale_percent in 50..400 the

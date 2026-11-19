@@ -32,6 +32,15 @@ Nonzero disables a date. Must be deterministic and not mutate the picker.
 
 0..86399, independent of date; spinner wraps each part
 
+## `rmgui_datepicker_config_t.align`
+
+Zero/default `START` places the text origin two pixels from the left of
+each caption rectangle. `CENTER` centers the horizontal glyph ink, not
+the text advance, in that same rectangle before clipping. An odd spare
+pixel falls on the right. A color image substituted by the font counts
+by its fitted rectangle. Both modes clip to the caption and paint clip
+without changing layout, hit targets or navigation.
+
 ## `rmgui_datepicker_t.hover`, `rmgui_datepicker_t.pressed`
 
 -1 means none

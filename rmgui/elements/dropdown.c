@@ -450,14 +450,58 @@ static void stroke_rect(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
     }
 }
 
-/* The downward chevron whose lower vertex is (cx, cy + 1). */
-static void paint_chevron(rmgui_target_t *fb, int cx, int cy, rmgui_rect_t clip,
-                          rmgui_color_t color)
+static void paint_chevron(rmgui_target_t *fb, rmgui_rect_t slot,
+                          rmgui_rect_t clip, rmgui_color_t color)
 {
-    int i;
-    for (i = 0; i < 4; ++i) {
-        rmgui__paint_rule_to(fb, cx - 3 + i, cy - 2 + i, 1, 1, clip, color);
-        rmgui__paint_rule_to(fb, cx + i, cy + 1 - i, 1, 1, clip, color);
+    enum { Q16 = 65536 };
+    clip = rmgui_rect_intersect(slot, clip);
+    if (clip.w <= 0 || clip.h <= 0 || color.a == 0)
+        return;
+
+    int64_t half_span = (int64_t)slot.w * (Q16 / 4);
+    int64_t half_height = (int64_t)slot.h * (Q16 / 2);
+    if (half_span > half_height)
+        half_span = half_height;
+    int64_t center = (int64_t)slot.x * Q16 + (int64_t)slot.w * (Q16 / 2);
+    int64_t top = (int64_t)slot.y * Q16 + half_height - half_span / 2;
+    int64_t reach = half_span > Q16 ? half_span : Q16;
+    if (center - reach < INT32_MIN || center + reach > INT32_MAX ||
+        top < INT32_MIN || top + half_span + Q16 > INT32_MAX)
+        return;
+
+    int32_t x = (int32_t)center, y = (int32_t)top;
+    int32_t span = (int32_t)half_span, depth = span / 2;
+    int32_t tip = y + span;
+    int middle = slot.w % 2;
+    rmgui_rect_t arm = {slot.x, slot.y, slot.w / 2, slot.h};
+
+    /* The arms extend past their clips so their cut edges do not affect
+     * coverage. Each pixel belongs to only one piece, including the joint. */
+    for (int side = -1; side <= 1; side += 2) {
+        rmgui_rect_t cut = rmgui_rect_intersect(clip, arm);
+        if (cut.w > 0) {
+            const rmgui_draw_point_t points[] = {
+                {x + side * span, y}, {x + side * (span - depth), y},
+                {x - side * Q16, tip - depth + Q16},
+                {x - side * Q16, tip + Q16}
+            };
+            rmgui_draw_aa_polygon_to(fb, cut, points, 4, color, RMGUI_DRAW_MODE_OVER);
+        }
+        arm.x += arm.w + middle;
+    }
+    if (middle) {
+        rmgui_rect_t cut = rmgui_rect_intersect(clip,
+            (rmgui_rect_t){slot.x + arm.w, slot.y, 1, slot.h});
+        if (cut.w > 0) {
+            /* A half-pixel center needs its own column and a flat inner join. */
+            int32_t base = depth + Q16 / 2;
+            if (base > span)
+                base = span;
+            const rmgui_draw_point_t points[] = {
+                {x - base, tip - base}, {x + base, tip - base}, {x, tip}
+            };
+            rmgui_draw_aa_polygon_to(fb, cut, points, 3, color, RMGUI_DRAW_MODE_OVER);
+        }
     }
 }
 
@@ -475,6 +519,12 @@ void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
         return;
     content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
+    rmgui_rect_t slot = content;
+    slot.w = rs->chevron_width > 0 ? rs->chevron_width : 0;
+    if (slot.w > content.w)
+        slot.w = content.w;
+    content.w -= slot.w;
+    slot.x += content.w;
     if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
                           rs->skin_origin_x, rs->skin_origin_y)) {
@@ -483,11 +533,10 @@ void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     }
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
-                content.w - rs->chevron_width,
-                rmgui_rect_intersect(bound, content), rmgui__skin_label_ink(rs,
-                    RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE, rs->states));
-    paint_chevron(fb, content.x + content.w - 3, rect.y + rect.h / 2 - 1,
-                  bound, rs->chevron);
+                content.w, rmgui_rect_intersect(bound, content),
+                rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_DROPDOWN,
+                                      RMGUI_SKIN_PART_FACE, rs->states));
+    paint_chevron(fb, slot, bound, rs->chevron);
 }
 
 void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,

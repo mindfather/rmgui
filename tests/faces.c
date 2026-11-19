@@ -1277,6 +1277,146 @@ static void reference_over(uint8_t *px, rmgui_color_t c)
     px[3] = (uint8_t)(c.a + (inverse * px[3] + 127u) / 255u);
 }
 
+static const uint8_t *dropdown_pixel(const rmgui_fb_t *fb, int x, int y)
+{
+    return fb->pixels + ((size_t)y * fb->width + x) * RMGUI_FB_BYTES_PER_PIXEL;
+}
+
+static void check_dropdown_chevron(rmgui_fb_t *fb, uint8_t *before)
+{
+    const struct { int scale; rmgui_style_states_t states; } cases[] = {
+        {100, RMGUI_STYLE_STATE_NORMAL},
+        {125, RMGUI_STYLE_STATE_HOVER},
+        {150, RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED},
+        {150, RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED | RMGUI_STYLE_STATE_DISABLED}
+    };
+    const rmgui_color_t clear = {0};
+    rmgui_style_snapshot_t theme = *rmgui_style_builtin();
+    theme.colors.focus = (rmgui_color_t){210, 117, 56, 139};
+    theme.colors.border_strong = (rmgui_color_t){102, 150, 231, 182};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        rmgui_style_resolved_t rs;
+        const int scale = cases[i].scale;
+        const rmgui_style_states_t states = cases[i].states;
+        if (rmgui_style_resolve(&theme, RMGUI_STYLE_CLASS_DROPDOWN, states,
+                                14, scale, &rs) != 0) {
+            EXPECT(0, "dropdown resolve at %d%%, state %u", scale, (unsigned)states);
+            continue;
+        }
+        rmgui_rect_t slot = rmgui_paint_content_box(WIDGET,
+            rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, &rs));
+        slot.x += slot.w - rs.chevron_width;
+        slot.w = rs.chevron_width;
+        const rmgui_color_t ink = states & RMGUI_STYLE_STATE_DISABLED
+            ? theme.colors.border_strong : theme.colors.focus;
+        rs.background.a = rs.border.a = 0;
+        rmgui_fb_clear(fb, clear);
+        rmgui_dropdown_paint(fb, NULL, &rs, WIDGET, WIDGET, NULL);
+
+        int left = fb->width, right = -1, top = fb->height, bottom = -1;
+        int partial = 0, wrong_ink = 0, asymmetric = 0, outside = 0, peak = 0;
+        for (int y = 0; y < fb->height; ++y)
+            for (int x = 0; x < fb->width; ++x) {
+                const uint8_t *p = dropdown_pixel(fb, x, y);
+                if (p[3] == 0)
+                    continue;
+                if (p[3] > peak) peak = p[3];
+                if (x < slot.x || x >= slot.x + slot.w ||
+                    y < slot.y || y >= slot.y + slot.h) {
+                    ++outside;
+                    continue;
+                }
+                int mirror = slot.x + slot.w - 1 - (x - slot.x);
+                asymmetric += p[3] != dropdown_pixel(fb, mirror, y)[3];
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                if (y > bottom) bottom = y;
+                partial += p[3] < ink.a;
+                uint8_t expected[4] = {0};
+                reference_over(expected, (rmgui_color_t){ink.r, ink.g, ink.b, p[3]});
+                wrong_ink += p[3] > ink.a || memcmp(p, expected, sizeof expected) != 0;
+            }
+        EXPECT(!outside && !asymmetric,
+               "dropdown slot fit and symmetry at %d%%: %d outside, %d asymmetric",
+               scale, outside, asymmetric);
+        EXPECT(partial && !wrong_ink,
+               "dropdown single-layer AA ink at %d%%, state %u: %d partial, %d wrong, peak %d",
+               scale, (unsigned)states, partial, wrong_ink, peak);
+        int width = right - left + 1;
+        int joint = slot.x + slot.w / 2;
+        EXPECT(left + right + 1 == 2 * slot.x + slot.w &&
+               top + bottom + 1 == 2 * slot.y + slot.h &&
+               2 * width >= slot.w && 2 * width <= slot.w + 3 &&
+               top < bottom && !dropdown_pixel(fb, joint, top)[3] &&
+               dropdown_pixel(fb, joint, bottom)[3],
+               "dropdown measured downward chevron at %d%%: ink [%d,%d] to [%d,%d], slot %d,%d %dx%d",
+               scale, left, top, right, bottom, slot.x, slot.y, slot.w, slot.h);
+        snapshot(fb, before);
+
+        rmgui_rect_t clip = {joint, slot.y + slot.h / 2 - 1, slot.x + slot.w - joint, 2};
+        rmgui_fb_clear(fb, clear);
+        rmgui_dropdown_paint(fb, NULL, &rs, WIDGET, clip, NULL);
+        int wrong_clip = 0;
+        for (int y = 0; y < fb->height; ++y)
+            for (int x = 0; x < fb->width; ++x) {
+                int inside = x >= clip.x && x < clip.x + clip.w &&
+                             y >= clip.y && y < clip.y + clip.h;
+                const uint8_t *expected = inside
+                    ? before + ((size_t)y * fb->width + x) * RMGUI_FB_BYTES_PER_PIXEL
+                    : (const uint8_t[4]){0};
+                wrong_clip += memcmp(dropdown_pixel(fb, x, y), expected, 4) != 0;
+            }
+        EXPECT(!wrong_clip, "dropdown caller clip at %d%%", scale);
+
+        uint8_t replay[(size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL] = {0};
+        rmgui_fb_t recorded = {FB_W, FB_H, replay};
+        rmgui_draw_command_t commands[8];
+        union { rmgui_draw_point_t align; uint8_t bytes[128]; } payload;
+        rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 8,
+            .payload = payload.bytes, .payload_capacity = sizeof payload.bytes};
+        rmgui_target_t target = rmgui_target_record(&stream, FB_W, FB_H);
+        rmgui_dropdown_paint_to(&target, NULL, &rs, WIDGET, clip, NULL);
+        EXPECT(rmgui_target_submit(&stream, &recorded, NULL, 0) == RMGUI_TARGET_OK &&
+               !differs(fb, replay), "dropdown recorded clip parity at %d%%", scale);
+    }
+}
+
+static void check_dropdown_label(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_style_resolved_t rs;
+    const char *const labels[] = {"", "This dropdown label does not fit in the row", NULL};
+    resolve(RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, &rs);
+    int width = rmgui_font_measure(&g_font, labels[1], strlen(labels[1]), rs.font_px);
+    rmgui_paint_inset_t inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, &rs);
+    rmgui_size_t size = rmgui_dropdown_measure(&g_font, &rs, labels, 3);
+    int height = rs.line_height + 2 * inset.y;
+    EXPECT(size.w == width + rs.chevron_width + 2 * inset.x &&
+           size.h == (height > rs.min_height ? height : rs.min_height),
+           "dropdown measures the widest label plus the chevron slot");
+    rmgui_rect_t label = rmgui_paint_content_box(WIDGET, inset);
+    label.w -= rs.chevron_width;
+    EXPECT(width > label.w, "dropdown label fixture requires ellipsis");
+    rs.background.a = rs.border.a = rs.chevron.a = 0;
+    blank(fb);
+    rmgui_dropdown_paint(fb, &g_font, &rs, WIDGET, WIDGET, labels[1]);
+    EXPECT(painted_inside(fb, label) > 0 && painted_outside(fb, label) == 0,
+           "dropdown label ink is clipped before the chevron slot");
+
+    rmgui_rect_t narrow = WIDGET;
+    narrow.w = 2 * inset.x + 3;
+    rmgui_rect_t slot = rmgui_paint_content_box(narrow, inset);
+    rs.chevron.a = 255;
+    blank(fb);
+    rmgui_dropdown_paint(fb, NULL, &rs, narrow, narrow, NULL);
+    snapshot(fb, before);
+    EXPECT(painted_inside(fb, slot) > 0 && painted_outside(fb, slot) == 0,
+           "dropdown chevron fits when the content is narrower than the slot");
+    blank(fb);
+    rmgui_dropdown_paint(fb, &g_font, &rs, narrow, narrow, labels[1]);
+    EXPECT(!differs(fb, before), "dropdown paints no label when all content is the slot");
+}
+
 /* The half-open range [lo, lo + extent) clipped to [0, limit). */
 static void clip_range(long long lo, long long extent, int limit,
                        int *first, int *end)
@@ -1484,6 +1624,8 @@ int main(int argc, char **argv)
     check_choice_indicator(&fb);
     check_slider_ends();
     check_dropdown_outside_press();
+    check_dropdown_chevron(&fb, before);
+    check_dropdown_label(&fb, before);
     check_tab_home_end();
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();

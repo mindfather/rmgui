@@ -80,6 +80,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     e->tint_kind = RMGUI_SKIN_TINT_LITERAL;
     e->tint_role = 0;
     e->tint = sk_grey(255, 255);
+    if (sk_global_arrow(e->part)) { *ix = *iy = 0; return; }
     if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         if (sk_global_caption(e->part) || sk_global_glyph(e->part)) {
             *w = e->part == RMGUI_SKIN_PART_CLOSE ||
@@ -97,6 +98,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_CHOICE) {
         *w = *h = 13;
         *ix = *iy = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 2;
+        if (sk_global_choice_mark(e->part)) { *w = *h = 16; *ix = *iy = 0; }
     } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR) {
         int horizontal = e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ||
             e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL;
@@ -104,7 +106,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
             e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL;
         *w = horizontal && thumb ? 64 : 17;
         *h = !horizontal && thumb ? 64 : 17;
-        *ix = *iy = sk_global_arrow(e->part) ? 0 : 2;
+        *ix = *iy = 2;
     } else if (e->target == RMGUI_SKIN_TARGET_SLIDER) {
         *w = e->part == RMGUI_SKIN_PART_THUMB ? 12 : 16;
         *h = e->part == RMGUI_SKIN_PART_THUMB ? 20 : 4;
@@ -149,19 +151,27 @@ static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palet
                 (dx == -4 || dx == 2 || dy == -1 || dy == 4)) ||
                 (dx >= -1 && dx <= 4 && dy >= -4 && dy <= 1 &&
                 (dy == -4 || dx == 4));
-        else {
-            int a = e->part == RMGUI_SKIN_PART_ARROW_LEFT || e->part == RMGUI_SKIN_PART_ARROW_RIGHT;
-            int across = a ? dy : dx, along = a ? dx : dy;
-            if (e->part == RMGUI_SKIN_PART_ARROW_UP || e->part == RMGUI_SKIN_PART_ARROW_LEFT)
-                along = -along;
-            on = along >= -2 && along <= 1 && abs(across) <= 1 - along;
-            ink = e->states & GD ? p->muted : p->foreground;
-        }
         if (on) {
-            if (sk_global_glyph(e->part) && x + unit < r.w && y + unit < r.h)
+            if (x + unit < r.w && y + unit < r.h)
                 sk_put(fb, r.x + x + unit, r.y + y + unit, p->shadow);
             sk_put(fb, r.x + x, r.y + y, ink);
         }
+    }
+}
+
+static void choice_mark(rmgui_fb_t *fb, const rmgui_skin_t *e,
+                        const sk_material_palette_t *p)
+{
+    rmgui_rect_t r = e->source;
+    rmgui_color_t ink = p->muted;
+    if (!(e->states & GD)) ink = mix(ink, semantic(p, 220), 140);
+    if (e->part == RMGUI_SKIN_PART_CHECK_MARK) {
+        sk_rounded_angle(fb, r, sk_point(r, 18, 33), sk_point(r, 28, 46),
+            sk_point(r, 46, 18), r.w * 10240, ink);
+    } else {
+        rmgui_draw_point_t center = sk_point(r, 32, 32);
+        rmgui_draw_aa_line(fb, r, center, center, r.w * 28672,
+            RMGUI_DRAW_CAP_ROUND, ink, RMGUI_DRAW_MODE_OVER);
     }
 }
 
@@ -224,7 +234,12 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     (void)skin;
     
     p = context->palette;
-    if (sk_global_glyph(e->part) || sk_global_arrow(e->part)) { glyph(fb, e, &p); return 0; }
+    if (sk_global_choice_mark(e->part)) { choice_mark(fb, e, &p); return 0; }
+    if (sk_global_glyph(e->part)) { glyph(fb, e, &p); return 0; }
+    if (sk_global_arrow(e->part)) {
+        sk_smooth_scroll_arrow(SK_EXPERIENCE, fb, e, disabled ? p.muted : p.foreground);
+        return 0;
+    }
     if (e->part == RMGUI_SKIN_PART_SHADOW) {
         for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
             int ex = x < r.w - 1 - x ? x : r.w - 1 - x;

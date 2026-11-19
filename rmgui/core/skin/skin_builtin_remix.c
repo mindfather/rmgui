@@ -76,7 +76,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         (e->target == RMGUI_SKIN_TARGET_LIST_ROW) ||
         (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS));
     if (sk_global_glyph(e->part)) { sk_global_draw_glyph(skin, fb, e); return 0; }
-    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_EXPERIENCE, fb, e); return 0; }
+    if (sk_global_arrow(e->part)) { sk_global_draw_arrow(skin, fb, e); return 0; }
     if (content(e)) { paint_content(fb, e); return 0; }
     if (e->part == RMGUI_SKIN_PART_SHADOW) {
         for (y = 0; y < r.h; ++y)

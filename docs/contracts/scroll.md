@@ -100,6 +100,8 @@ states are selected per part. DECREMENT/INCREMENT skins replace the full
 arrow, including its glyph. ARROW_UP/DOWN/LEFT/RIGHT optionally overlay
 direction glyphs, selected by axis and decrement/increment. Procedural
 ink is drawn only when neither the full-arrow nor glyph skin is present.
+Lion, Experience, and Remix use centered, anti-aliased directional glyphs in
+each generated tier, including the endpoint-disabled state.
 Horizontal tracks/thumbs prefer TRACK_HORIZONTAL/THUMB_HORIZONTAL at the
 exact normalized state and nearest tier; absent art falls back to TRACK/
 THUMB. Directional declarations contain native horizontal source art:

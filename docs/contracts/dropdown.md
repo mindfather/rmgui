@@ -77,11 +77,13 @@ returns {0, 0}.
 
 ## `rmgui_dropdown_paint`
 
-Paints the closed row into `rect`: background, one-pixel border, `label` in
-`font` cut with "..." to the content box less `rs->chevron_width`, and the
-chevron in `rs->chevron`. No pixel outside the intersection of rect and clip
-is written. fb or rs NULL paints nothing; a NULL label paints as empty and
-a NULL font paints no label.
+Paints the closed row into `rect`: its face, `label` in `font` cut with
+"..." to the content area outside the trailing `rs->chevron_width` slot,
+and an antialiased downward chevron centered in that slot. The chevron
+scales with the available slot, uses `rs->chevron`, and is clipped to the
+slot and caller clip. Label ink cannot enter the slot. No pixel outside
+the intersection of `rect` and `clip` is written. NULL `fb` or `rs` paints
+nothing; a NULL label paints as empty and a NULL font paints no label.
 
 ## `rmgui_dropdown_option_states`
 

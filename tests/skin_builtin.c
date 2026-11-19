@@ -1005,6 +1005,168 @@ static void scroll_thumb_art(void)
         }
 }
 
+static int mark_ink_y(rmgui_rect_t mark, int x)
+{
+    unsigned weight = 0, moment = 0;
+    for (int y = 0; y < mark.h; ++y) {
+        unsigned a = actual.pixels[((size_t)(mark.y + y) * WIDTH + mark.x + x) * 4u + 3u];
+        weight += a;
+        moment += a * (unsigned)y;
+    }
+    CHECK(weight >= 128);
+    return (int)((moment + weight / 2) / weight);
+}
+
+static void selected_choice_marks(void)
+{
+    static const int scales[] = {100, 137, 200};
+    static const rmgui_style_scheme_t palettes[] = {RMGUI_STYLE_SCHEME_AERO, RMGUI_STYLE_SCHEME_AQUA};
+    static const rmgui_style_states_t selected_states[] = {GS, GS | GH, GS | GP, GS | GD};
+    const rmgui_rect_t row = {8, 9, 70, 58};
+    for (size_t name = 0; name < 2; ++name)
+        for (size_t tier = 0; tier < sizeof scales / sizeof scales[0]; ++tier) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            int scale = scales[tier];
+            CHECK(rmgui_style_scheme_apply(&snapshot, palettes[name]) == 0);
+            rmgui_skin_builtin_t *owner = rmgui_skin_builtin_create_scaled(names[name], &snapshot, scale, NULL, 0);
+            CHECK(owner != NULL);
+            const rmgui_skin_binding_t *binding = rmgui_skin_builtin_binding(owner);
+            for (int radio = 0; radio <= 1; ++radio) {
+                rmgui_skin_part_t mark = radio ? RMGUI_SKIN_PART_RADIO_MARK : RMGUI_SKIN_PART_CHECK_MARK;
+                rmgui_skin_part_t face = radio ? RMGUI_SKIN_PART_RADIO_INDICATOR : RMGUI_SKIN_PART_INDICATOR;
+                rmgui_choice_kind_t kind = radio ? RMGUI_CHOICE_KIND_RADIO : RMGUI_CHOICE_KIND_CHECK;
+                for (size_t state = 0; state < sizeof selected_states / sizeof selected_states[0]; ++state) {
+                    rmgui_style_states_t states = selected_states[state];
+                    rmgui_style_resolved_t resolved;
+                    CHECK(rmgui_style_resolve_with_skins(&snapshot, binding,
+                        RMGUI_STYLE_CLASS_CHOICE, states, 16, scale, &resolved) == 0);
+                    rmgui_rect_t box = rmgui_choice_indicator_rect(&resolved, scale, row);
+                    rmgui_fb_clear(&actual, (rmgui_color_t){0});
+                    CHECK(rmgui_skin_paint(&actual, &resolved, RMGUI_SKIN_TARGET_CHOICE,
+                        mark, states, box, all, 0, 0) == 1);
+                    int antialiased = 0;
+                    for (int y = 0; y < box.h; ++y)
+                        for (int x = 0; x < box.w; ++x) {
+                            size_t at = ((size_t)(box.y + y) * WIDTH + box.x + x) * 4u;
+                            unsigned a = actual.pixels[at + 3];
+                            antialiased += a > 0 && a < 255;
+                            if (radio) {
+                                size_t opposite = ((size_t)(box.y + y) * WIDTH +
+                                    box.x + box.w - 1 - x) * 4u;
+                                CHECK(abs((int)a - (int)actual.pixels[opposite + 3]) <= 1);
+                            }
+                        }
+                    CHECK(antialiased > 0);
+                    if (radio) {
+                        size_t middle = ((size_t)(box.y + box.h / 2) * WIDTH + box.x + box.w / 2) * 4u;
+                        CHECK(actual.pixels[middle + 3] == 255);
+                        if (name == 1 && states == GS) {
+                            size_t shine = middle - (size_t)(box.h / 8) * WIDTH * 4u;
+                            CHECK(actual.pixels[middle + 2] > actual.pixels[middle]);
+                            CHECK(actual.pixels[shine + 1] > actual.pixels[middle + 1]);
+                        }
+                    } else {
+                        int left = mark_ink_y(box, box.w * 27 / 100);
+                        int elbow = mark_ink_y(box, box.w * 43 / 100);
+                        int right = mark_ink_y(box, box.w * 67 / 100);
+                        CHECK(elbow > left && left > right);
+                    }
+
+                    ground(&expected); ground(&actual);
+                    CHECK(rmgui_skin_paint(&expected, &resolved, RMGUI_SKIN_TARGET_CHOICE,
+                        face, states, box, all, 0, 0) == 1);
+                    CHECK(rmgui_skin_paint(&expected, &resolved, RMGUI_SKIN_TARGET_CHOICE,
+                        mark, states, box, all, 0, 0) == 1);
+                    rmgui_choice_paint(&actual, NULL, &resolved, scale, row, all, kind, NULL);
+                    CHECK(memcmp(actual.pixels, expected.pixels, FRAME_BYTES) == 0);
+                    rmgui_draw_stream_t stream = new_stream();
+                    rmgui_target_t record = rmgui_target_record(&stream, WIDTH, HEIGHT);
+                    rmgui_choice_paint_to(&record, NULL, &resolved, scale, row, all, kind, NULL);
+                    CHECK(rmgui_target_finish(&stream) == RMGUI_TARGET_OK);
+                    ground(&expected);
+                    CHECK(rmgui_target_submit(&stream, &expected, NULL, 0) == RMGUI_TARGET_OK);
+                    CHECK(memcmp(actual.pixels, expected.pixels, FRAME_BYTES) == 0);
+                }
+            }
+            rmgui_skin_builtin_destroy(owner);
+        }
+}
+
+static void stepper_glyph(rmgui_rect_t box, const rmgui_style_resolved_t *rs,
+                          rmgui_skin_part_t part, rmgui_style_states_t states)
+{
+    int x0 = box.w, x1 = -1, y0 = box.h, y1 = -1, aa = 0;
+    rmgui_fb_clear(&actual, (rmgui_color_t){0});
+    CHECK(rmgui_skin_paint(&actual, rs, RMGUI_SKIN_TARGET_SCROLLBAR,
+        part, states, box, all, 0, 0) == 1);
+    for (int y = 0; y < box.h; ++y) for (int x = 0; x < box.w; ++x) {
+        unsigned a = actual.pixels[((size_t)(box.y + y) * WIDTH + box.x + x) * 4u + 3u];
+        aa += a > 0 && a < 255;
+        if (a < 64) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    CHECK(aa > 0 && x0 > 0 && y0 > 0 && x1 < box.w - 1 && y1 < box.h - 1);
+    CHECK(abs(x0 + x1 + 1 - box.w) <= 1 && abs(y0 + y1 + 1 - box.h) <= 1);
+    CHECK(x1 - x0 >= 2 && y1 - y0 >= 2);
+}
+
+static void directional_steppers(void)
+{
+    static const size_t themes[] = {0, 1, 3};
+    static const int scales[] = {100, 125};
+    static const rmgui_style_states_t states[] = {0, GH, GP, GD};
+    const rmgui_rect_t viewport = {2, 3, WIDTH - 4, HEIGHT - 6};
+    for (size_t theme = 0; theme < sizeof themes / sizeof themes[0]; ++theme)
+        for (size_t tier = 0; tier < sizeof scales / sizeof scales[0]; ++tier) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            snapshot.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
+            snapshot.scrollbar.step_size = 20;
+            int scale = scales[tier];
+            rmgui_skin_builtin_t *owner = rmgui_skin_builtin_create_scaled(
+                names[themes[theme]], &snapshot, scale, NULL, 0);
+            rmgui_style_resolved_t rs;
+            CHECK(owner != NULL);
+            CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+                RMGUI_STYLE_CLASS_SCROLLBAR, 0, 16, scale, &rs) == 0);
+            rmgui_scroll_t scroll = {0};
+            scroll.axes = RMGUI_SCROLL_AXES_BOTH;
+            scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+            scroll.scale_percent = scale;
+            scroll.style = &snapshot;
+            rmgui_scroll_layout(&scroll, 300, 300, viewport);
+            for (size_t i = 0; i < sizeof states / sizeof states[0]; ++i) {
+                stepper_glyph(scroll.vertical.decrement, &rs, RMGUI_SKIN_PART_ARROW_UP, states[i]);
+                stepper_glyph(scroll.vertical.increment, &rs, RMGUI_SKIN_PART_ARROW_DOWN, states[i]);
+                stepper_glyph(scroll.horizontal.decrement, &rs, RMGUI_SKIN_PART_ARROW_LEFT, states[i]);
+                stepper_glyph(scroll.horizontal.increment, &rs, RMGUI_SKIN_PART_ARROW_RIGHT, states[i]);
+            }
+
+            rmgui_input_t event = {.kind = RMGUI_INPUT_KIND_POINTER_PRESS};
+            event.u.pointer.x = scroll.vertical.decrement.x + scroll.vertical.decrement.w / 2;
+            event.u.pointer.y = scroll.vertical.decrement.y + scroll.vertical.decrement.h / 2;
+            CHECK(rmgui_scroll_input(&scroll, &event).kind == RMGUI_INPUT_RESULT_REFUSED);
+            CHECK(!rmgui_scroll_step(&scroll, 1000) && scroll.offset_y == 0);
+            event.u.pointer.y = scroll.vertical.increment.y + scroll.vertical.increment.h / 2;
+            CHECK(rmgui_scroll_input(&scroll, &event).kind == RMGUI_INPUT_RESULT_CHANGE);
+            CHECK(scroll.offset_y == rs.step_size);
+            ground(&actual); ground(&expected);
+            rmgui_scroll_paint_styled(&actual, &scroll, all, &rs);
+            rmgui_draw_stream_t stream = new_stream();
+            rmgui_target_t record = rmgui_target_record(&stream, WIDTH, HEIGHT);
+            rmgui_scroll_paint_styled_to(&record, &scroll, all, &rs);
+            CHECK(rmgui_target_finish(&stream) == RMGUI_TARGET_OK);
+            CHECK(rmgui_target_submit(&stream, &expected, NULL, 0) == RMGUI_TARGET_OK);
+            CHECK(memcmp(actual.pixels, expected.pixels, FRAME_BYTES) == 0);
+            event.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+            CHECK(rmgui_scroll_input(&scroll, &event).consumed);
+            CHECK(!rmgui_scroll_step(&scroll, 1000) && scroll.offset_y == rs.step_size);
+            rmgui_skin_builtin_destroy(owner);
+        }
+}
+
 int main(void)
 {
     size_t initial_bytes = live_bytes, initial_blocks = live_blocks;
@@ -1018,6 +1180,8 @@ int main(void)
     steady_frames_and_retirement();
     lion_inactive_captions();
     scroll_thumb_art();
+    selected_choice_marks();
+    directional_steppers();
     CHECK(live_bytes == initial_bytes && live_blocks == initial_blocks);
     printf("skin-builtin: public ownership, tiers, tint, roles, failure cleanup and allocation-free record parity PASS digest=%08x\n", digest);
     return 0;
