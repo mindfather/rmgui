@@ -12,6 +12,7 @@ typedef int (*rmgui_datepicker_disabled_fn)(void *, rmgui_date_t);
 typedef enum { RMGUI_DATEPICKER_SINGLE, RMGUI_DATEPICKER_RANGE } rmgui_datepicker_mode_t;
 typedef enum { RMGUI_DATEPICKER_MONTH, RMGUI_DATEPICKER_YEAR,
                RMGUI_DATEPICKER_DECADE } rmgui_datepicker_zoom_t;
+typedef enum { RMGUI_DATEPICKER_ALIGN_START, RMGUI_DATEPICKER_ALIGN_CENTER } rmgui_datepicker_align_t;
 typedef struct {
     const char *const *months, *const *weekdays;
     size_t month_count, weekday_count;
@@ -22,6 +23,7 @@ typedef struct {
     rmgui_datepicker_mode_t mode;
     unsigned char show_today, iso_weeks, time_row;
     int seconds;
+    rmgui_datepicker_align_t align;
 } rmgui_datepicker_config_t;
 typedef struct {
     rmgui_datepicker_config_t config;

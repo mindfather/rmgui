@@ -78,7 +78,8 @@ int rmgui_datepicker_init(rmgui_datepicker_t *s, const rmgui_datepicker_config_t
         !rmgui_date_valid(c->minimum) || !rmgui_date_valid(c->maximum) ||
         !rmgui_date_valid(c->initial) || (c->show_today && !rmgui_date_valid(c->today)) ||
         c->mode > RMGUI_DATEPICKER_RANGE || c->mode < RMGUI_DATEPICKER_SINGLE ||
-        c->seconds < 0 || c->seconds > 86399) return -1;
+        c->seconds < 0 || c->seconds > 86399 ||
+        c->align < RMGUI_DATEPICKER_ALIGN_START || c->align > RMGUI_DATEPICKER_ALIGN_CENTER) return -1;
     for (i = 0; i < 12; ++i) if (!c->months[i]) return -1;
     for (i = 0; i < 7; ++i) if (!c->weekdays[i]) return -1;
     n.config = *c; n.minimum = serial(c->minimum); n.maximum = serial(c->maximum);
@@ -461,12 +462,15 @@ static void outline(rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,rmgui_col
     fill(t,(rmgui_rect_t){r.x+r.w-1,r.y,1,r.h},clip,c);
 }
 static void text(rmgui_target_t *t,rmgui_font_t *f,rmgui_rect_t r,rmgui_rect_t clip,
-                 const char *str,int px,rmgui_color_t c)
+                 const char *str,int px,rmgui_color_t c,rmgui_datepicker_align_t align)
 {
     int64_t x, y;
     if(!f || !str || r.w<=0 || r.h<=0) return;
     x=(int64_t)r.x+2; y=(int64_t)r.y+(r.h-px)/2;
+    if(align==RMGUI_DATEPICKER_ALIGN_CENTER)
+        x=(int64_t)r.x+((int64_t)r.w-rmgui_font_measure(f,str,strlen(str),px))/2;
     if(x>INT_MAX) x=INT_MAX;
+    if(x<INT_MIN) x=INT_MIN;
     if(y<INT_MIN) y=INT_MIN;
     rmgui_paint_text_to(t,f,r,clip,(int)x,(int)y,str,strlen(str),px,c);
 }
@@ -485,21 +489,21 @@ void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
     }
     clip=rmgui_rect_intersect(l->bounds,clip);
     fill(t,l->bounds,clip,c[0]); outline(t,l->bounds,clip,c[7]);
-    text(t,font,l->previous,clip,"<",px,c[1]); text(t,font,l->next,clip,">",px,c[1]);
+    text(t,font,l->previous,clip,"<",px,c[1],s->config.align); text(t,font,l->next,clip,">",px,c[1],s->config.align);
     number(buf,s->year,4);
     if(s->zoom==RMGUI_DATEPICKER_MONTH) {
         rmgui_rect_t left=l->title, right=l->title;
         int split=(int)((int64_t)left.w*2/3);
         left.w=split; right.x+=split; right.w-=split;
-        text(t,font,left,clip,s->config.months[s->month-1],px,c[1]);
-        text(t,font,right,clip,buf,px,c[1]);
-        for(i=0;i<7;++i) text(t,font,l->weekdays[i],clip,s->config.weekdays[(i+(size_t)s->config.week_start)%7],px,c[8]);
+        text(t,font,left,clip,s->config.months[s->month-1],px,c[1],s->config.align);
+        text(t,font,right,clip,buf,px,c[1],s->config.align);
+        for(i=0;i<7;++i) text(t,font,l->weekdays[i],clip,s->config.weekdays[(i+(size_t)s->config.week_start)%7],px,c[8],s->config.align);
     } else {
         if(s->zoom==RMGUI_DATEPICKER_DECADE) {
             number(buf,s->year/10*10,4); number(other,s->year/10*10+9,4);
             strcat(buf,"-"); strcat(buf,other);
         }
-        text(t,font,l->title,clip,buf,px,c[1]);
+        text(t,font,l->title,clip,buf,px,c[1],s->config.align);
     }
     if(s->zoom==RMGUI_DATEPICKER_MONTH) rmgui_datepicker_cells(s,cells,42);
     n=s->zoom==RMGUI_DATEPICKER_MONTH?42:12;
@@ -525,7 +529,7 @@ void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
             fill(t,(rmgui_rect_t){r.x,r.y+r.h-2,r.w,2},clip,c[5]);
         if(focused && !s->time_part && (s->states&RMGUI_STYLE_STATE_FOCUSED)) outline(t,r,clip,c[6]);
         text(t,font,r,clip,label,px,disabled?c[4]:selected?c[3]:
-            s->zoom==RMGUI_DATEPICKER_MONTH && !cells[i].in_month?c[8]:c[1]);
+            s->zoom==RMGUI_DATEPICKER_MONTH && !cells[i].in_month?c[8]:c[1],s->config.align);
     }
     if(s->config.iso_weeks && s->zoom==RMGUI_DATEPICKER_MONTH) for(i=0;i<6;++i) {
         rmgui_iso_week_t w;
@@ -533,13 +537,13 @@ void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
         int z=cell_day(s,i*7), offset=(4-weekday(z)+7)%7;
         rmgui_date_t d;
         if(!rmgui_date_civil_from_days(z+offset,&d) && !rmgui_date_iso_week(d,&w)) {
-            number(buf,w.week,2); text(t,font,l->weeks[i],clip,buf,px,c[8]);
+            number(buf,w.week,2); text(t,font,l->weeks[i],clip,buf,px,c[8],s->config.align);
         }
     }
     if(s->config.time_row) for(i=0;i<6;++i) {
         int part=(int)i/2+1, unit=part==1?3600:part==2?60:1;
         buf[0]=i%2?'+':'-'; number(buf+1,s->seconds/unit%(part==1?24:60),2);
-        text(t,font,l->time[i],clip,buf,px,(s->states&RMGUI_STYLE_STATE_DISABLED)?c[4]:c[1]);
+        text(t,font,l->time[i],clip,buf,px,(s->states&RMGUI_STYLE_STATE_DISABLED)?c[4]:c[1],s->config.align);
         if(s->time_part==part && (s->states&RMGUI_STYLE_STATE_FOCUSED)) outline(t,l->time[i],clip,c[6]);
     }
 }

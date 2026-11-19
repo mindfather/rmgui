@@ -247,6 +247,26 @@ static void painting(const char *path) {
         guard=0;
         for(size_t i=0;i<351*297*4;++i) digest=(digest^cpu.pixels[i])*16777619u;
     }
+    /* CENTER: labels sit centred in their own rect; target/record parity holds. */
+    c.align=RMGUI_DATEPICKER_ALIGN_CENTER; c.mode=RMGUI_DATEPICKER_SINGLE;
+    CHECK(!rmgui_datepicker_init(&s,&c)); CHECK(!rmgui_datepicker_layout(&s,(rmgui_rect_t){0,0,351,297},&l));
+    {
+        rmgui_draw_stream_t stream={.commands=commands,.command_capacity=8192,.resources=resources,.resource_capacity=128,.payload=payload.bytes,.payload_capacity=sizeof payload.bytes};
+        rmgui_target_t t=rmgui_target_record(&stream,351,297),ct=rmgui_target_cpu(&target);
+        rmgui_rect_t clip={0,0,351,297}, w=l.weekdays[2];
+        int lo=INT_MAX,hi=-1; rmgui_color_t bg;
+        CHECK(!rmgui_font_prepare_to(&font,&t,ascii,95,14));
+        rmgui_fb_clear(&target,(rmgui_color_t){1,2,3,255}); rmgui_fb_clear(&replay,(rmgui_color_t){1,2,3,255});
+        rmgui_datepicker_paint_to(&ct,&font,&style,14,&s,&l,clip);
+        rmgui_datepicker_paint_to(&t,&font,&style,14,&s,&l,clip); CHECK(stream.status==RMGUI_TARGET_OK);
+        CHECK(rmgui_target_submit(&stream,&replay,NULL,0)==RMGUI_TARGET_OK);
+        CHECK(!memcmp(target.pixels,replay.pixels,351*297*4));
+        memcpy(&bg,target.pixels+((size_t)w.y*351+(size_t)w.x)*4,4);
+        for(int y=w.y;y<w.y+w.h;++y) for(int x=w.x;x<w.x+w.w;++x)
+            if(memcmp(target.pixels+((size_t)y*351+(size_t)x)*4,&bg,4)) { if(x<lo) lo=x; if(x>hi) hi=x; }
+        CHECK(hi>=lo);
+        CHECK(abs((lo-w.x)-(w.x+w.w-1-hi))<=2);
+    }
     /* Bounded target refusal is latched, not an allocation fallback. */
     rmgui_draw_stream_t small={0}; rmgui_target_t tiny=rmgui_target_record(&small,351,297);
     guard=1;
