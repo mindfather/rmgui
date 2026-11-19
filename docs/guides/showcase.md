@@ -122,6 +122,8 @@ its 0–99 count.
 The desktop reuses each icon's sampled pose while its animation time is
 unchanged. Scene preparation still captures glyphs for each recorded frame;
 reusing a pose does not reuse or rasterize the native scene.
+The two u16 compatibility specimens reuse their rasterized bitmaps until
+the notification count or device-pixel size changes.
 
 Settings > INTERFACE pairs Colour scheme with Skin (`none`, `bevel-classic`,
 `flat-hairline`, `pixel-retro`, `experience`, `lion`); the scripted host also

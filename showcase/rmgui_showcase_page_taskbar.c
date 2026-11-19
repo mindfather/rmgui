@@ -36,6 +36,7 @@ static struct {
     unsigned sampled;
     rmgui_mesh_model_t *compatibility_model;
     rmgui_mesh_instance_t *compatibility_pose;
+    int compatibility_side, compatibility_count;
     rmgui_mesh_large_instance_t *bake_pose;
     rmgui_button_t counts[2];
     rmgui_button_t budget;
@@ -191,6 +192,7 @@ static void release_models(void)
     }
     free(tb.bake_pose); tb.bake_pose = NULL;
     free(tb.compatibility_pose); tb.compatibility_pose = NULL;
+    tb.compatibility_side = 0;
     if (tb.compatibility_model) {
         SHOW(rmgui_mesh_release)(tb.compatibility_model);
         free(tb.compatibility_model);
@@ -710,29 +712,35 @@ static void line(rmgui_target_t *target, int prepare, const rmgui_layout_snapsho
 static void compatibility_paint(rmgui_target_t *target, int prepare,
                                 const rmgui_layout_snapshot_node_t *node)
 {
-    rmgui_mesh_camera_t camera = SHOW(rmgui_mesh_camera_default)();
-    rmgui_mesh_style_t styles[2] = {
-        SHOW(rmgui_mesh_style_default)(), SHOW(rmgui_mesh_style_start_orb)(0)};
+    int side = dpx(28);
     static uint8_t pixels[2][112 * 112 * RMGUI_FB_BYTES_PER_PIXEL];
     static rmgui_fb_t surfaces[2];
-    int badge, i;
+    int i;
     if (!tb.compatibility_model)
         return;
-    badge = SHOW(rmgui_mesh_node_find)(tb.compatibility_model, "NotificationBadge");
-    if (SHOW(rmgui_mesh_badge)(tb.compatibility_pose, tb.count) != RMGUI_MESH_OK ||
-        SHOW(rmgui_mesh_visible)(tb.compatibility_pose, badge, tb.count != 0) != RMGUI_MESH_OK ||
-        SHOW(rmgui_mesh_sample)(tb.compatibility_pose, 0, 1) != RMGUI_MESH_OK) {
-        note_diagnostic("u16 mesh specimen pose refused");
-        return;
-    }
-    for (i = 0; i < 2; ++i) {
-        rmgui_rect_t rect = {node->rect.x + node->rect.w - dpx(56 - i * 28),
-                            node->rect.y, dpx(28), dpx(28)};
-        rmgui_rect_t local = {0, 0, rect.w, rect.h};
-        rmgui_fb_t *surface = &surfaces[i];
-        if (prepare || target->kind == RMGUI_TARGET_CPU) {
-            *surface = (rmgui_fb_t){rect.w, rect.h, pixels[i]};
-            memset(surface->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+    /* These two u16 examples are static bitmaps, not the live mesh insertions.
+     * Their ink changes only with the notification count or pixel extent. */
+    if (side != tb.compatibility_side || tb.count != tb.compatibility_count) {
+        if (!prepare && target->kind == RMGUI_TARGET_RECORD) {
+            rmgui_target_refuse(target, "u16 mesh specimen not prepared");
+            return;
+        }
+        tb.compatibility_side = 0;
+        rmgui_mesh_camera_t camera = SHOW(rmgui_mesh_camera_default)();
+        rmgui_mesh_style_t styles[2] = {
+            SHOW(rmgui_mesh_style_default)(), SHOW(rmgui_mesh_style_start_orb)(0)};
+        int badge = SHOW(rmgui_mesh_node_find)(tb.compatibility_model, "NotificationBadge");
+        if (SHOW(rmgui_mesh_badge)(tb.compatibility_pose, tb.count) != RMGUI_MESH_OK ||
+            SHOW(rmgui_mesh_visible)(tb.compatibility_pose, badge, tb.count != 0) != RMGUI_MESH_OK ||
+            SHOW(rmgui_mesh_sample)(tb.compatibility_pose, 0, 1) != RMGUI_MESH_OK) {
+            note_diagnostic("u16 mesh specimen pose refused");
+            return;
+        }
+        rmgui_rect_t local = {0, 0, side, side};
+        for (i = 0; i < 2; ++i) {
+            rmgui_fb_t *surface = &surfaces[i];
+            *surface = (rmgui_fb_t){side, side, pixels[i]};
+            memset(surface->pixels, 0, (size_t)side * (size_t)side * RMGUI_FB_BYTES_PER_PIXEL);
             rmgui_mesh_result_t result = i == 0
                 ? SHOW(rmgui_mesh_paint_surface)(surface, local, local, tb.compatibility_pose,
                     &camera, &styles[i], tb.scratch, tb.scratch_bytes)
@@ -743,14 +751,20 @@ static void compatibility_paint(rmgui_target_t *target, int prepare,
                 return;
             }
         }
-        if (!prepare) {
-            if (i == 0)
-                showcase_rmgui_fb_composite(target, 0, surface, local, rect, node->clip,
-                    (rmgui_color_t){255, 255, 255, 255});
-            else
-                showcase_rmgui_fb_blit_masked(target, 0, surface, local, rect, node->clip, rect, 0,
-                    (rmgui_color_t){255, 255, 255, 255});
-        }
+        tb.compatibility_count = tb.count;
+        tb.compatibility_side = side;
+    }
+    if (prepare) return;
+    for (i = 0; i < 2; ++i) {
+        rmgui_rect_t rect = {node->rect.x + node->rect.w - dpx(56 - i * 28),
+                            node->rect.y, side, side};
+        rmgui_rect_t local = {0, 0, side, side};
+        if (i == 0)
+            showcase_rmgui_fb_composite(target, 0, &surfaces[i], local, rect, node->clip,
+                (rmgui_color_t){255, 255, 255, 255});
+        else
+            showcase_rmgui_fb_blit_masked(target, 0, &surfaces[i], local, rect, node->clip, rect, 0,
+                (rmgui_color_t){255, 255, 255, 255});
     }
 }
 
