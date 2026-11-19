@@ -1,4 +1,5 @@
 #include "table.h"
+#include "model_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -58,24 +59,33 @@ static int column_rect(const rmgui_table_t *t, rmgui_rect_t rect, size_t slot,
     *out = (rmgui_rect_t){(int)x, rect.y, t->columns.widths[c], rect.h};
     return 0;
 }
-static int header_hit(const rmgui_table_t *t, rmgui_rect_t rect, int x, int y,
-    size_t *slot, int *edge)
+static int column_hit(const rmgui_table_t *t, rmgui_rect_t rect, int x,
+    size_t *slot, rmgui_rect_t *out)
 {
     int64_t start = 0;
-    if (y < rect.y || (int64_t)y >= (int64_t)rect.y + t->header_height ||
-        x < rect.x || (int64_t)x >= (int64_t)rect.x + rect.w) return -1;
+    if (x < rect.x || (int64_t)x >= (int64_t)rect.x + rect.w) return -1;
+    /* The frozen first slot takes precedence over every scrolling slot in its gutter. */
     for (size_t s = 0; s < t->columns.count; ++s) {
         rmgui_rect_t c;
         if (column_rect(t, rect, s, start, &c)) return -1;
         if (x >= c.x && (int64_t)x < (int64_t)c.x + c.w) {
-            *slot = s; *edge = (int64_t)c.x + c.w - x <= 4; return 0;
+            *slot = s; *out = c; return 0;
         }
-        start += t->columns.widths[column_at(t, s)];
+        start += c.w;
     }
     return -1;
 }
+static int header_hit(const rmgui_table_t *t, rmgui_rect_t rect, int x, int y,
+    size_t *slot, int *edge)
+{
+    rmgui_rect_t cell;
+    if (y < rect.y || (int64_t)y >= (int64_t)rect.y + t->header_height ||
+        column_hit(t, rect, x, slot, &cell)) return -1;
+    *edge = (int64_t)cell.x + cell.w - x <= 4;
+    return 0;
+}
 int rmgui_table_input(rmgui_table_t *t, rmgui_rect_t rect,
-    const rmgui_input_t *in, rmgui_model_result_t *out)
+    const rmgui_input_t *in, const rmgui_model_painter_t *painter, rmgui_model_result_t *out)
 {
     rmgui_model_result_t res = {0};
     rmgui_rect_t body;
@@ -137,8 +147,25 @@ int rmgui_table_input(rmgui_table_t *t, rmgui_rect_t rect,
             res.input.cursor = edge ? RMGUI_CURSOR_RESIZE_EW : RMGUI_CURSOR_POINTER;
             res.input.consumed = 1; *out = res; return 0;
         }
+        if (t->pressed_column == RMGUI_MODEL_NO_ROW && rmgui__model_claim_active(&t->view, painter, in)) {
+            rmgui_rect_t cell;
+            size_t row;
+            if (!rmgui_model_hit(&t->view, body, in->u.pointer.x, in->u.pointer.y, &row) &&
+                !column_hit(t, body, in->u.pointer.x, &slot, &cell)) {
+                rmgui_model_t *m = t->view.model;
+                size_t column = column_at(t, slot);
+                rmgui_model_row_t item;
+                if (m->get(m->user, row, column, &item) || item.id == RMGUI_MODEL_NO_ID ||
+                    (!item.text && item.length)) return -1;
+                if (!(item.states & RMGUI_STYLE_STATE_DISABLED)) {
+                    if (rmgui_model_row_rect(&t->view, cell, row, &cell)) return -1;
+                    if (rmgui__model_claim(&t->view, painter, in, &item, row, column, cell, out))
+                        return 0;
+                }
+            }
+        }
     }
-    return rmgui_model_input(&t->view, body, in, out);
+    return rmgui_model_input(&t->view, body, in, NULL, out);
 }
 int rmgui_table_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_table_t *t,
     const rmgui_model_style_t *style, const rmgui_model_style_t *header,

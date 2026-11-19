@@ -104,7 +104,7 @@ static void virtual_rows(void)
     rmgui_input_t empty = {.kind = RMGUI_INPUT_KIND_KEY};
     rmgui_model_result_t result;
     empty.u.key.key = RMGUI_INPUT_KEY_DOWN;
-    assert(rmgui_model_input(&view, rect, &empty, &result) == 0 && !result.input.consumed);
+    assert(rmgui_model_input(&view, rect, &empty, NULL, &result) == 0 && !result.input.consumed);
 }
 static void selections(void)
 {
@@ -158,24 +158,24 @@ static void input_and_identity(void)
     setup(&d, 100, 0);
     assert(rmgui_model_view_init(&v, &d.model, RMGUI_MODEL_SELECT_EXTENDED, selected, 100) == 0);
     in.kind = RMGUI_INPUT_KIND_KEY; in.u.key.key = RMGUI_INPUT_KEY_END;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 99 && v.scroll_y == 1900);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 99 && v.scroll_y == 1900);
     in.u.key.key = RMGUI_INPUT_KEY_HOME;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 0 && v.scroll_y == 0);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 0 && v.scroll_y == 0);
     in.u.key.key = RMGUI_INPUT_KEY_DOWN; in.u.key.mods = RMGUI_INPUT_MOD_SHIFT;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.selected_count == 2);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.selected_count == 2);
     in.u.key.key = RMGUI_INPUT_KEY_PAGE_DOWN; in.u.key.mods = 0;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 6);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 6);
     in.u.key.key = RMGUI_INPUT_KEY_UP; in.u.key.mods = RMGUI_INPUT_MOD_CTRL;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 5 && rmgui_model_is_selected(&v, 6));
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 5 && rmgui_model_is_selected(&v, 6));
     in.u.key.key = RMGUI_INPUT_KEY_SPACE;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.selected_count == 2 &&
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.selected_count == 2 &&
         rmgui_model_is_selected(&v, 5));
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.selected_count == 1 &&
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.selected_count == 1 &&
         !rmgui_model_is_selected(&v, 5) && rmgui_model_is_selected(&v, 6));
     in.u.key.key = RMGUI_INPUT_KEY_ENTER;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && out.event == RMGUI_MODEL_EVENT_ACTIVATE && out.id == 5);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && out.event == RMGUI_MODEL_EVENT_ACTIVATE && out.id == 5);
     in.kind = RMGUI_INPUT_KIND_TEXT; in.u.text.utf8 = "z"; in.u.text.length = 1;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 97);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 97);
     d.offset = 1;
     assert(rmgui_model_rows_removed(&d.model, 0, 1) == 0);
     assert(rmgui_model_sync(&v) == 0 && v.focus == 97 && rmgui_model_is_selected(&v, 97));
@@ -187,13 +187,212 @@ static void input_and_identity(void)
     v.scroll_y = 0;
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 10; in.u.pointer.y = 25;
     in.u.pointer.mods = 0; in.u.pointer.clicks = 1;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && v.focus == 1 && out.input.captured);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && v.focus == 1 && out.input.captured);
     in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.y = 50;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && out.event == RMGUI_MODEL_EVENT_DRAG);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && out.event == RMGUI_MODEL_EVENT_DRAG);
     assert(out.insertion.h == 2 && out.destination == 3);
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
-    assert(rmgui_model_input(&v, rect, &in, &out) == 0 && !out.input.captured);
+    assert(rmgui_model_input(&v, rect, &in, NULL, &out) == 0 && !out.input.captured);
     hash(v.focus); hash(d.model.generation); hash(out.destination);
+}
+typedef struct {
+    size_t claim_column, calls, row, column;
+    int min_x, x, y;
+    uint64_t id, icon;
+    rmgui_rect_t cell;
+} claim_probe_t;
+static int claim_cell(void *user, const rmgui_model_row_t *item,
+    size_t row, size_t column, rmgui_rect_t cell, int x, int y)
+{
+    claim_probe_t *probe = user;
+    ++probe->calls;
+    probe->row = row; probe->column = column;
+    probe->x = x; probe->y = y; probe->cell = cell;
+    probe->id = item->id; probe->icon = item->icon;
+    return column == probe->claim_column && x >= probe->min_x;
+}
+static void assert_claim(rmgui_model_result_t out, size_t row, size_t column, uint64_t id)
+{
+    assert(out.event == RMGUI_MODEL_EVENT_CLAIM && out.row == row &&
+        out.column == column && out.id == id);
+    assert(out.input.consumed && !out.input.captured && out.input.kind == RMGUI_INPUT_RESULT_NONE);
+}
+static void list_claims(void)
+{
+    data_t d;
+    rmgui_model_view_t v;
+    uint64_t ids[4];
+    rmgui_rect_t rect = {10, 12, 80, 40};
+    rmgui_input_t in = {.kind = RMGUI_INPUT_KIND_POINTER_MOVE,
+        .u.pointer = {.x = 29, .y = 30, .clicks = 1}};
+    rmgui_model_result_t out;
+    claim_probe_t probe = {.min_x = 30};
+    rmgui_model_painter_t painter = {.user = &probe, .claim = claim_cell};
+    setup(&d, 4, 0); d.offset = 100;
+    assert(rmgui_model_view_init(&v, &d.model, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
+    assert(rmgui_model_select(&v, 0, 0) == 0);
+    v.scroll_y = 4; v.focused = 1;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 && v.hover == 101);
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 30;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0);
+    assert_claim(out, 1, 0, 101);
+    assert(probe.calls == 2 && probe.id == 101 && probe.row == 1 && probe.column == 0 &&
+        probe.x == 30 && probe.y == 30 && probe.cell.x == 10 && probe.cell.y == 28 &&
+        probe.cell.w == 80 && probe.cell.h == 20);
+    assert(v.focus == 100 && v.anchor == 100 && v.focused && v.selected_count == 1 &&
+        rmgui_model_is_selected(&v, 100) && v.scroll_y == 4);
+    assert(v.hover == RMGUI_MODEL_NO_ID && v.pressed == RMGUI_MODEL_NO_ID &&
+        !v.dragging && out.input.repaint);
+    in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.x = 20;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && !out.input.captured && !v.dragging && v.hover == 101);
+    in.u.pointer.x = 36;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && out.input.consumed && !out.input.captured &&
+        !v.dragging && v.hover == RMGUI_MODEL_NO_ID && !out.insertion.h);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && out.input.consumed && !out.input.captured &&
+        v.focus == 100 && v.pressed == RMGUI_MODEL_NO_ID && rmgui_model_is_selected(&v, 100));
+
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 29;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_SELECT && out.input.captured && v.focus == 101 &&
+        rmgui_model_is_selected(&v, 101));
+    in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.x = 36;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && out.input.captured && !v.dragging &&
+        v.hover == RMGUI_MODEL_NO_ID && !out.insertion.h);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && !out.input.captured && v.pressed == RMGUI_MODEL_NO_ID);
+
+    v.disabled = 1; probe.calls = 0;
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == 0 &&
+        out.input.kind == RMGUI_INPUT_RESULT_REFUSED && !probe.calls);
+    out.event = RMGUI_MODEL_EVENT_SORT; rect.w = 0;
+    assert(rmgui_model_input(&v, rect, &in, &painter, &out) == -1 &&
+        out.event == RMGUI_MODEL_EVENT_SORT && v.focus == 101 && !probe.calls);
+}
+static void tree_claims(void)
+{
+    data_t d;
+    rmgui_tree_t tree;
+    uint64_t ids[4];
+    rmgui_rect_t rect = {10, 5, 80, 60};
+    rmgui_input_t in = {.kind = RMGUI_INPUT_KIND_POINTER_PRESS,
+        .u.pointer = {.x = 22, .y = 7, .clicks = 2}};
+    rmgui_model_result_t out;
+    claim_probe_t probe = {0};
+    rmgui_model_painter_t painter = {.user = &probe, .claim = claim_cell};
+    setup(&d, 3, 0); d.offset = 100;
+    assert(rmgui_tree_init(&tree, &d.model, 12, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
+    assert(rmgui_model_select(&tree.view, 1, 0) == 0);
+    assert(rmgui_tree_input(&tree, rect, &in, &painter, &out) == 0);
+    assert_claim(out, 0, 0, 100);
+    assert(probe.calls == 1 && probe.cell.x == 22 && probe.cell.y == 5 &&
+        probe.cell.w == 68 && probe.cell.h == 20);
+    assert(!d.expanded && d.model.generation == 1 && tree.view.focus == 101 &&
+        tree.view.anchor == 101 && rmgui_model_is_selected(&tree.view, 101) &&
+        tree.view.selected_count == 1 && tree.view.pressed == RMGUI_MODEL_NO_ID);
+    in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.x = 33; in.u.pointer.y = 29;
+    assert(rmgui_tree_input(&tree, rect, &in, &painter, &out) == 0 &&
+        !out.input.captured && out.event == RMGUI_MODEL_EVENT_NONE &&
+        tree.view.hover == 101 && probe.calls == 1);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE; ++in.u.pointer.x;
+    assert(rmgui_tree_input(&tree, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && !out.input.captured && tree.view.hover == RMGUI_MODEL_NO_ID &&
+        probe.calls == 2 && probe.row == 1 && probe.cell.x == 34 && probe.cell.w == 56);
+
+    probe.min_x = 23;
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 22; in.u.pointer.y = 7;
+    assert(rmgui_tree_input(&tree, rect, &in, &painter, &out) == 0 &&
+        out.input.kind == RMGUI_INPUT_RESULT_CHANGE && d.expanded && probe.calls == 3);
+    in.u.pointer.x = 21; in.u.pointer.clicks = 1;
+    assert(rmgui_tree_input(&tree, rect, &in, &painter, &out) == 0 &&
+        out.input.kind == RMGUI_INPUT_RESULT_CHANGE && !d.expanded && probe.calls == 3);
+}
+static int claim_table_get(void *user, size_t row, size_t column, rmgui_model_row_t *out)
+{
+    if (get(user, row, column, out)) return -1;
+    out->icon = 10 + column;
+    return 0;
+}
+static void table_claims(void)
+{
+    data_t d;
+    rmgui_table_t table;
+    uint64_t ids[4];
+    int widths[] = {50, 100, 30}, mins[] = {20, 20, 20}, maxs[] = {100, 100, 100};
+    const char *names[] = {"", "", ""};
+    size_t order[] = {2, 0, 1};
+    rmgui_table_columns_t cols = {widths, mins, maxs, names, order, 3};
+    rmgui_rect_t rect = {10, 8, 90, 64};
+    rmgui_input_t in = {.kind = RMGUI_INPUT_KIND_POINTER_MOVE,
+        .u.pointer = {.x = 39, .y = 45, .clicks = 1}};
+    rmgui_model_result_t out;
+    claim_probe_t probe = {0};
+    rmgui_model_painter_t painter = {.user = &probe, .claim = claim_cell};
+    setup(&d, 3, 0); d.offset = 100; d.model.get = claim_table_get;
+    assert(rmgui_table_init(&table, &d.model, &cols, 18, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
+    assert(rmgui_model_select(&table.view, 0, 0) == 0);
+    table.frozen_first = 1; table.view.scroll_x = 30; table.view.scroll_y = 5;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0 &&
+        table.view.hover == 101 && probe.calls == 1 && probe.column == 2 && probe.icon == 12);
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 40;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0);
+    assert_claim(out, 1, 0, 101);
+    assert(probe.calls == 2 && probe.column == 0 && probe.icon == 10 &&
+        probe.cell.x == 10 && probe.cell.y == 41 && probe.cell.w == 50 && probe.cell.h == 20);
+    assert(table.view.focus == 100 && table.view.selected_count == 1 &&
+        rmgui_model_is_selected(&table.view, 100) && table.view.pressed == RMGUI_MODEL_NO_ID);
+    in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.x = 59;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && out.input.consumed && !out.input.captured &&
+        !out.insertion.h && probe.calls == 3 && probe.column == 0);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE; in.u.pointer.x = 60;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && !out.input.captured && probe.calls == 4 &&
+        probe.column == 1 && probe.icon == 11 && table.view.hover == 101);
+
+    probe.claim_column = 2;
+    in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 39;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0);
+    assert_claim(out, 1, 2, 101);
+    assert(probe.calls == 5 && probe.cell.x == 10 && probe.cell.w == 30);
+    in.u.pointer.x = 20; in.u.pointer.y = 10;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_NONE && out.input.captured && probe.calls == 5);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_table_input(&table, rect, &in, &painter, &out) == 0 &&
+        out.event == RMGUI_MODEL_EVENT_SORT && out.column == 2 && probe.calls == 5);
+}
+static void absent_claims(void)
+{
+    data_t d;
+    rmgui_model_view_t v;
+    uint64_t ids[4];
+    rmgui_rect_t rect = {0, 0, 100, 60};
+    rmgui_model_result_t out;
+    rmgui_model_painter_t no_claim = {0};
+    setup(&d, 3, 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        const rmgui_model_painter_t *painter = pass ? &no_claim : NULL;
+        rmgui_input_t in = {.kind = RMGUI_INPUT_KIND_POINTER_PRESS,
+            .u.pointer = {.x = 10, .y = 25, .clicks = 1}};
+        assert(rmgui_model_view_init(&v, &d.model, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
+        assert(rmgui_model_input(&v, rect, &in, painter, &out) == 0 &&
+            out.event == RMGUI_MODEL_EVENT_SELECT && out.input.captured &&
+            v.focus == 1 && v.hover == 1 && rmgui_model_is_selected(&v, 1));
+        in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.y = 50;
+        assert(rmgui_model_input(&v, rect, &in, painter, &out) == 0 &&
+            out.event == RMGUI_MODEL_EVENT_DRAG && out.input.captured &&
+            out.destination == 3 && v.hover == 2);
+        in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+        assert(rmgui_model_input(&v, rect, &in, painter, &out) == 0 &&
+            out.event == RMGUI_MODEL_EVENT_NONE && !out.input.captured && !v.dragging);
+    }
 }
 static void trees_and_tables(void)
 {
@@ -221,7 +420,7 @@ static void trees_and_tables(void)
     assert(rmgui_tree_expand_all(&tree, 0, 200, &calls) == 0 && calls == 1 && !d.expanded);
     assert(rmgui_model_select(&tree.view, 0, 0) == 0);
     in.kind = RMGUI_INPUT_KIND_KEY; in.u.key.key = RMGUI_INPUT_KEY_RIGHT;
-    assert(rmgui_tree_input(&tree, rect, &in, &result) == 0 && d.expanded);
+    assert(rmgui_tree_input(&tree, rect, &in, NULL, &result) == 0 && d.expanded);
     assert(rmgui_a11y_from_tree(&tree, 0, "root", &record) == 0 && record.level == 1 &&
         (record.states & RMGUI_A11Y_STATE_EXPANDED));
     binding.id = 1; binding.kind = RMGUI_A11Y_ELEMENT_TREE; binding.element = &tree;
@@ -242,15 +441,15 @@ static void trees_and_tables(void)
     assert(rmgui_table_resize(&table, 0, INT64_MAX) == 0 && widths[0] == 60);
     assert(rmgui_table_resize(&table, 0, INT64_MIN) == 0 && widths[0] == 20);
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 19; in.u.pointer.y = 5;
-    assert(rmgui_table_input(&table, rect, &in, &result) == 0 && result.input.captured);
+    assert(rmgui_table_input(&table, rect, &in, NULL, &result) == 0 && result.input.captured);
     in.kind = RMGUI_INPUT_KIND_POINTER_MOVE; in.u.pointer.x = 200;
-    assert(rmgui_table_input(&table, rect, &in, &result) == 0 && widths[0] == 60);
+    assert(rmgui_table_input(&table, rect, &in, NULL, &result) == 0 && widths[0] == 60);
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
-    assert(rmgui_table_input(&table, rect, &in, &result) == 0 && !result.input.captured);
+    assert(rmgui_table_input(&table, rect, &in, NULL, &result) == 0 && !result.input.captured);
     in.kind = RMGUI_INPUT_KIND_POINTER_PRESS; in.u.pointer.x = 5;
-    assert(rmgui_table_input(&table, rect, &in, &result) == 0);
+    assert(rmgui_table_input(&table, rect, &in, NULL, &result) == 0);
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
-    assert(rmgui_table_input(&table, rect, &in, &result) == 0 && result.event == RMGUI_MODEL_EVENT_SORT);
+    assert(rmgui_table_input(&table, rect, &in, NULL, &result) == 0 && result.event == RMGUI_MODEL_EVENT_SORT);
     assert(rmgui_a11y_from_table(&table, RMGUI_MODEL_NO_ROW, 0, "column", &record) == 0 &&
         record.role == RMGUI_A11Y_ROLE_COLUMNHEADER && record.set_size == 2);
     hash((uint64_t)widths[0]); hash(result.event); hash(record.role);
@@ -337,7 +536,7 @@ static void frozen_gutter_clip(void)
     rmgui_target_t target = rmgui_target_cpu(&cpu);
     rmgui_rect_t rect = {4, 5, 168, 74};
     gutter_probe_t probe = {0};
-    rmgui_model_painter_t painter = {&probe, NULL, gutter_row};
+    rmgui_model_painter_t painter = {.user = &probe, .row = gutter_row};
     setup(&d, 3, 0);
     assert(rmgui_table_init(&table, &d.model, &cols, 18, RMGUI_MODEL_SELECT_SINGLE, ids, 4) == 0);
     table.frozen_first = 1; table.view.scroll_x = 112;
@@ -381,6 +580,7 @@ static void refusals_and_hash_identity(void)
 int main(int argc, char **argv)
 {
     virtual_rows(); selections(); input_and_identity(); trees_and_tables(); painters();
+    list_claims(); tree_claims(); table_claims(); absent_claims();
     frozen_gutter_clip();
     refusals_and_hash_identity();
     if (argc == 2 && !strcmp(argv[1], "--digest")) printf("digest=%08x\n", digest);

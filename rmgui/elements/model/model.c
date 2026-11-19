@@ -1,4 +1,4 @@
-#include "model.h"
+#include "model_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -315,7 +315,7 @@ static int key_row(rmgui_model_view_t *v, rmgui_rect_t rect, const rmgui_input_t
     return 0;
 }
 int rmgui_model_input(rmgui_model_view_t *v, rmgui_rect_t rect,
-    const rmgui_input_t *in, rmgui_model_result_t *out)
+    const rmgui_input_t *in, const rmgui_model_painter_t *painter, rmgui_model_result_t *out)
 {
     rmgui_model_view_t copy;
     rmgui_model_result_t res = {0};
@@ -358,6 +358,12 @@ int rmgui_model_input(rmgui_model_view_t *v, rmgui_rect_t rect,
         in->kind == RMGUI_INPUT_KIND_POINTER_MOVE || in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
         int hit = rmgui_model_hit(&copy, rect, in->u.pointer.x, in->u.pointer.y, &row) == 0;
         if (hit && row_get(copy.model, row, &item)) return -1;
+        if (hit && rmgui__model_claim_active(&copy, painter, in) &&
+            !(item.states & RMGUI_STYLE_STATE_DISABLED)) {
+            rmgui_rect_t cell;
+            if (rmgui_model_row_rect(&copy, rect, row, &cell)) return -1;
+            if (rmgui__model_claim(v, painter, in, &item, row, 0, cell, out)) return 0;
+        }
         copy.hover = hit ? item.id : RMGUI_MODEL_NO_ID;
         res.input.consumed = (unsigned char)(hit || copy.pressed != RMGUI_MODEL_NO_ID);
         if (copy.disabled && hit && in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)

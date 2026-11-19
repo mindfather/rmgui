@@ -21,7 +21,7 @@ static const named_t selection_names[] = {NAMED(RMGUI_MODEL_SELECT_NONE), NAMED(
     NAMED(RMGUI_MODEL_SELECT_MULTI), NAMED(RMGUI_MODEL_SELECT_EXTENDED)};
 static const named_t event_names[] = {NAMED(RMGUI_MODEL_EVENT_NONE), NAMED(RMGUI_MODEL_EVENT_SELECT),
     NAMED(RMGUI_MODEL_EVENT_ACTIVATE), NAMED(RMGUI_MODEL_EVENT_DRAG), NAMED(RMGUI_MODEL_EVENT_SORT),
-    NAMED(RMGUI_MODEL_EVENT_REORDER)};
+    NAMED(RMGUI_MODEL_EVENT_REORDER), NAMED(RMGUI_MODEL_EVENT_CLAIM)};
 static const named_t field_names[] = {NAMED(RMGUI_MODEL_TEXT), NAMED(RMGUI_MODEL_ICON),
     NAMED(RMGUI_MODEL_STATE), NAMED(RMGUI_MODEL_DEPTH), NAMED(RMGUI_MODEL_HEIGHT), NAMED(RMGUI_MODEL_ALL_FIELDS)};
 static const named_t action_names[] = {NAMED(RMGUI_A11Y_ACTION_SELECT), NAMED(RMGUI_A11Y_ACTION_ACTIVATE),
@@ -335,9 +335,9 @@ static int models_event(size_t index, int cell, const rmgui_input_t *input)
         note_result(hotspots[cell], result); return result.consumed;
     }
     if (cell != CANVAS) return 0;
-    int rc = mp.mode == TREE_MODE ? SHOW(rmgui_tree_input)(&mp.tree, node_rect(index), input, &mp.result) :
-        mp.mode == LIST_MODE ? SHOW(rmgui_model_input)(&mp.list, node_rect(index), input, &mp.result) :
-        SHOW(rmgui_table_input)(&mp.table, node_rect(index), input, &mp.result);
+    int rc = mp.mode == TREE_MODE ? SHOW(rmgui_tree_input)(&mp.tree, node_rect(index), input, NULL, &mp.result) :
+        mp.mode == LIST_MODE ? SHOW(rmgui_model_input)(&mp.list, node_rect(index), input, NULL, &mp.result) :
+        SHOW(rmgui_table_input)(&mp.table, node_rect(index), input, NULL, &mp.result);
     mp.rc = rc;
     if (rc == 0 && (input->kind == RMGUI_INPUT_KIND_POINTER_MOVE ||
         input->kind == RMGUI_INPUT_KIND_POINTER_PRESS)) {
@@ -452,7 +452,7 @@ static void models_paint(rmgui_target_t *target, int prepare, size_t index,
         if (mp.result.row == RMGUI_MODEL_NO_ROW) exhibit("RMGUI_MODEL_NO_ROW");
     } else if (cell == CANVAS) {
         if (prepare) { if (prepare_models(target, node->rect)) note_diagnostic("Models glyph preparation refused"); return; }
-        rmgui_model_painter_t painter = {NULL, icon_paint, row_paint};
+        rmgui_model_painter_t painter = {.icon = icon_paint, .row = row_paint};
         rmgui_rect_t rect = show_local_rect(target, node->rect), clip = show_scope_clip(target, node->clip);
         int rc = mp.mode == TREE_MODE ? SHOW(rmgui_tree_paint_to)(target, &g.font, &mp.tree, &mp.styles[0], rect, clip, &painter) :
             mp.mode == LIST_MODE ? SHOW(rmgui_list_view_paint_to)(target, &g.font, &mp.list, &mp.styles[1], rect, clip, &painter) :

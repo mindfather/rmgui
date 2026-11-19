@@ -50,11 +50,14 @@ typedef void (*rmgui_model_icon_paint_fn)(void *, rmgui_target_t *,
 typedef void (*rmgui_model_row_paint_fn)(void *, rmgui_target_t *, rmgui_font_t *,
     const rmgui_model_row_t *, size_t row, size_t column,
     rmgui_rect_t, rmgui_rect_t, const rmgui_model_style_t *);
-typedef struct {
+typedef int (*rmgui_model_claim_fn)(void *, const rmgui_model_row_t *,
+    size_t row, size_t column, rmgui_rect_t cell, int x, int y);
+struct rmgui_model_painter {
     void *user;
     rmgui_model_icon_paint_fn icon;
     rmgui_model_row_paint_fn row;
-} rmgui_model_painter_t;
+    rmgui_model_claim_fn claim;
+};
 int rmgui_list_view_paint_to(rmgui_target_t *, rmgui_font_t *,
     rmgui_model_view_t *, const rmgui_model_style_t *,
     rmgui_rect_t, rmgui_rect_t, const rmgui_model_painter_t *);

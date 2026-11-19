@@ -1,4 +1,5 @@
 #include "tree.h"
+#include "model_internal.h"
 #include <limits.h>
 
 int rmgui_tree_init(rmgui_tree_t *out, rmgui_model_t *model, int indent,
@@ -57,14 +58,16 @@ static int tree_offset(const rmgui_tree_t *tree, size_t depth, int *out)
     return 0;
 }
 int rmgui_tree_input(rmgui_tree_t *tree, rmgui_rect_t rect,
-    const rmgui_input_t *in, rmgui_model_result_t *out)
+    const rmgui_input_t *in, const rmgui_model_painter_t *painter, rmgui_model_result_t *out)
 {
     rmgui_model_t *m;
     rmgui_model_row_t item;
     size_t row = RMGUI_MODEL_NO_ROW;
     int toggle = 0, expanded = 0, offset;
+    int claim;
     rmgui_model_result_t result = {0};
     if (!tree || !in || !out || !(m = tree->view.model) || !m->get || !m->find) return -1;
+    claim = rmgui__model_claim_active(&tree->view, painter, in);
     if (!tree->view.disabled && in->kind == RMGUI_INPUT_KIND_KEY &&
         (in->u.key.key == RMGUI_INPUT_KEY_LEFT || in->u.key.key == RMGUI_INPUT_KEY_RIGHT)) {
         if (tree->view.focus == RMGUI_MODEL_NO_ID ||
@@ -85,12 +88,21 @@ int rmgui_tree_input(rmgui_tree_t *tree, rmgui_rect_t rect,
             }
         }
         result.input.consumed = result.input.repaint = 1;
-    } else if (!tree->view.disabled && in->kind == RMGUI_INPUT_KIND_POINTER_PRESS &&
+    } else if (!tree->view.disabled && (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS || claim) &&
         rmgui_model_hit(&tree->view, rect, in->u.pointer.x, in->u.pointer.y, &row) == 0) {
         if (m->get(m->user, row, 0, &item) || tree_offset(tree, item.depth, &offset)) return -1;
-        toggle = item.has_children && (in->u.pointer.clicks >= 2 ||
-            (int64_t)in->u.pointer.x - rect.x < offset);
-        expanded = !item.expanded;
+        if (claim && !(item.states & RMGUI_STYLE_STATE_DISABLED) &&
+            (int64_t)in->u.pointer.x - rect.x >= offset) {
+            rmgui_rect_t cell;
+            if (rmgui_model_row_rect(&tree->view, rect, row, &cell)) return -1;
+            cell.x += offset; cell.w -= offset;
+            if (rmgui__model_claim(&tree->view, painter, in, &item, row, 0, cell, out)) return 0;
+        }
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+            toggle = item.has_children && (in->u.pointer.clicks >= 2 ||
+                (int64_t)in->u.pointer.x - rect.x < offset);
+            expanded = !item.expanded;
+        }
     }
     if (toggle) {
         if (rmgui_tree_expand(tree, item.id, expanded)) return -1;
@@ -104,7 +116,7 @@ int rmgui_tree_input(rmgui_tree_t *tree, rmgui_rect_t rect,
         (in->u.key.key == RMGUI_INPUT_KEY_LEFT || in->u.key.key == RMGUI_INPUT_KEY_RIGHT)) {
         *out = result; return 0;
     }
-    return rmgui_model_input(&tree->view, rect, in, out);
+    return rmgui_model_input(&tree->view, rect, in, NULL, out);
 }
 int rmgui_tree_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_tree_t *tree,
     const rmgui_model_style_t *style, rmgui_rect_t rect, rmgui_rect_t clip,

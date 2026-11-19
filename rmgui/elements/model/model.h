@@ -60,7 +60,8 @@ typedef struct {
 } rmgui_model_view_t;
 typedef enum { RMGUI_MODEL_EVENT_NONE, RMGUI_MODEL_EVENT_SELECT,
     RMGUI_MODEL_EVENT_ACTIVATE, RMGUI_MODEL_EVENT_DRAG,
-    RMGUI_MODEL_EVENT_SORT, RMGUI_MODEL_EVENT_REORDER } rmgui_model_event_t;
+    RMGUI_MODEL_EVENT_SORT, RMGUI_MODEL_EVENT_REORDER,
+    RMGUI_MODEL_EVENT_CLAIM } rmgui_model_event_t;
 typedef struct {
     rmgui_input_result_t input;
     rmgui_model_event_t event;
@@ -77,6 +78,7 @@ int rmgui_model_sync(rmgui_model_view_t *);
 int rmgui_model_select(rmgui_model_view_t *, size_t row, unsigned mods);
 int rmgui_model_is_selected(const rmgui_model_view_t *, uint64_t id);
 int rmgui_model_scroll_into_view(rmgui_model_view_t *, rmgui_rect_t, size_t row);
+typedef struct rmgui_model_painter rmgui_model_painter_t;
 int rmgui_model_input(rmgui_model_view_t *, rmgui_rect_t,
-    const rmgui_input_t *, rmgui_model_result_t *);
+    const rmgui_input_t *, const rmgui_model_painter_t *, rmgui_model_result_t *);
 #endif
