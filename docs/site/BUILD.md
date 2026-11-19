@@ -15,14 +15,37 @@ sh docs/site/build.sh rmgui-0.11.2-native-b23c290a0694.tar.gz \
 ```
 
 The destination must not exist. The script checks both published digests,
-uses the released headers for the declaration index, and copies the
-unmodified web showcase with its license notices. It does not compile,
-start a server, publish or deploy anything. A static host must preserve the
-output directory tree and serve `.wasm` as `application/wasm`.
+uses the released headers for Doxygen and copies the unmodified web showcase
+with its licenses. It does not compile, start a server or publish anything.
 
-The homepage is plain HTML/CSS. `build.sh` takes its C snippets from
-[Four small RMGui examples](../guides/first-examples.md); Doxygen renders
-the guides and public contracts under `docs/` in the assembled site.
+## Serve the assembled site
+
+Point the static host's document root at the **entire output directory**,
+not `showcase/`.
+
+| Request | File relative to the document root |
+| --- | --- |
+| `/` | `index.html` (project homepage and downloads) |
+| `/examples.html` | `examples.html` (interactive demo picker) |
+| `/docs/` | `docs/index.html` (Doxygen reference) |
+| `/showcase/` | `showcase/index.html` (released WebAssembly showcase) |
+| `/showcase/?page=2` | Same showcase entry point with the Slider page selected |
+
+Use normal directory indexes. Redirect `/showcase` to `/showcase/` and
+`/docs` to `/docs/`, preserving query strings. The homepage links to
+`showcase/`; the showcase resolves its JS and Wasm beside that entry point.
+Keep those files under `showcase/`, serve `.wasm` as `application/wasm`, and
+return 404 for missing assets rather than serving the homepage as a fallback.
+The site uses relative links so the same directory can also be served under
+a path prefix ending in `/`.
+
+On a host that previously served the showcase at `/`, replace the root with
+this site. Do not redirect `/` to the showcase. If old asset URLs need to be
+retained, redirect only explicitly chosen legacy paths to their counterparts
+under `/showcase/`.
+
+The homepage takes its C snippets from
+[Four small RMGui examples](../guides/first-examples.md).
 
 ## Refresh example images
 
@@ -33,10 +56,10 @@ the same snippet source, unpack the native archive and run:
 sh docs/examples/render.sh /path/to/extracted-native-package /tmp/rmgui-captures
 ```
 
-The command uses a C11 compiler, the released archive, the bundled Noto
-fonts and ImageMagick. Review the PNGs before replacing the images
-in `docs/guides/images/`. For `meters.png`, follow
-[Getting started](../guides/getting-started.md).
+The command compiles the exact README and guide snippets against the released
+archive, using the bundled Noto fonts. Review the two README GIFs and seven
+guide PNGs before replacing them in `docs/guides/images/`. For `meters.png`,
+follow [Getting started](../guides/getting-started.md).
 
 For a new release, update the guide and contract content, header and web
 archive pins, download links and demo page numbers against the new tag.
