@@ -1571,7 +1571,7 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
          * detent notches below, whose thumb rect is outlined. */
         rmgui_rect_t thumb;
         rmgui_slider_t shown = slider_shown();
-        const int detents[] = {DETENTS[0] * GLIDE_Q, DETENTS[1] * GLIDE_Q};
+        const int64_t detents[] = {DETENTS[0] * GLIDE_Q, DETENTS[1] * GLIDE_Q};
         ((void)SHOW(rmgui_slider_paint), showcase_rmgui_slider_paint)(target, prepare, rs, top_half(r), node->clip, &shown, NULL, 0);
         showcase_rmgui_slider_paint(target, prepare, rs, bottom_half(r), node->clip, &shown, detents,
                            sizeof detents / sizeof detents[0]);

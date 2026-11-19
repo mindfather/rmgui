@@ -24,9 +24,23 @@ static slider_track_t slider_track(const rmgui_style_resolved_t *rs,
     return track;
 }
 
+/* Exact floor(a * b / c) for a, c < 2^64 and b < 2^32 with a <= c, which is
+ * the only shape the track mapping needs (the quotient is then < 2^32). */
+__extension__ typedef unsigned __int128 slider_u128;
+static uint64_t slider_scale(uint64_t a, uint64_t b, uint64_t c)
+{
+    return (uint64_t)(((slider_u128)a * b) / c);
+}
+
+/* maximum - minimum as an exact unsigned span (valid when minimum <= maximum). */
+static uint64_t slider_span(int64_t minimum, int64_t maximum)
+{
+    return (uint64_t)maximum - (uint64_t)minimum;
+}
+
 /* The track column of `value`, clamped into [minimum, maximum]. */
-static int64_t slider_column(slider_track_t track, int minimum, int maximum,
-                             int value)
+static int64_t slider_column(slider_track_t track, int64_t minimum,
+                             int64_t maximum, int64_t value)
 {
     if (maximum <= minimum)
         return track.x;
@@ -34,8 +48,9 @@ static int64_t slider_column(slider_track_t track, int minimum, int maximum,
         value = minimum;
     if (value > maximum)
         value = maximum;
-    return track.x + ((int64_t)value - minimum) * track.w /
-                         ((int64_t)maximum - minimum);
+    return track.x + (int64_t)slider_scale(slider_span(minimum, value),
+                                          (uint64_t)track.w,
+                                          slider_span(minimum, maximum));
 }
 
 static int clamp_int(int64_t value)
@@ -43,8 +58,8 @@ static int clamp_int(int64_t value)
     return value > INT_MAX ? INT_MAX : value < INT_MIN ? INT_MIN : (int)value;
 }
 
-int rmgui_slider_init(rmgui_slider_t *self, int minimum, int maximum,
-                      int value)
+int rmgui_slider_init(rmgui_slider_t *self, int64_t minimum, int64_t maximum,
+                      int64_t value)
 {
     if (self == NULL || minimum >= maximum || value < minimum ||
         value > maximum)
@@ -89,7 +104,7 @@ rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
 
 void rmgui_slider_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip,
-                        const rmgui_slider_t *self, const int *detents,
+                        const rmgui_slider_t *self, const int64_t *detents,
                         size_t detent_count)
 {
     rmgui_rect_t visible;
@@ -139,7 +154,7 @@ void rmgui_slider_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
 
 void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip,
-                        const rmgui_slider_t *self, const int *detents,
+                        const rmgui_slider_t *self, const int64_t *detents,
                         size_t detent_count)
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
@@ -148,13 +163,14 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
 
 /* The value pointer column `x` maps to, or the current value when the track
  * has no width. */
-static int slider_value_at(const rmgui_slider_t *self,
-                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                           int x)
+static int64_t slider_value_at(const rmgui_slider_t *self,
+                               const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                               int x)
 {
     slider_track_t track = slider_track(rs, rect);
-    int64_t range = (int64_t)self->maximum - self->minimum;
+    uint64_t range = slider_span(self->minimum, self->maximum);
     int64_t offset = (int64_t)x - track.x;
+    uint64_t scaled;
 
     if (track.w <= 0)
         return self->value;
@@ -162,35 +178,48 @@ static int slider_value_at(const rmgui_slider_t *self,
         offset = 0;
     if (offset > track.w)
         offset = track.w;
-    return (int)(self->minimum + (offset * range + track.w / 2) / track.w);
+    /* (offset * range + w / 2) / w, rounded to nearest; never exceeds range. */
+    scaled = (uint64_t)((((slider_u128)range * (uint64_t)offset) +
+                         (uint64_t)track.w / 2) / (uint64_t)track.w);
+    return (int64_t)((uint64_t)self->minimum + scaled);
 }
 
 /* The value `key` moves to, or the current value for a key the slider does
  * not use (*used = 0). */
-static int slider_value_for_key(const rmgui_slider_t *self,
-                                rmgui_input_key_t key, int *used)
+/* value moved by `delta` steps (down when `down`), saturating at the range. */
+static int64_t slider_move(const rmgui_slider_t *self, int down, uint64_t delta)
 {
-    int64_t range = (int64_t)self->maximum - self->minimum;
-    int64_t page = range / 10 > 1 ? range / 10 : 1;
+    if (down) {
+        uint64_t room = slider_span(self->minimum, self->value);
+        return delta >= room ? self->minimum
+                             : (int64_t)((uint64_t)self->value - delta);
+    } else {
+        uint64_t room = slider_span(self->value, self->maximum);
+        return delta >= room ? self->maximum
+                             : (int64_t)((uint64_t)self->value + delta);
+    }
+}
+
+static int64_t slider_value_for_key(const rmgui_slider_t *self,
+                                    rmgui_input_key_t key, int *used)
+{
+    uint64_t range = slider_span(self->minimum, self->maximum);
+    uint64_t page = range / 10 > 1 ? range / 10 : 1;
     int64_t value = self->value;
 
     *used = 1;
     switch (key) {
     case RMGUI_INPUT_KEY_LEFT:
-    case RMGUI_INPUT_KEY_DOWN: value -= 1; break;
+    case RMGUI_INPUT_KEY_DOWN: value = slider_move(self, 1, 1); break;
     case RMGUI_INPUT_KEY_RIGHT:
-    case RMGUI_INPUT_KEY_UP: value += 1; break;
-    case RMGUI_INPUT_KEY_PAGE_DOWN: value -= page; break;
-    case RMGUI_INPUT_KEY_PAGE_UP: value += page; break;
+    case RMGUI_INPUT_KEY_UP: value = slider_move(self, 0, 1); break;
+    case RMGUI_INPUT_KEY_PAGE_DOWN: value = slider_move(self, 1, page); break;
+    case RMGUI_INPUT_KEY_PAGE_UP: value = slider_move(self, 0, page); break;
     case RMGUI_INPUT_KEY_HOME: value = self->minimum; break;
     case RMGUI_INPUT_KEY_END: value = self->maximum; break;
     default: *used = 0; break;
     }
-    if (value < self->minimum)
-        value = self->minimum;
-    if (value > self->maximum)
-        value = self->maximum;
-    return (int)value;
+    return value;
 }
 
 static void set_state(rmgui_slider_t *self, unsigned state, int on)
@@ -229,7 +258,7 @@ rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
 {
     rmgui_input_result_t res = {0};
     uint8_t before_states;
-    int before_value;
+    int64_t before_value;
     int enabled;
     int used;
 

@@ -135,7 +135,7 @@ rmgui_rect_t rmgui_conf_test_right_half(rmgui_rect_t r)
 }
 
 /* Detents of the detent slider specimen, in its value domain. */
-const int rmgui_conf_test_detents[2] = {1, 3};
+const int64_t rmgui_conf_test_detents[2] = {1, 3};
 
 /* The WINDOW specimen: one window filling its cell, arranged by the
  * element with the specimen text as its measured title. */

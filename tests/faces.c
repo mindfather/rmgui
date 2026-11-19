@@ -281,7 +281,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     rmgui_color_t label;
     size_t face_pixel;
     rmgui_slider_t slider;
-    const int detents[] = {25, 50, 75};
+    const int64_t detents[] = {25, 50, 75};
     rmgui_scroll_t scroll;
 
     resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
@@ -475,12 +475,12 @@ static void check_slider_ends(void)
     EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == -5 &&
                slider.value == -5 && r.captured,
            "press on the slider's first pixel sets the minimum (kind %d, "
-           "value %d)", (int)r.kind, slider.value);
+           "value %d)", (int)r.kind, (int)slider.value);
     in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, WIDGET.x - 40, y);
     r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
     EXPECT(slider.value == -5 && r.kind == RMGUI_INPUT_RESULT_NONE,
            "dragging left of the track clamps at the minimum (value %d)",
-           slider.value);
+           (int)slider.value);
     in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, WIDGET.x - 40, y);
     r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
     EXPECT(!r.captured && slider.capture == 0, "release ends the drag");
@@ -493,12 +493,12 @@ static void check_slider_ends(void)
     EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 37 &&
                slider.value == 37,
            "press on the slider's last pixel sets the maximum (kind %d, "
-           "value %d)", (int)r.kind, slider.value);
+           "value %d)", (int)r.kind, (int)slider.value);
     in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, last + 40, y);
     r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
     EXPECT(slider.value == 37 && r.kind == RMGUI_INPUT_RESULT_NONE,
            "dragging right of the track clamps at the maximum (value %d)",
-           slider.value);
+           (int)slider.value);
     in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, last + 40, y);
     rmgui_slider_input(&slider, &rs, WIDGET, &in);
     thumb = rmgui_slider_thumb_rect(&slider, &rs, WIDGET);
@@ -895,7 +895,7 @@ static void check_window_frame_drag(void)
     r = drag_by(&f, w->title, 30, 15);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == RMGUI_WINDOW_FRAME_PART_MOVE &&
                r.consumed && r.captured && rect_eq(f.out, 50, 35, 200, 120),
-           "move by (30, 15): kind %d value %d frame %d,%d %dx%d", (int)r.kind, r.value,
+           "move by (30, 15): kind %d value %d frame %d,%d %dx%d", (int)r.kind, (int)r.value,
            f.out.x, f.out.y, f.out.w, f.out.h);
     r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 5000, 5000);
     EXPECT(rect_eq(f.out, 200, 180, 200, 120), "move past bounds right/bottom: %d,%d",
@@ -1057,7 +1057,7 @@ static void check_window_frame_control_masks(rmgui_fb_t *fb, uint8_t *before)
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
     r = rmgui_window_frame_input(&state, &w, &in);
     EXPECT(r.kind != RMGUI_INPUT_RESULT_ACTION && state.hover == RMGUI_WINDOW_FRAME_CONTROL_NONE,
-           "a click on an absent close control acted (kind %d value %d)", (int)r.kind, r.value);
+           "a click on an absent close control acted (kind %d value %d)", (int)r.kind, (int)r.value);
 
     /* The freed span, title bar rows only: gradient rows without a title,
      * title ink with one. */
@@ -1103,7 +1103,7 @@ static void check_window_frame_control_masks(rmgui_fb_t *fb, uint8_t *before)
     r = rmgui_window_frame_activate(&state, &full, RMGUI_WINDOW_FRAME_CONTROL_CLOSE);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTION && r.value == RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
            "activating a present close control did not act (kind %d value %d)", (int)r.kind,
-           r.value);
+           (int)r.value);
     r = rmgui_window_frame_activate(&state, &full, RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE);
     EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE,
            "activating a maximize control the window lacks acted (kind %d)", (int)r.kind);
@@ -1234,7 +1234,7 @@ static void check_disabled_refusal(void)
         }
     }
     EXPECT(slider.value == 5, "DISABLED slider value moved to %d",
-           slider.value);
+           (int)slider.value);
     EXPECT(choice.selected[0] == 1u, "DISABLED choice selection moved to %u",
            (unsigned)choice.selected[0]);
     EXPECT(list.selected == 0, "DISABLED list selection moved to %zu",

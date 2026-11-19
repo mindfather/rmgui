@@ -11,13 +11,13 @@
 #include "draw_target.h"
 
 typedef struct {
-    int minimum, maximum, value;
+    int64_t minimum, maximum, value;
     uint8_t states;
     uint8_t capture;
 } rmgui_slider_t;
 
-int rmgui_slider_init(rmgui_slider_t *self, int minimum, int maximum,
-                      int value);
+int rmgui_slider_init(rmgui_slider_t *self, int64_t minimum, int64_t maximum,
+                      int64_t value);
 
 rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs);
 
@@ -27,7 +27,7 @@ rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
 
 void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip,
-                        const rmgui_slider_t *self, const int *detents,
+                        const rmgui_slider_t *self, const int64_t *detents,
                         size_t detent_count);
 
 rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
@@ -36,6 +36,6 @@ rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
                                         const rmgui_input_t *in);
 
 void rmgui_slider_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
-    rmgui_rect_t, rmgui_rect_t, const rmgui_slider_t *, const int *, size_t);
+    rmgui_rect_t, rmgui_rect_t, const rmgui_slider_t *, const int64_t *, size_t);
 
 #endif /* RMGUI_SLIDER_H */

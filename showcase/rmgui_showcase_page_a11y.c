@@ -376,7 +376,7 @@ static void announce(const char *source, int rc, const rmgui_input_result_t *res
         "#%u %s: rc=%d result=%s value=%d consumed=%u", ap.announcements, source, rc,
         result ? name_tail(name_of(INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
             result->kind), sizeof "RMGUI_INPUT_RESULT_" - 1) : "unavailable",
-        result ? result->value : 0, result ? (unsigned)result->consumed : 0);
+        result ? (int)result->value : 0, result ? (unsigned)result->consumed : 0);
     emit_value("a11y-announcement", "%s live=%s", ap.announcement, lives[ap.live].name);
 }
 
@@ -830,7 +830,7 @@ static int page_hotspots(void)
     (void)snprintf(ap.receipt, sizeof ap.receipt,
         "target=%u action=%u rc=%d slider=%d checked=%u caret=%zu selection=%zu,%zu focus=%" PRIu64
         " role=%u state=%u live=%u orientation=%u announcements=%u text_rc=%d dropdown=%u tree=%zu walk_rc=%d",
-        ap.target, ap.action, ap.rc, ap.slider.value, (unsigned)ap.selected[0], caret, start, end,
+        ap.target, ap.action, ap.rc, (int)ap.slider.value, (unsigned)ap.selected[0], caret, start, end,
         focus_id, ap.role, ap.state, ap.live, ap.orientation, ap.announcements, text_rc,
         (unsigned)ap.dropdown.open, store.count, walk_rc);
     if (push_hotspot("a11y-readout", ap.receipt, g.page, node_rect(ap.viewport)) != 0)

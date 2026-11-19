@@ -2,6 +2,7 @@
 #define RMGUI_INPUT_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <limits.h>
 
 #include "mask.h"
@@ -114,7 +115,7 @@ typedef enum {
 
 typedef struct {
     rmgui_input_result_kind_t kind;
-    int value;
+    int64_t value;
     unsigned char consumed;
     unsigned char captured;
     unsigned char repaint;

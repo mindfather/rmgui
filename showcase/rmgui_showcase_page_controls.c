@@ -793,7 +793,7 @@ static void paint_board(rmgui_target_t *target, int prepare,
         }
     }
     char delay[64];
-    (void)snprintf(delay, sizeof delay, "Tooltip delay: %d ms", controls.delay.value);
+    (void)snprintf(delay, sizeof delay, "Tooltip delay: %d ms", (int)controls.delay.value);
     label(target, prepare, (rmgui_rect_t){controls.delay_rect.x, controls.delay_rect.y - dpx(24),
         controls.delay_rect.w, dpx(24)}, clip, 0, delay);
     rmgui_style_resolved_t slider;
@@ -844,7 +844,7 @@ static void controls_paint(rmgui_target_t *target, int prepare, size_t index,
     else if (cell == STATUS) {
         (void)snprintf(controls.status, sizeof controls.status,
             "Tabs %zu / 40; active %zu; coins %d; speed %s; command %d; reduced motion %s",
-            controls.tabs.count, controls.tabs.selected + 1, controls.numbers[0].value,
+            controls.tabs.count, controls.tabs.selected + 1, (int)controls.numbers[0].value,
             controls.numbers[1].field.text, controls.last_command, controls.reduced ? "on" : "off");
         label(target, prepare, node->rect, node->clip, 0, controls.status);
         (void)snprintf(controls.tooltip_text, sizeof controls.tooltip_text,
@@ -889,8 +889,8 @@ static int controls_hotspots(void)
     (void)snprintf(state, sizeof state,
         "tabs=%zu selected=%zu toolbar=%zu music=%d reduced=%d coins=%d delay=%d tooltip=%u rc=%d",
         controls.tabs.count, controls.tabs.selected, controls.toolbar.visible,
-        controls.switches[0].value, controls.reduced, controls.numbers[0].value,
-        controls.delay.value, controls.tips.visible, controls.rc);
+        controls.switches[0].value, controls.reduced, (int)controls.numbers[0].value,
+        (int)controls.delay.value, controls.tips.visible, controls.rc);
     if (push_hotspot("controls-state", state, g.page, controls.board) != 0) return -1;
     if (push_hotspot("controls-scroll", "Controls viewport", g.page, node_rect(controls.nodes[VIEWPORT])) != 0) return -1;
     const char *const switches[] = {"controls-music", "controls-aim", "controls-mixed", "controls-disabled", "controls-reduced"};

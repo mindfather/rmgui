@@ -70,8 +70,8 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
     track_y = detent.y + (detent.h - rs->track_height) / 2;
     for (i = 0; i < sizeof rmgui_conf_test_detents /
                         sizeof rmgui_conf_test_detents[0]; ++i) {
-        int tick_x = track_x + rmgui_conf_test_detents[i] * track_w /
-                                    DETENT_SLIDER_MAX;
+        int tick_x = track_x + (int)(rmgui_conf_test_detents[i] * track_w /
+                                    DETENT_SLIDER_MAX);
         fail += rmgui_conf_test_expect_px(fb, tick_x, track_y - 2,
                           rmgui_draw_blend(bg, d->tick), "T1", "SLIDER",
                           state_name, i == 0 ? "detent tick (first detent)"

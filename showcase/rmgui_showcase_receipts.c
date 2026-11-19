@@ -439,7 +439,7 @@ const char *rmgui_showcase_live_line(void)
                    "value=%d checked=%d density=%d option=%d open=%d "
                    "row=%d text=\"%s\" activations=%d",
                    g.page, page_label_of(g.page), g.live_specimen,
-                   (unsigned)set, states, g.slider.value,
+                   (unsigned)set, states, (int)g.slider.value,
                    (int)g.check.selected[0],
                    g.density.selected[1] != 0 ? 1 : 0,
                    (int)g.dropdown.selected, (int)g.dropdown.open,
@@ -574,7 +574,7 @@ const char *rmgui_showcase_input_line(void)
                               sizeof "RMGUI_INPUT_KIND_" - 1u),
                    key, mods,
                    g.input.element != NULL ? g.input.element : "-", result,
-                   g.input.reported ? g.input.result.value : 0);
+                   g.input.reported ? (int)g.input.result.value : 0);
     return g.line;
 }
 

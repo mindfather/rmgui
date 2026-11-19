@@ -117,9 +117,8 @@ int rmgui__a11y_control_action(const rmgui_a11y_binding_t *b,
         int direction = action->kind == RMGUI_A11Y_ACTION_INCREMENT ? 1 :
             action->kind == RMGUI_A11Y_ACTION_DECREMENT ? -1 : 0;
         if (!direction && action->kind != RMGUI_A11Y_ACTION_SET_VALUE) return 1;
-        if (!direction && (action->value < INT32_MIN || action->value > INT32_MAX)) return -1;
         before = s->value;
-        if (rmgui_spinbox_action(s, direction, direction ? 0 : (int32_t)action->value) != 0) return -1;
+        if (rmgui_spinbox_action(s, direction, direction ? 0 : action->value) != 0) return -1;
         after = s->value;
     } else if (b->kind == RMGUI_A11Y_ELEMENT_SPLITTER) {
         rmgui_splitter_t *s = b->element;

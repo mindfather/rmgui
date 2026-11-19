@@ -215,7 +215,7 @@ size_t rmgui_conf_test_class_count(void);
  * agree on them. Defined in sheet.c. */
 #define DETENT_SLIDER_MAX 4
 #define DETENT_SLIDER_VALUE 2
-extern const int rmgui_conf_test_detents[2];
+extern const int64_t rmgui_conf_test_detents[2];
 /* 0 when `candidate` is a valid declaration, or -1 with the failure named
  * through stderr. Defined in fixture.c. */
 int rmgui_conf_test_validate(const rmgui_style_snapshot_t *candidate,

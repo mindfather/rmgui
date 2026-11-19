@@ -251,7 +251,7 @@ static int slider_value(rmgui_slider_t *self, int64_t value, rmgui_input_result_
     rmgui_slider_t next;
     rmgui_input_result_t result = {0};
     if (value < self->minimum || value > self->maximum ||
-        rmgui_slider_init(&next, self->minimum, self->maximum, (int)value) != 0) return -1;
+        rmgui_slider_init(&next, self->minimum, self->maximum, value) != 0) return -1;
     result.consumed = 1;
     result.captured = self->capture;
     if (self->value != next.value) {
@@ -275,9 +275,8 @@ static int perform_value(const rmgui_a11y_binding_t *b, const rmgui_a11y_action_
     if (b->kind == RMGUI_A11Y_ELEMENT_SLIDER) {
         rmgui_slider_t *self = b->element;
         if (action->kind != RMGUI_A11Y_ACTION_SET_VALUE) {
-            value = (int64_t)self->value + direction;
-            if (value < self->minimum) value = self->minimum;
-            if (value > self->maximum) value = self->maximum;
+            if (direction > 0) value = self->value < self->maximum ? self->value + 1 : self->maximum;
+            else value = self->value > self->minimum ? self->value - 1 : self->minimum;
         }
         return slider_value(self, value, out);
     }

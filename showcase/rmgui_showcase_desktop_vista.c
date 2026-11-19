@@ -1032,7 +1032,7 @@ static void paint_popup(rmgui_target_t *t, int p, const desktop_shell_frame_t *f
     }
     fill(t, p, c, clip, f->skin->palette.background);
     if (vista.popup == 4)
-        (void)snprintf(title, sizeof title, "Volume: %d%%", vista.slider.value);
+        (void)snprintf(title, sizeof title, "Volume: %d%%", (int)vista.slider.value);
     else
         (void)snprintf(title, sizeof title, "Notifications");
     text(t, p, f, box(c.x + px(f, 6), c.y + px(f, 8), c.w - px(f, 12), px(f, 20)),

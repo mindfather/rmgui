@@ -1151,7 +1151,7 @@ static inline void showcase_rmgui_slider_paint(rmgui_target_t *target, int prepa
     rmgui_rect_t rect,
     rmgui_rect_t clip,
     const rmgui_slider_t *self,
-    const int *detents,
+    const int64_t *detents,
     size_t detent_count)
 {
     if (prepare) {

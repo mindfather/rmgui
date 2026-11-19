@@ -8,10 +8,10 @@ static int config_valid(const rmgui_spinbox_config_t *c)
     return c && c->minimum <= c->maximum && c->step > 0 && c->page_step > 0 &&
         c->decimals <= 9 && c->repeat_interval_ms && c->fast_interval_ms;
 }
-static size_t format_value(char text[24], int32_t value, unsigned decimals)
+static size_t format_value(char text[24], int64_t value, unsigned decimals)
 {
-    char reverse[16];
-    uint64_t n=value < 0 ? (uint64_t)(-(int64_t)value) : (uint64_t)value;
+    char reverse[24];
+    uint64_t n=value < 0 ? UINT64_C(0)-(uint64_t)value : (uint64_t)value;
     size_t digits=0, at=0;
     do { reverse[digits++]=(char)('0'+n%10); n/=10; } while (n);
     while (digits <= decimals) reverse[digits++]='0';
@@ -30,7 +30,7 @@ static int state_valid(const rmgui_spinbox_t *s)
         s->value >= s->config.minimum && s->value <= s->config.maximum;
 }
 int rmgui_spinbox_init(rmgui_spinbox_t *s, char *storage, size_t capacity,
-    const rmgui_spinbox_config_t *config, int32_t value)
+    const rmgui_spinbox_config_t *config, int64_t value)
 {
     rmgui_spinbox_t result={0};
     char text[24], bound[24];
@@ -46,7 +46,7 @@ int rmgui_spinbox_init(rmgui_spinbox_t *s, char *storage, size_t capacity,
     result.field.text=storage; result.field.capacity=(uint32_t)capacity;
     memcpy(storage,text,length+1); *s=result; return 0;
 }
-int rmgui_spinbox_set(rmgui_spinbox_t *s, int32_t value)
+int rmgui_spinbox_set(rmgui_spinbox_t *s, int64_t value)
 {
     char text[24]; size_t length;
     if (!state_valid(s) || value < s->config.minimum || value > s->config.maximum) return -1;
@@ -54,37 +54,38 @@ int rmgui_spinbox_set(rmgui_spinbox_t *s, int32_t value)
     if (rmgui_field_adopt(&s->field,text,length) != 0) return -1;
     s->value=value; return 0;
 }
-static int parse_value(const rmgui_spinbox_t *s, int32_t *out)
+static int parse_value(const rmgui_spinbox_t *s, int64_t *out)
 {
     const char *text=s->field.text;
     size_t i=0, length=s->field.length;
-    uint64_t n=0;
+    uint64_t n=0, limit;
     unsigned fraction=0;
     int negative=0, point=0, digits=0;
     if (i < length && text[i]=='-') { negative=1; ++i; }
+    limit=negative ? UINT64_C(9223372036854775808) : UINT64_C(9223372036854775807);
     for (; i<length; ++i) {
         unsigned char ch=(unsigned char)text[i];
         if (ch=='.' && !point && digits && s->config.decimals) { point=1; continue; }
         if (ch<'0' || ch>'9' || (point && fraction>=s->config.decimals)) return -1;
-        if (n > (UINT64_C(2147483648)-(uint64_t)(ch-'0'))/10) return -1;
+        if (n > (limit-(uint64_t)(ch-'0'))/10) return -1;
         n=n*10+(uint64_t)(ch-'0'); ++digits;
         if (point) ++fraction;
     }
     if (!digits || (point && !fraction)) return -1;
     while (fraction < s->config.decimals) {
-        if (n > UINT64_C(2147483648)/10) return -1;
+        if (n > limit/10) return -1;
         n*=10; ++fraction;
     }
     {
-        int64_t value=negative ? -(int64_t)n : (int64_t)n;
+        int64_t value=negative ? (int64_t)(UINT64_C(0)-n) : (int64_t)n;
         if (value < s->config.minimum || value > s->config.maximum) return -1;
-        *out=(int32_t)value;
+        *out=value;
     }
     return 0;
 }
 int rmgui_spinbox_commit(rmgui_spinbox_t *s)
 {
-    int32_t value;
+    int64_t value;
     if (!state_valid(s) || parse_value(s,&value) != 0) return -1;
     return rmgui_spinbox_set(s,value);
 }
@@ -126,20 +127,26 @@ int rmgui_spinbox_layout(const rmgui_spinbox_t *s, const rmgui_style_resolved_t 
     return rmgui_field_layout(&s->field,metrics,rmgui_paint_content_box(g.field,
         rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD,style)),layout);
 }
-static int adjust(rmgui_spinbox_t *s, int direction, int32_t amount, uint64_t count)
+static int adjust(rmgui_spinbox_t *s, int direction, int64_t amount, uint64_t count)
 {
-    int64_t distance=direction>0 ? (int64_t)s->config.maximum-s->value :
-        (int64_t)s->value-s->config.minimum;
-    uint64_t needed=((uint64_t)distance+(uint32_t)amount-1)/(uint32_t)amount;
-    int32_t value;
+    uint64_t distance=direction>0 ? (uint64_t)s->config.maximum-(uint64_t)s->value :
+        (uint64_t)s->value-(uint64_t)s->config.minimum;
+    uint64_t step=(uint64_t)amount;
+    uint64_t needed=distance/step+(distance%step!=0);
+    int64_t value;
     uint8_t revision=s->field.revision;
-    int32_t before=s->value;
+    int64_t before=s->value;
     if (count >= needed) value=direction>0 ? s->config.maximum : s->config.minimum;
-    else value=(int32_t)((int64_t)s->value+(direction>0?1:-1)*(int64_t)(count*(uint32_t)amount));
+    else {
+        /* count < needed, so count * step < distance: exact in uint64. */
+        uint64_t moved=count*step;
+        value=direction>0 ? (int64_t)((uint64_t)s->value+moved) :
+            (int64_t)((uint64_t)s->value-moved);
+    }
     (void)rmgui_spinbox_set(s,value);
     return before != s->value || revision != s->field.revision;
 }
-int rmgui_spinbox_action(rmgui_spinbox_t *s, int direction, int32_t value)
+int rmgui_spinbox_action(rmgui_spinbox_t *s, int direction, int64_t value)
 {
     if (!state_valid(s) || direction < -1 || direction > 1 ||
         (s->field.states & RMGUI_STYLE_STATE_DISABLED)) return -1;
@@ -178,7 +185,7 @@ rmgui_input_result_t rmgui_spinbox_input(rmgui_spinbox_t *s,
 {
     rmgui_input_result_t result={0};
     rmgui_spinbox_geometry_t g;
-    int32_t before;
+    int64_t before;
     uint8_t revision;
     int direction=0, page=0, enabled, handled=0;
     if (!state_valid(s) || !layout || !in || rmgui_spinbox_geometry(rect,ext,&g)!=0) return result;
@@ -239,7 +246,7 @@ rmgui_input_result_t rmgui_spinbox_input(rmgui_spinbox_t *s,
 }
 int rmgui_spinbox_a11y(const rmgui_spinbox_t *s, const char *name, rmgui_a11y_record_t *out)
 {
-    rmgui_a11y_record_t record={0}; int32_t parsed;
+    rmgui_a11y_record_t record={0}; int64_t parsed;
     if (!state_valid(s) || !out) return -1;
     record.role=RMGUI_A11Y_ROLE_SPINBUTTON; record.name=name;
     record.value_text=s->field.text; record.value=s->value;

@@ -4,7 +4,7 @@
 #include "style_ext.h"
 #include "a11y_types.h"
 typedef struct {
-    int32_t minimum, maximum, step, page_step;
+    int64_t minimum, maximum, step, page_step;
     uint32_t repeat_delay_ms, repeat_interval_ms, accelerate_ms, fast_interval_ms;
     uint8_t decimals;
 } rmgui_spinbox_config_t;
@@ -12,14 +12,14 @@ typedef struct {
     rmgui_field_t field;
     rmgui_spinbox_config_t config;
     const char *suffix;
-    int32_t value;
+    int64_t value;
     uint64_t held_ms, next_repeat_ms;
     int8_t hold;
 } rmgui_spinbox_t;
 typedef struct { rmgui_rect_t field, suffix, increment, decrement; } rmgui_spinbox_geometry_t;
 int rmgui_spinbox_init(rmgui_spinbox_t *, char *storage, size_t capacity,
-    const rmgui_spinbox_config_t *, int32_t value);
-int rmgui_spinbox_set(rmgui_spinbox_t *, int32_t value);
+    const rmgui_spinbox_config_t *, int64_t value);
+int rmgui_spinbox_set(rmgui_spinbox_t *, int64_t value);
 int rmgui_spinbox_commit(rmgui_spinbox_t *);
 int rmgui_spinbox_revert(rmgui_spinbox_t *);
 int rmgui_spinbox_geometry(rmgui_rect_t, const rmgui_style_ext_resolved_t *,
@@ -33,7 +33,7 @@ rmgui_input_result_t rmgui_spinbox_input(rmgui_spinbox_t *,
 int rmgui_spinbox_step(rmgui_spinbox_t *, uint32_t dt_ms);
 int rmgui_spinbox_a11y(const rmgui_spinbox_t *, const char *name,
     rmgui_a11y_record_t *out);
-int rmgui_spinbox_action(rmgui_spinbox_t *, int direction, int32_t value);
+int rmgui_spinbox_action(rmgui_spinbox_t *, int direction, int64_t value);
 void rmgui_spinbox_paint_to(rmgui_target_t *, rmgui_font_t *,
     const rmgui_style_resolved_t *, const rmgui_style_ext_resolved_t *,
     rmgui_rect_t, rmgui_rect_t clip, const rmgui_spinbox_t *,
