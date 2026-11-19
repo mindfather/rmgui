@@ -2303,19 +2303,25 @@ static void paint_cursor(rmgui_target_t *target, int prepare, const rmgui_deskto
     int row;
     if (rmgui_rect_intersect(c, clip).w <= 0 || rmgui_rect_intersect(c, clip).h <= 0)
         return;
+    rmgui_color_t border = palette(desktop->cursor_palette[1]);
+    int opaque_border = border.a == 255;
     for (row = 0; row < c.h; ++row) {
         int run = 1 + row * (c.w - 1) / (c.h - 1 > 0 ? c.h - 1 : 1);
         int shade = row > c.h / 2 ? 2 : 3;
-        rmgui_rect_t line = rmgui_rect_intersect((rmgui_rect_t){c.x, c.y + row, run, 1}, clip);
+        rmgui_rect_t span = {c.x, c.y + row, run, 1};
+        /* An opaque edge replaces the fill. Emit disjoint spans instead of
+         * drawing over the ends, including the one-pixel tip. */
+        int all_border = opaque_border && (run <= 2 || row == c.h - 1);
+        if (opaque_border && !all_border) { ++span.x; span.w -= 2; }
+        rmgui_color_t interior = all_border ? border : palette(desktop->cursor_palette[row == c.h - 1 ? 1 : shade]);
+        rmgui_rect_t line = rmgui_rect_intersect(span, clip);
         if (line.w > 0 && line.h > 0)
-            showcase_rmgui_draw_hline(target, prepare, line.x, line.y, line.w,
-                palette(desktop->cursor_palette[row == c.h - 1 ? 1 : shade]));
+            showcase_rmgui_draw_hline(target, prepare, line.x, line.y, line.w, interior);
+        if (all_border) continue;
         if (rect_contains(clip, c.x, c.y + row))
-            showcase_rmgui_draw_pixel(target, prepare, c.x, c.y + row,
-                                      palette(desktop->cursor_palette[1]));
+            showcase_rmgui_draw_pixel(target, prepare, c.x, c.y + row, border);
         if (rect_contains(clip, c.x + run - 1, c.y + row))
-            showcase_rmgui_draw_pixel(target, prepare, c.x + run - 1, c.y + row,
-                                      palette(desktop->cursor_palette[1]));
+            showcase_rmgui_draw_pixel(target, prepare, c.x + run - 1, c.y + row, border);
     }
 }
 
@@ -2495,6 +2501,11 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
         p->decorative_string.a == 255 && p->decorative_number.a == 255;
     if (prepare || wall == NULL) return;
     clip = rmgui_rect_intersect(clip, desktop);
+    if (clip.w <= 0 || clip.h <= 0) return;
+    if (target->kind == RMGUI_TARGET_RECORD &&
+        SHOW(rmgui_target_source_stamped)(target, wall,
+            shell_frame.art->wallpaper_stamp) == UINT32_MAX)
+        return;
     if (target->kind == RMGUI_TARGET_CPU && opaque) {
         wallpaper_uncovered(target->destination.cpu, wall, desktop, clip, 0);
     } else if (tiger)

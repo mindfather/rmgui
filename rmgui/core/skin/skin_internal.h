@@ -2,6 +2,12 @@
 #define RMGUI_SKIN_INTERNAL_H
 
 #include "skin.h"
+#include "draw_target.h"
+
+/* Scope an owner lookup for explicit record paints. A NULL lookup or result
+ * leaves the public binding's sheet on the ordinary pinned-source path. */
+typedef const rmgui_source_stamp_t *(*rmgui__skin_stamp_lookup_t)(const rmgui_fb_t *);
+rmgui__skin_stamp_lookup_t rmgui__skin_stamp_scope(rmgui__skin_stamp_lookup_t lookup);
 
 /* For role-ramped titles only, select scheme TEXT/BACKGROUND by contrast
  * against the center source sample. Other titles return resolved text. */

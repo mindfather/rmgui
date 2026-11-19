@@ -15,6 +15,8 @@ static const rmgui_style_ext_property_t descriptors[] = {
 };
 static struct {
     int ready, colour, radius, shadow, gradient, border, state, skin, operation, scale, rc;
+    int samples_ready;
+    uint64_t samples_style_generation;
     size_t id, nodes[CONTROL_COUNT], canvas, status;
     rmgui_button_t buttons[CONTROL_COUNT];
     rmgui_style_ext_t ext;
@@ -128,8 +130,12 @@ static int ensure_skin(void)
     return 0;
 }
 
-static int render_samples(rmgui_fb_t frames[4])
+static int render_samples(void)
 {
+    if (rp.samples_ready && rp.samples_style_generation == g.style_generation &&
+        rp.scale == g.scale_percent) return 0;
+    rp.samples_ready = 0;
+    rmgui_fb_t *frames = rp.frames;
     rmgui_style_resolved_t style;
     if (configure(&style) || ensure_skin()) return -1;
     int width = dpx(240), height = dpx(100);
@@ -156,6 +162,8 @@ static int render_samples(rmgui_fb_t frames[4])
     cpu = rmgui_target_cpu(&frames[3]);
     if (rmgui_recipe_paint_to(&cpu, &recipe, &builtin, NULL, all, all, NULL, NULL)) return -1;
     rp.difference = difference(rp.pixels[2], rp.pixels[3], bytes);
+    rp.samples_style_generation = g.style_generation;
+    rp.samples_ready = 1;
     return 0;
 }
 
@@ -197,6 +205,7 @@ static int recipes_event(size_t index, int cell, const rmgui_input_t *input)
         case SKIN: rp.skin = (rp.skin + 1) % (int)rmgui_skin_builtin_count(); rmgui_skin_builtin_destroy(rp.builtin); rp.builtin = NULL; break;
         case OPERATION: rp.operation = (rp.operation + 1) % (RMGUI_RECIPE_TILE_PREMUL + 1); break;
         }
+        if (cell != OPERATION) rp.samples_ready = 0;
         damage_full();
     }
     note_result(hotspots[cell], result);
@@ -219,7 +228,7 @@ static void recipes_paint(rmgui_target_t *target, int prepare, size_t index,
     } else if (cell == CANVAS) {
         rmgui_rect_t r = node->rect;
         rmgui_fb_t *frames = rp.frames;
-        rp.rc = render_samples(frames);
+        rp.rc = render_samples();
         if (rp.rc) { note_diagnostic("Recipe sample refused"); return; }
         const char *captions[] = {"Registered class / CPU", "Same recipe / RECORD replay", "Builtin skin", "Builtin image recipe"};
         for (int i = 0; i < 4; ++i) {
@@ -287,6 +296,7 @@ static int recipes_hotspots(void)
 static void recipes_leave(void)
 {
     rmgui_skin_builtin_destroy(rp.builtin); rp.builtin = NULL;
+    rp.samples_ready = 0;
     memset(rp.buttons, 0, sizeof rp.buttons);
 }
 const page_hooks_t RECIPES_PAGE = {build_recipes, recipes_paint, recipes_event, recipes_hotspots, recipes_leave, NULL, NULL, NULL};

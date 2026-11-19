@@ -28,6 +28,8 @@ Every rectangle is in destination device pixels; clipping never rebases it.
 Exactly 64 bytes. resource is a stream-local resource index; data contains
 value arguments or a payload offset, never a borrowed scratch pointer.
 flags holds AA blend mode in bit 0 and AA line cap in bit 1.
+The color picker's internal SV rectangle variant records an opaque plane
+and its hue; clipping preserves the original sampling coordinates.
 
 ## `rmgui_resource_kind_t`
 

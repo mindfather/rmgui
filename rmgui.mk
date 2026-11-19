@@ -118,6 +118,7 @@ RMGUI_MOD_render_HEADERS = \
 RMGUI_MOD_render_PRIVATE = \
     rmgui/core/image/image_fill_internal.h rmgui/effects/backdrop_internal.h \
     rmgui/gpu/target/target_clip.h rmgui/gpu/target/target_shade.h \
+    rmgui/gpu/target/target_hsv.h \
     rmgui/gpu/target/target_substream_internal.h \
     rmgui/gpu/target/target_contours.h \
     rmgui/gpu/target/target_native_effects_internal.h

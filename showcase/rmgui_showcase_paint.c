@@ -3,6 +3,7 @@
  * painters. Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_skin_internal.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1445,7 +1446,9 @@ void showcase_target_record(rmgui_target_t *target)
     rmgui_rect_t pending;
     if (snapshot != NULL)
         (void)damage_read(snapshot, &pending);
+    rmgui__skin_stamp_lookup_t previous = rmgui__skin_stamp_scope(skins_record_stamp);
     paint_nodes(target, 0, &g.style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    (void)rmgui__skin_stamp_scope(previous);
     g.paint_damage = saved;
 }
 

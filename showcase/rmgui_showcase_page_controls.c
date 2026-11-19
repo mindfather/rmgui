@@ -10,6 +10,11 @@
 
 enum { MENU, TABS, BOARD, TIP, POPUP, CATCHER, STATUS, VIEWPORT, CELL_COUNT };
 enum { SWITCH_STYLE, SPLIT_STYLE, NUMBER_STYLE, TIP_STYLE, BAR_STYLE, STYLE_COUNT };
+/* The extension registry only authors overrides for these states. */
+enum {
+    CONTROL_STATES = RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED |
+        RMGUI_STYLE_STATE_FOCUSED | RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_SELECTED
+};
 static const char *const switch_names[] = {
     "Music", "Aim assist", "Mixed party", "Disabled", "Reduced motion"
 };
@@ -72,6 +77,10 @@ static const rmgui_style_ext_property_t bar_properties[] = {
     {"border", RMGUI_STYLE_EXT_COLOR, 0, 0, NULL, 0},
     {"text", RMGUI_STYLE_EXT_COLOR, 0, 0, NULL, 0}
 };
+enum {
+    CONTROL_PROPERTIES = NAMES_COUNT(switch_properties) + NAMES_COUNT(split_properties) +
+        NAMES_COUNT(number_properties) + NAMES_COUNT(tip_properties) + NAMES_COUNT(bar_properties)
+};
 static RMGUI_LAYOUT_STORAGE(control_tree, 32, 0, 0, 0, 512, 256, 4);
 static struct {
     int ready, rc, focus, reduced, captured, last_command;
@@ -80,8 +89,12 @@ static struct {
     unsigned tip_side;
     rmgui_style_ext_t ext;
     rmgui_style_ext_class_t classes[STYLE_COUNT];
-    rmgui_style_ext_slot_t properties[40];
-    rmgui_style_ext_resolved_property_t resolved_properties[16];
+    rmgui_style_ext_slot_t properties[CONTROL_PROPERTIES];
+    int style_scale;
+    uint64_t style_generation;
+    uint8_t ext_valid[CONTROL_STATES + 1][STYLE_COUNT], bar_valid[CONTROL_STATES + 1];
+    rmgui_style_ext_resolved_property_t resolved_properties[CONTROL_STATES + 1][CONTROL_PROPERTIES];
+    rmgui_style_resolved_t bars[CONTROL_STATES + 1];
     uint32_t scroll;
     rmgui_layout_t pane_kernel;
     rmgui_rect_t arranged_board;
@@ -121,36 +134,17 @@ static struct {
     rmgui_a11y_record_t records[12];
 } controls;
 
-static int ext_style(size_t which, rmgui_style_states_t states,
-    rmgui_style_ext_resolved_t *out)
-{
-    *out = (rmgui_style_ext_resolved_t){.properties = controls.resolved_properties, .capacity = 16};
-    return SHOW(rmgui_style_resolve_class)(&g.style, &controls.ext, controls.ids[which],
-        states, body_px(), g.scale_percent, out);
-}
-static int bar_style(rmgui_style_states_t states, rmgui_style_resolved_t *out)
-{
-    rmgui_style_ext_resolved_t ext;
-    if (ext_style(BAR_STYLE, states, &ext) != 0) return -1;
-    memset(out, 0, sizeof *out);
-    out->states = states; out->font_px = body_px(); out->line_height = dpx(18);
-    out->padding_x = dpx(7); out->padding_y = dpx(3); out->border_width = dpx(1);
-    out->item_height = dpx(18); out->min_width = dpx(170); out->separator_gap = dpx(4);
-    out->background = out->item_background = rmgui_style_ext_get_name(&ext, "background")->color;
-    out->border = out->item_border_focused = out->separator = rmgui_style_ext_get_name(&ext, "border")->color;
-    out->text = rmgui_style_ext_get_name(&ext, "text")->color;
-    return 0;
-}
 static int register_styles(void)
 {
     rmgui_style_ext_value_t values[13] = {0};
     const rmgui_style_ext_property_t *properties[] = {
         switch_properties, split_properties, number_properties, tip_properties, bar_properties
     };
-    const size_t counts[] = {13, 3, 5, 3, 3};
+    const size_t counts[] = {NAMES_COUNT(switch_properties), NAMES_COUNT(split_properties),
+        NAMES_COUNT(number_properties), NAMES_COUNT(tip_properties), NAMES_COUNT(bar_properties)};
     const char *const names[] = {"control-switch", "control-splitter", "control-number", "control-tooltip", "control-bar"};
-    if (rmgui_style_ext_init(&controls.ext, controls.classes, STYLE_COUNT, controls.properties, 40) != 0)
-        return -1;
+    if (rmgui_style_ext_init(&controls.ext, controls.classes, STYLE_COUNT,
+            controls.properties, CONTROL_PROPERTIES) != 0) return -1;
     for (size_t c = 0; c < STYLE_COUNT; ++c) {
         for (size_t p = 0; p < counts[c]; ++p) {
             values[p] = (rmgui_style_ext_value_t){.kind = properties[c][p].kind};
@@ -202,6 +196,64 @@ static int register_styles(void)
     }
     return 0;
 }
+static void invalidate_styles(void)
+{
+    memset(controls.ext_valid, 0, sizeof controls.ext_valid);
+    memset(controls.bar_valid, 0, sizeof controls.bar_valid);
+}
+
+static int sync_styles(void)
+{
+    if (controls.style_scale == g.scale_percent && controls.style_generation == g.style_generation)
+        return 0;
+    if (controls.style_scale != g.scale_percent && register_styles() != 0) return -1;
+    controls.style_scale = g.scale_percent;
+    controls.style_generation = g.style_generation;
+    invalidate_styles();
+    return 0;
+}
+
+static int ext_style(size_t which, rmgui_style_states_t states,
+    rmgui_style_ext_resolved_t *out)
+{
+    if ((states & ~RMGUI_STYLE_STATE_ALL) != 0 || sync_styles() != 0) return -1;
+    states &= CONTROL_STATES;
+    const rmgui_style_ext_class_t *record = &controls.classes[which];
+    *out = (rmgui_style_ext_resolved_t){
+        .properties = controls.resolved_properties[states] + record->property_offset,
+        .capacity = record->property_count, .count = record->property_count,
+        .class_id = controls.ids[which]
+    };
+    if (!controls.ext_valid[states][which]) {
+        if (SHOW(rmgui_style_resolve_class)(&g.style, &controls.ext, controls.ids[which],
+                states, body_px(), g.scale_percent, out) != 0) return -1;
+        controls.ext_valid[states][which] = 1;
+    }
+    return 0;
+}
+
+static int bar_style(rmgui_style_states_t states, rmgui_style_resolved_t *out)
+{
+    if ((states & ~RMGUI_STYLE_STATE_ALL) != 0 || sync_styles() != 0) return -1;
+    unsigned key = states & CONTROL_STATES;
+    rmgui_style_resolved_t *style = &controls.bars[key];
+    if (!controls.bar_valid[key]) {
+        rmgui_style_ext_resolved_t ext;
+        if (ext_style(BAR_STYLE, key, &ext) != 0) return -1;
+        memset(style, 0, sizeof *style);
+        style->font_px = body_px(); style->line_height = dpx(18);
+        style->padding_x = dpx(7); style->padding_y = dpx(3); style->border_width = dpx(1);
+        style->item_height = dpx(18); style->min_width = dpx(170); style->separator_gap = dpx(4);
+        style->background = style->item_background = rmgui_style_ext_get_name(&ext, "background")->color;
+        style->border = style->item_border_focused = style->separator = rmgui_style_ext_get_name(&ext, "border")->color;
+        style->text = rmgui_style_ext_get_name(&ext, "text")->color;
+        controls.bar_valid[key] = 1;
+    }
+    *out = *style;
+    out->states = states;
+    return 0;
+}
+
 static void custom_tool(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, rmgui_rect_t rect, rmgui_rect_t clip, void *user)
 {
@@ -212,15 +264,16 @@ static void custom_tool(rmgui_target_t *target, rmgui_font_t *font,
 }
 static int initialize(void)
 {
-    if (controls.ready) return register_styles();
+    invalidate_styles();
+    if (sync_styles() != 0) return -1;
+    if (controls.ready) return 0;
     controls.sizes[0] = 320; controls.sizes[1] = 600;
     controls.nested_sizes[0] = 150; controls.nested_sizes[1] = 150;
     for (int i = 0; i < 2; ++i) {
         controls.pane_config[i] = (rmgui_splitter_pane_t){180, INT_MAX / 4, i ? 600 : 320, 1};
         controls.nested_config[i] = (rmgui_splitter_pane_t){50, INT_MAX / 4, 150, 1};
     }
-    if (register_styles() != 0 ||
-        SHOW(rmgui_splitter_init)(&controls.split, SHOW(RMGUI_SPLITTER_HORIZONTAL),
+    if (SHOW(rmgui_splitter_init)(&controls.split, SHOW(RMGUI_SPLITTER_HORIZONTAL),
             controls.pane_config, controls.sizes, controls.work, 2, 2, 8, 5, 20, 10) != 0 ||
         rmgui_splitter_init(&controls.nested, SHOW(RMGUI_SPLITTER_VERTICAL),
             controls.nested_config, controls.nested_sizes, controls.nested_work, 2, 2, 8, 5, 12, 10) != 0)
@@ -686,10 +739,13 @@ static void paint_menu(rmgui_target_t *target, int prepare,
     if (!menu || bar_style(0, &style) != 0) return;
     style.font_px = dpx(12); style.line_height = dpx(15); style.item_height = dpx(16);
     for (size_t i = 0; i < menu->count; ++i) {
-        if (bar_style(rmgui_context_menu_states(menu, i), &styles[i]) != 0) return;
-        styles[i].font_px = style.font_px; styles[i].line_height = style.line_height;
-        styles[i].item_height = style.item_height;
-        if (prepare && prepare_text(target, menu->items[i].label, style.font_px) != 0) return;
+        if (prepare) {
+            if (prepare_text(target, menu->items[i].label, style.font_px) != 0) return;
+        } else {
+            if (bar_style(rmgui_context_menu_states(menu, i), &styles[i]) != 0) return;
+            styles[i].font_px = style.font_px; styles[i].line_height = style.line_height;
+            styles[i].item_height = style.item_height;
+        }
     }
     if (!prepare) {
         (void)SHOW(rmgui_context_menu_paint);
@@ -702,17 +758,21 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, rmgui_rect_t clip
     static rmgui_style_resolved_t styles[8];
     static rmgui_rect_t local_rects[8];
     rmgui_style_resolved_t style;
-    rmgui_toolbar_t local = controls.toolbar;
+    if (prepare) {
+        for (size_t i = 0; i < controls.toolbar.visible; ++i)
+            if (prepare_text(target, tool_names[i], body_px()) != 0) return;
+        if (prepare_text(target, ">Live", body_px()) != 0) controls.rc = -1;
+        return;
+    }
     if (bar_style(0, &style) != 0) return;
+    rmgui_toolbar_t local = controls.toolbar;
     for (size_t i = 0; i < controls.toolbar.visible; ++i) {
         rmgui_style_states_t state = controls.tools[i].checked ? RMGUI_STYLE_STATE_SELECTED : 0;
         if (controls.toolbar.focus == i && controls.focus == 8) state |= RMGUI_STYLE_STATE_FOCUSED;
         if (controls.toolbar.pressed == i) state |= RMGUI_STYLE_STATE_PRESSED;
         if (bar_style(state, &styles[i]) != 0) return;
         local_rects[i] = show_local_rect(target, controls.tool_rects[i]);
-        if (prepare && prepare_text(target, tool_names[i], body_px()) != 0) return;
     }
-    if (prepare) { if (prepare_text(target, ">Live", body_px()) != 0) controls.rc = -1; return; }
     local.rects = local_rects; local.chevron = show_local_rect(target, local.chevron);
     (void)SHOW(rmgui_toolbar_paint);
     SHOW(rmgui_toolbar_paint_to)(target, &g.font, &local, styles, &style,
@@ -724,14 +784,18 @@ static void paint_tabs(rmgui_target_t *target, int prepare,
     static rmgui_style_resolved_t styles[40];
     static rmgui_rect_t rects[40], closes[40];
     rmgui_style_resolved_t style;
-    rmgui_tab_strip_t local = controls.strip;
-    if (bar_style(0, &style) != 0) return;
-    for (size_t i = 0; i < controls.tabs.count; ++i) {
-        if (bar_style(rmgui_tab_states(&controls.tabs, i), &styles[i]) != 0) return;
-        if (prepare && prepare_text(target, controls.tab_labels[i], body_px()) != 0) return;
+    size_t first = controls.tabs.first_visible, count = controls.tabs.visible_count;
+    if (prepare) {
+        for (size_t i = first; i < first + count; ++i)
+            if (prepare_text(target, controls.tab_labels[i], body_px()) != 0) return;
+        if (prepare_text(target, "<>vx", body_px()) != 0) controls.rc = -1;
+        return;
     }
-    if (prepare) { if (prepare_text(target, "<>vx", body_px()) != 0) controls.rc = -1; return; }
-    for (size_t i = 0; i < controls.tabs.visible_count; ++i) {
+    if (bar_style(0, &style) != 0) return;
+    rmgui_tab_strip_t local = controls.strip;
+    for (size_t i = 0; i < count; ++i) {
+        size_t index = first + i;
+        if (bar_style(rmgui_tab_states(&controls.tabs, index), &styles[index]) != 0) return;
         rects[i] = show_local_rect(target, controls.tab_rects[i]);
         closes[i] = show_local_rect(target, controls.close_rects[i]);
     }
@@ -829,8 +893,11 @@ static void controls_paint(rmgui_target_t *target, int prepare, size_t index,
         static rmgui_rect_t rects[3];
         rmgui_menubar_t local = controls.menubar;
         for (size_t i = 0; i < 3; ++i) {
+            if (prepare) {
+                if (prepare_text(target, menus[i].label, body_px()) != 0) return;
+                continue;
+            }
             if (bar_style(controls.menubar.open == i ? RMGUI_STYLE_STATE_SELECTED : 0, &styles[i]) != 0) return;
-            if (prepare && prepare_text(target, menus[i].label, body_px()) != 0) return;
             rects[i] = show_local_rect(target, controls.menu_rects[i]);
         }
         if (!prepare) {
@@ -1048,9 +1115,12 @@ void controls_gallery_paint(unsigned kind, rmgui_target_t *target, int prepare,
         static rmgui_rect_t rects[3];
         rmgui_menubar_t local = controls.menubar;
         for (size_t i = 0; i < 3; ++i) {
+            if (prepare) {
+                if (prepare_text(target, menus[i].label, body_px()) != 0) return;
+                continue;
+            }
             if (bar_style(0, &styles[i]) != 0) return;
             rects[i] = show_local_rect(target, controls.menu_rects[i]);
-            if (prepare && prepare_text(target, menus[i].label, body_px()) != 0) return;
         }
         local.rects = rects;
         if (!prepare) rmgui_menubar_paint_to(target, &g.font, &local, styles, show_scope_clip(target, clip));

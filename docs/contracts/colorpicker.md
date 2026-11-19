@@ -77,8 +77,10 @@ Geometry refuses coordinate overflow or insufficient height/width.
 ## `rmgui_colorpicker_paint_to`
 
 CPU and explicit targets share byte-identical rendering. RECORD stores
-value commands only (no borrowed picker/palette/recent pointers). SV uses
-one command per visible pixel; strips/checkers use clipped runs. Bounded
+value commands only (no borrowed picker/palette/recent pointers). The SV
+plane is one opaque rectangular command using the original, unclipped
+sampling coordinates; CPU replay and native rendering use the same integer
+HSV rounding. Strips and checkers use clipped runs. Bounded
 stream exhaustion latches and refuses the entire submission, never grows.
 Invalid geometry/style/state or NULL pointers paint nothing.
 

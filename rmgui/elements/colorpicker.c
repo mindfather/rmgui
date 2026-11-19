@@ -1,5 +1,6 @@
 #include "colorpicker.h"
 #include "paint.h"
+#include "target_hsv.h"
 #include <limits.h>
 #include <string.h>
 
@@ -37,24 +38,9 @@ int rmgui_colorpicker_rgb_to_hsv(rmgui_color_t c, rmgui_colorpicker_hsva_t *out)
 
 int rmgui_colorpicker_hsv_to_rgb(rmgui_colorpicker_hsva_t c, rmgui_color_t *out)
 {
-    int v, chroma, m, x, sector;
-    rmgui_color_t rgb;
     if (out == NULL || !valid_hsv(c)) return -1;
-    v = rounded(c.v * 255, 1000);
-    chroma = rounded(v * c.s, 1000);
-    m = v - chroma;
-    sector = c.h / 600;
-    x = rounded(chroma * (sector % 2 ? 600 - c.h % 600 : c.h % 600), 600);
-    rgb = (rmgui_color_t){(uint8_t)m, (uint8_t)m, (uint8_t)m, c.a};
-    switch (sector) {
-    case 0: rgb.r += (uint8_t)chroma; rgb.g += (uint8_t)x; break;
-    case 1: rgb.r += (uint8_t)x; rgb.g += (uint8_t)chroma; break;
-    case 2: rgb.g += (uint8_t)chroma; rgb.b += (uint8_t)x; break;
-    case 3: rgb.g += (uint8_t)x; rgb.b += (uint8_t)chroma; break;
-    case 4: rgb.r += (uint8_t)x; rgb.b += (uint8_t)chroma; break;
-    default: rgb.r += (uint8_t)chroma; rgb.b += (uint8_t)x; break;
-    }
-    *out = rgb;
+    unsigned sector=c.h/600;
+    *out=rmgui__hsv_color(sector,rmgui__hsv_rise(c.h,sector),c.s,c.v,c.a);
     return 0;
 }
 
@@ -430,15 +416,20 @@ void rmgui_colorpicker_paint_to(rmgui_target_t *t, const rmgui_style_ext_resolve
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,t->width,t->height});
     clip=rmgui_rect_intersect(rect,clip);
     fill(t,rect,clip,s.colors[0]);
-    v=rmgui_rect_intersect(g.sv,clip); hsv=p->hsva; hsv.a=255;
-    for (y=v.y; (int64_t)y<(int64_t)v.y+v.h; ++y) {
-        hsv.v=(uint16_t)(1000-at(y,g.sv.y,g.sv.h,1000));
-        for (x=v.x; (int64_t)x<(int64_t)v.x+v.w; ++x) {
-            hsv.s=(uint16_t)at(x,g.sv.x,g.sv.w,1000);
-            (void)rmgui_colorpicker_hsv_to_rgb(hsv,&c);
-            rmgui_draw_pixel_to(t,x,y,c);
+    if (t->kind==RMGUI_TARGET_CPU) {
+        rmgui__draw_hsv_plane(t->destination.cpu,g.sv,clip,p->hsva.h);
+    } else {
+        v=rmgui_rect_intersect(g.sv,clip);
+        if (v.w>0 && v.h>0) {
+            rmgui_draw_command_t *cmd=rmgui_target_command(t,RMGUI_CMD_RECT);
+            if (cmd) {
+                const rmgui_target_basic_args_t args={.values={p->hsva.h}};
+                cmd->rect=g.sv; cmd->clip=v; cmd->flags=RMGUI__RECT_HSV;
+                memcpy(cmd->data,&args,sizeof args);
+            }
         }
     }
+    hsv=p->hsva; hsv.a=255;
     v=rmgui_rect_intersect(g.hue,clip); hsv.s=hsv.v=1000;
     for (y=v.y; (int64_t)y<(int64_t)v.y+v.h; ++y) {
         hsv.h=(uint16_t)at(y,g.hue.y,g.hue.h,3599);

@@ -64,6 +64,32 @@ vec4 cheap_stop_color(float position) {
     if (position<c) return mix(secondColor,thirdColor,clamp((position-b)/max(c-b,0.000000001),0.0,1.0));
     return thirdColor;
 }
+uint hsv_axis(uint offset,uint extent) {
+    if (extent<=4292820u) return (offset*1000u+extent/2u)/extent;
+    // On large clipped planes the product wraps. The unrounded quotient
+    // estimate is exact or one below the rounded result; the residual
+    // after subtraction fits in a uint even when the products do not.
+    uint q=uint(float(offset)/float(extent)*1000.0);
+    uint residual=offset*1000u+extent/2u-q*extent;
+    return q+uint(residual>=extent);
+}
+vec4 hsv_plane(vec2 local,vec4 offset_bits,vec2 extent_bits,uint hue) {
+    uvec2 offset=uvec2(floor(local))+uvec2(offset_bits.xy)+(uvec2(offset_bits.zw)<<16u);
+    uint extent=uint(extent_bits.x)+(uint(extent_bits.y)<<16u);
+    uint value=((1000u-hsv_axis(offset.y,extent))*255u+500u)/1000u;
+    uint chroma=(value*hsv_axis(offset.x,extent)+500u)/1000u;
+    uint sector=hue/600u, part=hue%600u;
+    uint rise=(sector%2u==0u) ? part : 600u-part;
+    uint m=value-chroma, x=m+(chroma*rise+300u)/600u;
+    uvec3 rgb;
+    if (sector==0u) rgb=uvec3(value,x,m);
+    else if (sector==1u) rgb=uvec3(x,value,m);
+    else if (sector==2u) rgb=uvec3(m,value,x);
+    else if (sector==3u) rgb=uvec3(m,x,value);
+    else if (sector==4u) rgb=uvec3(x,m,value);
+    else rgb=uvec3(value,m,x);
+    return vec4(vec3(rgb)/255.0,1.0);
+}
 void main() {
     if (kind==4.0) {
         float position=device_position.y-0.5+0.0;
@@ -82,6 +108,10 @@ void main() {
     }
     vec2 p=device_position;
     if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
+    if (kind==6.0) {
+        frag_color=hsv_plane(p-shape.xy,params,glyph_uv.xy,quad_resource);
+        return;
+    }
     float coverage=cheap_coverage(p-shape.xy,shape.zw,glyph_uv,kind,params.x);
     frag_color=vec4(tint.rgb,tint.a*coverage);
 }

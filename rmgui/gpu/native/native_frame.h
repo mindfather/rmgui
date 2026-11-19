@@ -6,11 +6,12 @@
  * append their contiguous prefix here. Only adjacent equal keys merge; clip
  * and tint/opacity live in instances. Preflight/encode issue no sg calls.
  * CHEAP kinds: SOLID=0, ROUNDED=2, GLYPH=3, VGRAD=4,
- * FRAME_SHADOW=5. rect is x,y,w,h; clip is device left,top,right,bottom
+ * FRAME_SHADOW=5, HSV=6. rect is x,y,w,h; clip is device left,top,right,bottom
  * except for VGRAD. GLYPH uv is atlas x,y,w,h in texels; ROUNDED p0.x is
  * clamped radius. VGRAD p0/clip/uv are RGB,row tuples, resource is stop
  * count (2 or 3). FRAME_SHADOW p0 is frame rect, uv.x is uniform clamped
- * radius, resource is support. p1 and parameter are unused by CHEAP.
+ * radius, resource is support. HSV p0 and uv store split 32-bit sampling
+ * offsets and extent; resource stores hue. p1 and parameter are unused.
  * GLYPH destination and atlas-texel extents are equal, including the gutter.
  * Glyph coverage multiplies tint alpha and uses the frame's independent
  * linear R8 atlas binding at view slot 0.
@@ -18,7 +19,7 @@
  * blend pipelines in backend_create, never during encode or consume. */
 enum { RMGUI_NATIVE_QUAD_SOLID=0, RMGUI_NATIVE_QUAD_ROUNDED=2,
     RMGUI_NATIVE_QUAD_GLYPH=3, RMGUI_NATIVE_QUAD_VGRAD=4,
-    RMGUI_NATIVE_QUAD_FRAME_SHADOW=5 };
+    RMGUI_NATIVE_QUAD_FRAME_SHADOW=5, RMGUI_NATIVE_QUAD_HSV=6 };
 rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *,
     const rmgui__native_run_key_t *, size_t first, size_t count, uint32_t classes);
 rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *);

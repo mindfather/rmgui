@@ -9,21 +9,23 @@ static int valid_run(const rmgui_shaper_run_t *run)
         (run->direction == RMGUI_SHAPER_LTR || run->direction == RMGUI_SHAPER_RTL) &&
         rmgui__font_has_face(rmgui__font_face(run->font));
 }
-static uint32_t codepoint(const char *text, size_t length)
+
+static uint32_t decode_scalar(const unsigned char *bytes, size_t length, uint8_t *span)
 {
-    const unsigned char *s = (const unsigned char *)text;
-    uint32_t cp;
-    size_t n;
-    if (!length) return 0xfffd;
-    if (s[0] < 128) return s[0];
-    if (s[0] >= 0xc2 && s[0] <= 0xdf) { cp = s[0] & 31u; n = 2; }
-    else if (s[0] >= 0xe0 && s[0] <= 0xef) { cp = s[0] & 15u; n = 3; }
-    else if (s[0] >= 0xf0 && s[0] <= 0xf4) { cp = s[0] & 7u; n = 4; }
-    else return 0xfffd;
-    if (length != n) return 0xfffd;
-    for (size_t i = 1; i < n; ++i) cp = cp * 64u + (s[i] & 63u);
-    return cp;
+    uint32_t lead = bytes[0];
+    if (lead < 128) { *span = 1; return lead; }
+    /* The font decoder owns malformed UTF-8 span handling. Assemble the
+     * scalar only when that span contains a complete sequence. */
+    (void)rmgui__font_decode(bytes, length, span);
+    if (*span == 2 && lead < 0xe0u) lead &= 0x1fu;
+    else if (*span == 3 && lead < 0xf0u) lead &= 0x0fu;
+    else if (*span == 4) lead &= 0x07u;
+    else return RMGUI_FONT_REPLACEMENT;
+    for (uint8_t j = 1; j < *span; ++j)
+        lead = (lead << 6) | (bytes[j] & 0x3fu);
+    return lead;
 }
+
 static unsigned token_for(const rmgui_font_face_t *face, uint32_t cp)
 {
     if ((cp >= 0xfe00u && cp <= 0xfe0fu) || (cp >= 0xe0100u && cp <= 0xe01efu))
@@ -37,44 +39,55 @@ static unsigned token_for(const rmgui_font_face_t *face, uint32_t cp)
 int rmgui_shaper_simple(void *user, const rmgui_shaper_run_t *run,
     rmgui_shaped_glyph_t *output, size_t capacity, size_t *count)
 {
-    rmgui_font_shaper_t cursor;
-    rmgui_font_step_t step;
-    size_t needed = 0;
-    const rmgui_font_face_t *face;
     (void)user;
     if (!count || !valid_run(run)) return -1;
-    face = rmgui__font_face(run->font);
-    rmgui__font_shaper_init(&cursor, face, run->text, 0, run->length,
-        rmgui__font_face_scale(face, (float)run->font_px));
-    while (rmgui__font_shaper_step(&cursor, &step)) ++needed;
-    if (output && capacity < needed) return -1;
-    if (output) {
-        size_t i = 0;
-        rmgui__font_shaper_init(&cursor, face, run->text, 0, run->length,
-            rmgui__font_face_scale(face, (float)run->font_px));
-        while (rmgui__font_shaper_step(&cursor, &step)) {
-            uint32_t cp = codepoint(run->text + step.offset, step.next - step.offset);
-            if (run->direction == RMGUI_SHAPER_RTL) cp = rmgui_bidi_mirror(cp);
-            unsigned token = token_for(face, cp);
-            int next = -1;
-            if (step.next < run->length) {
-                uint8_t span;
-                (void)rmgui__font_decode((const unsigned char *)run->text + step.next,
-                    run->length - step.next, &span);
-                uint32_t next_cp = codepoint(run->text + step.next, span);
-                if (run->direction == RMGUI_SHAPER_RTL) next_cp = rmgui_bidi_mirror(next_cp);
-                next = (int)token_for(face, next_cp);
-            }
-            step.slot = token;
-            step.advance = rmgui__font_shaper_advance_uncached(&cursor, token, next);
-            unsigned glyph = step.slot == RMGUI_FONT_ZERO_TOKEN ? 0 :
-                step.slot >= RMGUI_FONT_GLYPH_TOKEN ? step.slot - RMGUI_FONT_GLYPH_TOKEN :
-                (unsigned)face->slots[step.slot].glyph;
-            output[i++] = (rmgui_shaped_glyph_t){glyph, cp,
-                step.offset, step.next, step.advance, 0, 0, 0};
+    const unsigned char *bytes = (const unsigned char *)run->text;
+    const size_t length = run->length;
+    size_t needed = 0;
+    if (!output || capacity < length) {
+        for (size_t at = 0; at < length; ++needed) {
+            uint8_t span;
+            if (bytes[at] < 128) span = 1;
+            else (void)rmgui__font_decode(bytes + at, length - at, &span);
+            at += span;
         }
+        if (!output) { *count = needed; return 0; }
+        if (capacity < needed) return -1;
     }
-    *count = needed;
+    if (!length) { *count = 0; return 0; }
+
+    /* Advance depends on the next token. Carry that token into the next
+     * iteration instead of decoding and looking it up again. */
+    const rmgui_font_face_t *face = rmgui__font_face(run->font);
+    const int rtl = run->direction == RMGUI_SHAPER_RTL;
+    rmgui_font_shaper_t cursor;
+    rmgui__font_shaper_init(&cursor, face, run->text, 0, length,
+        rmgui__font_face_scale(face, (float)run->font_px));
+    uint8_t span;
+    uint32_t cp = decode_scalar(bytes, length, &span);
+    if (rtl) cp = rmgui_bidi_mirror(cp);
+    unsigned token = token_for(face, cp);
+    size_t i = 0;
+    for (size_t at = 0, end = span;;) {
+        int next = -1;
+        uint32_t next_cp = 0;
+        if (end < length) {
+            next_cp = decode_scalar(bytes + end, length - end, &span);
+            if (rtl) next_cp = rmgui_bidi_mirror(next_cp);
+            next = (int)token_for(face, next_cp);
+        }
+        unsigned glyph = token == RMGUI_FONT_ZERO_TOKEN ? 0 :
+            token >= RMGUI_FONT_GLYPH_TOKEN ? token - RMGUI_FONT_GLYPH_TOKEN :
+            (unsigned)face->slots[token].glyph;
+        int advance = rmgui__font_shaper_advance_uncached(&cursor, token, next);
+        output[i++] = (rmgui_shaped_glyph_t){glyph, cp, at, end, advance, 0, 0, 0};
+        if (end == length) break;
+        at = end;
+        end += span;
+        cp = next_cp;
+        token = (unsigned)next;
+    }
+    *count = i;
     return 0;
 }
 static int boundary(const rmgui_shaper_run_t *run, size_t at, size_t *offset)

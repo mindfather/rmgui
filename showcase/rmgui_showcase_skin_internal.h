@@ -4,6 +4,7 @@
 #include "rmgui_showcase_internal.h"
 
 #include "skin_art_internal.h"
+#include "skin_internal.h"
 
 /* Immutable sheet key. All palette roles participate, not only ACCENT.
  * Borrowed only during construction; published pixels never mutate in place. */
@@ -30,6 +31,11 @@ int skins_prepare_palette_candidate(const rmgui_style_snapshot_t *candidate,
 /* Retire showcase-owned recording and sprite-cache source borrows. Native
  * prepare/consume/cancel remains host-owned and must surround replacement. */
 void showcase_retire_sources(void);
+/* Advance a zero-initialized or published owned-source stamp after retiring
+ * all borrows and before publishing replacement storage. */
+void showcase_advance_source_stamp(rmgui_source_stamp_t *stamp);
+/* Look up a currently published, showcase-owned skin sheet by exact header. */
+const rmgui_source_stamp_t *skins_record_stamp(const rmgui_fb_t *sheet);
 /* Read-only published art key for skin, or NULL when no sheet is installed.
  * Borrow ends at successful candidate/skin installation or shutdown. */
 const sk_art_context_t *skins_art_context(int skin);

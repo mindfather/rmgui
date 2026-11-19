@@ -952,6 +952,7 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_destroy counted_skin_cache_destroy
 #define rmgui_skin_cache_clear counted_skin_cache_clear
 #define rmgui_skin_cache_scope counted_skin_cache_scope
+#define rmgui__skin_stamp_scope counted_skin_stamp_scope
 #define rmgui_skin_recipe counted_skin_recipe
 #include "../rmgui/core/style/style_resolve.c"
 #include "../rmgui/core/image/image_fill.c"
@@ -975,6 +976,7 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui__draw_tile_bevel_to
 #undef rmgui_skin_is_opaque
 #undef rmgui_skin_cache_scope
+#undef rmgui__skin_stamp_scope
 #undef rmgui_skin_cache_clear
 #undef rmgui_skin_cache_destroy
 #undef rmgui_skin_cache_create

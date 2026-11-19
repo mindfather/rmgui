@@ -53,6 +53,7 @@ typedef struct {
     desktop_wallpaper_id_t wallpaper_id;
     const rmgui_fb_t *atlas;
     const rmgui_fb_t *wallpaper;
+    const rmgui_source_stamp_t *wallpaper_stamp;
     rmgui_rect_t icons[DESKTOP_ICON_COUNT][DESKTOP_ICON_SIZE_COUNT];
     rmgui_rect_t masks[DESKTOP_MASK_COUNT][DESKTOP_ICON_SIZE_COUNT];
     rmgui_rect_t globe_menu, globe_orb; /* 16 and 36 logical px */

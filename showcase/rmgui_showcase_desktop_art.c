@@ -22,6 +22,7 @@ static struct {
     rmgui_fb_t atlas, wallpaper;
     sk_material_palette_t palette;
 } cache;
+static rmgui_source_stamp_t wallpaper_stamp;
 
 static int source_index(desktop_icon_size_t size)
 {
@@ -302,8 +303,13 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
     }
     showcase_retire_sources();
     if(atlas_changed) { rmgui_fb_free(&cache.atlas); cache.atlas=atlas; cache.palette=*p; }
-    if(wallpaper_changed) { rmgui_fb_free(&cache.wallpaper); cache.wallpaper=wallpaper; }
+    if(wallpaper_changed) {
+        showcase_advance_source_stamp(&wallpaper_stamp);
+        rmgui_fb_free(&cache.wallpaper);
+        cache.wallpaper=wallpaper;
+    }
     next.generation=cache.art.generation+1;
+    next.wallpaper_stamp=&wallpaper_stamp;
     next.atlas=&cache.atlas; next.wallpaper=&cache.wallpaper; cache.art=next;
     return 0;
 fail:

@@ -11,6 +11,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+static _Thread_local rmgui__skin_stamp_lookup_t skin_stamps;
+
+rmgui__skin_stamp_lookup_t rmgui__skin_stamp_scope(rmgui__skin_stamp_lookup_t lookup)
+{
+    rmgui__skin_stamp_lookup_t previous = skin_stamps;
+    skin_stamps = lookup;
+    return previous;
+}
+
 static int fail(char *error, size_t cap, const char *message)
 {
     if (error != NULL && cap != 0)
@@ -1141,6 +1150,11 @@ static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     step.color[1].literal = stops == 3 ? face : tint;
     step.color[2].literal = tint;
     const rmgui_recipe_t recipe = {&step, 1};
+    if (fb->kind == RMGUI_TARGET_RECORD && skin_stamps) {
+        const rmgui_source_stamp_t *stamp = skin_stamps(bound->sheet);
+        if (stamp && rmgui_target_source_stamped(fb, bound->sheet, stamp) == UINT32_MAX)
+            return 0;
+    }
     return rmgui_recipe_paint_to(fb, &recipe, rs, NULL, dst, clip, NULL, NULL) == 0;
 }
 

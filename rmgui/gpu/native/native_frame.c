@@ -1,6 +1,7 @@
 #include "native_frame.h"
 #include "native_effects.h"
 #include "native_blur.h"
+#include "target_hsv.h"
 #include <string.h>
 
 static int64_t maximum(int64_t a, int64_t b) { return a>b ? a : b; }
@@ -24,11 +25,25 @@ static int solid_box(const rmgui__native_context_t *c, int64_t box[4], int64_t c
 
 static rmgui_native_result_t solid(rmgui__native_context_t *c)
 {
-    if (c->command->flags) return RMGUI_NATIVE_REFUSED;
+    const rmgui_draw_command_t *cmd=c->command;
+    int hsv=cmd->op==RMGUI_CMD_RECT && cmd->flags==RMGUI__RECT_HSV;
+    if (cmd->flags && !hsv) return RMGUI_NATIVE_REFUSED;
     int64_t box[4],clip[4];
     if (!solid_box(c,box,clip)) {
         if (!c->writer->counting) ++c->native->pending_stats.culled_commands;
         return RMGUI_NATIVE_OK;
+    }
+    uint32_t offset[2],extent;
+    if (hsv) {
+        /* Rasterize the clipped quad. The original sampling offset can be
+         * much larger than the target; keep all of its bits in the instance. */
+        extent=(uint32_t)box[2]-1;
+        for (unsigned i=0;i<2;++i) {
+            int64_t start=maximum(box[i],clip[i]);
+            int64_t end=minimum(box[i]+box[i+2],clip[i+2]);
+            offset[i]=(uint32_t)(start-box[i]);
+            box[i]=start; box[i+2]=end-start;
+        }
     }
     /* Device-local analytic coordinates must retain one-pixel precision. */
     for (unsigned i=0;i<4;++i)
@@ -73,12 +88,13 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
     if (!v) return RMGUI_NATIVE_OK;
     rmgui_target_basic_args_t args;
     memcpy(&args,c->command->data,sizeof args);
-    unsigned kind=c->command->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
+    unsigned kind=hsv ? RMGUI_NATIVE_QUAD_HSV :
+        cmd->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
     rmgui__native_blend_t blend=c->command->op==RMGUI_CMD_REPLACE ? RMGUI_NATIVE_BLEND_REPLACE :
         c->command->op==RMGUI_CMD_INVERT ? RMGUI_NATIVE_BLEND_INVERT : RMGUI_NATIVE_BLEND_OVER;
     if (blend==RMGUI_NATIVE_BLEND_REPLACE && args.color.a==255)
         blend=RMGUI_NATIVE_BLEND_OVER;
-    uint32_t tint=c->command->op==RMGUI_CMD_INVERT ? UINT32_MAX :
+    uint32_t tint=hsv || cmd->op==RMGUI_CMD_INVERT ? UINT32_MAX :
         (uint32_t)args.color.r | (uint32_t)args.color.g<<8 |
         (uint32_t)args.color.b<<16 | (uint32_t)args.color.a<<24;
     for (size_t j=0;j<count;++j) {
@@ -86,9 +102,19 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
         for (unsigned i=0;i<4;++i) { v[j].rect[i]=(float)pieces[j][i]; v[j].clip[i]=(float)clip[i]; }
         v[j].tint=tint;
         v[j].flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
-        v[j].p0[0]=(float)maximum(0,args.values[0]);
-        float radius_limit=(float)minimum(box[2],box[3])*0.5f;
-        if (v[j].p0[0]>radius_limit) v[j].p0[0]=radius_limit;
+        if (hsv) {
+            for (unsigned i=0;i<2;++i) {
+                v[j].p0[i]=(float)(offset[i]&65535u);
+                v[j].p0[i+2]=(float)(offset[i]>>16);
+            }
+            v[j].uv[0]=(float)(extent&65535u);
+            v[j].uv[1]=(float)(extent>>16);
+            v[j].resource=(uint32_t)args.values[0];
+        } else {
+            v[j].p0[0]=(float)maximum(0,args.values[0]);
+            float radius_limit=(float)minimum(box[2],box[3])*0.5f;
+            if (v[j].p0[0]>radius_limit) v[j].p0[0]=radius_limit;
+        }
     }
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=blend,
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,

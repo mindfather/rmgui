@@ -7,6 +7,7 @@
 #include "target_native_geometry.h"
 #include "target_native_effects_internal.h"
 #include "target_contours.h"
+#include "target_hsv.h"
 #include "fb_internal.h"
 
 #include <string.h>
@@ -86,6 +87,12 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     rmgui_target_blit_args_t blit;
     memcpy(&array,c->data,sizeof array);
     memcpy(&blit,c->data,sizeof blit);
+    if (c->op==RMGUI_CMD_RECT && c->flags==RMGUI__RECT_HSV) {
+        rmgui_target_basic_args_t args;
+        memcpy(&args,c->data,sizeof args);
+        return c->rect.w>1 && c->rect.w==c->rect.h &&
+            (unsigned)args.values[0]<3600;
+    }
     if (c->op<RMGUI_CMD_GRADIENT_LINEAR && c->op!=RMGUI_CMD_AA_DISC &&
         c->op!=RMGUI_CMD_AA_RING && c->op!=RMGUI_CMD_AA_LINE &&
         c->op!=RMGUI_CMD_AA_POLYGON && c->flags!=0)
@@ -333,7 +340,8 @@ int rmgui__target_replay_stream(const rmgui_draw_stream_t *s,rmgui_fb_t *dst,
 static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     rmgui_fb_t *dst,void *scratch,size_t capacity)
 {
-    if ((c->clip.x!=0 || c->clip.y!=0 || c->clip.w!=dst->width ||
+    if (((c->op==RMGUI_CMD_RECT && c->flags==RMGUI__RECT_HSV) ||
+         c->clip.x!=0 || c->clip.y!=0 || c->clip.w!=dst->width ||
          c->clip.h!=dst->height) && rmgui__target_clip_replay(s,c,dst))
         return 0;
     rmgui_target_basic_args_t a;

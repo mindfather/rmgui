@@ -26,6 +26,8 @@ static struct {
     char status[256];
     rmgui_field_t fields[2];
     rmgui_field_layout_t layouts[2];
+    size_t font_id;
+    unsigned font_generation;
     rmgui_button_t buttons[CELL_COUNT - APPLY_KDL];
     size_t nodes[CELL_COUNT], badge_id, rows, overlays, value_kinds[6];
     size_t viewport;
@@ -194,6 +196,55 @@ static void label(rmgui_target_t *target, int prepare, rmgui_rect_t r,
     showcase_rmgui_font_draw(&g.font, target, prepare, rmgui_rect_intersect(r, clip),
         r.x + dpx(10), r.y + dpx(10), value, strlen(value), body_px(), color);
 }
+/* Match the plain field painter's retained rows, including partially clipped ones. */
+static void prepare_editor(rmgui_target_t *target, const rmgui_field_t *field,
+                           const rmgui_field_layout_t *layout)
+{
+    if (target->kind != RMGUI_TARGET_RECORD) return;
+    unsigned end = (unsigned)layout->first + layout->visible;
+    unsigned retained_end = (unsigned)layout->base + layout->count;
+    int px = layout->metrics.font_px;
+    const char *text = layout->text;
+    if (end > retained_end) end = retained_end;
+    for (unsigned i = layout->first; i < end; ++i) {
+        const rmgui_field_row_t *row = &layout->row[i - layout->base];
+        if (field->preedit_length != 0 && i == layout->caret_row) {
+            uint32_t at = field->caret < row->end ? field->caret : row->end;
+            if (rmgui_font_prepare_to(&g.font, target, text + row->start, at - row->start, px) != 0 ||
+                rmgui_font_prepare_to(&g.font, target, field->preedit, field->preedit_length, px) != 0 ||
+                rmgui_font_prepare_to(&g.font, target, text + at, row->end - at, px) != 0)
+                return;
+        } else if (row->end > row->start &&
+                   rmgui_font_prepare_to(&g.font, target, text + row->start, row->end - row->start, px) != 0) {
+            return;
+        }
+    }
+}
+
+static void paint_editor(rmgui_target_t *target, int prepare, size_t index,
+                         const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    rmgui_style_resolved_t style;
+    rmgui_field_t *field = &config.fields[cell];
+    rmgui_field_layout_t *layout = &config.layouts[cell];
+    size_t font_id = g.class_font[g.interface_class];
+    if (config.font_generation != g.font_generation || config.font_id != font_id) {
+        for (int i = 0; i < 2; ++i) config.layouts[i].valid = 0;
+        config.font_generation = g.font_generation;
+        config.font_id = font_id;
+    }
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, field->states, &style) != 0 ||
+        entry_layout(node, &style, field, layout) != 0) return;
+    if (prepare) {
+        prepare_editor(target, field, layout);
+        return;
+    }
+    ((void)SHOW(rmgui_field_paint), showcase_rmgui_field_paint)(target, 0, &g.font,
+        &style, node->rect, node->clip, field, layout,
+        focused_node() == (int)index && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
+                                                          : RMGUI_FIELD_CARET_HIDDEN);
+}
+
 static void paint(rmgui_target_t *target, int prepare, size_t index,
                    const rmgui_layout_snapshot_node_t *node, int cell)
 {
@@ -205,10 +256,7 @@ static void paint(rmgui_target_t *target, int prepare, size_t index,
     }
     if (cell < 0 || cell >= CELL_COUNT) return;
     if (cell < 2) {
-        if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, config.fields[cell].states, &rs) != 0) return;
-        if (entry_layout(node, &rs, &config.fields[cell], &config.layouts[cell]) != 0) return;
-        paint_entry(target, prepare, node, &rs, &config.fields[cell], &config.layouts[cell],
-                     focused_node() == (int)index);
+        paint_editor(target, prepare, index, node, cell);
     } else if (cell == BADGE) {
         rmgui_style_ext_resolved_property_t properties[5];
         rmgui_style_ext_resolved_t resolved = {.properties = properties, .capacity = 5};

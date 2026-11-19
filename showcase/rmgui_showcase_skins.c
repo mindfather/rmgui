@@ -32,6 +32,60 @@ static struct {
     rmgui_skin_binding_t binding;
 } remix;
 
+typedef struct {
+    const rmgui_fb_t *sheet;
+    rmgui_source_stamp_t stamp;
+} skin_source_t;
+
+/* Stamps survive source teardown; row zero is the preview's separate owner. */
+static skin_source_t skin_sources[SK_GLOBAL_COUNT][SK_TIERS];
+
+void showcase_advance_source_stamp(rmgui_source_stamp_t *stamp)
+{
+    static uint64_t next_identity = UINT64_C(0x524d534b00000001);
+    if (stamp->generation == 0 || stamp->generation == UINT64_MAX) {
+        if (next_identity == UINT64_C(0x524d534c00000000)) abort();
+        stamp->identity = next_identity++;
+        stamp->generation = 1;
+    } else {
+        ++stamp->generation;
+    }
+}
+
+static void set_skin_source(skin_source_t *source, const rmgui_fb_t *sheet)
+{
+    if (sheet)
+        showcase_advance_source_stamp(&source->stamp);
+    source->sheet = sheet;
+}
+
+static void set_provider_sources(skin_source_t sources[SK_TIERS],
+    const rmgui_skin_builtin_t *owner)
+{
+    const rmgui_skin_binding_t *binding = owner ? rmgui_skin_builtin_binding(owner) : NULL;
+    const rmgui_fb_t *sheets[SK_TIERS] = {0};
+    size_t count = 0;
+    for (size_t i = 0; binding && i < binding->count && count < SK_TIERS; ++i) {
+        const rmgui_fb_t *sheet = binding->entries[i].sheet;
+        size_t j;
+        for (j = 0; j < count && sheets[j] != sheet; ++j) {}
+        if (j == count) sheets[count++] = sheet;
+    }
+    for (size_t i = 0; i < SK_TIERS; ++i)
+        set_skin_source(&sources[i], sheets[i]);
+}
+
+const rmgui_source_stamp_t *skins_record_stamp(const rmgui_fb_t *sheet)
+{
+    for (int skin = 0; skin < SK_GLOBAL_COUNT; ++skin)
+        for (size_t i = 0; i < SK_TIERS; ++i) {
+            const skin_source_t *source = &skin_sources[skin][i];
+            if (!source->sheet) break;
+            if (source->sheet == sheet) return &source->stamp;
+        }
+    return NULL;
+}
+
 static const sk_global_style_t *local_style(int skin)
 {
     return skin == SK_BEVEL ? &sk_style_bevel_classic :
@@ -293,23 +347,33 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
     }
     assets_unbind();
     if (shell_skin != SK_LION && shell_skin != SK_EXPERIENCE) desktop_art_shutdown();
-    if (remix.owner && remix.owner != preview_source)
+    rmgui_skin_builtin_t *next_remix_owner =
+        preview_source != chosen[SK_REMIX - 1] ? preview_source : NULL;
+    if (remix.owner != next_remix_owner) {
+        set_provider_sources(skin_sources[0], next_remix_owner);
         SHOW(rmgui_skin_builtin_destroy)(remix.owner);
-    remix.owner = preview_source && preview_source != chosen[SK_REMIX - 1] ? preview_source : NULL;
+        remix.owner = next_remix_owner;
+    }
     remix.colors = preview_colors;
     remix.binding = preview_source ? *SHOW(rmgui_skin_builtin_binding)(preview_source) :
         (rmgui_skin_binding_t){0};
     for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin) {
         int index = skin - 1;
         int keep = selection >= 0 ? selection == skin : referenced(set, skin);
-        if (providers[index] != chosen[index])
+        if (providers[index] != chosen[index]) {
+            set_provider_sources(skin_sources[skin], chosen[index]);
             SHOW(rmgui_skin_builtin_destroy)(providers[index]);
-        providers[index] = chosen[index];
+            providers[index] = chosen[index];
+        }
         if (sheets[index].pixels) {
+            set_skin_source(&skin_sources[skin][0], &local_sheets[index]);
             rmgui_fb_free(&local_sheets[index]);
             local_sheets[index] = sheets[index];
         }
-        if (!keep) rmgui_fb_free(&local_sheets[index]);
+        if (!keep && local_sheets[index].pixels) {
+            set_skin_source(&skin_sources[skin][0], NULL);
+            rmgui_fb_free(&local_sheets[index]);
+        }
         if (keep) {
             if (!contexts[index].generation ||
                 memcmp(&contexts[index].palette, &palette, sizeof palette) || pending[index])
@@ -380,6 +444,7 @@ void skins_remix_preview_end(void)
     showcase_retire_sources();
     remix.active = 0;
     remix.binding = (rmgui_skin_binding_t){0};
+    set_provider_sources(skin_sources[0], NULL);
     SHOW(rmgui_skin_builtin_destroy)(remix.owner);
     remix.owner = NULL;
 }
@@ -497,6 +562,7 @@ void skins_shutdown(void)
     SHOW(rmgui_skin_cache_destroy)(sprite_cache);
     sprite_cache = NULL;
     for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i) {
+        set_provider_sources(skin_sources[i + 1], NULL);
         SHOW(rmgui_skin_builtin_destroy)(providers[i]);
         providers[i] = NULL;
         rmgui_fb_free(&local_sheets[i]);

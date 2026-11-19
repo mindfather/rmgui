@@ -1,6 +1,9 @@
 #include "gpu_harness.c"
 #include "native_frame.h"
 #include "target_native_effects.h"
+#include "target_hsv.h"
+#include <rmgui/colorpicker.h>
+#include <limits.h>
 #include "native_fixtures.c"
 
 static native_fixture nf;
@@ -665,6 +668,48 @@ static void nf_carrier_pairs(rmgui_native_t *native)
     puts("PASS native carrier painter order across cheap/paint/field/geometry fresh recordings");
 }
 
+static void nf_hsv_plane(rmgui_native_t *native)
+{
+    const rmgui_rect_t planes[]={
+        {2,3,2,2}, {-5,4,43,43},
+        {-(int)((INT64_C(2147483646)*999)/2000)+16,
+         -685046040,INT_MAX,INT_MAX}
+    };
+    const rmgui_rect_t clips[]={{0,0,W,H},{3,8,22,17},{1,2,32,31}};
+    nf.opaque=0;
+    nf.variant=0;
+    nf.reference=(native_image){nf_standalone,W,H,W*4};
+    for (unsigned i=0;i<sizeof planes/sizeof planes[0];++i)
+        for (unsigned sector=0;sector<6;++sector) {
+            rmgui_rect_t rect=planes[i],clip=clips[i];
+            unsigned hue=sector*600+293;
+            rmgui_target_t target=record_begin(&nf_record,W,H);
+            rmgui_draw_command_t *command=rmgui_target_command(&target,RMGUI_CMD_RECT);
+            CHECK(command);
+            const rmgui_target_basic_args_t args={.values={(int)hue}};
+            command->rect=rect; command->clip=clip; command->flags=RMGUI__RECT_HSV;
+            memcpy(command->data,&args,sizeof args);
+            CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+            nf_render(native,nf_pixels,0,0);
+
+            memset(nf_standalone,0,W*H*4);
+            rmgui_fb_t reference={W,H,nf_standalone};
+            rmgui_rect_t visible=rmgui_rect_intersect(rect,clip);
+            int64_t d=rect.w-1;
+            for (int y=visible.y;y<visible.y+visible.h;++y)
+                for (int x=visible.x;x<visible.x+visible.w;++x) {
+                    uint16_t s=(uint16_t)((((int64_t)x-rect.x)*1000+d/2)/d);
+                    uint16_t v=(uint16_t)(1000-(((int64_t)y-rect.y)*1000+d/2)/d);
+                    rmgui_color_t expected;
+                    CHECK(rmgui_colorpicker_hsv_to_rgb(
+                        (rmgui_colorpicker_hsva_t){(uint16_t)hue,s,v,255},&expected)==0);
+                    rmgui_draw_pixel(&reference,x,y,expected);
+                }
+            CHECK(memcmp(nf_pixels,nf_standalone,W*H*4)==0);
+        }
+    puts("PASS native HSV plane exact pixels across hue sectors, clip and large sampling offsets");
+}
+
 static void nf_late_refusal(rmgui_native_t *native)
 {
     rmgui_target_t t=record_begin(&nf_record,W,H);
@@ -887,6 +932,7 @@ int main(void)
     nf_boundaries(native);
     nf_opaque_replace_batch(native);
     nf_quad_diagonal(native);
+    nf_hsv_plane(native);
     nf_tile_pair(&desc);
     nf_sprite_bridge(&desc);
     nf_carrier_pairs(native);
