@@ -168,6 +168,47 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
     return fail;
 }
 
+/* The chevron may have no fully covered pixel. Validate the authored ink
+ * at any coverage, without assuming a particular outline or sample point. */
+static int check_chevron_ink(const rmgui_fb_t *fb, rmgui_rect_t slot,
+                             rmgui_color_t face, rmgui_color_t ink,
+                             const char *state_name)
+{
+    rmgui_color_t blends[256];
+    int peak = 0, x_peak = 0, y_peak = 0, other = 0;
+    for (unsigned a = 0; a <= ink.a; ++a) {
+        rmgui_color_t sample = ink;
+        sample.a = (uint8_t)a;
+        blends[a] = rmgui_draw_blend(face, sample);
+    }
+    for (int y = slot.y; y < slot.y + slot.h; ++y)
+        for (int x = slot.x; x < slot.x + slot.w; ++x) {
+            const uint8_t *p = rmgui_conf_test_px(fb, x, y);
+            if (rmgui_conf_test_same_rgb(p, face))
+                continue;
+            int a = ink.a;
+            while (a > 0 && !rmgui_conf_test_same_rgb(p, blends[a]))
+                --a;
+            other += a == 0;
+            if (a > peak) {
+                peak = a;
+                x_peak = x;
+                y_peak = y;
+            }
+        }
+    ++rmgui_conf_test_checks;
+    if (other || (ink.a && (!peak || 2 * peak < ink.a))) {
+        fprintf(stderr, "rmgui-conformance: FAIL -- T1 DROPDOWN/%s chevron ink"
+                " in (%d,%d %dx%d): peak alpha %d/%u, %d off-color pixels\n",
+                state_name, slot.x, slot.y, slot.w, slot.h, peak, (unsigned)ink.a, other);
+        return 1;
+    }
+    if (peak)
+        rmgui_conf_test_sample("DROPDOWN", state_name, "chevron in its independently authored colour",
+            x_peak, y_peak, rmgui_conf_test_px(fb, x_peak, y_peak));
+    return 0;
+}
+
 static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
                           const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
                           const char *state_name)
@@ -175,8 +216,6 @@ static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
     int fail = 0;
     rmgui_rect_t band;
     rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
-    int cx;
-    int cy;
 
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 2, r.y + r.h - 2, face, "T1", "DROPDOWN",
                       state_name, "face");
@@ -191,14 +230,9 @@ static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
                            "T1", "DROPDOWN",
                            state_name,
                            "label ink inside the chevron reservation");
-    cx = r.x + r.w - rs->padding_x - 3;
-    cy = r.y + r.h / 2 - 1;
-    band.x = cx - 4;
-    band.y = cy - 3;
-    band.w = 9;
-    band.h = 7;
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->chevron), "T1", "DROPDOWN",
-                           state_name, "chevron in its independently authored colour");
+    rmgui_rect_t slot = {band.x + band.w, r.y + rs->padding_y,
+                        rs->chevron_width, r.h - 2 * rs->padding_y};
+    fail += check_chevron_ink(fb, slot, face, d->chevron, state_name);
     return fail;
 }
 
