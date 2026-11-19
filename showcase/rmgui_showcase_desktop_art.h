@@ -2,6 +2,7 @@
 #define RMGUI_SHOWCASE_DESKTOP_ART_H
 
 #include "rmgui_showcase_skin_internal.h"
+#include "target_source_internal.h"
 
 /* Stable local identities shared by proxies, Dock, taskbar and menus. */
 typedef enum {
@@ -53,12 +54,20 @@ typedef struct {
     desktop_wallpaper_id_t wallpaper_id;
     const rmgui_fb_t *atlas;
     const rmgui_fb_t *wallpaper;
+    const rmgui_source_stamp_t *atlas_stamp;
     const rmgui_source_stamp_t *wallpaper_stamp;
     rmgui_rect_t icons[DESKTOP_ICON_COUNT][DESKTOP_ICON_SIZE_COUNT];
     rmgui_rect_t masks[DESKTOP_MASK_COUNT][DESKTOP_ICON_SIZE_COUNT];
     rmgui_rect_t globe_menu, globe_orb; /* 16 and 36 logical px */
     rmgui_color_t chrome[DESKTOP_CHROME_ROLE_COUNT];
 } desktop_art_t;
+
+static inline int desktop_art_pin_atlas(rmgui_target_t *target, int prepare,
+    const desktop_art_t *art)
+{
+    return prepare || target->kind != RMGUI_TARGET_RECORD ||
+        rmgui__target_source_owned(target, art->atlas, art->atlas_stamp) != UINT32_MAX;
+}
 
 /* Prepare outside paint for SK_LION/SK_EXPERIENCE, positive scale and positive
  * desktop device dimensions and non-NULL role palette. Returns 0, or -1 with error and old cache intact.

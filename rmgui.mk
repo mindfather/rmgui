@@ -119,6 +119,7 @@ RMGUI_MOD_render_PRIVATE = \
     rmgui/core/image/image_fill_internal.h rmgui/effects/backdrop_internal.h \
     rmgui/gpu/target/target_clip.h rmgui/gpu/target/target_shade.h \
     rmgui/gpu/target/target_hsv.h \
+    rmgui/gpu/target/target_source_internal.h \
     rmgui/gpu/target/target_substream_internal.h \
     rmgui/gpu/target/target_contours.h \
     rmgui/gpu/target/target_native_effects_internal.h
@@ -324,6 +325,9 @@ CKDL_SRCS = \
 
 # One compiler contract for every target and every unit, library or test.
 RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2 -ffunction-sections -fdata-sections $(RMGUI_INCLUDE_FLAGS)
+ifeq ($(RMGUI_OWNED_SOURCE_FAST_PATH),1)
+RMGUI_CFLAGS += -DRMGUI_OWNED_SOURCE_FAST_PATH=1
+endif
 RMGUI_INCLUDE_DIRS = $(sort $(dir rmgui/rmgui.h $(foreach m,$(RMGUI_MODULES),$(RMGUI_MOD_$(m)_SRCS) $(RMGUI_MOD_$(m)_HEADERS) $(RMGUI_MOD_$(m)_PRIVATE))))
 RMGUI_INCLUDE_FLAGS = $(addprefix -I,$(RMGUI_INCLUDE_DIRS))
 RMGUI_CPPFLAGS = -isystem vendor/stb -isystem vendor/ckdl/include

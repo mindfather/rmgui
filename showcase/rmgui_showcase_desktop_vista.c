@@ -496,6 +496,7 @@ static void rounded_glass(rmgui_target_t *t, int p, const desktop_shell_frame_t 
 static void image(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                   rmgui_rect_t src, rmgui_rect_t r, rmgui_rect_t clip)
 {
+    if (!desktop_art_pin_atlas(t, p, f->art)) return;
     r.x -= paint_origin_x; r.y -= paint_origin_y;
     clip.x -= paint_origin_x; clip.y -= paint_origin_y;
     showcase_rmgui_fb_blit_masked(t, p, f->art->atlas, src, r, clip, r, 0,

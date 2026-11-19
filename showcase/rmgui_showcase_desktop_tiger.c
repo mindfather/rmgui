@@ -263,6 +263,7 @@ static void image(rmgui_target_t *target, int prepare, const desktop_shell_frame
                   rmgui_rect_t src, rmgui_rect_t dst, rmgui_rect_t clip)
 {
     const rmgui_color_t identity = {UINT8_MAX, UINT8_MAX, UINT8_MAX, UINT8_MAX};
+    if (!desktop_art_pin_atlas(target, prepare, f->art)) return;
     showcase_rmgui_fb_composite(target, prepare, f->art->atlas, src, dst, clip, identity);
 }
 
@@ -1005,6 +1006,7 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, const desktop_she
                     i == 0 ? RMGUI_TAB_SEGMENT_FIRST : RMGUI_TAB_SEGMENT_LAST);
                 {
                     const rmgui_color_t tint = {UINT8_MAX, UINT8_MAX, UINT8_MAX, h->disabled ? 96 : UINT8_MAX};
+                    if (!desktop_art_pin_atlas(target, prepare, f->art)) return;
                     showcase_rmgui_fb_composite(target, prepare, f->art->atlas,
                         desktop_art_mask(f->art, i == 0 ? DESKTOP_MASK_BACK : DESKTOP_MASK_FORWARD,
                             DESKTOP_ICON_SIZE_16),

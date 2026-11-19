@@ -1348,6 +1348,9 @@ check-source-generation: $(N)/test-native-source-generation
 	$(MAKE) N=build/native-ndebug NATIVE_CC='$(NATIVE_CC) -DNDEBUG' \
 	    build/native-ndebug/test-native-source-generation
 	env LIBGL_ALWAYS_SOFTWARE=1 build/native-ndebug/test-native-source-generation
+	$(MAKE) N=build/native-owned RMGUI_OWNED_SOURCE_FAST_PATH=1 \
+	    build/native-owned/test-native-source-generation
+	env LIBGL_ALWAYS_SOFTWARE=1 build/native-owned/test-native-source-generation
 
 $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_surfaces.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \

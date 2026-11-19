@@ -34,6 +34,8 @@
  * frame.
  */
 #include "rmgui_showcase_topics.h"
+#include "rmgui_showcase_skin_internal.h"
+#include "target_source_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -131,6 +133,11 @@ typedef struct {
     int valid;
 } canvas_key_t;
 
+typedef struct {
+    rmgui_fb_t fb;
+    rmgui_source_stamp_t stamp;
+} backdrop_tile_t;
+
 /* Page state: entered with the page, dropped when it is left. The palettes
  * are static storage; the tiles and the caches are rmgui_fb_t blocks the
  * page owns. Each grid canvas's cache is its canvas's size (dpx(CANVAS_H)
@@ -149,10 +156,12 @@ static struct {
     rmgui_backdrop_palette_t base, nebula, grain, halo, glow, focus_ramp, syntax_ramp;
     rmgui_color_t keyword;
     int light; /* the surface is light: glows paint OVER, else ADD */
-    rmgui_fb_t far, near, patterns[PATTERNS], cache;
+    backdrop_tile_t far, near, patterns[PATTERNS];
+    rmgui_fb_t cache;
     /* The scene's noise as two seamless wrap tiles (nebula, grain) and the
      * motionless ground (radial, halo) the cache composes them over. */
-    rmgui_fb_t noise[2], ground_fb;
+    backdrop_tile_t noise[2];
+    rmgui_fb_t ground_fb;
     rmgui_fb_t canvas[CELL_GRID_COUNT];
     canvas_key_t canvas_key[CELL_GRID_COUNT];
     size_t nodes[CELL_COUNT];
@@ -261,11 +270,11 @@ static size_t fb_bytes(const rmgui_fb_t *fb)
 
 static size_t heap_bytes(void)
 {
-    size_t total = fb_bytes(&bd.far) + fb_bytes(&bd.near) + fb_bytes(&bd.cache) +
-                   fb_bytes(&bd.ground_fb) + fb_bytes(&bd.noise[0]) + fb_bytes(&bd.noise[1]);
+    size_t total = fb_bytes(&bd.far.fb) + fb_bytes(&bd.near.fb) + fb_bytes(&bd.cache) +
+                   fb_bytes(&bd.ground_fb) + fb_bytes(&bd.noise[0].fb) + fb_bytes(&bd.noise[1].fb);
     int i;
     for (i = 0; i < PATTERNS; ++i)
-        total += fb_bytes(&bd.patterns[i]);
+        total += fb_bytes(&bd.patterns[i].fb);
     for (i = 0; i < CELL_GRID_COUNT; ++i)
         total += fb_bytes(&bd.canvas[i]);
     return total;
@@ -415,8 +424,9 @@ static void star_block(rmgui_fb_t *tile, int x, int y, int size, rmgui_color_t c
 
 /* A field of `count` stars; a near star is a core of two star px with a
  * faint cross, one star px being dpx(1). */
-static void paint_stars(rmgui_fb_t *tile, rmgui_motion_rng_t *rng, int count, int near)
+static void paint_stars(backdrop_tile_t *source, rmgui_motion_rng_t *rng, int count, int near)
 {
+    rmgui_fb_t *tile = &source->fb;
     int unit = dpx(1);
     int i;
     rmgui_fb_clear(tile, (rmgui_color_t){0, 0, 0, 0});
@@ -438,6 +448,7 @@ static void paint_stars(rmgui_fb_t *tile, rmgui_motion_rng_t *rng, int count, in
         star_block(tile, x, y - unit, unit, c, a / 3);
         star_block(tile, x + unit, y + 2 * unit, unit, c, a / 3);
     }
+    showcase_advance_source_stamp(&source->stamp);
 }
 
 static void set_pixel(rmgui_fb_t *tile, int x, int y, rmgui_color_t c)
@@ -465,37 +476,41 @@ static void paint_patterns(void)
     int r2 = 4 * dpx(DOT_RADIUS) * dpx(DOT_RADIUS);
     int x, y;
 
-    rmgui_fb_clear(&bd.patterns[PATTERN_DOTS], (rmgui_color_t){0, 0, 0, 0});
+    rmgui_fb_clear(&bd.patterns[PATTERN_DOTS].fb, (rmgui_color_t){0, 0, 0, 0});
     for (y = 0; y < side; ++y)
         for (x = 0; x < side; ++x) {
             int dx = 2 * (x % cell) + 1 - cell;
             int dy = 2 * (y % cell) + 1 - cell;
-            set_pixel(&bd.patterns[PATTERN_STRIPES], x, y,
+            set_pixel(&bd.patterns[PATTERN_STRIPES].fb, x, y,
                       (x + y) % side < cell ? stripe_a : stripe_b);
-            set_pixel(&bd.patterns[PATTERN_CHECKER], x, y,
+            set_pixel(&bd.patterns[PATTERN_CHECKER].fb, x, y,
                       (x < cell) == (y < cell) ? check_a : surface);
             if (dx * dx + dy * dy <= r2)
-                set_pixel(&bd.patterns[PATTERN_DOTS], x, y, dot);
+                set_pixel(&bd.patterns[PATTERN_DOTS].fb, x, y, dot);
         }
+    for (int i = 0; i < PATTERNS; ++i)
+        showcase_advance_source_stamp(&bd.patterns[i].stamp);
 }
 
-/* The palettes, the star tiles and the pattern tiles for the style and seed
- * in force; 0, or -1 with the diagnostic set. */
+/* Rebuild for a fresh frame, after predecessor borrows have been retired.
+ * 0, or -1 with the diagnostic set. */
 static int sync_look(void)
 {
     rmgui_motion_rng_t stars;
 
     if (bd.look.valid && bd.look.generation == g.style_generation && bd.look.seed == g.seed)
         return 0;
-    bd.look.valid = 0;
-    if (build_palettes() != 0) {
-        note_diagnostic("the backdrops page could not build its palettes");
-        return -1;
+    if (!bd.look.valid || bd.look.generation != g.style_generation) {
+        bd.look.valid = 0;
+        if (build_palettes() != 0) {
+            note_diagnostic("the backdrops page could not build its palettes");
+            return -1;
+        }
+        paint_patterns();
     }
     SHOW(rmgui_motion_rng_seed)(&stars, g.seed ^ 0x5eed5eedu);
     paint_stars(&bd.far, &stars, FAR_STARS, 0);
     paint_stars(&bd.near, &stars, NEAR_STARS, 1);
-    paint_patterns();
     bd.look.generation = g.style_generation;
     bd.look.seed = g.seed;
     bd.look.valid = 1;
@@ -513,17 +528,19 @@ static int sync_look(void)
  * period along each axis (weights (S-x)(S-y), x(S-y), (S-x)y, xy over S^2,
  * which sum to S^2), so opposite edges agree and the tile scrolls without
  * a seam. 0, or -1 with the diagnostic set. */
-static int noise_tile(rmgui_fb_t *tile, int side, uint32_t seed, int cell_log2,
+static int noise_tile(backdrop_tile_t *source, int side, uint32_t seed, int cell_log2,
                       const rmgui_backdrop_palette_t *pal)
 {
+    rmgui_fb_t *tile = &source->fb;
     rmgui_fb_t scratch = {0};
     rmgui_rect_t all;
     const int offset[3][2] = {{-side, 0}, {0, -side}, {-side, -side}};
     uint32_t square = (uint32_t)side * (uint32_t)side;
     int pass, x, y;
 
-    if (rmgui_fb_resize(tile, side, side) != 0 ||
-        rmgui_fb_alloc(&scratch, side, side) != 0) {
+    if (rmgui_fb_alloc(&scratch, side, side) != 0 ||
+        ((tile->width != side || tile->height != side) &&
+         rmgui_fb_resize(tile, side, side) != 0)) {
         rmgui_fb_free(&scratch);
         note_diagnostic("the backdrops page could not allocate a noise tile");
         return -1;
@@ -569,6 +586,7 @@ static int noise_tile(rmgui_fb_t *tile, int side, uint32_t seed, int cell_log2,
         }
     }
     rmgui_fb_free(&scratch);
+    showcase_advance_source_stamp(&source->stamp);
     return 0;
 }
 
@@ -662,8 +680,8 @@ static int sync_cache(int w, int h)
         memcpy(bd.cache.pixels + (size_t)y * (size_t)bd.cache.width * RMGUI_FB_BYTES_PER_PIXEL,
                bd.ground_fb.pixels + (size_t)y * (size_t)bd.ground_fb.width * RMGUI_FB_BYTES_PER_PIXEL,
                (size_t)w * RMGUI_FB_BYTES_PER_PIXEL);
-    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[0], nx, ny, RMGUI_DRAW_MODE_OVER);
-    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[1], 2 * nx, 2 * ny, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[0].fb, nx, ny, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[1].fb, 2 * nx, 2 * ny, RMGUI_DRAW_MODE_OVER);
     bd.cached = bd.look;
     bd.cached.w = w;
     bd.cached.h = h;
@@ -679,14 +697,16 @@ static int sync_cache(int w, int h)
 static void leave_backdrops(void)
 {
     int i;
+    if (bd.entered)
+        showcase_retire_sources();
     SHOW(rmgui_fb_free)(&bd.cache);
     rmgui_fb_free(&bd.ground_fb);
-    rmgui_fb_free(&bd.noise[0]);
-    rmgui_fb_free(&bd.noise[1]);
-    rmgui_fb_free(&bd.far);
-    rmgui_fb_free(&bd.near);
+    rmgui_fb_free(&bd.noise[0].fb);
+    rmgui_fb_free(&bd.noise[1].fb);
+    rmgui_fb_free(&bd.far.fb);
+    rmgui_fb_free(&bd.near.fb);
     for (i = 0; i < PATTERNS; ++i)
-        rmgui_fb_free(&bd.patterns[i]);
+        rmgui_fb_free(&bd.patterns[i].fb);
     for (i = 0; i < CELL_GRID_COUNT; ++i)
         rmgui_fb_free(&bd.canvas[i]);
     memset(&bd, 0, sizeof bd);
@@ -700,14 +720,14 @@ static int enter_backdrops(void)
     int i;
 
     memset(&bd, 0, sizeof bd);
-    if (SHOW(rmgui_fb_alloc)(&bd.far, star, star) != 0 ||
-        rmgui_fb_alloc(&bd.near, star, star) != 0) {
+    if (SHOW(rmgui_fb_alloc)(&bd.far.fb, star, star) != 0 ||
+        rmgui_fb_alloc(&bd.near.fb, star, star) != 0) {
         leave_backdrops();
         note_diagnostic("the backdrops page's star tiles could not be allocated");
         return -1;
     }
     for (i = 0; i < PATTERNS; ++i)
-        if (rmgui_fb_alloc(&bd.patterns[i], side, side) != 0) {
+        if (rmgui_fb_alloc(&bd.patterns[i].fb, side, side) != 0) {
             leave_backdrops();
             note_diagnostic("the backdrops page's pattern tiles could not be allocated");
             return -1;
@@ -884,6 +904,16 @@ static void tile_at(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmgui_r
                               offset_y + (vis.y - anchor.y), mode);
 }
 
+static void owned_tile_at(rmgui_target_t *target, int prepare, rmgui_fb_t *fb,
+                          rmgui_rect_t vis, rmgui_rect_t anchor, const backdrop_tile_t *tile,
+                          int offset_x, int offset_y, rmgui_draw_mode_t mode)
+{
+    if (!prepare && target != NULL && target->kind == RMGUI_TARGET_RECORD &&
+        rmgui__target_source_owned(target, &tile->fb, &tile->stamp) == UINT32_MAX)
+        return;
+    tile_at(target, prepare, fb, vis, anchor, &tile->fb, offset_x, offset_y, mode);
+}
+
 /* The base vignette over `r`: surface at the centre, the rim at the
  * corners. */
 static void paint_vignette(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
@@ -962,8 +992,8 @@ static void paint_parallax(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, 
     int far_x, far_y, near_x, near_y;
     parallax(&far_x, &far_y, &near_x, &near_y);
     paint_vignette(target, prepare, fb, vis, r);
-    tile_at(target, prepare, fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
-    tile_at(target, prepare, fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+    owned_tile_at(target, prepare, fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    owned_tile_at(target, prepare, fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
 }
 
 /* Three bands: stripes scrolling left, a checker scrolling diagonally,
@@ -995,8 +1025,8 @@ static void paint_tiles(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmg
         rmgui_rect_t in = i == PATTERN_DOTS ? dots_vis : rmgui_rect_intersect(band, vis);
         if (in.w <= 0 || in.h <= 0)
             continue;
-        tile_at(target, prepare, fb, in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
-                i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
+        owned_tile_at(target, prepare, fb, in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
+                      i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
     }
 }
 
@@ -1085,17 +1115,17 @@ static void paint_blend(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmg
             continue;
         showcase_rmgui_backdrop_radial(target, prepare, in, side.x + side.w / 2, side.y + side.h / 2,
                               dpx(CELL_GLOW_RADIUS), &bd.glow, MODES[i]);
-        tile_at(target, prepare, fb, in, side, &bd.near, 0, 0, MODES[i]);
+        owned_tile_at(target, prepare, fb, in, side, &bd.near, 0, 0, MODES[i]);
     }
 }
 
 /* `tile` over `vis` of the scene `r` at the drift's noise offsets scaled by
  * `speed`, as sync_cache blits it into the cache. */
 static void scene_noise_tile(rmgui_target_t *target, int prepare, rmgui_rect_t vis, rmgui_rect_t r,
-                             const rmgui_fb_t *tile, int speed)
+                             const backdrop_tile_t *tile, int speed)
 {
-    tile_at(target, prepare, &g.fb, vis, r, tile, speed * drift_px(NOISE_X_MS),
-            speed * drift_px(NOISE_Y_MS), RMGUI_DRAW_MODE_OVER);
+    owned_tile_at(target, prepare, &g.fb, vis, r, tile, speed * drift_px(NOISE_X_MS),
+                  speed * drift_px(NOISE_Y_MS), RMGUI_DRAW_MODE_OVER);
 }
 
 /* The scene cache's composition recorded straight into a native frame in
@@ -1131,8 +1161,8 @@ static void paint_scene(rmgui_target_t *target, int prepare, rmgui_rect_t vis, r
         tile_at(target, prepare, &g.fb, vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
     }
     parallax(&far_x, &far_y, &near_x, &near_y);
-    tile_at(target, prepare, &g.fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
-    tile_at(target, prepare, &g.fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+    owned_tile_at(target, prepare, &g.fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    owned_tile_at(target, prepare, &g.fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
     if (glow_at(&gx, &gy))
         showcase_rmgui_backdrop_radial(target, prepare, vis, gx, gy, dpx(GLOW_RADIUS), &bd.glow, ink_mode());
 }

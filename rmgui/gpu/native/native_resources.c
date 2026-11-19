@@ -1,5 +1,6 @@
 #include "native_resources.h"
 #include "mask.h"
+#include "target_source_internal.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -435,14 +436,13 @@ static int same_bytes(rmgui__gpu_store_t *g,
 
 static int source_matches(rmgui__gpu_store_t *g, const rmgui__gpu_content_t *a,
     const rmgui__gpu_content_t *b, const unsigned char *stored,
-    const unsigned char *bytes, size_t count)
+    const unsigned char *bytes, size_t count, int stamp_only)
 {
-#if !RMGUI_VERIFY_PINNED_SOURCES
-    if (b->source_identity)
-        return a->source_identity == b->source_identity &&
+    if (stamp_only)
+        return a->owned_source == b->owned_source &&
+            a->source_identity == b->source_identity &&
             a->generation == b->generation && a->channels == b->channels &&
             a->width == b->width && a->height == b->height;
-#endif
     return same_content(a,b) && same_bytes(g,stored,bytes,count);
 }
 
@@ -462,7 +462,9 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
 {
     rmgui__gpu_content_t key={.hash=r->hash,.width=r->width,.height=r->height,
         .channels=r->kind==RMGUI_RESOURCE_PINNED_MASK ? 1 : 4,
+        .owned_source=rmgui__target_owned_source(r),
         .source_identity=r->source_identity,.generation=r->generation};
+    int stamp_only=r->stamp && !rmgui__target_verify_pixels(r);
     const unsigned char *bytes=source_bytes(s,r);
     size_t first=0, end=g->mask_first;
     if (key.channels==1 && g->mask_first<g->surface_first) {
@@ -471,8 +473,8 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
     for (size_t i=first;i<end;++i) {
         const rmgui__gpu_pool_slot_t *v=&g->slots[i];
         if (!v->claim) continue;
-        if (v->pending ? source_matches(g,&v->pending_content,&key,v->pending,bytes,r->bytes) :
-            source_matches(g,&v->content,&key,v->shadow,bytes,r->bytes)) {
+        if (v->pending ? source_matches(g,&v->pending_content,&key,v->pending,bytes,r->bytes,stamp_only) :
+            source_matches(g,&v->content,&key,v->shadow,bytes,r->bytes,stamp_only)) {
             *out=v->claim;
             ++g->resident_hits;
             return RMGUI_NATIVE_OK;
@@ -484,7 +486,7 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
     for (size_t i=first;i<end && !resident;++i) {
         rmgui__gpu_pool_slot_t *v=&g->slots[i];
         if (!slot_free_fit(v,key.width,key.height) || slot_area(v)!=least) continue;
-        resident=source_matches(g,&v->content,&key,v->shadow,bytes,r->bytes);
+        resident=source_matches(g,&v->content,&key,v->shadow,bytes,r->bytes,stamp_only);
         if (resident || !slot ||
             (slot->content.channels && (!v->content.channels || v->used<slot->used))) slot=v;
     }
@@ -502,9 +504,7 @@ static rmgui_native_result_t bind_source(rmgui__gpu_store_t *g, const rmgui_draw
         ++g->resident_hits;
         return RMGUI_NATIVE_OK;
     }
-#if !RMGUI_VERIFY_PINNED_SOURCES
-    if (r->stamp) key.hash=rmgui__gpu_hash(g,bytes,r->bytes);
-#endif
+    if (stamp_only) key.hash=rmgui__gpu_hash(g,bytes,r->bytes);
     rmgui_native_result_t result=rmgui__gpu_store_stage(g,id,0,0,key.width,key.height,
         key.channels,bytes);
     if (result!=RMGUI_NATIVE_OK) return result;

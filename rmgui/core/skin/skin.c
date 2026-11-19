@@ -5,6 +5,7 @@
 #include "draw_target.h"
 #include "draw_math.h"
 #include "recipe_internal.h"
+#include "target_source_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -1152,7 +1153,7 @@ static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     const rmgui_recipe_t recipe = {&step, 1};
     if (fb->kind == RMGUI_TARGET_RECORD && skin_stamps) {
         const rmgui_source_stamp_t *stamp = skin_stamps(bound->sheet);
-        if (stamp && rmgui_target_source_stamped(fb, bound->sheet, stamp) == UINT32_MAX)
+        if (stamp && rmgui__target_source_owned(fb, bound->sheet, stamp) == UINT32_MAX)
             return 0;
     }
     return rmgui_recipe_paint_to(fb, &recipe, rs, NULL, dst, clip, NULL, NULL) == 0;

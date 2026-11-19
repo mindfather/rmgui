@@ -98,7 +98,7 @@ typedef struct {
 /* Source content identity: extent, channels (0: none) and recorded hash. */
 typedef struct {
     uint64_t hash;
-    int width, height, channels;
+    int width, height, channels, owned_source;
     uint64_t source_identity, generation;
 } rmgui__gpu_content_t;
 /* Create-time pool slot. texture's allocated_* extent is fixed. Source slots

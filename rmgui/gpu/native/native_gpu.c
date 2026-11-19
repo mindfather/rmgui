@@ -1,11 +1,10 @@
 #include "native_internal.h"
 #include "native_effects.h"
 #include "mask.h"
+#include "target_source_internal.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-
-uint64_t rmgui__target_pinned_hash(const void *, size_t);
 
 static int outside(void)
 {
@@ -342,12 +341,7 @@ static int resource_unchanged(rmgui_native_t *g, const rmgui_draw_resource_t *r)
             (uint64_t)(uintptr_t)mask->coverage!=r->identity) return 0;
         bytes=mask->coverage;
     }
-#if RMGUI_VERIFY_PINNED_SOURCES
-    if (bytes) rmgui__gpu_count_bytes(&g->store->hashed_bytes,r->bytes);
-#else
-    (void)g;
-#endif
-    return !bytes || rmgui__target_pinned_hash(bytes,r->bytes)==r->hash;
+    return !bytes || rmgui__target_pinned_hash(r,bytes,&g->store->hashed_bytes)==r->hash;
 }
 
 static int streams_unchanged(rmgui_native_t *g)

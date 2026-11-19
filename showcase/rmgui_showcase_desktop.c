@@ -7,6 +7,7 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_desktop_shell.h"
 #include "rmgui_showcase_chrome.h"
+#include "target_source_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2511,7 +2512,7 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
     clip = rmgui_rect_intersect(clip, desktop);
     if (clip.w <= 0 || clip.h <= 0) return;
     if (target->kind == RMGUI_TARGET_RECORD &&
-        SHOW(rmgui_target_source_stamped)(target, wall,
+        rmgui__target_source_owned(target, wall,
             shell_frame.art->wallpaper_stamp) == UINT32_MAX)
         return;
     if (target->kind == RMGUI_TARGET_CPU && opaque) {

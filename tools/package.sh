@@ -117,7 +117,7 @@ if [ "$target" = showcase-src ]; then
     mkdir -p "$stage/tools" "$stage/assets/fonts" "$stage/assets/tycoon" \
         "$stage/tests/fixtures"
     cp -R showcase web "$stage/"
-    cp rmgui/core/skin/skin_art_internal.h "$stage/showcase/"
+    cp rmgui/core/skin/skin_art_internal.h rmgui/gpu/target/target_source_internal.h "$stage/showcase/"
     cp tools/bin2c.c "$stage/tools/"
     cp assets/fonts/*.ttf "$stage/assets/fonts/"
     cp assets/tycoon/*.glb "$stage/assets/tycoon/"
