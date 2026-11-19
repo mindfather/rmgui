@@ -1282,16 +1282,76 @@ rmgui_window_frame_part_t rmgui_window_frame_part_at(
     return RMGUI_WINDOW_FRAME_PART_NONE;
 }
 
-/* `from` moved by `delta`, stopped at `low` and `high`; an edge whose start
- * is already past a limit stays where it is rather than jumping to it. */
-static int64_t travel(int64_t from, int64_t delta, int64_t low, int64_t high)
+static int64_t clamp(int64_t value, int64_t lo, int64_t hi)
 {
-    int64_t to = from + delta;
-    if (low > from)
-        low = from;
-    if (high < from)
-        high = from;
-    return to < low ? low : to > high ? high : to;
+    return value < lo ? lo : value > hi ? hi : value;
+}
+
+typedef struct {
+    int64_t anchor, lo, hi;
+} resize_axis_t;
+
+static resize_axis_t resize_axis(int pos, int size, int from_low, int bound,
+                                 int span, int min, int max)
+{
+    int64_t anchor = from_low ? (int64_t)pos + size : pos;
+    int64_t available = from_low ? anchor - bound : (int64_t)bound + span - anchor;
+    resize_axis_t axis = {anchor, clamp(min, 0, size),
+                         available > size ? available : size};
+
+    if (max > 0 && max < axis.hi)
+        axis.hi = max > axis.lo ? max : axis.lo;
+    return axis;
+}
+
+static int64_t snap_size(int64_t size, const resize_axis_t *axis,
+                          const int *steps, size_t count)
+{
+    int64_t best = size, distance = INT64_MAX;
+
+    for (size_t i = 0; steps != NULL && i < count; ++i) {
+        int64_t step = steps[i], d;
+        if (step < axis->lo || step > axis->hi)
+            continue;
+        d = step > size ? step - size : size - step;
+        if (d < distance || (d == distance && step < best)) {
+            best = step;
+            distance = d;
+        }
+    }
+    return best;
+}
+
+static int gcd(int a, int b)
+{
+    while (b != 0) {
+        int remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    return a;
+}
+
+static void fit_aspect(const resize_axis_t *x, const resize_axis_t *y,
+                       int64_t *w, int64_t *h, int num, int den, int use_width)
+{
+    int divisor = gcd(num, den);
+    int64_t wu = num / divisor, hu = den / divisor;
+    int64_t min_w = (x->lo + wu - 1) / wu, max_w = x->hi / wu;
+    int64_t min_h = (y->lo + hu - 1) / hu, max_h = y->hi / hu;
+    int64_t lo = min_w > min_h ? min_w : min_h;
+    int64_t hi = max_w < max_h ? max_w : max_h;
+    int64_t size = use_width ? *w : *h;
+    int64_t unit = use_width ? wu : hu;
+    int64_t scale;
+
+    if (lo == 0)
+        lo = 1;
+    if (lo > hi)
+        return;
+    scale = clamp(size / unit + (size % unit > unit / 2), lo, hi);
+    *w = scale * wu;
+    *h = scale * hu;
 }
 
 /* `pos` on one axis for a `size` long frame kept inside [lo, hi); the low
@@ -1303,39 +1363,75 @@ static int64_t keep_inside(int64_t pos, int64_t size, int64_t lo, int64_t hi)
     return pos < lo ? lo : pos;
 }
 
-/* The frame of a held drag with the pointer at (x, y); window->frame when
- * the result would not fit int. */
+int rmgui_window_frame_constrain(
+    rmgui_window_frame_part_t part, rmgui_rect_t start,
+    const rmgui_window_frame_proposal_t *proposed,
+    rmgui_size_t min_size, rmgui_rect_t bounds,
+    const rmgui_window_frame_constraints_t *constraints, rmgui_rect_t *out_frame)
+{
+    unsigned edges = part_edges(part);
+    int horizontal = edges & (EDGE_L | EDGE_R), vertical = edges & (EDGE_T | EDGE_B);
+    int64_t w = start.w, h = start.h;
+    resize_axis_t x = {start.x, 0, 0}, y = {start.y, 0, 0};
+    int aspect, use_width = horizontal != 0;
+
+    if (proposed == NULL || out_frame == NULL || start.w < 0 || start.h < 0 ||
+        bounds.w <= 0 || bounds.h <= 0)
+        return -1;
+    if (part == RMGUI_WINDOW_FRAME_PART_MOVE)
+        return put_rect(out_frame,
+            keep_inside(proposed->x, w, bounds.x, (int64_t)bounds.x + bounds.w),
+            keep_inside(proposed->y, h, bounds.y, (int64_t)bounds.y + bounds.h), w, h);
+    if (edges == 0)
+        return -1;
+
+    aspect = constraints && constraints->aspect_num > 0 && constraints->aspect_den > 0;
+    if (horizontal || aspect)
+        x = resize_axis(start.x, start.w, edges & EDGE_L, bounds.x, bounds.w,
+                        min_size.w, constraints ? constraints->max_size.w : 0);
+    if (vertical || aspect)
+        y = resize_axis(start.y, start.h, edges & EDGE_T, bounds.y, bounds.h,
+                        min_size.h, constraints ? constraints->max_size.h : 0);
+    if (horizontal)
+        w = clamp(proposed->w, x.lo, x.hi);
+    if (vertical)
+        h = clamp(proposed->h, y.lo, y.hi);
+    if (aspect && horizontal && vertical) {
+        int64_t dw = w - start.w, dh = h - start.h;
+        use_width = (dw < 0 ? -dw : dw) >= (dh < 0 ? -dh : dh);
+    }
+    if (constraints && horizontal)
+        w = snap_size(w, &x, constraints->width_steps, constraints->width_step_count);
+    if (constraints && vertical)
+        h = snap_size(h, &y, constraints->height_steps, constraints->height_step_count);
+    if (aspect)
+        fit_aspect(&x, &y, &w, &h, constraints->aspect_num, constraints->aspect_den,
+                   use_width);
+    return put_rect(out_frame, x.anchor - ((edges & EDGE_L) ? w : 0),
+                    y.anchor - ((edges & EDGE_T) ? h : 0), w, h);
+}
+
 static rmgui_rect_t dragged_frame(const rmgui_window_frame_drag_t *d,
                                   const rmgui_window_frame_window_t *window,
                                   rmgui_size_t min_size, rmgui_rect_t bounds,
+                                  const rmgui_window_frame_constraints_t *constraints,
                                   int x, int y)
 {
-    const rmgui_rect_t *s = &d->start;
+    rmgui_window_frame_proposal_t proposed = {d->start.x, d->start.y, d->start.w, d->start.h};
     int64_t dx = (int64_t)x - d->grab_x, dy = (int64_t)y - d->grab_y;
-    int64_t min_w = min_size.w > 0 ? min_size.w : 0;
-    int64_t min_h = min_size.h > 0 ? min_size.h : 0;
-    int64_t bounds_r = (int64_t)bounds.x + bounds.w;
-    int64_t bounds_b = (int64_t)bounds.y + bounds.h;
-    int64_t l = s->x, t = s->y;
-    int64_t r = (int64_t)s->x + s->w, b = (int64_t)s->y + s->h;
     unsigned edges = part_edges(d->part);
-    rmgui_rect_t out = window->frame;
+    rmgui_rect_t out;
 
     if (d->part == RMGUI_WINDOW_FRAME_PART_MOVE) {
-        l = keep_inside(l + dx, s->w, bounds.x, bounds_r);
-        t = keep_inside(t + dy, s->h, bounds.y, bounds_b);
-        r = l + s->w;
-        b = t + s->h;
+        proposed.x += dx;
+        proposed.y += dy;
     }
-    if (edges & EDGE_L)
-        l = travel(l, dx, bounds.x, r - min_w);
-    if (edges & EDGE_R)
-        r = travel(r, dx, l + min_w, bounds_r);
-    if (edges & EDGE_T)
-        t = travel(t, dy, bounds.y, b - min_h);
-    if (edges & EDGE_B)
-        b = travel(b, dy, t + min_h, bounds_b);
-    if (put_rect(&out, l, t, r - l, b - t) != 0)
+    if (edges & (EDGE_L | EDGE_R))
+        proposed.w += (edges & EDGE_L) ? -dx : dx;
+    if (edges & (EDGE_T | EDGE_B))
+        proposed.h += (edges & EDGE_T) ? -dy : dy;
+    if (rmgui_window_frame_constrain(d->part, d->start, &proposed, min_size, bounds,
+                                    constraints, &out) != 0)
         return window->frame;
     return out;
 }
@@ -1347,8 +1443,9 @@ static int rect_equal(rmgui_rect_t a, rmgui_rect_t b)
 
 rmgui_input_result_t rmgui_window_frame_drag(
     rmgui_window_frame_drag_t *self, const rmgui_window_frame_window_t *window,
-    rmgui_size_t min_size, rmgui_rect_t bounds, const rmgui_input_t *in,
-    rmgui_rect_t *out_frame)
+    rmgui_size_t min_size, rmgui_rect_t bounds,
+    const rmgui_window_frame_constraints_t *constraints,
+    const rmgui_input_t *in, rmgui_rect_t *out_frame)
 {
     rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
     int held;
@@ -1375,7 +1472,7 @@ rmgui_input_result_t rmgui_window_frame_drag(
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
         if (!held)
             return r;
-        *out_frame = dragged_frame(self, window, min_size, bounds,
+        *out_frame = dragged_frame(self, window, min_size, bounds, constraints,
                                    in->u.pointer.x, in->u.pointer.y);
         if (!rect_equal(*out_frame, window->frame)) {
             r.kind = RMGUI_INPUT_RESULT_CHANGE;

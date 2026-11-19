@@ -808,7 +808,7 @@ static rmgui_input_result_t drag_event(drag_fixture_t *f, rmgui_input_kind_t kin
                                        int y)
 {
     rmgui_input_t in = pointer(kind, x, y);
-    return rmgui_window_frame_drag(&f->drag, &f->win, f->min, f->bounds, &in, &f->out);
+    return rmgui_window_frame_drag(&f->drag, &f->win, f->min, f->bounds, NULL, &in, &f->out);
 }
 
 /* A press at the centre of `grip`, then a MOVE by (dx, dy): the result of
@@ -948,17 +948,19 @@ static void check_window_frame_drag(void)
     EXPECT(!r.consumed && rect_eq(f.out, 1, 2, 3, 4), "idle MOVE consumed or wrote the frame");
 
     in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(w->title), mid_y(w->title));
-    r = rmgui_window_frame_drag(NULL, w, f.min, f.bounds, &in, &f.out);
+    r = rmgui_window_frame_drag(NULL, w, f.min, f.bounds, NULL, &in, &f.out);
     EXPECT(!r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE, "NULL drag state accepted");
-    r = rmgui_window_frame_drag(&f.drag, NULL, f.min, f.bounds, &in, &f.out);
+    r = rmgui_window_frame_drag(&f.drag, NULL, f.min, f.bounds, NULL, &in, &f.out);
     EXPECT(!r.consumed, "NULL window accepted");
-    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, NULL, &f.out);
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, NULL, NULL, &f.out);
     EXPECT(!r.consumed, "NULL event accepted");
-    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, &in, NULL);
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, NULL, &in, NULL);
     EXPECT(!r.consumed, "NULL out_frame accepted");
-    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 0, 300}, &in, &f.out);
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 0, 300},
+                               NULL, &in, &f.out);
     EXPECT(!r.consumed, "empty bounds accepted");
-    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 400, -1}, &in, &f.out);
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 400, -1},
+                               NULL, &in, &f.out);
     EXPECT(!r.consumed && f.drag.part == RMGUI_WINDOW_FRAME_PART_NONE,
            "negative bounds accepted");
 }

@@ -1145,7 +1145,7 @@ int settings_pointer(const rmgui_input_t *in)
         (void)rmgui_window_frame_drag(&s.drag, &win, min_size(&rs),
                                       (rmgui_rect_t){0, 0, g.fb.width,
                                                      g.fb.height},
-                                      &leave, &out);
+                                      NULL, &leave, &out);
         (void)rmgui_window_frame_input(&s.chrome, &win, &leave);
         s.hover_part = RMGUI_WINDOW_FRAME_PART_NONE;
         return 0;
@@ -1190,11 +1190,12 @@ int settings_pointer(const rmgui_input_t *in)
         r = rmgui_window_frame_drag(&s.drag, &win, min_size(&rs),
                                     (rmgui_rect_t){0, 0, g.fb.width,
                                                    g.fb.height},
-                                    in, &out);
+                                    NULL, in, &out);
     if (r.kind == RMGUI_INPUT_RESULT_CHANGE) {
         /* The drag moved the painted frame: the call is exhibited by the
          * change it made, never by a hover or a held press alone. */
         (void)SHOW(rmgui_window_frame_drag);
+        (void)SHOW(rmgui_window_frame_constrain);
         resized = !s.minimized && (s.frame.w != out.w || s.frame.h != out.h);
         s.frame.x = out.x;
         s.frame.y = out.y;

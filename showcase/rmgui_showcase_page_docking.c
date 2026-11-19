@@ -677,7 +677,7 @@ static int frame_press(const rmgui_dock_node_t *grp, const pane_t *pane,
         return dock_grab_press(id, x, y, 1);
     dk.frame_min = (rmgui_size_t){dpx(DOCK_MIN_W), header + dpx(DOCK_MIN_H)};
     (void)SHOW(rmgui_window_frame_drag)(&dk.frame_drag, &pane->w, dk.frame_min,
-                                        dk.canvas, in, &out);
+                                        dk.canvas, NULL, in, &out);
     if (dk.frame_drag.part == RMGUI_WINDOW_FRAME_PART_NONE)
         return 0;
     dk.grab = GRAB_FRAME;
@@ -850,7 +850,7 @@ static int dock_move(rmgui_target_t *target, int prepare, int x, int y, const rm
         if (pane_of_id(dk.grab_id, &pane) != 0)
             return 1;
         d = SHOW(rmgui_window_frame_drag)(&dk.frame_drag, &pane.w, dk.frame_min,
-                                          dk.canvas, in, &out);
+                                          dk.canvas, NULL, in, &out);
         if (d.kind == RMGUI_INPUT_RESULT_CHANGE)
             (void)SHOW(rmgui_dock_float_frame)(&dk.dock, dk.grab_id, out);
         return 1;

@@ -1006,7 +1006,7 @@ static void let_go(void)
     leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
     if (desk.chrome_window >= 0 && window_of(desk.chrome_window) != NULL) {
         (void)rmgui_window_frame_drag(&desk.drag, window_of(desk.chrome_window),
-                                      (rmgui_size_t){0, 0}, area, &leave, &out);
+                                      (rmgui_size_t){0, 0}, area, NULL, &leave, &out);
         (void)rmgui_window_frame_input(&desk.chrome,
                                        window_of(desk.chrome_window), &leave);
     }
@@ -1052,7 +1052,7 @@ static void window_event(int id, const rmgui_input_t *in)
     rmgui_input_result_t d, r;
 
     min = floor_size[id];
-    d = SHOW(rmgui_window_frame_drag)(&desk.drag, w, min, area, in, &out);
+    d = SHOW(rmgui_window_frame_drag)(&desk.drag, w, min, area, NULL, in, &out);
     if (d.kind == RMGUI_INPUT_RESULT_CHANGE) {
         desk.frame[id] = (rmgui_rect_t){out.x - desk_rect.x, out.y - desk_rect.y,
                                          out.w, out.h};

@@ -149,6 +149,17 @@ typedef struct {
     rmgui_rect_t start;
 } rmgui_window_frame_drag_t;
 
+typedef struct {
+    int aspect_num, aspect_den;
+    rmgui_size_t max_size;
+    const int *width_steps, *height_steps;
+    size_t width_step_count, height_step_count;
+} rmgui_window_frame_constraints_t;
+
+typedef struct {
+    int64_t x, y, w, h;
+} rmgui_window_frame_proposal_t;
+
 int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *declaration,
                                rmgui_window_frame_catalog_t *out);
 
@@ -202,9 +213,16 @@ void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
 rmgui_window_frame_part_t rmgui_window_frame_part_at(
     const rmgui_window_frame_window_t *window, int x, int y);
 
+int rmgui_window_frame_constrain(
+    rmgui_window_frame_part_t part, rmgui_rect_t start,
+    const rmgui_window_frame_proposal_t *proposed,
+    rmgui_size_t min_size, rmgui_rect_t bounds,
+    const rmgui_window_frame_constraints_t *constraints, rmgui_rect_t *out_frame);
+
 rmgui_input_result_t rmgui_window_frame_drag(
     rmgui_window_frame_drag_t *self, const rmgui_window_frame_window_t *window,
-    rmgui_size_t min_size, rmgui_rect_t bounds, const rmgui_input_t *in,
-    rmgui_rect_t *out_frame);
+    rmgui_size_t min_size, rmgui_rect_t bounds,
+    const rmgui_window_frame_constraints_t *constraints,
+    const rmgui_input_t *in, rmgui_rect_t *out_frame);
 
 #endif /* RMGUI_WINDOW_FRAME_H */
