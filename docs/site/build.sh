@@ -1,15 +1,14 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 4 ]; then
-    printf 'Usage: sh %s NATIVE_ARCHIVE WEB_SHOWCASE_ARCHIVE WASM_ARCHIVE NEW_OUTPUT_DIR\n' "$0" >&2
-    exit 2
-fi
-
-native=$1
-web=$2
-wasm=$3
-out=$4
+case $#:${1-} in
+    2:--preview) out=$2 ;;
+    4:*) out=$4 ;;
+    *)
+        printf 'Usage: sh %s NATIVE_ARCHIVE WEB_SHOWCASE_ARCHIVE WASM_ARCHIVE NEW_OUTPUT_DIR\n' "$0" >&2
+        printf '   or: sh %s --preview NEW_OUTPUT_DIR\n' "$0" >&2
+        exit 2 ;;
+esac
 if [ -e "$out" ] || [ -L "$out" ]; then
     printf 'Output path already exists: %s\n' "$out" >&2
     exit 2
@@ -18,25 +17,40 @@ fi
 verify() {
     sum=$(sha256sum < "$1")
     if [ "${sum%% *}" != "$2" ]; then
-        printf 'Not the expected v0.11.2 archive: %s\n' "$1" >&2
+        printf 'SHA-256 mismatch: %s\n' "$1" >&2
         exit 1
     fi
 }
 
-verify "$native" 29f520d205aff2983b8cbfbb9501fefecab280561ae0919a1718bd5a6779876e
-verify "$web" 4a0c623f7d53b79bd272398c5b9bbfbad40657e781164acfb3f6e8cbd0ab2a1a
-verify "$wasm" 4e8e0885bf0b6c94ed5cd3205a16395a3a2ae2072c0d1f44ea063559aabc8b36
 root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
-tar -xzf "$native" -C "$tmp"
-tar -xzf "$web" -C "$tmp"
-tar -xzf "$wasm" -C "$tmp"
-headers=$tmp/rmgui-0.11.2-native-b23c290a0694/include/rmgui
-showcase=$tmp/rmgui-0.11.2-showcase-web-b23c290a0694
-wasm_package=$tmp/rmgui-0.11.2-wasm-b23c290a0694
+if [ "$1" = --preview ]; then
+    headers=$root/build/native/include/rmgui
+    showcase=$root/build/showcase-web
+    wasm_package=$root/build/wasm
+    version=$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$/\1/p' "$root/rmgui/rmgui.h")
+    test -n "$version"
+    for path in "$headers/rmgui.h" "$showcase/index.html" "$wasm_package/rmgui.target"; do
+        if [ ! -s "$path" ]; then
+            printf 'Missing %s; run make native wasm showcase-web first\n' "$path" >&2
+            exit 1
+        fi
+    done
+else
+    verify "$1" 29f520d205aff2983b8cbfbb9501fefecab280561ae0919a1718bd5a6779876e
+    verify "$2" 4a0c623f7d53b79bd272398c5b9bbfbad40657e781164acfb3f6e8cbd0ab2a1a
+    verify "$3" 4e8e0885bf0b6c94ed5cd3205a16395a3a2ae2072c0d1f44ea063559aabc8b36
+    tar -xzf "$1" -C "$tmp"
+    tar -xzf "$2" -C "$tmp"
+    tar -xzf "$3" -C "$tmp"
+    version=0.11.2
+    headers=$tmp/rmgui-$version-native-b23c290a0694/include/rmgui
+    showcase=$tmp/rmgui-$version-showcase-web-b23c290a0694
+    wasm_package=$tmp/rmgui-$version-wasm-b23c290a0694
+fi
 hud=$root/docs/examples/reward-hud
 fonts=$root/assets/fonts
 verify "$fonts/NotoSans-Regular.ttf" 7e04d18cdfae32a3e95748ee292f0227fb23260ef583954204e83eb3f7512ba9
@@ -49,7 +63,7 @@ cp "$fonts/OFL.txt" "$tmp/reward-hud/licenses/noto-OFL.txt"
 
 (
     cd "$root"
-    RMGUI_VERSION_STRING=0.11.2
+    RMGUI_VERSION_STRING=$version
     RMGUI_PUBLIC_HEADERS=$(printf '"%s" ' "$headers"/*.h)
     export RMGUI_VERSION_STRING RMGUI_PUBLIC_HEADERS
     {

@@ -1,8 +1,8 @@
 # Building the project site
 
-The project site is static. It has no effect on the library, packages or CI.
-Assemble it with `sh`, `awk`, Doxygen, `tar`, `sha256sum` and Emscripten
-6.0.9 (`emcc` on `PATH`). Download these three archives from
+The project site is static. Assemble a release copy with `sh`, `awk`, Doxygen,
+`tar`, `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
+Download these three archives from
 [the v0.11.2 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2):
 
 - `rmgui-0.11.2-native-b23c290a0694.tar.gz`, for the installed public headers.
@@ -22,6 +22,20 @@ uses the released headers for Doxygen, copies the unmodified web showcase,
 and links the reward HUD against the released Wasm archive. It does not
 build the library, start a server or publish anything. Use a private
 Emscripten cache (`EM_CACHE`) when building on a shared machine.
+
+## Preview from source
+
+`Containerfile.preview` builds the complete site from the dispatch commit, not
+from published archives. To build the same tree locally from the repository root:
+
+```sh
+make native wasm showcase-web
+sh docs/site/build.sh --preview build/site
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/site
+```
+
+The preview uses the checkout's docs and browser demos. The homepage's package
+links still point to the last published version.
 
 ## Serve the assembled site
 
