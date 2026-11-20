@@ -297,22 +297,15 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
             if (provider_images(chosen[index], images, &count) != 0) goto fail;
         }
     }
-    if (selection >= 0) {
-        size_t used = 0;
-        for (i = 0; i < set->count; ++i) {
-            rmgui_skin_t *entry = &g.assets.declarations[stage][i];
-            size_t length = strlen(entry->sheet) + 1;
-            if (length > sizeof g.assets.names[stage] - used) goto fail;
-            memcpy(g.assets.names[stage] + used, entry->sheet, length);
-            entry->sheet = g.assets.names[stage] + used;
-            used += length;
-        }
-    }
     for (i = 0; i < set->count; ++i) {
         size_t image;
         for (image = 0; image < count; ++image)
             if (!strcmp(set->entries[i].sheet, images[image].name)) break;
         if (image == count) { complete = 0; break; }
+        /* Staged imports can borrow the same static name as the actual
+         * built-in sheet. Keep its layout identity across export/import. */
+        if (set->entries == g.assets.declarations[stage] && skin_index(images[image].name))
+            g.assets.declarations[stage][i].sheet = images[image].name;
     }
     if (complete && set->count && SHOW(rmgui_skin_bind)(set, images, count,
         g.assets.bound_entries[half], SHOWCASE_SKIN_CAPACITY, &binding, error, error_cap) != 0)

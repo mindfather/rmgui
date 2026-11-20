@@ -86,6 +86,8 @@ int __real_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
 int __wrap_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
     rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
     rmgui_rect_t, rmgui_rect_t, int, int);
+int __real_rmgui__skin_dropdown_face_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_rect_t, rmgui_rect_t, int *);
 int __wrap_rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
     rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy)
@@ -160,9 +162,9 @@ static int local_skins_rect(rmgui_rect_t rect)
     }
     return 0;
 }
-int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static int audit_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
-    rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy)
+    rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy, int *well)
 {
     int capture = recording && rs != NULL &&
         (rs->skin == NULL || rs->skin == &g.assets.binding);
@@ -172,7 +174,12 @@ int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     r = rmgui_rect_intersect(r, (rmgui_rect_t){0, 0, fb->width, fb->height});
     if (capture && sheet && rs->skin == NULL && local_skins_rect(r)) capture = 0;
     if (capture && !sheet && r.w > 0 && r.h > 0) before = rect_hash(fb, r);
-    result = __real_rmgui_skin_paint(fb, rs, target, part, states, dst, clip, ox, oy);
+    if (well != NULL) {
+        rmgui_target_t destination = rmgui_target_cpu(fb);
+        result = __real_rmgui__skin_dropdown_face_to(&destination, rs, dst, clip, well);
+    } else {
+        result = __real_rmgui_skin_paint(fb, rs, target, part, states, dst, clip, ox, oy);
+    }
     if (capture && r.w > 0 && r.h > 0) {
         require(query_count < sizeof queries / sizeof queries[0], "query-capacity", "paint audit overflow");
         if (query_count < sizeof queries / sizeof queries[0])
@@ -183,6 +190,21 @@ int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                 .resolved = *rs, .origin_x = ox, .origin_y = oy};
     }
     return result;
+}
+int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
+    rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy)
+{
+    return audit_skin_paint(fb, rs, target, part, states, dst, clip, ox, oy, NULL);
+}
+int __wrap_rmgui__skin_dropdown_face_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_rect_t dst, rmgui_rect_t clip, int *well)
+{
+    if (fb->kind == RMGUI_TARGET_CPU)
+        return audit_skin_paint(fb->destination.cpu, rs, RMGUI_SKIN_TARGET_DROPDOWN,
+            RMGUI_SKIN_PART_FACE, rs->states, dst, clip, rs->skin_origin_x, rs->skin_origin_y,
+            well);
+    return __real_rmgui__skin_dropdown_face_to(fb, rs, dst, clip, well);
 }
 static int gray(const uint8_t *p) { return (p[0] * 54 + p[1] * 183 + p[2] * 19) / 256; }
 static int delta(int a, int b) { return a > b ? a - b : b - a; }

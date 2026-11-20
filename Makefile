@@ -994,7 +994,7 @@ showcase-web-gate:
 $(N)/test-skin_styles: $(N)/tests/skin_styles.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
-	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -Wl,--wrap=rmgui_skin_paint_to -o $@ \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint,--wrap=rmgui_skin_paint_to,--wrap=rmgui__skin_dropdown_face_to -o $@ \
 	    $(N)/tests/skin_styles.o $(SHOWCASE_SRCS:%.c=$(N)/%.o) \
 	    $(N)/showcase/faces.o $(N_LINK)
 

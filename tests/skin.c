@@ -953,6 +953,9 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_clear counted_skin_cache_clear
 #define rmgui_skin_cache_scope counted_skin_cache_scope
 #define rmgui__skin_stamp_scope counted_skin_stamp_scope
+#define rmgui__skin_lion_sheets counted_skin_lion_sheets
+#define rmgui__skin_dropdown_well counted_skin_dropdown_well
+#define rmgui__skin_dropdown_face_to counted_skin_dropdown_face_to
 #define rmgui_skin_recipe counted_skin_recipe
 #include "../rmgui/core/style/style_resolve.c"
 #include "../rmgui/core/image/image_fill.c"
@@ -969,6 +972,9 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 }
 #define rmgui__fill_sprite measured_fill_sprite
 #include "../rmgui/core/skin/skin.c"
+#undef rmgui__skin_dropdown_face_to
+#undef rmgui__skin_dropdown_well
+#undef rmgui__skin_lion_sheets
 #undef rmgui_skin_paint_to
 #undef rmgui__draw_nine_patch_ramp_to
 #undef rmgui__draw_tile_ramp_to
