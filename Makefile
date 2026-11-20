@@ -683,6 +683,7 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \
 	    $(N)/test-$(t) --digest $(FX_ARGS_$(t)) > $(N)/$(t).digest &&) true
+	$(N)/test-mesh --pixel-digest > $(N)/mesh-pixels.digest
 
 .PHONY: check-mesh
 check-mesh: $(N)/test-mesh
@@ -706,7 +707,6 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	$(foreach t,$(FX_TESTS),$(NODE) $(W)/test-$(t).js $(FX_ARGS_$(t)) && \
 	    $(NODE) $(W)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(W)/$(t).digest && \
 	    cmp $(N)/$(t).digest $(W)/$(t).digest &&) true
-	$(N)/test-mesh --pixel-digest > $(N)/mesh-pixels.digest
 	$(NODE) $(W)/test-mesh.js --pixel-digest > $(W)/mesh-pixels.digest
 	cmp $(N)/mesh-pixels.digest $(W)/mesh-pixels.digest
 
@@ -727,7 +727,6 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	$(foreach t,$(FX_TESTS),$(NODE) $(E)/test-$(t).js $(FX_ARGS_$(t)) && \
 	    $(NODE) $(E)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(E)/$(t).digest && \
 	    cmp $(N)/$(t).digest $(E)/$(t).digest &&) true
-	$(N)/test-mesh --pixel-digest > $(N)/mesh-pixels.digest
 	$(NODE) $(E)/test-mesh.js --pixel-digest > $(E)/mesh-pixels.digest
 	cmp $(N)/mesh-pixels.digest $(E)/mesh-pixels.digest
 

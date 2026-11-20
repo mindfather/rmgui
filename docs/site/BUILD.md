@@ -24,8 +24,19 @@ Use a private Emscripten cache (`EM_CACHE`) when building on a shared machine.
 
 ## Preview from source
 
-`Containerfile.preview` builds the complete site from the dispatch commit, not
-from published archives. To build the same tree locally from the repository root:
+BuildLab archives the dispatch commit and looks up successful `packages.yml`
+packages jobs on that exact SHA in the public Forgejo API. The job checks the
+run and artifact IDs, the source commit and Git tree, the producer's gate
+stamp, and the manifest over every showcase file, including the GPU path.
+It records the producer and digests in the preview receipt and compares the
+showcase files in the image with that manifest. No job token is needed.
+
+If no current qualifying artifact exists, the preview builds from source
+through `check-wasm-eh` (which includes `check-native`) and `check-showcase`.
+It does not dispatch a packages run or wait for one. If the lookup or
+verification fails, the preview stops before replacing the live container.
+
+To assemble the site locally from source without deploying it:
 
 ```sh
 make wasm showcase-web
