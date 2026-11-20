@@ -42,12 +42,13 @@ def check(base, entries):
             raise ValueError(f"GET /{route}: Content-Type {kind}")
         if path == "showcase/rmgui-showcase.wasm":
             showcase_wasm = kind
-    try:
-        with urllib.request.urlopen(base + "showcase/nonexistent.wasm", timeout=8) as response:
-            raise ValueError(f"GET /showcase/nonexistent.wasm: HTTP {response.status}, expected 404")
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
+    for removed in ("examples.html", "showcase/nonexistent.wasm"):
+        try:
+            with urllib.request.urlopen(base + removed, timeout=8) as response:
+                raise ValueError(f"GET /{removed}: HTTP {response.status}, expected 404")
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
     print(f"readiness_url={base}")
     print("readiness_status=200")
     print(f"readiness_routes={len(routes)}")

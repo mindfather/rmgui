@@ -1100,15 +1100,18 @@ compile-commands: $(N_HEADERS)
 # tool this Makefile does not ship. The Doxyfile reads the input set and
 # version from the environment: rmgui.mk's public headers, and the version
 # rmgui/rmgui.h defines.
+DOCS_OUT ?= build/docs
+
 docs:
 	@command -v doxygen >/dev/null 2>&1 || { \
-	    echo "docs: doxygen is not installed (renders the API reference to build/docs/html)" >&2; \
+	    echo "docs: doxygen is not installed" >&2; \
 	    exit 1; }
-	@mkdir -p build
-	RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \
-	RMGUI_VERSION_STRING="$$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)" \
-	    doxygen Doxyfile
-	@echo "docs: build/docs/html/index.html"
+	@mkdir -p "$(DOCS_OUT)"
+	@{ cat Doxyfile; printf '\nOUTPUT_DIRECTORY = "%s"\nWARN_AS_ERROR = YES\n' "$(DOCS_OUT)"; } | \
+	    RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \
+	    RMGUI_VERSION_STRING="$$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)" \
+	        doxygen -
+	@echo "docs: $(DOCS_OUT)/html/index.html"
 
 .PHONY: all native wasm wasm-eh windows-x86_64 macos-arm64 native-san check-native \
         check-wasm check-wasm-eh check-native-san check-lib \

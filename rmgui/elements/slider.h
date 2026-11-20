@@ -10,6 +10,14 @@
 #include "style.h"
 #include "draw_target.h"
 
+/**
+ * Retained slider state. rmgui_slider_init() and rmgui_slider_input() keep
+ * `minimum < maximum` and `minimum <= value <= maximum`.
+ *
+ * Input owns HOVER, PRESSED and FOCUSED and sets `capture` to 1 while a
+ * press that began inside is dragging. The host owns DISABLED and SELECTED
+ * and resolves the paint style from `states`.
+ */
 typedef struct {
     int64_t minimum, maximum, value;
     uint8_t states;

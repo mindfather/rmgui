@@ -1,27 +1,26 @@
 # Building the project site
 
-The project site is static. Assemble a release copy with `sh`, `awk`, Doxygen,
-`tar`, `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
-Download these three archives from
-[the v0.11.2 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2):
+The project site is static. Assemble a release copy with `sh`, `awk`, `make`,
+Doxygen, Python 3 with FontTools (`python3-fonttools` on Debian and Ubuntu), `tar`,
+`sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
+Download these two archives from
+[the v0.12.0 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0):
 
-- `rmgui-0.11.2-native-b23c290a0694.tar.gz`, for the installed public headers.
-- `rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz`, for the full showcase.
-- `rmgui-0.11.2-wasm-b23c290a0694.tar.gz`, to build the standalone reward HUD.
+- `rmgui-0.12.0-showcase-web-223e7f844cf3.tar.gz`, for the full showcase.
+- `rmgui-0.12.0-wasm-223e7f844cf3.tar.gz`, for the specimens and Reward HUD.
 
-From the repository root, with the three archives in the current directory:
+From the repository root, with the two archives in the current directory:
 
 ```sh
-sh docs/site/build.sh rmgui-0.11.2-native-b23c290a0694.tar.gz \
-  rmgui-0.11.2-showcase-web-b23c290a0694.tar.gz \
-  rmgui-0.11.2-wasm-b23c290a0694.tar.gz /tmp/rmgui-site
+sh docs/site/build.sh rmgui-0.12.0-showcase-web-223e7f844cf3.tar.gz \
+  rmgui-0.12.0-wasm-223e7f844cf3.tar.gz /tmp/rmgui-site
 ```
 
-The destination must not exist. The script checks the published digests,
-uses the released headers for Doxygen, copies the unmodified web showcase,
-and links the reward HUD against the released Wasm archive. It does not
-build the library, start a server or publish anything. Use a private
-Emscripten cache (`EM_CACHE`) when building on a shared machine.
+The destination must not exist. The script generates the API reference from
+the checkout's public headers, verifies the published archive digests, copies
+the unmodified web showcase and links the homepage specimens and Reward HUD
+against the released Wasm archive. It does not build the library or deploy.
+Use a private Emscripten cache (`EM_CACHE`) when building on a shared machine.
 
 ## Preview from source
 
@@ -29,13 +28,13 @@ Emscripten cache (`EM_CACHE`) when building on a shared machine.
 from published archives. To build the same tree locally from the repository root:
 
 ```sh
-make native wasm showcase-web
+make wasm showcase-web
 sh docs/site/build.sh --preview build/site
 python3 -m http.server 8080 --bind 127.0.0.1 --directory build/site
 ```
 
 The preview uses the checkout's docs and browser demos. The homepage's package
-links still point to the last published version.
+links still point to the pinned public release.
 
 ## Serve the assembled site
 
@@ -45,7 +44,6 @@ not `showcase/`.
 | Request | File relative to the document root |
 | --- | --- |
 | `/` | `index.html` (project homepage and downloads) |
-| `/examples.html` | `examples.html` (interactive demo picker) |
 | `/docs/` | `docs/index.html` (Doxygen reference) |
 | `/showcase/` | `showcase/index.html` (released WebAssembly showcase) |
 | `/reward-hud/` | `reward-hud/index.html` (standalone demo with live repaint counters) |
@@ -54,7 +52,8 @@ not `showcase/`.
 
 Use normal directory indexes. Redirect `/showcase`, `/reward-hud` and
 `/docs` to their slash-terminated paths, preserving query strings. The
-showcase and reward HUD load JS and Wasm beside their own entry points.
+showcase, homepage specimens and Reward HUD load JS and Wasm from their
+own directories.
 Serve `.mjs` as JavaScript and `.wasm` as `application/wasm`. Return 404 for
 missing assets rather than serving the homepage as a fallback.
 The site uses relative links so the same directory can also be served under
@@ -65,8 +64,12 @@ this site. Do not redirect `/` to the showcase. If old asset URLs need to be
 retained, redirect only explicitly chosen legacy paths to their counterparts
 under `/showcase/`.
 
-The homepage takes its C snippets from
-[Four small RMGui examples](../guides/first-examples.md).
+The homepage displays and compiles the same C snippets as
+[Four small RMGui examples](../guides/first-examples.md). The four specimens
+share one small Wasm module and subsetted font files. The homepage loads the
+specimens and Reward HUD as they scroll into view, draws each canvas once, and
+runs no animation loop. The build caps the combined demo payload at 512 KiB
+uncompressed. The full showcase and the playable HUD are separate.
 
 ## Refresh example images
 
@@ -86,13 +89,8 @@ The Reward HUD clip uses its own trace, not the showcase. See
 `docs/examples/reward-hud/README.md` (also in the site download) to build
 the example, regenerate the clip or reproduce an individual frame.
 
-The homepage shows a still frame so nothing starts moving on page load.
-To regenerate that frame after refreshing the clip:
+The homepage draws the HUD's initial state, independently of the recorded clip.
 
-```sh
-magick reward.gif -coalesce -delete '0-20,22--1' -strip poster.png
-```
-
-For a new release, update the guide and contract content, header and web
+For a new release, update the guide and contract content, Wasm and showcase
 archive pins, download links and demo page numbers against the new tag.
 Do not commit Doxygen HTML, extracted packages or assembled site files.

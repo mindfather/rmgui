@@ -2,32 +2,13 @@
 
 Rounded-rectangle fills, strokes, borders and glows, without allocation.
 
-## `rmgui_corner_radii_t`
-
-Corner radii in device pixels, clockwise from the top left. Each is
-clamped independently to [0, floor(min(rect.w, rect.h) / 2)], so adjacent
-radii never sum to more than their shared side.
-
-## `rmgui_corner_radii_uniform`
-
-Four equal device-pixel radii, for a uniform face and its shadow.
-
-## `rmgui_insets_t`
-
-Nonnegative integer pixel insets, clockwise from the top side.
-
-## `rmgui_rect_inset`
-
-Store rect inset on its four sides in *out. Zero extents are allowed.
-Returns -1 without changing *out for NULL out, negative rect extents or
-insets, opposing insets whose sum exceeds the corresponding extent, or
-an inset origin not representable as int. Otherwise returns 0. All sums
-are checked in widened arithmetic; rect coordinates may be arbitrary ints.
+See [geometry declarations](../../rmgui/core/draw/rounded.h) for corner
+radii, uniform radii and rectangle inset contracts.
 
 ## `rmgui_draw_fill_rounded_corners`
 
-Paint the independent circular corners described above. Samples strictly
-inside the shape contribute coverage on draw.h's 16 x 16 sample grid.
+Paint independent circular corners. Samples strictly inside the shape
+contribute coverage on draw.h's 16 x 16 sample grid.
 Paint once at alpha (color.a * coverage + 128) / 256, in mode's OVER or
 ADD rule. Work and writes are confined to rect intersect clip intersect
 fb. Arbitrary int coordinates are safe. Returns 0, including empty

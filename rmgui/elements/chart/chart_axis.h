@@ -12,6 +12,11 @@
 
 #ifndef RMGUI_CHART_VIEW_T_DEFINED
 #define RMGUI_CHART_VIEW_T_DEFINED
+/**
+ * Visible chart value range `[v0, v1]` and time window `[t0, t1]` in ms.
+ * Valid when `v0 < v1` and `0 < (int32_t)(t1 - t0)`: t1 follows t0 in
+ * wrapping order by at most INT32_MAX ms. An invalid view paints nothing.
+ */
 typedef struct {
     int32_t v0, v1;
     uint32_t t0, t1;

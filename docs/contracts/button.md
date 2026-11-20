@@ -3,14 +3,6 @@
 button.h — the button element: a face with a flowed, centred label that
 activates on click completion or SPACE/ENTER.
 
-## `rmgui_button_t`
-
-Retained button state; all-zero is the initial state.
-`states`: HOVER, PRESSED, FOCUSED are written by rmgui_button_input;
-          DISABLED and SELECTED belong to the host. The host paints the
-          set `states` (plus any host-only bits).
-`capture`: 1 while a press that began inside is held (input-owned).
-
 ## `rmgui_button_measure`
 
 Minimum outer size of a BUTTON face showing `label` (NULL = empty) in

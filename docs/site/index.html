@@ -12,9 +12,8 @@
       <strong>RMGui</strong>
       <a href="#download">Download</a>
       <a href="docs/">Documentation</a>
-      <a href="#examples">Examples</a>
       <a href="showcase/">Live showcase</a>
-      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/src/tag/v0.11.2">Release source</a>
+      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/src/tag/v0.12.0">Release source</a>
     </nav>
   </header>
   <main>
@@ -23,7 +22,7 @@
       stay put, animate the parts that should move, and keep your own game
       loop. Paint into an RGBA8 framebuffer or record draw commands for a
       host renderer.</p>
-    <p><a href="#download">Get v0.11.2</a> ·
+    <p><a href="#download">Get v0.12.0</a> ·
       <a href="docs/">Read the docs</a> ·
       <a href="showcase/">Open the live showcase</a></p>
 
@@ -36,8 +35,12 @@
       <h3>Reward HUD</h3>
       <p>A refused equip shakes the card. A successful equip pops it, requests
         confetti and retargets the meter. The hit targets stay put.</p>
-      <a href="reward-hud/"><img src="assets/reward-poster.png"
-           width="600" height="300" alt="Play the Loadout HUD"></a>
+      <a href="reward-hud/" aria-label="Play the Reward HUD">
+        <canvas class="specimen" id="reward-preview" width="600" height="300"
+                role="img" aria-label="Loadout: Bolt drive, Ion link, Nova core">
+          Preview of the Reward HUD.
+        </canvas>
+      </a>
       <pre><code>rmgui_track_spec_t pop;
 if (rmgui_tracks_feel(&amp;pop, RMGUI_TRACK_FEEL_FLOAT_POP, channel,
                       one, one + one / 12, duration_ms))
@@ -56,8 +59,10 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
       <h3>Button</h3>
       <p>Route an event, resolve the resulting style and paint a button.</p>
       <div class="example">
-        <img src="assets/button.png" width="420" height="104"
-             alt="Save changes button in its hover state">
+        <canvas class="specimen" data-specimen="button" width="420" height="104"
+                role="img" aria-label="Save changes button in its hover state">
+          Save changes button in its hover state.
+        </canvas>
         <!-- snippet:button -->
       </div>
     </section>
@@ -65,8 +70,10 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
       <h3>Slider</h3>
       <p>Draw a 0–100 slider at 65 with three marked positions.</p>
       <div class="example">
-        <img src="assets/slider.png" width="420" height="104"
-             alt="Slider at 65 with marks at 25, 50 and 75">
+        <canvas class="specimen" data-specimen="slider" width="420" height="104"
+                role="img" aria-label="Slider at 65 with marks at 25, 50 and 75">
+          Slider at 65 with marks at 25, 50 and 75.
+        </canvas>
         <!-- snippet:slider -->
       </div>
     </section>
@@ -74,8 +81,10 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
       <h3>Chart</h3>
       <p>Plot seven samples with a filled area and a time grid.</p>
       <div class="example">
-        <img src="assets/chart.png" width="420" height="156"
-             alt="Blue filled time-series chart with a rising trend">
+        <canvas class="specimen" data-specimen="chart" width="420" height="156"
+                role="img" aria-label="Blue time-series area chart with a rising trend">
+          Blue time-series area chart with a rising trend.
+        </canvas>
         <!-- snippet:chart -->
       </div>
     </section>
@@ -83,27 +92,30 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
       <h3>Rich text</h3>
       <p>Parse a small Markdown document, lay it out and paint it.</p>
       <div class="example">
-        <img src="assets/rich-text.png" width="420" height="156"
-             alt="Field notes with bold, italic, code, a bullet and a link">
+        <canvas class="specimen" data-specimen="rich-text" width="420" height="156"
+                role="img" aria-label="Field notes with bold, italic, code and a link">
+          Field notes with bold, italic, code and a link.
+        </canvas>
         <!-- snippet:rich-text -->
       </div>
     </section>
 
-    <p><a href="examples.html">Choose a demo in the live showcase</a> ·
+    <p><a href="showcase/">Explore the full showcase</a> ·
       <a href="meters.c" download>Download a complete C example</a></p>
 
-    <h2 id="download">Download v0.11.2 <small>(ABI 11)</small></h2>
+    <h2 id="download">Download v0.12.0 <small>(ABI 12)</small></h2>
     <p>Static library, C headers and target-specific link flags:</p>
     <ul>
-      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-native-b23c290a0694.tar.gz">Linux x86-64</a></li>
-      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-windows-x86_64-b23c290a0694.tar.gz">Windows x86-64</a></li>
-      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-macos-arm64-b23c290a0694.tar.gz">macOS arm64</a></li>
-      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-b23c290a0694.tar.gz">WebAssembly</a>
-        (<a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-eh-b23c290a0694.tar.gz">WebAssembly EH</a>)</li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/rmgui-0.12.0-native-223e7f844cf3.tar.gz">Linux x86-64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/rmgui-0.12.0-windows-x86_64-223e7f844cf3.tar.gz">Windows x86-64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/rmgui-0.12.0-macos-arm64-223e7f844cf3.tar.gz">macOS arm64</a></li>
+      <li><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/rmgui-0.12.0-wasm-223e7f844cf3.tar.gz">WebAssembly</a>
+        (<a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/rmgui-0.12.0-wasm-eh-223e7f844cf3.tar.gz">WebAssembly EH</a>)</li>
     </ul>
-    <p><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2">Release notes, desktop demos and other packages</a> ·
-      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/SHA256SUMS">SHA-256 checksums</a></p>
+    <p><a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0">Release notes, desktop demos and other packages</a> ·
+      <a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.12.0/SHA256SUMS">SHA-256 checksums</a></p>
   </main>
-  <footer>RMGui is MIT-licensed. The downloads on this page are for v0.11.2.</footer>
+  <footer>RMGui is MIT-licensed.</footer>
+  <script type="module" src="hud-preview.mjs"></script>
 </body>
 </html>

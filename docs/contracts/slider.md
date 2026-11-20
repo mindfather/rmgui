@@ -3,16 +3,6 @@
 slider.h — the slider element: an integer value in [minimum, maximum]
 shown as a thumb travelling a track, with optional detent notches.
 
-## `rmgui_slider_t`
-
-Retained slider state, built by rmgui_slider_init.
-Invariant (kept by init and input): minimum &lt; maximum and
-minimum &lt;= value &lt;= maximum.
-`states`  HOVER, PRESSED, FOCUSED are written by rmgui_slider_input;
-          DISABLED and SELECTED belong to the host. The host paints the
-          set `states` (plus any host-only bits).
-`capture` 1 while a press that began inside is dragging (input-owned).
-
 ## `rmgui_slider_init`
 
 Initializes `self` to `value` in [minimum, maximum] with an empty state

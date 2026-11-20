@@ -1,9 +1,15 @@
+/**
+ * @file
+ * @brief Plain accessibility metadata, without platform bridging or allocation.
+ */
+
 #ifndef RMGUI_A11Y_TYPES_H
 #define RMGUI_A11Y_TYPES_H
 
 #include <stddef.h>
 #include <stdint.h>
 
+/** @brief Semantic role. `RMGUI_A11Y_ROLE_GENERIC` is an unnamed structural container by default. */
 typedef enum {
     RMGUI_A11Y_ROLE_GENERIC, RMGUI_A11Y_ROLE_BUTTON, RMGUI_A11Y_ROLE_CHECKBOX,
     RMGUI_A11Y_ROLE_RADIO, RMGUI_A11Y_ROLE_SWITCH, RMGUI_A11Y_ROLE_SLIDER,
@@ -22,6 +28,11 @@ typedef enum {
     RMGUI_A11Y_ROLE_COUNT
 } rmgui_a11y_role_t;
 
+/**
+ * @brief Independent semantic state flags.
+ *
+ * Layout attachment rejects the expanded/collapsed and checked/mixed pairs.
+ */
 typedef enum {
     RMGUI_A11Y_STATE_FOCUSABLE = 1u << 0, RMGUI_A11Y_STATE_FOCUSED = 1u << 1,
     RMGUI_A11Y_STATE_DISABLED = 1u << 2, RMGUI_A11Y_STATE_SELECTED = 1u << 3,
@@ -33,12 +44,33 @@ typedef enum {
     RMGUI_A11Y_STATE_MODAL = 1u << 14, RMGUI_A11Y_STATE_MULTILINE = 1u << 15
 } rmgui_a11y_state_t;
 
+/** @brief Semantic orientation; `RMGUI_A11Y_ORIENTATION_NONE` means none applies. */
 typedef enum { RMGUI_A11Y_ORIENTATION_NONE, RMGUI_A11Y_ORIENTATION_HORIZONTAL,
                RMGUI_A11Y_ORIENTATION_VERTICAL } rmgui_a11y_orientation_t;
+/** @brief Live-region politeness; the host decides when and how to announce changes. */
 typedef enum { RMGUI_A11Y_LIVE_OFF, RMGUI_A11Y_LIVE_POLITE,
                RMGUI_A11Y_LIVE_ASSERTIVE } rmgui_a11y_live_t;
+/**
+ * @brief Ordered, borrowed relation targets.
+ *
+ * A zero count permits `NULL`. Every target ID is nonzero and may name a
+ * node outside the current snapshot.
+ */
 typedef struct { const uint64_t *ids; size_t count; } rmgui_a11y_ids_t;
 
+/**
+ * @brief Semantic metadata that can be attached to a layout node.
+ *
+ * `name`, `description` and `value_text` are borrowed NUL-terminated UTF-8
+ * strings; `NULL` means absent. The strings and relation arrays must outlive
+ * every snapshot borrowing them, even after record replacement.
+ *
+ * Numeric values use caller-defined integer units. When `has_numeric` is 1,
+ * `minimum <= value <= maximum` and `step >= 0` must hold.
+ *
+ * `level`, `pos_in_set` and `set_size` are one-based or zero when unspecified.
+ * `pos_in_set` cannot exceed a nonzero `set_size`.
+ */
 typedef struct {
     rmgui_a11y_role_t role;
     const char *name, *description, *value_text;

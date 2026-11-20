@@ -20,25 +20,7 @@ A coverage mask (mask.h).
 
 Bytes per pixel: R, G, B, A.
 
-## `rmgui_fb_t`
-
-A software RGBA8 framebuffer: `height` rows of `width` pixels, rows
-contiguous and unpadded, each pixel RMGUI_FB_BYTES_PER_PIXEL bytes R, G,
-B, A (byte order, not a packed integer).
-
-A framebuffer is in one of these states:
-  - empty: width == 0, height == 0, pixels == NULL. A zero-initialized
-    struct and the result of rmgui_fb_free. Every drawing and blit
-    function accepts an empty framebuffer and paints nothing into it.
-  - allocated: produced by rmgui_fb_alloc or rmgui_fb_resize; width and
-    height are positive and `pixels` is a library-owned block released
-    only by rmgui_fb_free.
-  - borrowed read-only source view: host-assigned positive width/height
-    and pixels spanning tightly packed RGBA8 rows. Header and pixels stay
-    alive and immutable for every const-source use; the library never
-    owns or releases them. Never pass such a view to free, resize or any
-    destination/drawing API. Hosts repack padded rows once before binding.
-Callers may write allocated pixel bytes but never assign allocated fields.
+Framebuffer states and ownership are documented on `rmgui_fb_t`.
 
 ## `rmgui_fb_alloc`
 

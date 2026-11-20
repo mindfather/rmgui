@@ -3,9 +3,9 @@ set -eu
 
 case $#:${1-} in
     2:--preview) out=$2 ;;
-    4:*) out=$4 ;;
+    3:*) out=$3 ;;
     *)
-        printf 'Usage: sh %s NATIVE_ARCHIVE WEB_SHOWCASE_ARCHIVE WASM_ARCHIVE NEW_OUTPUT_DIR\n' "$0" >&2
+        printf 'Usage: sh %s WEB_SHOWCASE_ARCHIVE WASM_ARCHIVE NEW_OUTPUT_DIR\n' "$0" >&2
         printf '   or: sh %s --preview NEW_OUTPUT_DIR\n' "$0" >&2
         exit 2 ;;
 esac
@@ -28,62 +28,55 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ "$1" = --preview ]; then
-    headers=$root/build/native/include/rmgui
     showcase=$root/build/showcase-web
     wasm_package=$root/build/wasm
-    version=$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$/\1/p' "$root/rmgui/rmgui.h")
-    test -n "$version"
-    for path in "$headers/rmgui.h" "$showcase/index.html" "$wasm_package/rmgui.target"; do
+    for path in "$showcase/index.html" "$wasm_package/rmgui.target"; do
         if [ ! -s "$path" ]; then
-            printf 'Missing %s; run make native wasm showcase-web first\n' "$path" >&2
+            printf 'Missing %s; run make wasm showcase-web first\n' "$path" >&2
             exit 1
         fi
     done
 else
-    verify "$1" 29f520d205aff2983b8cbfbb9501fefecab280561ae0919a1718bd5a6779876e
-    verify "$2" 4a0c623f7d53b79bd272398c5b9bbfbad40657e781164acfb3f6e8cbd0ab2a1a
-    verify "$3" 4e8e0885bf0b6c94ed5cd3205a16395a3a2ae2072c0d1f44ea063559aabc8b36
+    verify "$1" 6d99390e16e96194b4cfdab2d6dd1ff78bfed87a42212cbd6c6cf72fcc73641b
+    verify "$2" ea25deaa8866e45fff0b7c17e46a7133787403d18443ac1fee3ad103ceaea21d
     tar -xzf "$1" -C "$tmp"
     tar -xzf "$2" -C "$tmp"
-    tar -xzf "$3" -C "$tmp"
-    version=0.11.2
-    headers=$tmp/rmgui-$version-native-b23c290a0694/include/rmgui
-    showcase=$tmp/rmgui-$version-showcase-web-b23c290a0694
-    wasm_package=$tmp/rmgui-$version-wasm-b23c290a0694
+    showcase=$tmp/rmgui-0.12.0-showcase-web-223e7f844cf3
+    wasm_package=$tmp/rmgui-0.12.0-wasm-223e7f844cf3
 fi
 hud=$root/docs/examples/reward-hud
 fonts=$root/assets/fonts
 verify "$fonts/NotoSans-Regular.ttf" 7e04d18cdfae32a3e95748ee292f0227fb23260ef583954204e83eb3f7512ba9
 
 sh "$hud/build-web.sh" "$wasm_package" "$tmp/reward-hud"
+sh "$root/docs/examples/specimens/build-web.sh" "$wasm_package" "$tmp/specimens"
 cp "$root/docs/site/reward-hud.html" "$tmp/reward-hud/index.html"
 cp "$fonts/NotoSans-Regular.ttf" "$tmp/reward-hud/"
 cp -R "$wasm_package/licenses" "$tmp/reward-hud/"
 cp "$fonts/OFL.txt" "$tmp/reward-hud/licenses/noto-OFL.txt"
 
-(
-    cd "$root"
-    RMGUI_VERSION_STRING=$version
-    RMGUI_PUBLIC_HEADERS=$(printf '"%s" ' "$headers"/*.h)
-    export RMGUI_VERSION_STRING RMGUI_PUBLIC_HEADERS
-    {
-        cat Doxyfile
-        printf '\nOUTPUT_DIRECTORY = "%s"\nWARN_AS_ERROR = YES\n' "$tmp/reference"
-    } | doxygen -
-)
+# Bound the complete homepage demo payload; neither the showcase nor the
+# full standalone HUD font is loaded by the homepage.
+demo_bytes=$(LC_ALL=C wc -c "$root/docs/site/hud-preview.mjs" \
+    "$tmp/specimens/"*.mjs "$tmp/specimens/"*.wasm "$tmp/specimens/"*.ttf \
+    "$tmp/reward-hud/reward.mjs" "$tmp/reward-hud/reward.wasm" |
+    awk '$2 == "total" { print $1 }')
+if [ "$demo_bytes" -gt 524288 ]; then
+    printf 'Homepage demos: %s bytes (512 KiB limit)\n' "$demo_bytes" >&2
+    exit 1
+fi
+printf 'Homepage demos: %s bytes (lazy, uncompressed)\n' "$demo_bytes"
+
+make -C "$root" docs DOCS_OUT="$tmp/reference"
 
 mkdir -- "$out"
-cp "$root/docs/site/examples.html" "$root/docs/site/site.css" "$out/"
+cp "$root/docs/site/site.css" "$root/docs/site/hud-preview.mjs" "$out/"
 awk -f "$root/docs/examples/snippets.awk" \
     "$root/docs/guides/first-examples.md" "$root/docs/site/index.html" \
     > "$out/index.html"
 cp "$root/docs/examples/meters.c" "$out/"
 mkdir -- "$out/assets"
-for name in button slider chart rich-text; do
-    cp "$root/docs/guides/images/$name.png" "$out/assets/"
-done
 cp "$hud/reward.gif" "$out/assets/"
-cp "$hud/poster.png" "$out/assets/reward-poster.png"
 tar -czf "$out/reward-hud.tar.gz" -C "$root" LICENSE \
     -C "$root/docs/examples" reward-hud/README.md reward-hud/reward.trace \
     reward-hud/build.sh reward-hud/capture.sh reward-hud/hud.h \
@@ -91,6 +84,7 @@ tar -czf "$out/reward-hud.tar.gz" -C "$root" LICENSE \
     reward-hud/replay.c reward-hud/window.c reward-hud/browser.c \
     reward-hud/browser.mjs reward-hud/build-web.sh
 cp -R "$tmp/reference/html" "$out/docs"
+cp -R "$tmp/specimens" "$out/specimens"
 cp -R "$showcase" "$out/showcase"
 cp -R "$tmp/reward-hud" "$out/reward-hud"
 printf 'Site assembled at %s\n' "$out"

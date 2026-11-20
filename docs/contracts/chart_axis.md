@@ -5,13 +5,6 @@ value and time axes, time labels, and the axis grid painter. Values are
 raw int32 and never scaled; times are uint32 ms relative to an origin the
 caller owns, ordered with wrapping subtraction as in chart_series.h.
 
-## `rmgui_chart_view_t`
-
-The visible range every chart painter maps through: values [v0, v1] and
-times [t0, t1]. Valid only when v0 &lt; v1 and 0 &lt; (int32_t)(t1 - t0) (t1
-after t0 in wrapping order, at most INT32_MAX ms later); painters paint
-nothing for an invalid view.
-
 ## `rmgui_chart_ticks`
 
 Ticks for the value range [v0, v1]: the step is the least of 1, 2, 5,

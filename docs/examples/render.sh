@@ -36,6 +36,7 @@ awk -v dir="$tmp" '
 ' "$root/README.md"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$root/docs/examples/gallery.c" \
+    "$root/docs/examples/specimens/paint.c" \
     "$package/librmgui.a" "$package/libckdl.a" -lm -o "$tmp/gallery"
 (
     cd "$tmp"

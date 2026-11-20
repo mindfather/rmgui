@@ -10,6 +10,20 @@ typedef struct rmgui_mask rmgui_mask_t;
 
 #define RMGUI_FB_BYTES_PER_PIXEL 4
 
+/**
+ * Software RGBA8 framebuffer. Rows are contiguous and unpadded; each pixel
+ * is four bytes in R, G, B, A order, not a packed integer.
+ *
+ * - Empty: zero width and height, `pixels == NULL`. Zero-initialized and
+ *   freed framebuffers are empty; drawing and blitting paint nothing.
+ * - Allocated: positive dimensions and a library-owned pixel block from
+ *   rmgui_fb_alloc() or rmgui_fb_resize(). Callers may write pixel bytes but
+ *   must not assign the fields. Release it with rmgui_fb_free().
+ * - Borrowed source: the host sets positive dimensions and points `pixels`
+ *   to tightly packed RGBA8 rows, repacking padded rows first. The header
+ *   and bytes must stay alive and immutable for every const-source use.
+ *   Never pass it to free, resize, or destination/drawing APIs.
+ */
 typedef struct {
     int width;
     int height;

@@ -1,12 +1,20 @@
 :root {
   color-scheme: light dark;
+  --page: light-dark(#fdfdfc, #181a1c);
+  --text: light-dark(#272a2d, #e1e3e6);
+  --border: light-dark(#dbdddf, #42464b);
+  --code: light-dark(#f4f5f6, #202428);
+  --link: light-dark(#205b8d, #9ac9f4);
+  scroll-padding-top: 6rem;
 }
 
 body {
   max-width: 64rem;
   margin: 0 auto;
   padding: 0 1rem;
-  font: 1.0625rem/1.5 Georgia, serif;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.6 system-ui, sans-serif;
 }
 
 header, footer {
@@ -14,18 +22,27 @@ header, footer {
 }
 
 header {
-  border-bottom: 1px solid ButtonBorder;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--page);
+  border-bottom: 1px solid var(--border);
 }
 
 footer {
   margin-top: 2rem;
-  border-top: 1px solid ButtonBorder;
+  border-top: 1px solid var(--border);
 }
 
 nav {
   display: flex;
   flex-wrap: wrap;
   gap: .25rem 1.25rem;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: .14em;
 }
 
 h1, h2 {
@@ -48,9 +65,9 @@ h2 {
   font-size: .875rem;
 }
 
-@media (min-width: 63rem) {
+@media (min-width: 56rem) {
   .example {
-    grid-template-columns: minmax(0, 1fr) minmax(44rem, 2fr);
+    grid-template-columns: minmax(14rem, 2fr) minmax(0, 3fr);
   }
 }
 
@@ -61,20 +78,16 @@ p, li {
 pre {
   overflow-x: auto;
   padding: .65rem;
-  border: 1px solid ButtonBorder;
+  background: var(--code);
+  border: 1px solid var(--border);
+  border-radius: .25rem;
 }
 
-img {
+.specimen {
+  display: block;
   max-width: 100%;
   height: auto;
-}
-
-iframe {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  height: 38rem;
-  border: 1px solid ButtonBorder;
+  border-radius: .25rem;
 }
 
 .reward-canvas {

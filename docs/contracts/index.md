@@ -1,10 +1,10 @@
 # Public API contracts
 
-The contracts below are for the public headers installed by **RMGui v0.11.2**.
-The filenames are the same as the installed `<rmgui/*.h>` basenames.
-Use Doxygen’s **Files** index for declarations and these pages for
-the obligations that signatures do not express: units, pointer lifetimes,
-capacity, aliasing and failure behavior.
+These contracts cover the public `<rmgui/*.h>` headers.
+Use Doxygen’s **Files** and **Data Structures** indexes for declarations
+and their contracts: units, pointer lifetimes, capacity, aliasing and
+failure behavior. Links below lead to the relevant declarations or
+separate contract pages.
 
 ## Umbrella and release identity
 
@@ -14,14 +14,14 @@ capacity, aliasing and failure behavior.
 
 - [a11y.h](a11y.md)
 - [a11y_shaped_text.h](a11y_shaped_text.md)
-- [a11y_types.h](a11y_types.md)
+- [a11y_types.h](../../rmgui/core/layout/a11y_types.h)
 - [bidi.h](bidi.md)
 - [draw.h](draw.md)
 - [fallback.h](fallback.md)
 - [fb.h](fb.md)
 - [focus.h](focus.md)
 - [font.h](font.md)
-- [geom.h](geom.md)
+- [geom.h](../../rmgui/core/geom.h)
 - [gesture.h](gesture.md)
 - [gradient.h](gradient.md)
 - [host.h](host.md)
@@ -61,7 +61,7 @@ capacity, aliasing and failure behavior.
 - [chart_flame.h](chart_flame.md)
 - [chart_heat.h](chart_heat.md)
 - [chart_plot.h](chart_plot.md)
-- [chart_series.h](chart_series.md)
+- [chart_series.h](../../rmgui/elements/chart/chart_series.h)
 - [chart_spark.h](chart_spark.md)
 - [choice.h](choice.md)
 - [colorpicker.h](colorpicker.md)

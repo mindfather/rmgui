@@ -1,7 +1,8 @@
 # Four small RMGui examples
 
 The host supplies an RGBA8 `fb`, device-pixel `box` and `clip`, and the
-inputs listed below. The images are rendered by v0.11.2.
+inputs listed below. The snippets target v0.12.0; the images were captured
+with v0.11.2.
 [Set up the library](getting-started.md).
 
 ## Button
@@ -34,7 +35,7 @@ return result.kind == RMGUI_INPUT_RESULT_ACTIVATE;
 
 ```c
 rmgui_slider_t slider;
-const int detents[] = {25, 50, 75};
+const int64_t detents[] = {25, 50, 75};
 rmgui_style_resolved_t style;
 
 if (rmgui_slider_init(&slider, 0, 100, 65) != 0 ||
@@ -79,7 +80,7 @@ rmgui_chart_axis_paint(fb, box, clip, &view, chart_style, font, 13);
 | `chart_style` | Resolve `RMGUI_STYLE_CLASS_CHART`; index `0` selects its first series color. |
 | `RMGUI_CHART_PLOT_AREA` | Fill down to the baseline, then draw the line. |
 
-[Series contract](../contracts/chart_series.md) · [Plot contract](../contracts/chart_plot.md)
+[Series contract](../../rmgui/elements/chart/chart_series.h) · [Plot contract](../contracts/chart_plot.md)
 
 ## Rich text
 
@@ -92,7 +93,8 @@ static const char markdown[] = "# Field notes\n"
 
 if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
     return -1;
-if (rmgui_richtext_layout(&parsed->document, fonts, style, box.w, layout))
+if (rmgui_richtext_layout(NULL, &parsed->document, fonts, style,
+                          box.w, layout))
     return -1;
 
 rmgui_richtext_t rich;
@@ -105,7 +107,7 @@ rmgui_richtext_paint(fb, &rich, box, clip, NULL, NULL);
 | --- | --- |
 | `parsed` | Separate output text, span, and paragraph buffers. Link targets borrow `markdown`. |
 | `fonts`, `style` | Real font variants and paint metrics. Missing variants use regular. |
-| `layout` | Caller-owned line array sized for the whole document. |
+| `layout` | Caller-owned line array sized for the whole document. Pass `NULL` as the first argument to use the default text options. |
 | Lifetimes | Keep source, parsed buffers, fonts, and line storage alive and unchanged through paint and input. |
 
 [Rich-text and Markdown contracts](../contracts/richtext.md)

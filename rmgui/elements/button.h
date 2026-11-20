@@ -10,6 +10,13 @@
 #include "style.h"
 #include "draw_target.h"
 
+/**
+ * Retained, zero-initialized button state. rmgui_button_input() owns the
+ * HOVER, PRESSED and FOCUSED bits; the host owns DISABLED and SELECTED and
+ * resolves the paint style from `states`.
+ *
+ * Input owns `capture`: it is 1 while a press that began inside is held.
+ */
 typedef struct {
     uint8_t states;
     uint8_t capture;

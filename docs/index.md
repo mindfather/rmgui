@@ -1,14 +1,14 @@
 # RMGui documentation
 
-[v0.11.2 (ABI 11)](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.11.2)
+[Latest public release: v0.12.0 (ABI 12)](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0)
 
 | Start here | What you get |
 | --- | --- |
 | [Four small examples](guides/first-examples.md) | Button, slider, chart and rich text: C, pixels and required inputs |
 | [Getting started](guides/getting-started.md) | Choose an archive, link it and draw a frame |
 | [Showcase](guides/showcase.md) | Run the interactive browser or desktop demo |
-| [Public API contracts](contracts/index.md) | Ownership, lifetimes, limits, units and failure behavior |
-| Doxygen **Files** and **Data Structures** | Declaration and type indexes |
+| [Public API contracts](contracts/index.md) | Header and contract pages organized by topic |
+| Doxygen **Files** and **Data Structures** | Declarations and type contracts: units, ownership, lifetimes and limits |
 
 Build the browsable reference: `mkdir -p build && make docs` → `build/docs/html/index.html`.
 
