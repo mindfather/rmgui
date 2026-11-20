@@ -1,10 +1,17 @@
 #include "paint.h"
 
-#include <rmgui/button.h>
 #include <rmgui/chart_plot.h>
 #include <rmgui/richtext.h>
-#include <rmgui/slider.h>
 #include <rmgui/style_palette.h>
+
+const rmgui_rect_t specimen_button_box = {126, 30, 168, 44};
+const rmgui_rect_t specimen_slider_box = {40, 39, 340, 26};
+
+int specimen_widgets_init(specimen_widgets_t *widgets)
+{
+    widgets->button = (rmgui_button_t){0};
+    return rmgui_slider_init(&widgets->slider, 0, 100, 65);
+}
 
 static int draw_button(rmgui_fb_t *fb, rmgui_rect_t box, rmgui_rect_t clip,
     const rmgui_style_snapshot_t *theme, rmgui_font_t *font,
@@ -14,7 +21,7 @@ static int draw_button(rmgui_fb_t *fb, rmgui_rect_t box, rmgui_rect_t clip,
 }
 
 static int draw_slider(rmgui_fb_t *fb, rmgui_rect_t box, rmgui_rect_t clip,
-    const rmgui_style_snapshot_t *theme)
+    const rmgui_style_snapshot_t *theme, const rmgui_slider_t *slider)
 {
 #include "slider.inc"
     return 0;
@@ -67,7 +74,8 @@ int specimen_theme_init(rmgui_style_snapshot_t *theme)
 }
 
 int specimen_paint(enum specimen_id id, rmgui_fb_t *fb,
-    const rmgui_style_snapshot_t *theme, rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
+    const rmgui_style_snapshot_t *theme, rmgui_font_t fonts[SPECIMEN_FACE_COUNT],
+    specimen_widgets_t *widgets)
 {
     if ((unsigned)id >= SPECIMEN_COUNT)
         return -1;
@@ -78,16 +86,11 @@ int specimen_paint(enum specimen_id id, rmgui_fb_t *fb,
     rmgui_fb_clear(fb, (rmgui_color_t){29, 36, 49, 255});
 
     switch (id) {
-    case SPECIMEN_BUTTON: {
-        rmgui_button_t button = {0};
-        const rmgui_rect_t box = {126, 30, 168, 44};
-        const rmgui_input_t event = {.kind = RMGUI_INPUT_KIND_POINTER_MOVE,
-                                     .u.pointer = {.x = 210, .y = 52}};
-        return draw_button(fb, box, clip, theme, &fonts[SPECIMEN_REGULAR],
-                           &button, &event) != 0 ? -1 : 0;
-    }
+    case SPECIMEN_BUTTON:
+        return draw_button(fb, specimen_button_box, clip, theme, &fonts[SPECIMEN_REGULAR],
+                           &widgets->button, NULL);
     case SPECIMEN_SLIDER:
-        return draw_slider(fb, (rmgui_rect_t){40, 39, 340, 26}, clip, theme);
+        return draw_slider(fb, specimen_slider_box, clip, theme, &widgets->slider);
     case SPECIMEN_CHART: {
         rmgui_style_resolved_t chart_style;
         if (rmgui_style_resolve(theme, RMGUI_STYLE_CLASS_CHART, 0, 13, 100,

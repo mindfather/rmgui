@@ -97,9 +97,18 @@ pre {
   touch-action: manipulation;
 }
 
-.reward-canvas:focus-visible {
+.reward-canvas:focus-visible,
+.specimen:focus-visible {
   outline: 2px solid Highlight;
   outline-offset: 3px;
+}
+
+.specimen[data-specimen="button"] {
+  touch-action: manipulation;
+}
+
+.specimen[data-specimen="slider"] {
+  touch-action: pan-y;
 }
 
 .reward-options {

@@ -21,7 +21,7 @@ mkdir -p -- "$out"
     "$package/librmgui.a" "$package/libckdl.a" -lm --no-entry \
     -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web -sFILESYSTEM=0 \
     -sMALLOC=emmalloc \
-    -sEXPORTED_FUNCTIONS=_malloc,_free,_specimen_web_font,_specimen_web_paint \
+    -sEXPORTED_FUNCTIONS=_malloc,_free,_specimen_web_font,_specimen_web_paint,_specimen_web_input,_specimen_web_slider_value \
     -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$out/specimens.mjs"
 
 fonts=$root/assets/fonts

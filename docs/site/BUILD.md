@@ -77,10 +77,12 @@ under `/showcase/`.
 
 The homepage displays and compiles the same C snippets as
 [Four small RMGui examples](../guides/first-examples.md). The four specimens
-share one small Wasm module and subsetted font files. The homepage loads the
-specimens and Reward HUD as they scroll into view, draws each canvas once, and
-runs no animation loop. The build caps the combined demo payload at 512 KiB
-uncompressed. The full showcase and the playable HUD are separate.
+share one Wasm module and subsetted fonts. The specimens and Reward HUD load
+only as they enter the viewport. The button and slider repaint on input, the
+HUD also repaints while motion is active, and the chart and rich text paint
+once. None keep a render loop at rest. The build caps the combined demo payload
+at 512 KiB uncompressed. The standalone HUD uses the same browser host and
+adds repaint counters.
 
 ## Refresh example images
 
@@ -99,8 +101,6 @@ follow [Getting started](../guides/getting-started.md).
 The Reward HUD clip uses its own trace, not the showcase. See
 `docs/examples/reward-hud/README.md` (also in the site download) to build
 the example, regenerate the clip or reproduce an individual frame.
-
-The homepage draws the HUD's initial state, independently of the recorded clip.
 
 For a new release, update the guide and contract content, Wasm and showcase
 archive pins, download links and demo page numbers against the new tag.

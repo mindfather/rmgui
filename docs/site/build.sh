@@ -59,7 +59,7 @@ cp "$fonts/OFL.txt" "$tmp/reward-hud/licenses/noto-OFL.txt"
 # full standalone HUD font is loaded by the homepage.
 demo_bytes=$(LC_ALL=C wc -c "$root/docs/site/hud-preview.mjs" \
     "$tmp/specimens/"*.mjs "$tmp/specimens/"*.wasm "$tmp/specimens/"*.ttf \
-    "$tmp/reward-hud/reward.mjs" "$tmp/reward-hud/reward.wasm" |
+    "$tmp/reward-hud/"*.mjs "$tmp/reward-hud/reward.wasm" |
     awk '$2 == "total" { print $1 }')
 if [ "$demo_bytes" -gt 524288 ]; then
     printf 'Homepage demos: %s bytes (512 KiB limit)\n' "$demo_bytes" >&2

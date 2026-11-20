@@ -216,10 +216,12 @@ static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
         [SPECIMEN_CHART] = "chart.rgba", [SPECIMEN_RICH_TEXT] = "rich-text.rgba",
     };
     rmgui_style_snapshot_t theme;
-    if (specimen_theme_init(&theme) != 0)
+    specimen_widgets_t widgets;
+    if (specimen_theme_init(&theme) != 0 || specimen_widgets_init(&widgets) != 0)
         return -1;
+    widgets.button.states = RMGUI_STYLE_STATE_HOVER;
     for (enum specimen_id id = SPECIMEN_BUTTON; id < SPECIMEN_COUNT; ++id)
-        if (specimen_paint(id, &fb, &theme, fonts) != 0 ||
+        if (specimen_paint(id, &fb, &theme, fonts, &widgets) != 0 ||
             save(&fb, names[id]) != 0)
             return -1;
 

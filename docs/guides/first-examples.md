@@ -34,22 +34,20 @@ return result.kind == RMGUI_INPUT_RESULT_ACTIVATE;
 ![A horizontal slider at 65 with three marked positions](images/slider.png)
 
 ```c
-rmgui_slider_t slider;
 const int64_t detents[] = {25, 50, 75};
 rmgui_style_resolved_t style;
 
-if (rmgui_slider_init(&slider, 0, 100, 65) != 0 ||
-    rmgui_style_resolve(theme, RMGUI_STYLE_CLASS_SLIDER, slider.states,
+if (rmgui_style_resolve(theme, RMGUI_STYLE_CLASS_SLIDER, slider->states,
                         17, 100, &style) != 0)
     return -1;
-rmgui_slider_paint(fb, &style, box, clip, &slider, detents, 3);
+rmgui_slider_paint(fb, &style, box, clip, slider, detents, 3);
 ```
 
 | Attribute | Value |
 | --- | --- |
 | Range / initial value | `0`–`100` / `65` |
 | Detents | Draw marks; they do not snap input. |
-| Input | In a live host, initialize once, retain the slider, call `rmgui_slider_input`, and re-resolve the paint style from `slider.states`. |
+| Input | Initialize once with `rmgui_slider_init(slider, 0, 100, 65)`; retain the slider and route events through `rmgui_slider_input`. |
 
 [Slider contract](../contracts/slider.md)
 

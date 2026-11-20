@@ -33,14 +33,15 @@
 
     <section id="reward-hud">
       <h3>Reward HUD</h3>
-      <p>A refused equip shakes the card. A successful equip pops it, requests
-        confetti and retargets the meter. The hit targets stay put.</p>
-      <a href="reward-hud/" aria-label="Play the Reward HUD">
-        <canvas class="specimen" id="reward-preview" width="600" height="300"
-                role="img" aria-label="Loadout: Bolt drive, Ion link, Nova core">
-          Preview of the Reward HUD.
-        </canvas>
-      </a>
+      <p id="reward-controls">Click or tap a card, or focus the HUD and use the
+        arrow keys and Enter. The locked card shakes; equipping the others
+        charges the meter.</p>
+      <canvas class="specimen reward-canvas" id="reward-preview" width="600" height="300"
+              aria-label="Loadout: Bolt drive, Ion link, Nova core"
+              aria-describedby="reward-controls">
+        The HUD requires a browser with Canvas and WebAssembly support.
+      </canvas>
+      <p id="reward-status" role="status" hidden></p>
       <pre><code>rmgui_track_spec_t pop;
 if (rmgui_tracks_feel(&amp;pop, RMGUI_TRACK_FEEL_FLOAT_POP, channel,
                       one, one + one / 12, duration_ms))
@@ -50,29 +51,33 @@ pop.hold = 0;
 pop.burst = &amp;confetti;
 pop.burst_count = 22;
 return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code></pre>
-      <p><a href="reward-hud/">Play the reward HUD</a>
+      <p><a href="reward-hud/">Open the HUD with repaint counters</a>
         · <a href="reward-hud.tar.gz" download>Download the C example</a>
         · <a href="showcase/?page=29">See Motion tracks in the showcase</a></p>
     </section>
 
     <section id="button">
       <h3>Button</h3>
-      <p>Route an event, resolve the resulting style and paint a button.</p>
+      <p>Click Save changes, or focus it and press Enter or Space.</p>
       <div class="example">
-        <canvas class="specimen" data-specimen="button" width="420" height="104"
-                role="img" aria-label="Save changes button in its hover state">
-          Save changes button in its hover state.
-        </canvas>
+        <div>
+          <canvas class="specimen" data-specimen="button" width="420" height="104"
+                  role="button" aria-label="Save changes">
+            Save changes button.
+          </canvas>
+          <small role="status">Activations: 0</small>
+        </div>
         <!-- snippet:button -->
       </div>
     </section>
     <section id="slider">
       <h3>Slider</h3>
-      <p>Draw a 0–100 slider at 65 with three marked positions.</p>
+      <p>Drag the slider or use the arrow keys after focusing it.</p>
       <div class="example">
         <canvas class="specimen" data-specimen="slider" width="420" height="104"
-                role="img" aria-label="Slider at 65 with marks at 25, 50 and 75">
-          Slider at 65 with marks at 25, 50 and 75.
+                role="slider" aria-label="Example level"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow="65">
+          Slider from 0 to 100 with marks at 25, 50 and 75.
         </canvas>
         <!-- snippet:slider -->
       </div>

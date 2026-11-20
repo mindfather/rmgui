@@ -1,31 +1,18 @@
 import load from './reward.mjs';
 
-const canvas = document.querySelector('canvas');
-const face = document.querySelector('#face');
-const reduced = document.querySelector('#reduced');
-const full = document.querySelector('#full');
-const frames = document.querySelector('#frames');
-const pixels = document.querySelector('#pixels');
-const damage = document.querySelector('#damage');
-const status = document.querySelector('#status');
 const preference = matchMedia('(prefers-reduced-motion: reduce)');
-const { width, height } = canvas;
 const keys = new Map([
     ['ArrowLeft', 'L'], ['ArrowRight', 'R'], ['Enter', 'E'],
     [' ', 'E'], ['t', 't'], ['m', 'm'],
 ]);
 
-function failure(error) {
-    status.textContent = 'The interactive HUD could not run. The example source is still available.';
-    console.error(error);
-}
-
-async function start() {
-    const [wasm, response] = await Promise.all([
-        load(), fetch(new URL('./NotoSans-Regular.ttf', import.meta.url)),
-    ]);
-    if (!response.ok) throw new Error(`Font: HTTP ${response.status}`);
-    const font = new Uint8Array(await response.arrayBuffer());
+// The standalone page and homepage use the same input and damage scheduler.
+export async function mountRewardHud(canvas, fontBytes, onError, controls) {
+    const {width, height} = canvas;
+    const context = canvas.getContext('2d', {alpha: false});
+    if (!context) throw new Error('Canvas 2D is unavailable');
+    const [wasm, response] = await Promise.all([load(), fontBytes]);
+    const font = new Uint8Array(response);
     // The font remains borrowed for the lifetime of this small Wasm module.
     const ttf = wasm._malloc(font.length);
     if (!ttf) throw new Error('Font allocation refused');
@@ -34,7 +21,6 @@ async function start() {
         if (result !== 0) throw new Error('The HUD refused an update');
     }
     check(wasm._hud_web_init(ttf, font.length, preference.matches));
-    const context = canvas.getContext('2d', { alpha: false });
     const data = new Uint8ClampedArray(wasm.HEAPU8.buffer,
         wasm._hud_web_pixels(), width * height * 4);
     const image = new ImageData(data, width, height);
@@ -58,8 +44,8 @@ async function start() {
     function stop(error) {
         stopped = true;
         canvas.tabIndex = -1;
-        face.disabled = reduced.disabled = full.disabled = true;
-        failure(error);
+        if (controls) controls.face.disabled = controls.reduced.disabled = controls.full.disabled = true;
+        onError(error);
     }
 
     function draw() {
@@ -67,22 +53,26 @@ async function start() {
         if (stopped) return;
         try {
             advance();
-            const rect = wasm._hud_web_paint(full.checked);
+            const rect = wasm._hud_web_paint(controls?.full.checked ?? false);
             if (!rect) throw new Error('The HUD refused a repaint');
             const offset = rect / Int32Array.BYTES_PER_ELEMENT;
             const x = wasm.HEAP32[offset], y = wasm.HEAP32[offset + 1];
             const w = wasm.HEAP32[offset + 2], h = wasm.HEAP32[offset + 3];
             if (w > 0 && h > 0) {
                 context.putImageData(image, 0, 0, x, y, w, h);
-                frames.textContent = ++frameCount;
-                pixelCount += w * h;
-                pixels.textContent = pixelCount.toLocaleString();
-                damage.textContent = `${w} × ${h}`;
+                if (controls) {
+                    controls.frames.textContent = ++frameCount;
+                    pixelCount += w * h;
+                    controls.pixels.textContent = pixelCount.toLocaleString();
+                    controls.damage.textContent = `${w} × ${h}`;
+                }
             }
             const state = wasm._hud_web_state();
-            face.textContent = state & 2 ? 'Face: Relay' : 'Face: Orbital';
-            reduced.checked = Boolean(state & 1);
-            status.textContent = state & 4 ? 'Animating' : 'Idle';
+            if (controls) {
+                controls.face.textContent = state & 2 ? 'Face: Relay' : 'Face: Orbital';
+                controls.reduced.checked = Boolean(state & 1);
+                controls.status.textContent = state & 4 ? 'Animating' : 'Idle';
+            }
             if (state & 4) queue();
         } catch (error) { stop(error); }
     }
@@ -137,18 +127,33 @@ async function start() {
         event.preventDefault();
         if (!event.repeat) dispatch(() => wasm._hud_web_key(key.charCodeAt(0)));
     });
-    face.addEventListener('click', () => dispatch(() => {
-        const state = wasm._hud_web_state();
-        return wasm._hud_web_options(!(state & 2), state & 1);
-    }));
+    if (controls) {
+        controls.face.addEventListener('click', () => dispatch(() => {
+            const state = wasm._hud_web_state();
+            return wasm._hud_web_options(!(state & 2), state & 1);
+        }));
+        controls.reduced.addEventListener('change', () => setReduced(controls.reduced.checked));
+        controls.face.disabled = controls.reduced.disabled = controls.full.disabled = false;
+    }
     function setReduced(value) {
         dispatch(() => wasm._hud_web_options(wasm._hud_web_state() & 2, value));
     }
-    reduced.addEventListener('change', () => setReduced(reduced.checked));
     preference.addEventListener('change', event => setReduced(event.matches));
     canvas.tabIndex = 0;
-    face.disabled = reduced.disabled = full.disabled = false;
     queue();
 }
 
-start().catch(failure);
+const standalone = document.querySelector('[data-reward-standalone]');
+if (standalone) {
+    const controls = Object.fromEntries(['face', 'reduced', 'full', 'frames', 'pixels', 'damage', 'status']
+        .map(id => [id, document.getElementById(id)]));
+    function failure(error) {
+        controls.status.textContent = 'The interactive HUD could not run. The example source is still available.';
+        console.error(error);
+    }
+    const font = fetch(new URL('./NotoSans-Regular.ttf', import.meta.url)).then(response => {
+        if (!response.ok) throw new Error(`Font: HTTP ${response.status}`);
+        return response.arrayBuffer();
+    });
+    mountRewardHud(standalone, font, failure, controls).catch(failure);
+}
