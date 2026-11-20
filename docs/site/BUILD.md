@@ -78,11 +78,11 @@ under `/showcase/`.
 The homepage displays and compiles the same C snippets as
 [Four small RMGui examples](../guides/first-examples.md). The four specimens
 share one Wasm module and subsetted fonts. The specimens and Reward HUD load
-only as they enter the viewport. The button and slider repaint on input, the
-HUD also repaints while motion is active, and the chart and rich text paint
-once. None keep a render loop at rest. The build caps the combined demo payload
-at 512 KiB uncompressed. The standalone HUD uses the same browser host and
-adds repaint counters.
+only as they enter the viewport. All five handle input on the homepage:
+the chart inspects samples and rich text supports selection and link activation.
+The demos repaint on input or while HUD motion is active, never at rest.
+The build caps the combined demo payload at 512 KiB uncompressed.
+The standalone HUD uses the same browser host and adds repaint counters.
 
 ## Refresh example images
 

@@ -84,23 +84,35 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
     </section>
     <section id="chart">
       <h3>Chart</h3>
-      <p>Plot seven samples with a filled area and a time grid.</p>
+      <p>Hover or tap to inspect a sample, or focus the chart and use the arrow keys.</p>
       <div class="example">
-        <canvas class="specimen" data-specimen="chart" width="420" height="156"
-                role="img" aria-label="Blue time-series area chart with a rising trend">
-          Blue time-series area chart with a rising trend.
-        </canvas>
+        <div>
+          <canvas class="specimen" data-specimen="chart" width="420" height="156"
+                  role="slider" aria-label="Chart sample" aria-valuemin="0"
+                  aria-valuemax="6" aria-valuenow="0" aria-valuetext="0 s: 12">
+            Seven time-series samples from 0 to 6 seconds.
+          </canvas>
+          <output>Seven samples, 0–6 s</output>
+        </div>
         <!-- snippet:chart -->
       </div>
     </section>
     <section id="rich-text">
       <h3>Rich text</h3>
-      <p>Parse a small Markdown document, lay it out and paint it.</p>
+      <p>Drag to select text or click the release notes link. With the canvas
+        focused, use the arrow keys to move and Shift to extend the selection.</p>
       <div class="example">
-        <canvas class="specimen" data-specimen="rich-text" width="420" height="156"
-                role="img" aria-label="Field notes with bold, italic, code and a link">
-          Field notes with bold, italic, code and a link.
-        </canvas>
+        <div>
+          <canvas class="specimen" data-specimen="rich-text" width="420" height="156"
+                  aria-label="Field notes. Bold, italic, and inline code. Read the release notes.">
+            Field notes with bold, italic, code and a link.
+          </canvas>
+          <details>
+            <summary>Release notes</summary>
+            <p>v0.12.0 packages include the WebAssembly showcase and C headers.
+              <a href="https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0">Full release notes</a>.</p>
+          </details>
+        </div>
         <!-- snippet:rich-text -->
       </div>
     </section>

@@ -107,8 +107,17 @@ pre {
   touch-action: manipulation;
 }
 
-.specimen[data-specimen="slider"] {
+.specimen[data-specimen="slider"],
+.specimen[data-specimen="rich-text"] {
   touch-action: pan-y;
+}
+
+.specimen[data-specimen="rich-text"] {
+  cursor: text;
+}
+
+.specimen.link-hover {
+  cursor: pointer;
 }
 
 .reward-options {

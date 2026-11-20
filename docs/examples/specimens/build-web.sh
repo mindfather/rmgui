@@ -16,12 +16,14 @@ trap 'exit 1' HUP INT TERM
 awk -v directory="$tmp" -f "$root/docs/examples/snippets.awk" \
     "$root/docs/guides/first-examples.md"
 mkdir -p -- "$out"
+exports=_malloc,_free,_specimen_web_font,_specimen_web_paint,_specimen_web_input
+exports=$exports,_specimen_web_slider_value,_specimen_web_chart_index,_specimen_web_chart_value
 "${EMCC:-emcc}" -std=c11 -Oz -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$here/browser.c" "$here/paint.c" \
     "$package/librmgui.a" "$package/libckdl.a" -lm --no-entry \
     -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web -sFILESYSTEM=0 \
     -sMALLOC=emmalloc \
-    -sEXPORTED_FUNCTIONS=_malloc,_free,_specimen_web_font,_specimen_web_paint,_specimen_web_input,_specimen_web_slider_value \
+    -sEXPORTED_FUNCTIONS="$exports" \
     -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$out/specimens.mjs"
 
 fonts=$root/assets/fonts

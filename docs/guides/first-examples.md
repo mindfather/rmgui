@@ -56,25 +56,25 @@ rmgui_slider_paint(fb, &style, box, clip, slider, detents, 3);
 ![A filled time-series chart rising over six seconds](images/chart.png)
 
 ```c
-rmgui_chart_sample_t slots[7];
-rmgui_chart_series_t series;
-const int32_t samples[] = {12, 32, 24, 61, 53, 78, 68};
-rmgui_chart_series_init(&series, slots, 7);
-for (uint32_t i = 0; i < 7; ++i) {
-    if (rmgui_chart_series_push(&series, i * 1000, samples[i]) != 0)
-        return -1;
+if (!rmgui_chart_series_count(series)) {
+    const int32_t samples[] = {12, 32, 24, 61, 53, 78, 68};
+    rmgui_chart_series_init(series, slots, 7);
+    for (uint32_t i = 0; i < 7; ++i) {
+        if (rmgui_chart_series_push(series, i * 1000, samples[i]) != 0)
+            return -1;
+    }
 }
 
-const rmgui_chart_view_t view = {.v0 = 0, .v1 = 100, .t1 = 6000};
-rmgui_chart_plot_samples(fb, box, clip, &view, chart_style, &series, 0,
+rmgui_chart_plot_samples(fb, box, clip, view, chart_style, series, 0,
                          RMGUI_CHART_PLOT_AREA);
-rmgui_chart_axis_paint(fb, box, clip, &view, chart_style, font, 13);
+rmgui_chart_axis_paint(fb, box, clip, view, chart_style, font, 13);
 ```
 
 | Attribute | Value |
 | --- | --- |
 | X / Y | Milliseconds / caller-defined value units |
-| `slots` | Caller-owned ring; when full, a new sample replaces the oldest. |
+| `series`, `slots` | Zero-initialized series and caller-owned 7-slot ring. |
+| `view` | Set `v0 = 0`, `v1 = 100`, and `t1 = 6000` (milliseconds). |
 | `chart_style` | Resolve `RMGUI_STYLE_CLASS_CHART`; index `0` selects its first series color. |
 | `RMGUI_CHART_PLOT_AREA` | Fill down to the baseline, then draw the line. |
 
@@ -89,20 +89,21 @@ static const char markdown[] = "# Field notes\n"
     "**Bold**, *italic*, and `inline code`.\n"
     "- Read the [release notes](notes).";
 
-if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
-    return -1;
-if (rmgui_richtext_layout(NULL, &parsed->document, fonts, style,
-                          box.w, layout))
-    return -1;
-
-rmgui_richtext_t rich;
-if (rmgui_richtext_init(&rich, layout) != 0)
-    return -1;
-rmgui_richtext_paint(fb, &rich, box, clip, NULL, NULL);
+if (!rich->layout) {
+    if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
+        return -1;
+    if (rmgui_richtext_layout(NULL, &parsed->document, fonts, style,
+                              box.w, layout))
+        return -1;
+    if (rmgui_richtext_init(rich, layout) != 0)
+        return -1;
+}
+rmgui_richtext_paint(fb, rich, box, clip, NULL, NULL);
 ```
 
 | Host supplies | What it stores |
 | --- | --- |
+| `rich` | Zero-initialize once; retain it across paints and input. |
 | `parsed` | Separate output text, span, and paragraph buffers. Link targets borrow `markdown`. |
 | `fonts`, `style` | Real font variants and paint metrics. Missing variants use regular. |
 | `layout` | Caller-owned line array sized for the whole document. Pass `NULL` as the first argument to use the default text options. |

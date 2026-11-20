@@ -30,9 +30,55 @@ const uint8_t *specimen_web_paint(enum specimen_id id, int width, int height)
     return pixels;
 }
 
+static int chart_input(const rmgui_input_t *in)
+{
+    int before = widgets.chart_index;
+    int index = before;
+    int capture = 0;
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE ||
+        in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+        size_t hit;
+        int y = in->u.pointer.y;
+        if (y >= specimen_chart_box.y && y < specimen_chart_box.y + specimen_chart_box.h &&
+            rmgui_chart_plot_hit(&specimen_chart_box, &specimen_chart_view,
+                                 &widgets.series, in->u.pointer.x, &hit) == 0) {
+            index = (int)hit;
+            capture = in->kind == RMGUI_INPUT_KIND_POINTER_PRESS;
+        }
+    } else if (in->kind == RMGUI_INPUT_KIND_FOCUS_IN && index < 0) {
+        index = 0;
+    } else if (in->kind == RMGUI_INPUT_KIND_KEY) {
+        int last = (int)rmgui_chart_series_count(&widgets.series) - 1;
+        switch (in->u.key.key) {
+            case RMGUI_INPUT_KEY_LEFT:
+            case RMGUI_INPUT_KEY_DOWN: index = index > 0 ? index - 1 : 0; break;
+            case RMGUI_INPUT_KEY_RIGHT:
+            case RMGUI_INPUT_KEY_UP: index = index < last ? index + 1 : last; break;
+            case RMGUI_INPUT_KEY_HOME: index = 0; break;
+            case RMGUI_INPUT_KEY_END: index = last; break;
+            default: break;
+        }
+    }
+    widgets.chart_index = index;
+    return (index != before) | (capture << 2);
+}
+
+int specimen_web_chart_index(void)
+{
+    return widgets.chart_index;
+}
+
+int specimen_web_chart_value(void)
+{
+    uint32_t time;
+    int32_t value;
+    return rmgui_chart_series_at(&widgets.series, (size_t)widgets.chart_index, &time, &value)
+        == 0 ? value : -1;
+}
+
 /* 0–3 pointer, 4–5 focus, 6+ keyboard. Return repaint, activation and pointer
  * capture flags. JS does not reproduce RMGui's hit testing or value math. */
-int specimen_web_input(enum specimen_id id, unsigned action, int x, int y)
+int specimen_web_input(enum specimen_id id, unsigned action, int x, int y, int shift)
 {
     static const rmgui_input_kind_t kinds[] = {
         RMGUI_INPUT_KIND_POINTER_MOVE, RMGUI_INPUT_KIND_POINTER_PRESS,
@@ -47,11 +93,13 @@ int specimen_web_input(enum specimen_id id, unsigned action, int x, int y)
     };
     rmgui_input_t in;
     if (action < sizeof(kinds) / sizeof(*kinds)) {
-        in = (rmgui_input_t){.kind = kinds[action], .u.pointer = {.x = x, .y = y, .clicks = 1}};
+        in = (rmgui_input_t){.kind = kinds[action], .u.pointer = {
+            .x = x, .y = y, .clicks = 1, .mods = shift ? RMGUI_INPUT_MOD_SHIFT : 0}};
     } else {
         action -= sizeof(kinds) / sizeof(*kinds);
         if (action >= sizeof(keys) / sizeof(*keys)) return -1;
-        in = (rmgui_input_t){.kind = RMGUI_INPUT_KIND_KEY, .u.key.key = keys[action]};
+        in = (rmgui_input_t){.kind = RMGUI_INPUT_KIND_KEY, .u.key = {
+            .key = keys[action], .mods = shift ? RMGUI_INPUT_MOD_SHIFT : 0}};
     }
 
     rmgui_input_result_t result;
@@ -62,11 +110,15 @@ int specimen_web_input(enum specimen_id id, unsigned action, int x, int y)
         if (rmgui_style_resolve(&theme, RMGUI_STYLE_CLASS_SLIDER, widgets.slider.states,
                                 17, 100, &style) != 0) return -1;
         result = rmgui_slider_input(&widgets.slider, &style, specimen_slider_box, &in);
+    } else if (id == SPECIMEN_CHART) {
+        return chart_input(&in);
+    } else if (id == SPECIMEN_RICH_TEXT) {
+        result = rmgui_richtext_input(&widgets.rich, specimen_rich_box, &in);
     } else {
         return -1;
     }
     return result.repaint | ((result.kind == RMGUI_INPUT_RESULT_ACTIVATE) << 1) |
-           (result.captured << 2);
+           (result.captured << 2) | ((result.cursor == RMGUI_CURSOR_POINTER) << 3);
 }
 
 int specimen_web_slider_value(void)

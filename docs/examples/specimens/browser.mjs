@@ -1,10 +1,10 @@
+const navigation = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 const specimens = new Map([
     ['button', { id: 0, faceCount: 1, keys: ['Enter', ' '], keyOffset: 6 }],
-    ['slider', { id: 1, faceCount: 0, keyOffset: 8, keys: [
-        'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown',
-    ] }],
-    ['chart', { id: 2, faceCount: 1 }],
-    ['rich-text', { id: 3, faceCount: 4 }],
+    ['slider', { id: 1, faceCount: 0, keyOffset: 8,
+        keys: [...navigation, 'PageUp', 'PageDown'] }],
+    ['chart', { id: 2, faceCount: 1, keyOffset: 8, keys: navigation }],
+    ['rich-text', { id: 3, faceCount: 4, keyOffset: 6, keys: ['Enter', null, ...navigation] }],
 ]);
 const faceNames = ['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf',
     'NotoSans-Italic.ttf', 'NotoSansMono-Regular.ttf'];
@@ -39,22 +39,28 @@ function installFont(wasmReady, name, index) {
 }
 
 function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
-    const button = canvas.getAttribute('role') === 'button';
-    const status = canvas.parentElement.querySelector('[role="status"]');
+    const kind = canvas.dataset.specimen;
+    const button = kind === 'button';
+    const caption = canvas.parentElement.querySelector('output, [role="status"]');
+    const notes = canvas.parentElement.querySelector('details');
     let activations = 0;
     let tracking = null;
     let queued = false;
     let stopped = false;
 
-    function send(action, x = 0, y = 0) {
+    function send(action, x = 0, y = 0, shift = false) {
         if (stopped) return false;
-        const flags = wasm._specimen_web_input(id, action, x, y);
+        const flags = wasm._specimen_web_input(id, action, x, y, shift);
         if (flags < 0) {
             stopped = true;
             showFailure(canvas, new Error('Could not route specimen input'));
             return false;
         }
-        if (flags & 2) status.textContent = `Activations: ${++activations}`;
+        if (flags & 2) {
+            if (button) caption.textContent = `Activations: ${++activations}`;
+            else if (notes) notes.open = true;
+        }
+        if (notes && action <= 3) canvas.classList.toggle('link-hover', Boolean(flags & 8));
         if ((flags & 1) && !queued) {
             queued = true;
             requestAnimationFrame(() => {
@@ -62,7 +68,15 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
                 if (stopped) return;
                 try {
                     repaint();
-                    if (!button) canvas.setAttribute('aria-valuenow', wasm._specimen_web_slider_value());
+                    if (kind === 'slider') {
+                        canvas.setAttribute('aria-valuenow', wasm._specimen_web_slider_value());
+                    } else if (kind === 'chart') {
+                        const index = wasm._specimen_web_chart_index();
+                        const sample = `${index} s: ${wasm._specimen_web_chart_value()}`;
+                        caption.textContent = sample;
+                        canvas.setAttribute('aria-valuenow', index);
+                        canvas.setAttribute('aria-valuetext', sample);
+                    }
                 } catch (error) {
                     stopped = true;
                     showFailure(canvas, error);
@@ -75,7 +89,7 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
     function pointer(action, event) {
         const box = canvas.getBoundingClientRect();
         return send(action, Math.floor((event.clientX - box.left) * canvas.width / box.width),
-            Math.floor((event.clientY - box.top) * canvas.height / box.height));
+            Math.floor((event.clientY - box.top) * canvas.height / box.height), event.shiftKey);
     }
 
     canvas.addEventListener('pointerdown', event => {
@@ -111,7 +125,8 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
         const key = keys.indexOf(event.key);
         if (key < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
         event.preventDefault();
-        if (!button || !event.repeat) send(keyOffset + key);
+        if (!(button || event.key === 'Enter') || !event.repeat)
+            send(keyOffset + key, 0, 0, event.shiftKey);
     });
     if (button) canvas.addEventListener('click', event => {
         if (event.detail === 0) send(keyOffset);
@@ -138,7 +153,7 @@ async function paint(canvas) {
         context.putImageData(image, 0, 0);
     }
     repaint();
-    if (spec.keys) bindInput(canvas, wasm, spec, repaint);
+    bindInput(canvas, wasm, spec, repaint);
 }
 
 function showFailure(canvas, error) {
