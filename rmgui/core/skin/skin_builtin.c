@@ -1,4 +1,5 @@
 #include "skin_builtin_internal.h"
+#include "skin_internal.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -6,7 +7,6 @@
 struct rmgui_skin_builtin {
     rmgui_skin_t *declarations;
     rmgui_skin_bound_t *bound;
-    char *names[SK_TIERS];
     rmgui_skin_set_t set;
     rmgui_skin_binding_t binding;
     rmgui_fb_t storage;
@@ -16,13 +16,17 @@ struct rmgui_skin_builtin {
 
 static const struct {
     const char *name;
+    const char *sheets[SK_TIERS];
     int kind;
     const rmgui__skin_style_t *style;
 } builtin[] = {
-    {"experience", SK_EXPERIENCE, &rmgui__skin_experience},
-    {"lion", SK_LION, &rmgui__skin_lion},
-    {"flat-hairline", SK_FLAT, &rmgui__skin_flat_hairline},
-    {"remix", SK_REMIX, &rmgui__skin_remix}
+    {"experience", {"experience", "experience-150", "experience-200"},
+        SK_EXPERIENCE, &rmgui__skin_experience},
+    {"lion", {rmgui__skin_lion_sheets[0], rmgui__skin_lion_sheets[1], rmgui__skin_lion_sheets[2]},
+        SK_LION, &rmgui__skin_lion},
+    {"flat-hairline", {"flat-hairline", "flat-hairline-150", "flat-hairline-200"},
+        SK_FLAT, &rmgui__skin_flat_hairline},
+    {"remix", {"remix", "remix-150", "remix-200"}, SK_REMIX, &rmgui__skin_remix}
 };
 
 size_t rmgui_skin_builtin_count(void)
@@ -49,21 +53,14 @@ static int sheet_width(int tier_percent)
     return tier_percent > 200 ? 2 * SK_GLOBAL_SHEET_W : SK_GLOBAL_SHEET_W;
 }
 
-static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
+static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *const names[SK_TIERS],
     rmgui_skin_image_t images[SK_TIERS])
 {
-    static const char *const suffixes[SK_TIERS] = {"", "-150", "-200"};
     struct { int x, y, row; } cursors[SK_TIERS] = {{0}};
     int heights[SK_TIERS], height = 0;
     size_t i;
     int t;
-    for (t = 0; t < SK_TIERS; ++t) {
-        size_t length = strlen(name) + strlen(suffixes[t]) + 1;
-        owner->names[t] = malloc(length);
-        if (!owner->names[t]) return -1;
-        (void)snprintf(owner->names[t], length, "%s%s", name, suffixes[t]);
-        images[t].name = owner->names[t];
-    }
+    for (t = 0; t < SK_TIERS; ++t) images[t].name = names[t];
     for (i = 0; i < owner->set.count; ++i) {
         rmgui_skin_t *entry = &owner->declarations[i];
         int w = entry->source.w, h = entry->source.h;
@@ -82,7 +79,7 @@ static int prepare_sheets(rmgui_skin_builtin_t *owner, const char *name,
         entry->source.y = cursors[t].y;
         cursors[t].x += w + 1;
         if (h > cursors[t].row) cursors[t].row = h;
-        entry->sheet = owner->names[t];
+        entry->sheet = names[t];
     }
     for (t = 0; t < SK_TIERS; ++t) {
         int rows = sheet_width(owner->tiers[t]) / SK_GLOBAL_SHEET_W;
@@ -149,7 +146,7 @@ rmgui_skin_builtin_t *rmgui_skin_builtin_create_scaled(const char *name,
         owner->tiers[scale_percent < 125 ? 0 : scale_percent < 175 ? 1 : 2] = scale_percent;
     if (sk_global_set(&builtin[index].style->geometry, builtin[index].name,
         builtin[index].kind, owner->tiers, owner->declarations, count, &owner->set, &height) != 0 ||
-        prepare_sheets(owner, builtin[index].name, images) != 0) goto fail;
+        prepare_sheets(owner, builtin[index].sheets, images) != 0) goto fail;
     if (builtin[index].kind == SK_EXPERIENCE) {
         context.scratch = malloc((size_t)sk_px(96, owner->tiers[SK_TIERS - 1]) *
             (size_t)sk_px(72, owner->tiers[SK_TIERS - 1]) * 4u);
@@ -188,6 +185,5 @@ void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider)
     rmgui_fb_free(&provider->storage);
     free(provider->declarations);
     free(provider->bound);
-    for (int t = 0; t < SK_TIERS; ++t) free(provider->names[t]);
     free(provider);
 }

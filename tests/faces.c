@@ -21,6 +21,7 @@
  */
 #include "rmgui/rmgui.h"
 #include "rmgui/font.h"
+#include "rmgui/skin_builtin.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1382,6 +1383,102 @@ static void check_dropdown_chevron(rmgui_fb_t *fb, uint8_t *before)
     }
 }
 
+static void check_lion_dropdown_well(rmgui_fb_t *fb, uint8_t *before)
+{
+    const rmgui_style_snapshot_t *theme = rmgui_style_builtin();
+    const struct { int tier, scale, width; } cases[] = {
+        {100, 100, 124}, {100, 125, 124}, {125, 125, 124},
+        {100, 136, 124}, {125, 125, 19},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        int scale = cases[i].scale;
+        rmgui_rect_t row = {15, 10, cases[i].width, 38};
+        rmgui_skin_builtin_t *lion = rmgui_skin_builtin_create_scaled(
+            "lion", theme, cases[i].tier, NULL, 0);
+        rmgui_style_resolved_t rs;
+        if (!lion || rmgui_style_resolve_with_skins(theme, rmgui_skin_builtin_binding(lion),
+                RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, 14, scale, &rs) != 0) {
+            EXPECT(0, "Lion dropdown resolve at %d%%", scale);
+            rmgui_skin_builtin_destroy(lion);
+            continue;
+        }
+        rmgui_color_t chevron = rs.chevron;
+        rs.chevron.a = 0;
+        blank(fb);
+        rmgui_dropdown_paint(fb, NULL, &rs, row, row, NULL);
+        snapshot(fb, before);
+        int end = row.x + row.w, seam = row.x;
+        /* Find the blue well on the rendered face, independently of layout. */
+        for (; seam < end; ++seam) {
+            const uint8_t *p = dropdown_pixel(fb, seam, row.y + row.h / 2);
+            if (p[2] - p[0] > 60)
+                break;
+        }
+        rs.chevron = chevron;
+        blank(fb);
+        rmgui_dropdown_paint(fb, NULL, &rs, row, row, NULL);
+        int left = end, right = -1;
+        for (int y = row.y; y < row.y + row.h; ++y)
+            for (int x = row.x; x < end; ++x) {
+                const uint8_t *p = dropdown_pixel(fb, x, y);
+                if (memcmp(p, before + (p - fb->pixels), RMGUI_FB_BYTES_PER_PIXEL) == 0)
+                    continue;
+                if (x < left) left = x;
+                if (x > right) right = x;
+            }
+        EXPECT(seam > row.x && seam < end && left >= seam && right < end &&
+               left <= right && left + right + 1 == seam + end,
+               "Lion dropdown %d%% width %d: chevron [%d,%d], authored cap [%d,%d)",
+               scale, row.w, left, right, seam, end);
+
+        if (i == 1 && seam > row.x && seam < end) {
+            rmgui_draw_command_t commands[16];
+            rmgui_draw_resource_t resources[1];
+            union { rmgui_draw_point_t align; uint8_t bytes[256]; } payload;
+            rmgui_draw_stream_t stream = {.commands = commands, .command_capacity = 16,
+                .resources = resources, .resource_capacity = 1,
+                .payload = payload.bytes, .payload_capacity = sizeof payload.bytes};
+            rmgui_target_t record = rmgui_target_record(&stream, fb->width, fb->height);
+            rmgui_rect_t clip = {seam + 2, row.y + 8, end - seam - 7, 18};
+            rmgui_dropdown_paint_to(&record, NULL, &rs, row, clip, NULL);
+            rmgui_fb_t replay;
+            if (rmgui_fb_alloc(&replay, fb->width, fb->height) == 0) {
+                blank(&replay);
+                EXPECT(rmgui_target_submit(&stream, &replay, NULL, 0) == RMGUI_TARGET_OK,
+                       "recorded Lion dropdown submits with its bound sheet");
+                blank(fb);
+                rmgui_dropdown_paint(fb, NULL, &rs, row, clip, NULL);
+                EXPECT(!differs(fb, replay.pixels), "clipped Lion dropdown replay matches CPU");
+                rmgui_fb_free(&replay);
+            } else {
+                EXPECT(0, "Lion dropdown replay framebuffer allocation");
+            }
+
+            const char *const labels[] = {"An overlong dropdown label must stay left of the blue well"};
+            rs.chevron.a = 0;
+            rs.chevron_width = 4;
+            rs.padding_x = 1;
+            int text_w = rmgui_font_measure(&g_font, labels[0], strlen(labels[0]), rs.font_px);
+            EXPECT(rmgui_dropdown_measure(&g_font, &rs, labels, 1).w ==
+                   text_w + rs.padding_x + end - seam,
+                   "Lion dropdown measures to the cap, not the smaller chevron width");
+            blank(fb);
+            rmgui_dropdown_paint(fb, &g_font, &rs, row, row, labels[0]);
+            int body = 0, well = 0;
+            for (int y = row.y; y < row.y + row.h; ++y)
+                for (int x = row.x; x < end; ++x) {
+                    const uint8_t *p = dropdown_pixel(fb, x, y);
+                    if (memcmp(p, before + (p - fb->pixels), RMGUI_FB_BYTES_PER_PIXEL) != 0) {
+                        if (x < seam) ++body;
+                        else ++well;
+                    }
+                }
+            EXPECT(body > 0 && well == 0, "Lion dropdown label cannot enter the authored cap");
+        }
+        rmgui_skin_builtin_destroy(lion);
+    }
+}
+
 static void check_dropdown_label(rmgui_fb_t *fb, uint8_t *before)
 {
     rmgui_style_resolved_t rs;
@@ -1625,6 +1722,7 @@ int main(int argc, char **argv)
     check_slider_ends();
     check_dropdown_outside_press();
     check_dropdown_chevron(&fb, before);
+    check_lion_dropdown_well(&fb, before);
     check_dropdown_label(&fb, before);
     check_tab_home_end();
     check_tab_disabled_mid_press();

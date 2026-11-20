@@ -71,9 +71,10 @@ selected &gt;= count.
 
 Minimum outer size of the closed row for `count` option labels in `font`:
 the widest label plus `rs->chevron_width` plus the DROPDOWN face inset on both
-sides; height max(rs-&gt;min_height, rs-&gt;line_height + both vertical insets). A
-NULL label measures as empty. rs NULL, or labels NULL with count &gt; 0,
-returns {0, 0}.
+sides. A built-in Lion face reserves at least the width of its trailing well
+on the right. Height is `max(rs->min_height, rs->line_height + both vertical
+insets)`. A NULL label measures as empty. rs NULL, or labels NULL with
+count &gt; 0, returns {0, 0}.
 
 ## `rmgui_dropdown_paint`
 
@@ -81,9 +82,11 @@ Paints the closed row into `rect`: its face, `label` in `font` cut with
 "..." to the content area outside the trailing `rs->chevron_width` slot,
 and an antialiased downward chevron centered in that slot. The chevron
 scales with the available slot, uses `rs->chevron`, and is clipped to the
-slot and caller clip. Label ink cannot enter the slot. No pixel outside
-the intersection of `rect` and `clip` is written. NULL `fb` or `rs` paints
-nothing; a NULL label paints as empty and a NULL font paints no label.
+slot and caller clip. The built-in Lion face centers the chevron in its
+authored trailing well, at the same size unless the well is narrower. Label
+ink cannot enter either the reserved slot or the well. No pixel outside the
+intersection of `rect` and `clip` is written. NULL `fb` or `rs` paints nothing;
+a NULL label paints as empty and a NULL font paints no label.
 
 ## `rmgui_dropdown_option_states`
 

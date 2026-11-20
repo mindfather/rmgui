@@ -462,8 +462,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     }
     if (result != 0) return -1;
     if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
-        rmgui_rect_t well = {r.x + r.w - sk_px(18, e->tier_percent), r.y,
-            sk_px(18, e->tier_percent), r.h};
+        rmgui_rect_t well = {r.x + r.w - e->right, r.y, e->right, r.h};
         s.states |= GS;
         s.rounded_corners = SK_MATERIAL_CORNER_TR | SK_MATERIAL_CORNER_BR;
         if (rmgui__skin_aqua_capsule(fb, well, &p, &s) != 0) return -1;

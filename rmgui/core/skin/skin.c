@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char rmgui__skin_lion_sheets[3][sizeof "lion-150"] = {"lion", "lion-150", "lion-200"};
+
 static _Thread_local rmgui__skin_stamp_lookup_t skin_stamps;
 
 rmgui__skin_stamp_lookup_t rmgui__skin_stamp_scope(rmgui__skin_stamp_lookup_t lookup)
@@ -183,6 +185,33 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
         states &= ~RMGUI_STYLE_STATE_SELECTED;
     }
     return find_state(binding, target, part, normalized(states), percent);
+}
+
+static int bound_scale(const rmgui_style_resolved_t *rs, const rmgui_skin_t *skin)
+{
+    int64_t ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
+        skin->tier_percent;
+    return ratio < 1 ? 1 : ratio > INT_MAX ? INT_MAX : (int)ratio;
+}
+
+static int dropdown_well_width(const rmgui_skin_t *skin, int width, int scale)
+{
+    const char *sheet = skin->sheet;
+    if (sheet != rmgui__skin_lion_sheets[0] && sheet != rmgui__skin_lion_sheets[1] &&
+        sheet != rmgui__skin_lion_sheets[2]) return 0;
+    int64_t left, right;
+    rmgui__fill_borders(width, skin->left, skin->right, scale, &left, &right);
+    return (int)right;
+}
+
+int rmgui__skin_dropdown_well(const rmgui_style_resolved_t *rs)
+{
+    if (rs->skin == NULL || rmgui__recipe_find(rs->recipes, RMGUI_SKIN_TARGET_DROPDOWN,
+            RMGUI_SKIN_PART_FACE, rs->states) != NULL) return 0;
+    const rmgui_skin_bound_t *bound = find_part(rs->skin, RMGUI_SKIN_TARGET_DROPDOWN,
+        RMGUI_SKIN_PART_FACE, rs->states, rs->scale_percent);
+    if (bound == NULL) return 0;
+    return dropdown_well_width(bound->declaration, INT_MAX, bound_scale(rs, bound->declaration));
 }
 
 /* Largest quadrant edge, source px, face_corner_radius reads. */
@@ -866,12 +895,8 @@ static void sprite_stretch_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t 
 
 static void sprite_axis(int extent, int near, int far, int scale, int widths[3])
 {
-    int64_t a = ((int64_t)near * scale + 50) / 100;
-    int64_t b = ((int64_t)far * scale + 50) / 100;
-    if (a + b > extent) {
-        a = (int64_t)((uint64_t)extent * (uint64_t)a / (uint64_t)(a + b));
-        b = extent - a;
-    }
+    int64_t a, b;
+    rmgui__fill_borders(extent, near, far, scale, &a, &b);
     widths[0] = (int)a; widths[1] = extent - (int)(a + b); widths[2] = (int)b;
 }
 
@@ -1112,20 +1137,19 @@ int rmgui_skin_recipe(const rmgui_style_resolved_t *rs, rmgui_skin_target_t targ
 
 static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     const rmgui_skin_bound_t *bound, rmgui_rect_t dst,
-                    rmgui_rect_t clip, int origin_x, int origin_y, int border_only)
+                    rmgui_rect_t clip, int origin_x, int origin_y, int border_only,
+                    int *well)
 {
     const rmgui_skin_t *skin;
     int scale, stops;
-    int64_t ratio;
     rmgui_color_t tint, low, face;
     const rmgui_color_t *a = NULL, *b = NULL;
     rmgui_nine_patch_t patch;
     skin = bound->declaration;
     if (border_only && skin->mode != RMGUI_SKIN_NINE_PATCH) return 0;
     if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
-    ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
-            skin->tier_percent;
-    scale = ratio < 1 ? 1 : ratio > INT_MAX ? INT_MAX : (int)ratio;
+    scale = bound_scale(rs, skin);
+    if (well != NULL) *well = dropdown_well_width(skin, dst.w, scale);
     patch = (rmgui_nine_patch_t){
         {skin->left, skin->top, skin->right, skin->bottom},
         skin->tile_edges, skin->tile_center, skin->skip_center};
@@ -1204,14 +1228,14 @@ static void state_perimeter_to(rmgui_target_t *fb,
         if (a >= c || b >= d) continue;
         (void)paint_bound_to(fb, rs, bound, dst,
             (rmgui_rect_t){(int)a, (int)b, (int)(c - a), (int)(d - b)},
-            origin_x, origin_y, 1);
+            origin_x, origin_y, 1, NULL);
     }
 }
 
-int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+static int skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
-                    rmgui_rect_t clip, int origin_x, int origin_y)
+                    rmgui_rect_t clip, int origin_x, int origin_y, int *well)
 {
     const rmgui_skin_bound_t *bound, *perimeter;
     rmgui_style_states_t perimeter_state;
@@ -1236,7 +1260,7 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0) return 0;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
-    painted = paint_bound_to(fb, rs, bound, dst, clip, origin_x, origin_y, 0);
+    painted = paint_bound_to(fb, rs, bound, dst, clip, origin_x, origin_y, 0, well);
     if (!painted || (states & RMGUI_STYLE_STATE_DISABLED) ||
         !(states & RMGUI_STYLE_STATE_SELECTED) ||
         !(bound->declaration->states & RMGUI_STYLE_STATE_SELECTED)) return painted;
@@ -1249,6 +1273,24 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         perimeter_state, rs->scale_percent);
     if (perimeter != NULL)
         state_perimeter_to(fb, rs, perimeter, dst, clip, origin_x, origin_y);
+    return painted;
+}
+
+int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states, rmgui_rect_t dst,
+                    rmgui_rect_t clip, int origin_x, int origin_y)
+{
+    return skin_paint_to(fb, rs, target, part, states, dst, clip, origin_x, origin_y, NULL);
+}
+
+int rmgui__skin_dropdown_face_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_rect_t dst, rmgui_rect_t clip, int *well)
+{
+    *well = 0;
+    int painted = skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE,
+        rs->states, dst, clip, rs->skin_origin_x, rs->skin_origin_y, well);
+    if (!painted) *well = 0;
     return painted;
 }
 

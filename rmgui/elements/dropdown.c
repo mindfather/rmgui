@@ -388,7 +388,9 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
         if (w > widest)
             widest = w;
     }
-    size.w = widest + rs->chevron_width + 2 * inset.x;
+    int trailing = rs->chevron_width + inset.x;
+    int well = rmgui__skin_dropdown_well(rs);
+    size.w = widest + inset.x + (well > trailing ? well : trailing);
     size.h = rs->line_height + 2 * inset.y;
     if (size.h < rs->min_height)
         size.h = rs->min_height;
@@ -450,15 +452,15 @@ static void stroke_rect(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
     }
 }
 
-static void paint_chevron(rmgui_target_t *fb, rmgui_rect_t slot,
+static void paint_chevron(rmgui_target_t *fb, rmgui_rect_t slot, int width,
                           rmgui_rect_t clip, rmgui_color_t color)
 {
     enum { Q16 = 65536 };
     clip = rmgui_rect_intersect(slot, clip);
-    if (clip.w <= 0 || clip.h <= 0 || color.a == 0)
+    if (clip.w <= 0 || clip.h <= 0 || width <= 0 || color.a == 0)
         return;
 
-    int64_t half_span = (int64_t)slot.w * (Q16 / 4);
+    int64_t half_span = (int64_t)width * (Q16 / 4);
     int64_t half_height = (int64_t)slot.h * (Q16 / 2);
     if (half_span > half_height)
         half_span = half_height;
@@ -519,24 +521,32 @@ void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
         return;
     content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
-    rmgui_rect_t slot = content;
-    slot.w = rs->chevron_width > 0 ? rs->chevron_width : 0;
-    if (slot.w > content.w)
-        slot.w = content.w;
-    content.w -= slot.w;
-    slot.x += content.w;
-    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN,
-                          RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
-                          rs->skin_origin_x, rs->skin_origin_y)) {
+    int well;
+    if (!rmgui__skin_dropdown_face_to(fb, rs, rect, bound, &well)) {
         rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
         stroke_rect(fb, rect, bound, rs->border);
     }
+    rmgui_rect_t slot = content;
+    int width = rs->chevron_width > 0 ? rs->chevron_width : 0;
+    int trailing = width < content.w ? width : content.w;
+    content.w -= trailing;
+    if (well > 0) {
+        int text_w = rect.w - well - (content.x - rect.x);
+        if (content.w > text_w) content.w = text_w > 0 ? text_w : 0;
+        int64_t x = (int64_t)rect.x + rect.w - well;
+        slot.w = x <= INT_MAX ? well : 0;
+        if (slot.w > 0) slot.x = (int)x;
+    } else {
+        slot.x += content.w;
+        slot.w = trailing;
+    }
+    if (width > slot.w) width = slot.w;
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
                 content.w, rmgui_rect_intersect(bound, content),
                 rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_DROPDOWN,
                                       RMGUI_SKIN_PART_FACE, rs->states));
-    paint_chevron(fb, slot, bound, rs->chevron);
+    paint_chevron(fb, slot, width, bound, rs->chevron);
 }
 
 void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,

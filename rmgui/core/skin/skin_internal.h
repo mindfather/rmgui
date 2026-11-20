@@ -36,4 +36,16 @@ int rmgui__skin_bound(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states);
 
+/* Canonical names also identify private Lion art, not custom sheets with
+ * the same spelled names. */
+extern const char rmgui__skin_lion_sheets[3][sizeof "lion-150"];
+
+/* Intrinsic width of the bound Lion dropdown's trailing well, or zero. */
+int rmgui__skin_dropdown_well(const rmgui_style_resolved_t *rs);
+
+/* Paint the closed face and return its fitted well width, or zero for
+ * recipe, custom and missing faces. The return value reports face presence. */
+int rmgui__skin_dropdown_face_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_rect_t dst, rmgui_rect_t clip, int *well);
+
 #endif

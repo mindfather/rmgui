@@ -4,6 +4,19 @@
 #include "image_fill.h"
 #include "draw_target.h"
 
+static inline void rmgui__fill_borders(int extent, int near, int far, int scale,
+                                      int64_t *a, int64_t *b)
+{
+    *a = ((int64_t)near * scale + 50) / 100;
+    *b = ((int64_t)far * scale + 50) / 100;
+    if (*a + *b > extent) {
+        /* Valid inset sums are at most INT_MAX; the unsigned product fits
+         * 64 bits even when a scaled border exceeds signed 32-bit range. */
+        *a = (int64_t)((uint64_t)extent * (uint64_t)*a / (uint64_t)(*a + *b));
+        *b = extent - *a;
+    }
+}
+
 /* Source luminance selects low..high; source alpha multiplies endpoint alpha.
  * Geometry, ownership, rounding and refusal rules match image_fill.h. */
 int rmgui__draw_nine_patch_ramp_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
