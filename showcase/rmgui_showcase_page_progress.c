@@ -341,14 +341,28 @@ static void paint_bar(rmgui_target_t *target, int prepare, const rmgui_layout_sn
     rmgui_progress_accessibility_t a = {0};
     char text[16];
 
-    memset(rs, 0, sizeof *rs);
-    if (bar_style(bar, rs) != 0)
-        return;
     text[0] = '\0';
     if ((bar == BAR_LIVE ||
          (bar_row(bar) == FILL_ROWS - 1 && !bar_vertical(bar))) &&
         rmgui_progress_accessibility(&pr.bars[bar], &a) == 0 && !a.indeterminate)
         (void)snprintf(text, sizeof text, "%u%%", access_percent(&a));
+    if (bar == BAR_LIVE) {
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+            .skins = g.assets.bound ? &g.assets.binding : NULL
+        };
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_progress_prepare)(&ui, &pr.bars[bar], text) != 0)
+            return;
+        if (!prepare && SHOW(rmgui_progress_draw)(&ui, &pr.bars[bar],
+                                                  show_local_rect(target, node->rect), text) != 0)
+            return;
+        return;
+    }
+    memset(rs, 0, sizeof *rs);
+    if (bar_style(bar, rs) != 0)
+        return;
     ((void)SHOW(rmgui_progress_paint), showcase_rmgui_progress_paint)(target, prepare, &g.font, rs, node->rect, node->clip, &pr.bars[bar],
                                text);
 }

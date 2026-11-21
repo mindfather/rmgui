@@ -386,36 +386,51 @@ static void icon_paint(void *user, rmgui_target_t *target, uint64_t icon,
     rmgui_draw_fill_rect_to(target, rmgui_rect_intersect(rect, clip),
         icon == 1 ? (rmgui_color_t){240, 185, 65, 255} : (rmgui_color_t){90, 170, 230, 255});
 }
+
+static rmgui_rect_t model_text_box(const rmgui_model_row_t *item, rmgui_rect_t rect)
+{
+    if (item->icon) {
+        int width = dpx(18);
+        rect.x += width;
+        rect.w -= width;
+    }
+    return rect;
+}
+
 static void row_paint(void *user, rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_model_row_t *item, size_t row, size_t column, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_model_style_t *style)
 {
     exhibit("rmgui_list_view_cell_to");
     (void)user; (void)row; (void)column;
-    if (item->icon) { icon_paint(NULL, target, item->icon, rect, clip); rect.x += dpx(18); rect.w -= dpx(18); }
+    if (item->icon) icon_paint(NULL, target, item->icon, rect, clip);
+    rect = model_text_box(item, rect);
     rmgui_paint_text_to(target, font, rect, clip, rect.x, rect.y,
         item->text, item->length, style->font_px, style->text);
 }
-static int prepare_models(rmgui_target_t *target, rmgui_rect_t rect)
+static int row_prepare(void *user, const rmgui_ui_t *ui,
+    const rmgui_model_row_t *item, size_t row, size_t column, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_model_style_t *style)
 {
-    rmgui_model_view_t *view = active_view();
-    size_t first, end;
-    int font_px = mp.styles[mp.mode == TREE_MODE ? 0 : 1].font_px;
-    if (mp.mode == TABLE_MODE) {
-        rect.y += mp.table.header_height; rect.h -= mp.table.header_height;
-        for (size_t c = 0; c < 10; ++c)
-            if (rmgui_font_prepare_to(&g.font, target, column_names[c], strlen(column_names[c]), mp.styles[2].font_px)) return -1;
-    }
-    if (SHOW(rmgui_model_visible)(view, rect, &first, &end)) return -1;
-    for (size_t i = first; i < end; ++i) {
-        for (size_t c = 0; c < (mp.mode == TABLE_MODE ? 10u : 1u); ++c) {
-            rmgui_model_row_t item;
-            if (model_get(view->model, i, c, &item) ||
-                rmgui_font_prepare_to(&g.font, target, item.text, item.length, font_px)) return -1;
-        }
-    }
-    return 0;
+    (void)user; (void)row; (void)column;
+    rmgui_rect_t visible = rmgui_rect_intersect(model_text_box(item, rect), clip);
+    if (!ui->font || !item->text || !item->length || visible.w <= 0 || visible.h <= 0)
+        return 0;
+    return rmgui_font_prepare_to(ui->font, ui->target, item->text, item->length, style->font_px);
 }
+
+static const rmgui_model_painter_t model_painter = {.row = row_paint};
+static const rmgui_model_appearance_t tree_appearance = {
+    .style = &mp.styles[0], .painter = &model_painter, .prepare = row_prepare
+};
+static const rmgui_model_appearance_t list_appearance = {
+    .style = &mp.styles[1], .painter = &model_painter, .prepare = row_prepare
+};
+static const rmgui_table_appearance_t table_appearance = {
+    .body = {.style = &mp.styles[1], .painter = &model_painter, .prepare = row_prepare},
+    .header = &mp.styles[2]
+};
+
 static void status_line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
     int row, const char *text)
 {
@@ -453,12 +468,28 @@ static void models_paint(rmgui_target_t *target, int prepare, size_t index,
         if (view->focus == RMGUI_MODEL_NO_ID) exhibit("RMGUI_MODEL_NO_ID");
         if (mp.result.row == RMGUI_MODEL_NO_ROW) exhibit("RMGUI_MODEL_NO_ROW");
     } else if (cell == CANVAS) {
-        if (prepare) { if (prepare_models(target, node->rect)) note_diagnostic("Models glyph preparation refused"); return; }
-        rmgui_model_painter_t painter = {.icon = icon_paint, .row = row_paint};
-        rmgui_rect_t rect = show_local_rect(target, node->rect), clip = show_scope_clip(target, node->clip);
-        int rc = mp.mode == TREE_MODE ? SHOW(rmgui_tree_paint_to)(target, &g.font, &mp.tree, &mp.styles[0], rect, clip, &painter) :
-            mp.mode == LIST_MODE ? SHOW(rmgui_list_view_paint_to)(target, &g.font, &mp.list, &mp.styles[1], rect, clip, &painter) :
-            SHOW(rmgui_table_paint_to)(target, &g.font, &mp.table, &mp.styles[1], &mp.styles[2], rect, clip, &painter);
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip)
+        };
+        rmgui_rect_t rect = show_local_rect(target, node->rect);
+        if (prepare || target->kind == RMGUI_TARGET_CPU) {
+            int rc = mp.mode == TREE_MODE ? SHOW(rmgui_tree_prepare)(&ui, &mp.tree, &tree_appearance, rect) :
+                mp.mode == LIST_MODE ? SHOW(rmgui_list_view_prepare)(&ui, &mp.list, &list_appearance, rect) :
+                SHOW(rmgui_table_prepare)(&ui, &mp.table, &table_appearance, rect);
+            if (rc) { note_diagnostic("Models glyph preparation refused"); return; }
+        }
+        if (prepare) return;
+        int rc;
+        if (mp.mode == TREE_MODE) {
+            exhibit("rmgui_tree_paint_to");
+            rc = SHOW(rmgui_tree_draw)(&ui, &mp.tree, &tree_appearance, rect);
+        } else if (mp.mode == LIST_MODE) {
+            exhibit("rmgui_list_view_paint_to");
+            rc = SHOW(rmgui_list_view_draw)(&ui, &mp.list, &list_appearance, rect);
+        } else {
+            exhibit("rmgui_table_paint_to");
+            rc = SHOW(rmgui_table_draw)(&ui, &mp.table, &table_appearance, rect);
+        }
         if (rc) note_diagnostic("Models painter refused");
         if (mp.result.insertion.h > 0) showcase_rmgui_draw_fill_rect(target, prepare, mp.result.insertion, mp.styles[0].focus);
         if (mp.hit_rect.h > 0 && mp.result.input.captured)

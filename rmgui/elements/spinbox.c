@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <string.h>
 #include "paint_internal.h"
+#include "ui_internal.h"
 
 static int config_valid(const rmgui_spinbox_config_t *c)
 {
@@ -257,7 +258,7 @@ int rmgui_spinbox_a11y(const rmgui_spinbox_t *s, const char *name, rmgui_a11y_re
     if (parse_value(s,&parsed)!=0) record.states|=RMGUI_A11Y_STATE_INVALID;
     *out=record; return 0;
 }
-void rmgui_spinbox_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+static int paint_spinbox(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, const rmgui_style_ext_resolved_t *ext,
     rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_spinbox_t *s,
     const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
@@ -266,7 +267,7 @@ void rmgui_spinbox_paint_to(rmgui_target_t *target, rmgui_font_t *font,
     rmgui_style_resolved_t chrome={0};
     rmgui_color_t ink;
     if (!target || !font || !style || !layout || !state_valid(s) ||
-        rmgui_spinbox_geometry(rect,ext,&g)!=0) return;
+        rmgui_spinbox_geometry(rect,ext,&g)!=0) return -1;
     chrome.background=property(ext,"background",RMGUI_STYLE_EXT_COLOR)->color;
     chrome.border=property(ext,"border",RMGUI_STYLE_EXT_COLOR)->color;
     chrome.border_width=1;
@@ -291,6 +292,15 @@ void rmgui_spinbox_paint_to(rmgui_target_t *target, rmgui_font_t *font,
                 rmgui_rect_intersect(button,clip),ink);
         }
     }
+    return 0;
+}
+
+void rmgui_spinbox_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_style_resolved_t *style, const rmgui_style_ext_resolved_t *ext,
+    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_spinbox_t *s,
+    const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
+{
+    (void)paint_spinbox(target, font, style, ext, rect, clip, s, layout, caret);
 }
 void rmgui_spinbox_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, const rmgui_style_ext_resolved_t *ext,
@@ -299,4 +309,32 @@ void rmgui_spinbox_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target=rmgui_target_cpu(fb);
     rmgui_spinbox_paint_to(&target,font,style,ext,rect,clip,s,layout,caret);
+}
+
+static int presentation_valid(const rmgui_ui_t *ui, const rmgui_spinbox_presentation_t *presentation)
+{
+    return ui && ui->target && ui->font && presentation && presentation->field_style &&
+        presentation->style && presentation->layout && presentation->layout->valid &&
+        presentation->layout->metrics.font == ui->font;
+}
+
+int rmgui_spinbox_prepare(const rmgui_ui_t *ui, const rmgui_spinbox_t *spinbox,
+    const rmgui_spinbox_presentation_t *presentation)
+{
+    if (!ui || !ui->target || !spinbox || !presentation) return -1;
+    if (ui->target->kind == RMGUI_TARGET_CPU) return 0;
+    if (!presentation_valid(ui, presentation) || !state_valid(spinbox) ||
+        rmgui_field_prepare(ui, &spinbox->field, presentation->layout) != 0) return -1;
+    if (!spinbox->suffix) return 0;
+    return rmgui__ui_prepare_text(ui, spinbox->suffix, strlen(spinbox->suffix),
+        presentation->field_style->font_px);
+}
+
+int rmgui_spinbox_draw(const rmgui_ui_t *ui, const rmgui_spinbox_t *spinbox,
+    const rmgui_spinbox_presentation_t *presentation, rmgui_rect_t box, rmgui_field_caret_t caret)
+{
+    if (!presentation_valid(ui, presentation) ||
+        (caret != RMGUI_FIELD_CARET_HIDDEN && caret != RMGUI_FIELD_CARET_SHOWN)) return -1;
+    return paint_spinbox(ui->target, ui->font, presentation->field_style, presentation->style,
+        box, ui->clip, spinbox, presentation->layout, caret);
 }

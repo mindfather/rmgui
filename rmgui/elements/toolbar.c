@@ -1,6 +1,7 @@
 #include "toolbar.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -243,4 +244,35 @@ void rmgui_toolbar_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_toolbar_paint_to(&target, font, s, styles, chevron, clip);
+}
+
+static int toolbar_presentation_valid(const rmgui_toolbar_t *toolbar,
+    const rmgui_toolbar_styles_t *styles)
+{
+    return toolbar && toolbar->items && toolbar->rects && toolbar->count &&
+        toolbar->visible <= toolbar->count && toolbar->count <= toolbar->capacity &&
+        styles && styles->items && styles->chevron;
+}
+
+int rmgui_toolbar_prepare(const rmgui_ui_t *ui, const rmgui_toolbar_t *toolbar,
+    const rmgui_toolbar_styles_t *styles)
+{
+    if (!ui || !ui->target || !toolbar_presentation_valid(toolbar, styles)) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    for (size_t i = 0; i < toolbar->visible; ++i) {
+        const rmgui_toolbar_item_t *item = &toolbar->items[i];
+        if (item->kind == RMGUI_TOOLBAR_SEPARATOR || item->kind == RMGUI_TOOLBAR_CUSTOM) continue;
+        if (!item->label || rmgui__ui_prepare_text(ui, item->label, strlen(item->label),
+                styles->items[i].font_px) != 0) return -1;
+    }
+    return toolbar->visible < toolbar->count ?
+        rmgui__ui_prepare_text(ui, ">", 1, styles->chevron->font_px) : 0;
+}
+
+int rmgui_toolbar_draw(const rmgui_ui_t *ui, const rmgui_toolbar_t *toolbar,
+    const rmgui_toolbar_styles_t *styles)
+{
+    if (!ui || !ui->target || !toolbar_presentation_valid(toolbar, styles)) return -1;
+    rmgui_toolbar_paint_to(ui->target, ui->font, toolbar, styles->items, styles->chevron, ui->clip);
+    return 0;
 }

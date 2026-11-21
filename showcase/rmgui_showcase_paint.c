@@ -634,18 +634,28 @@ static void paint_section(rmgui_target_t *target, int prepare,
     const rmgui_mask_nine_t *ground;
     if (inspector_section_style(rs) != 0)
         return;
+    rmgui_section_title_t align = inspector_section_align();
     ((void)SHOW(rmgui_section_paint), showcase_rmgui_section_paint)(
         target, prepare, NULL, rs, node->rect, node->clip, NULL,
-        inspector_section_align());
+        align);
     tile = inspector_section_tile(rs);
     ground = inspector_section_ground(rs);
     if (tile != NULL && ground != NULL)
         ((void)SHOW(rmgui_backdrop_tile_nine), showcase_rmgui_backdrop_tile_nine)(
             target, prepare, node->rect, node->clip, tile, 0, 0, ground,
             RMGUI_DRAW_MODE_OVER);
-    ((void)SHOW(rmgui_section_paint_title), showcase_rmgui_section_paint_title)(
-        target, prepare, &g.font, rs, node->rect, node->clip, role->title,
-        inspector_section_align());
+    if (prepare) {
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .theme = &g.style,
+            .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent
+        };
+        const rmgui_section_t section = {.title = role->title, .align = align};
+        if (SHOW(rmgui_section_prepare)(&ui, &section) != 0)
+            rmgui_target_refuse(target, "inspector section title");
+    } else {
+        ((void)SHOW(rmgui_section_paint_title), showcase_rmgui_section_paint_title)(
+            target, 0, &g.font, rs, node->rect, node->clip, role->title, align);
+    }
 }
 
 /*

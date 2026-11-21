@@ -466,6 +466,51 @@ int rmgui_richtext_prepare_to(const rmgui_richtext_t *s,rmgui_target_t *t)
     return prepare_shaped(s->layout,t,0)||(t->kind==RMGUI_TARGET_CPU&&prepare_shaped(s->layout,t,1))?-1:0;
 }
 
+static int prepare_unshaped(const rmgui_richtext_layout_t *layout, rmgui_target_t *target)
+{
+    const rmgui_richtext_document_t *doc = layout->document;
+    int bullet_ready = 0;
+    for (size_t i = 0; i < layout->count; ++i) {
+        const rmgui_richtext_line_t *line = &layout->lines[i];
+        const rmgui_richtext_paragraph_t *para = &doc->paragraphs[line->paragraph];
+        if (!bullet_ready && para->bullet && line->start == para->start) {
+            if (rmgui_font_prepare_to(layout->fonts.regular, target,
+                    bullet_text, sizeof bullet_text - 1, layout->style.font_px)) return -1;
+            bullet_ready = 1;
+        }
+        size_t start = line->start;
+        for (size_t sp = line->span; start < line->end && sp < doc->span_count; ++sp) {
+            const rmgui_richtext_span_t *span = &doc->spans[sp];
+            size_t end = span->start + span->length;
+            if (end > line->end) end = line->end;
+            if (!inline_span(span) &&
+                rmgui_font_prepare_to(font_for(&layout->fonts, span->flags), target,
+                    doc->text + start, end - start, px_for(span, &layout->style))) return -1;
+            start = end;
+        }
+    }
+    return 0;
+}
+
+static int layout_ready(const rmgui_richtext_layout_t *layout)
+{ return layout && layout->document && (!layout->count || layout->lines); }
+
+int rmgui_richtext_prepare(const rmgui_ui_t *ui, const rmgui_richtext_view_t *view)
+{
+    if (!ui || !ui->target || !view || !layout_ready(view->state.layout)) return -1;
+    if (ui->target->kind == RMGUI_TARGET_CPU) return 0;
+    const rmgui_richtext_layout_t *layout = view->state.layout;
+    if (layout->text_options) return rmgui_richtext_prepare_to(&view->state, ui->target);
+    return prepare_unshaped(layout, ui->target);
+}
+
+int rmgui_richtext_draw(const rmgui_ui_t *ui, const rmgui_richtext_view_t *view, rmgui_rect_t rect)
+{
+    if (!ui || !ui->target || !view || !layout_ready(view->state.layout)) return -1;
+    rmgui_richtext_paint_to(ui->target, &view->state, rect, ui->clip, view->inline_paint, view->inline_user);
+    return 0;
+}
+
 static int intersects(const rmgui_text_glyph_t *g,size_t a,size_t b)
 {return g->glyph.cluster<b&&g->glyph.end>a;}
 
@@ -579,7 +624,7 @@ void rmgui_richtext_paint_to(rmgui_target_t *t,const rmgui_richtext_t *s,rmgui_r
             paint_shaped_row(t,l,i,x,y,sat((int64_t)rect.y-scroll),clip,a,b,hook,ud);
             continue;
         }
-        if(para->bullet&&r->start==para->start)rmgui_font_draw_to(l->fonts.regular,t,clip,sat((int64_t)rect.x+para->indent),y,"\xe2\x80\xa2",3,l->style.font_px,l->style.text);
+        if(para->bullet&&r->start==para->start)rmgui_font_draw_to(l->fonts.regular,t,clip,sat((int64_t)rect.x+para->indent),y,bullet_text,sizeof bullet_text-1,l->style.font_px,l->style.text);
         while(p<r->end&&sp<d->span_count){
             const rmgui_richtext_span_t *v=d->spans+sp;size_t e=v->start+v->length;int w; rmgui_color_t color;
             if(e>r->end)e=r->end;

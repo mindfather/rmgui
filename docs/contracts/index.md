@@ -28,14 +28,12 @@ For integration order, go back to the [first frame guide](../index.md).
 
 ## Choose controls and compose a screen
 
-- From the current checkout, use [ui.h](../../rmgui/elements/ui.h) for
-  caller-owned buttons, sliders, checkboxes and radio groups. Keep each
-  control's state with its labels or detents, and pass a shared `rmgui_ui_t`
-  to draw. The context
-  borrows the target, font, theme and optional skin binding. Layout,
-  focus routing, capture routing and damage stay with the host.
-  Use the same theme and scale for slider input and drawing; only
-  pointer events use these metrics.
+- In the current source, use the shared [paint context](../../rmgui/core/ui_context.h)
+  with each element header's typed `*_draw` API. The action/value views in
+  [ui.h](../../rmgui/elements/ui.h) cover buttons, sliders, checkboxes and radios.
+  Other controls reuse their existing state when it already holds their
+  configuration. See [typed elements](../guides/modules.md)
+  for a frame example and the storage and preparation rules.
 - Use the lower-level APIs for explicit style resolution and custom painting:
   [button.h](button.md),
   [image_button.h](image_button.md), [choice.h](choice.md), [toggle.h](toggle.md),

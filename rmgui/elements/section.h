@@ -6,9 +6,26 @@
 #include "geom.h"
 #include "style.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef enum { RMGUI_SECTION_TITLE_START,
                RMGUI_SECTION_TITLE_CENTER } rmgui_section_title_t;
+
+/** A section with optional borrowed NUL-terminated title and its alignment. */
+typedef struct {
+    const char *title;
+    rmgui_section_title_t align;
+} rmgui_section_t;
+
+/** Prepare the title before recording without emitting commands. Returns 0
+ * or -1 for invalid arguments, style or preparation. */
+int rmgui_section_prepare(const rmgui_ui_t *ui, const rmgui_section_t *section);
+
+/** Draw the face and title using the theme's TEXT_FIELD style, without laying
+ * out children. Returns 0 or -1 for invalid arguments or style; paint errors
+ * latch on the target. */
+int rmgui_section_draw(const rmgui_ui_t *ui, const rmgui_section_t *section,
+                       rmgui_rect_t box);
 
 typedef struct { int left, top, right, bottom; } rmgui_section_insets_t;
 

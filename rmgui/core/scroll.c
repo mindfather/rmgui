@@ -7,6 +7,7 @@
 #include "paint_internal.h"
 #include "skin.h"
 #include "target_scroll.h"
+#include "ui_internal.h"
 
 static int clamp_int(int64_t value, int low, int high)
 {
@@ -573,6 +574,16 @@ void rmgui_scroll_paint_styled_to(rmgui_target_t *fb, const rmgui_scroll_t *self
     if (fb == NULL || self == NULL || rs == NULL) return;
     paint_bar(fb, self, &self->horizontal, RMGUI_SCROLL_AXES_X, clip, rs, 0);
     paint_bar(fb, self, &self->vertical, RMGUI_SCROLL_AXES_Y, clip, rs, 0);
+}
+
+int rmgui_scroll_draw(const rmgui_ui_t *ui, const rmgui_scroll_t *scroll)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || scroll == NULL ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_scroll_paint_styled_to(ui->target, scroll, ui->clip, &style);
+    return 0;
 }
 
 void rmgui_scroll_paint_to(rmgui_target_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)

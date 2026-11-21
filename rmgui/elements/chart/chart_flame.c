@@ -6,6 +6,7 @@
 
 #include "draw.h"
 #include "paint.h"
+#include "ui_internal.h"
 
 /* The cell of one frame: its x span and depth. x0 == x1 is an empty cell. */
 typedef struct {
@@ -199,4 +200,38 @@ int rmgui_chart_flame_hit(const rmgui_rect_t *rect,
         }
     }
     return -1;
+}
+
+static int flame_valid(const rmgui_chart_flame_view_t *flame)
+{
+    return flame != NULL && flame->total > 0 && flame->count <= INT32_MAX &&
+           (flame->count == 0 || flame->frames != NULL);
+}
+
+int rmgui_chart_flame_prepare(const rmgui_ui_t *ui, const rmgui_chart_flame_view_t *flame)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !flame_valid(flame))
+        return -1;
+    if (!rmgui__ui_has_record_font(ui) || flame->count == 0)
+        return 0;
+    if (rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    for (size_t i = 0; i < flame->count; ++i)
+        if (rmgui__ui_prepare_text(ui, flame->frames[i].text, flame->frames[i].text_len,
+                                   style.font_px) != 0)
+            return -1;
+    return 0;
+}
+
+int rmgui_chart_flame_draw(const rmgui_ui_t *ui, const rmgui_chart_flame_view_t *flame,
+                           rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !flame_valid(flame) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_flame_paint_to(ui->target, rect, ui->clip, &style, ui->font, style.font_px,
+                               flame->frames, flame->count, flame->total);
+    return 0;
 }

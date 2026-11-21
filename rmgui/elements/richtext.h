@@ -8,6 +8,7 @@
 #include "host.h"
 #include "style_ext.h"
 #include "a11y_types.h"
+#include "ui_context.h"
 #define RMGUI_RICHTEXT_BOLD 1u
 #define RMGUI_RICHTEXT_ITALIC 2u
 #define RMGUI_RICHTEXT_MONO 4u
@@ -73,6 +74,24 @@ typedef struct {
     rmgui_text_shape_storage_t *shape_workspace;
     rmgui_text_affinity_t affinity;
 } rmgui_richtext_t;
+
+/** Rich text state with an optional borrowed inline painter and its user data.
+ * The caller still owns the document, fonts, layout cache and shaping storage. */
+typedef struct {
+    rmgui_richtext_t state;
+    rmgui_richtext_inline_fn inline_paint;
+    void *inline_user;
+} rmgui_richtext_view_t;
+
+/** Stage the current layout's text before recording. CPU targets need no
+ * staging. Inline callbacks are not invoked; their resources are the host's
+ * responsibility. Returns 0 on success or -1 on error. */
+int rmgui_richtext_prepare(const rmgui_ui_t *, const rmgui_richtext_view_t *);
+/** Draw with the current layout's fonts and style and the optional inline
+ * callback. Returns -1 for invalid arguments, otherwise 0; paint failures
+ * latch on the target. */
+int rmgui_richtext_draw(const rmgui_ui_t *, const rmgui_richtext_view_t *, rmgui_rect_t);
+
 int rmgui_richtext_layout(const rmgui_richtext_t *,
     const rmgui_richtext_document_t *, const rmgui_richtext_fonts_t *,
     const rmgui_richtext_style_t *, int width, rmgui_richtext_layout_t *cache);

@@ -529,8 +529,19 @@ static void paint_host(rmgui_target_t *target, int prepare,
         showcase_rmgui_paint_text(target, prepare, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
-    if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, rs) == 0)
-        ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, &host, node->clip, rs);
+    if (!prepare) {
+        const rmgui_ui_t ui = {
+            .target = target, .clip = show_scope_clip(target, node->clip),
+            .theme = host.style, .font_px = SHEET_FONT_PX,
+            .scale_percent = host.scale_percent, .skins = assets_binding()
+        };
+        if (target->kind == RMGUI_TARGET_RECORD) {
+            rmgui_scroll_t local = show_local_scroll(target, &host);
+            (void)SHOW(rmgui_scroll_draw)(&ui, &local);
+        } else {
+            (void)SHOW(rmgui_scroll_draw)(&ui, &host);
+        }
+    }
 }
 
 void scrollbar_specimen_sample(rmgui_specimen_t *spec,

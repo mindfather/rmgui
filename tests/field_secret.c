@@ -169,16 +169,13 @@ static rmgui_input_t composition(const char *text, size_t cursor, size_t start)
 
 static void paint(fixture_t *f, rmgui_target_t *target)
 {
-    if (f->field.text_options != NULL) {
-        assert(rmgui_text_shape_prepare_to(&f->layout.shaped, target) == 0);
-        if (f->layout.shaped_aux.length)
-            assert(rmgui_text_shape_prepare_to(&f->layout.shaped_aux, target) == 0);
-    } else if (f->field.mask.codepoint != 0) {
-        assert(rmgui_font_prepare_to(&font, target, BULLET, MASK_BYTES, PX) == 0);
-    } else {
-        assert(rmgui_font_prepare_to(&font, target, f->field.text, f->field.length, PX) == 0);
-        if (f->field.preedit_length != 0)
-            assert(rmgui_font_prepare_to(&font, target, f->preedit, f->field.preedit_length, PX) == 0);
+    const rmgui_ui_t ui = {.target = target, .font = &font, .clip = clip, .font_px = PX};
+    assert(rmgui_field_prepare(&ui, &f->field, &f->layout) == 0);
+    if (target->kind == RMGUI_TARGET_RECORD && f->field.mask.codepoint != 0) {
+        const rmgui_draw_stream_t *stream = target->destination.record;
+        /* Even the preedit must stage only the one visible mask glyph. */
+        assert(stream->command_count == 0 && stream->resource_count == 1);
+        assert(stream->resources[0].kind == RMGUI_RESOURCE_GLYPH);
     }
     rmgui_field_paint_to(target, &font, &style, f->layout.box, clip,
         &f->field, &f->layout, RMGUI_FIELD_CARET_SHOWN);

@@ -66,7 +66,7 @@ static rmgui_style_states_t specimen_states(int slot)
     case SPEC_OPTION:
         return SHOW(rmgui_dropdown_option_states)(&g.dropdown, index);
     case SPEC_LIST_ROW:
-        return SHOW(rmgui_list_row_states)(&g.list, index);
+        return SHOW(rmgui_list_row_states)(&g.list.state, index);
     case SPEC_RADIO:
         return rmgui_choice_states(&g.density, index);
     case SPEC_PANEL_TAB:

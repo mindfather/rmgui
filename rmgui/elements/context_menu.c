@@ -7,6 +7,7 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "ui_internal.h"
 
 
 static int contains(rmgui_rect_t r, int x, int y)
@@ -160,9 +161,10 @@ static void paint_action(rmgui_target_t *fb, rmgui_font_t *font,
                      strlen(label), item->font_px, item->text);
 }
 
-void rmgui_context_menu_paint_to(
-    rmgui_target_t *fb, rmgui_font_t *font, const rmgui_context_menu_t *self,
-    const rmgui_style_resolved_t *rs, const rmgui_style_resolved_t *actions,
+/* The low-level path supplies row styles; the typed path resolves them in place. */
+static int menu_paint(rmgui_target_t *fb, rmgui_font_t *font,
+    const rmgui_context_menu_t *self, const rmgui_style_resolved_t *rs,
+    const rmgui_style_resolved_t *actions, const rmgui_ui_t *ui,
     rmgui_rect_t rect, rmgui_rect_t clip)
 {
     rmgui_rect_t bound;
@@ -171,11 +173,11 @@ void rmgui_context_menu_paint_to(
     int64_t offset = 0;
 
     if (fb == NULL || self == NULL || rs == NULL ||
-        (self->count != 0 && actions == NULL))
-        return;
+        (self->count != 0 && actions == NULL && ui == NULL))
+        return -1;
     bound = rmgui_rect_intersect(rect, clip);
     if (bound.w <= 0 || bound.h <= 0)
-        return;
+        return 0;
     border = rs->border_width;
     if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CONTEXT_MENU,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
@@ -209,12 +211,34 @@ void rmgui_context_menu_paint_to(
     }
     offset = 0;
     for (action = 0; action < self->count; ++action) {
+        rmgui_style_resolved_t resolved;
+        const rmgui_style_resolved_t *item;
         if (self->items[action].separator_before)
             offset += rs->separator_gap;
-        paint_action(fb, font, &actions[action], row_at(rs, rect, offset),
+        if (actions != NULL) {
+            item = &actions[action];
+        } else {
+            rmgui_style_states_t states = rmgui_context_menu_states(self, action);
+            item = rs;
+            if (states != rs->states) {
+                if (rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CONTEXT_MENU, states, &resolved) != 0)
+                    return -1;
+                item = &resolved;
+            }
+        }
+        paint_action(fb, font, item, row_at(rs, rect, offset),
                      bound, self->items[action].label);
         offset += rs->item_height;
     }
+    return 0;
+}
+
+void rmgui_context_menu_paint_to(
+    rmgui_target_t *fb, rmgui_font_t *font, const rmgui_context_menu_t *self,
+    const rmgui_style_resolved_t *rs, const rmgui_style_resolved_t *actions,
+    rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    (void)menu_paint(fb, font, self, rs, actions, NULL, rect, clip);
 }
 
 void rmgui_context_menu_paint(
@@ -410,4 +434,48 @@ rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
     r.repaint = self->hover != before.hover || self->pressed != before.pressed ||
                 self->focus != before.focus || self->states != before.states;
     return r;
+}
+
+static int menu_valid(const rmgui_context_menu_t *menu)
+{
+    return menu != NULL && menu->count <= INT_MAX &&
+           (menu->count == 0 || menu->items != NULL);
+}
+
+rmgui_input_result_t rmgui_context_menu_event(const rmgui_ui_t *ui,
+    rmgui_context_menu_t *menu, rmgui_rect_t box, const rmgui_input_t *event)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || !menu_valid(menu) || event == NULL ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CONTEXT_MENU, menu->states, &style) != 0)
+        return (rmgui_input_result_t){.kind = RMGUI_INPUT_RESULT_REFUSED};
+    return rmgui_context_menu_input(menu, &style, box, event);
+}
+
+int rmgui_context_menu_prepare(const rmgui_ui_t *ui, const rmgui_context_menu_t *menu)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !menu_valid(menu))
+        return -1;
+    if (ui->target->kind == RMGUI_TARGET_CPU || ui->font == NULL || menu->count == 0)
+        return 0;
+    /* Row state does not change the font size. */
+    if (rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CONTEXT_MENU, menu->states, &style) != 0)
+        return -1;
+    for (size_t i = 0; i < menu->count; ++i) {
+        const char *label = menu->items[i].label;
+        if (rmgui__ui_prepare_text(ui, label, strlen(label), style.font_px) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+int rmgui_context_menu_draw(const rmgui_ui_t *ui, const rmgui_context_menu_t *menu,
+                            rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !menu_valid(menu) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CONTEXT_MENU, menu->states, &style) != 0)
+        return -1;
+    return menu_paint(ui->target, ui->font, menu, &style, NULL, ui, box, ui->clip);
 }

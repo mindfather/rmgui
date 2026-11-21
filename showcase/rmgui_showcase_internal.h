@@ -605,7 +605,7 @@ struct showcase_state {
     rmgui_choice_t check;   /* the RADIO page's live checkbox */
     rmgui_choice_t density; /* the RADIO page's two-radio group */
     rmgui_dropdown_t dropdown;
-    rmgui_list_row_t list;
+    rmgui_list_row_view_t list;
     rmgui_tab_t live_tab; /* the TAB page's live tab: a strip of one */
     rmgui_context_menu_t menu;
     rmgui_window_frame_t frame;

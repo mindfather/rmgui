@@ -92,9 +92,8 @@ static int view_valid(const rmgui_model_view_t *v)
     return v && model_valid(v->model) && v->selected_count <= v->selected_capacity &&
         (!v->selected_capacity || v->selected) && v->scroll_y >= 0 && v->scroll_x >= 0;
 }
-static int seek(rmgui_model_view_t *v, int64_t y, size_t *out)
+static int seek(const rmgui_model_t *m, int64_t y, size_t *out, size_t *queries)
 {
-    const rmgui_model_t *m = v->model;
     size_t lo = 0, hi = m->count;
     int64_t h;
     if (!m->prefix) {
@@ -104,32 +103,42 @@ static int seek(rmgui_model_view_t *v, int64_t y, size_t *out)
     }
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        ++v->prefix_queries;
+        if (queries) ++*queries;
         if (height(m, mid + 1, &h)) return -1;
         if (h <= y) lo = mid + 1; else hi = mid;
     }
     *out = lo;
     return 0;
 }
-int rmgui_model_visible(rmgui_model_view_t *v, rmgui_rect_t rect, size_t *first, size_t *end)
+int rmgui__model_visible_span(rmgui_model_view_t *v, rmgui_rect_t rect,
+    int offset, int length, size_t *first, size_t *end)
 {
-    rmgui_model_view_t copy;
-    size_t a, b;
-    int64_t bottom, h;
+    size_t a = 0, b = 0, queries = 0;
     if (!view_valid(v) || !first || !end || rect.w <= 0 || rect.h <= 0 ||
         v->scroll_y > INT64_MAX - rect.h) return -1;
-    copy = *v; copy.prefix_queries = 0; copy.rows_visited = 0;
-    bottom = v->scroll_y + rect.h;
-    if (seek(&copy, v->scroll_y, &a)) return -1;
-    b = a;
-    while (b < v->model->count) {
-        if (height(v->model, b, &h)) return -1;
-        ++copy.prefix_queries;
-        if (h >= bottom) break;
-        ++b; ++copy.rows_visited;
+    if (length > 0) {
+        int64_t top = v->scroll_y + offset;
+        int64_t bottom = top + length, h;
+        if (seek(v->model, top, &a, &queries)) return -1;
+        b = a;
+        while (b < v->model->count) {
+            if (height(v->model, b, &h)) return -1;
+            ++queries;
+            if (h >= bottom) break;
+            ++b;
+        }
     }
-    copy.first = a; copy.end = b; *v = copy; *first = a; *end = b;
+    v->first = a;
+    v->end = b;
+    v->rows_visited = b - a;
+    v->prefix_queries = queries;
+    *first = a;
+    *end = b;
     return 0;
+}
+int rmgui_model_visible(rmgui_model_view_t *v, rmgui_rect_t rect, size_t *first, size_t *end)
+{
+    return rmgui__model_visible_span(v, rect, 0, rect.h, first, end);
 }
 int rmgui_model_row_rect(const rmgui_model_view_t *v, rmgui_rect_t rect,
     size_t row, rmgui_rect_t *out)
@@ -145,13 +154,11 @@ int rmgui_model_row_rect(const rmgui_model_view_t *v, rmgui_rect_t rect,
 }
 int rmgui_model_hit(rmgui_model_view_t *v, rmgui_rect_t rect, int x, int y, size_t *out)
 {
-    rmgui_model_view_t copy;
     size_t row;
     int64_t delta = (int64_t)y - rect.y;
     if (!view_valid(v) || !out || x < rect.x || (int64_t)x >= (int64_t)rect.x + rect.w ||
         delta < 0 || delta >= rect.h || v->scroll_y > INT64_MAX - delta) return -1;
-    copy = *v;
-    if (seek(&copy, v->scroll_y + delta, &row) || row >= v->model->count) return -1;
+    if (seek(v->model, v->scroll_y + delta, &row, NULL) || row >= v->model->count) return -1;
     *out = row;
     return 0;
 }
@@ -305,7 +312,7 @@ static int key_row(rmgui_model_view_t *v, rmgui_rect_t rect, const rmgui_input_t
         if (height(v->model, r, &pos) || height(v->model, n, &total)) return -1;
         if (in->u.key.key == RMGUI_INPUT_KEY_PAGE_UP) pos = pos > rect.h ? pos - rect.h : 0;
         else pos = total - pos > rect.h ? pos + rect.h : total - 1;
-        if (seek(v, pos, &r)) return -1;
+        if (seek(v->model, pos, &r, &v->prefix_queries)) return -1;
         break;
     case RMGUI_INPUT_KEY_ENTER:
     case RMGUI_INPUT_KEY_SPACE: *activate = 1; break;

@@ -6,6 +6,7 @@
 #include "layout.h"
 #include "style_ext.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef enum { RMGUI_SPLITTER_HORIZONTAL, RMGUI_SPLITTER_VERTICAL } rmgui_splitter_axis_t;
 typedef struct {
@@ -40,4 +41,9 @@ void rmgui_splitter_paint_to(rmgui_target_t *target,
 void rmgui_splitter_paint(rmgui_fb_t *fb,
     const rmgui_style_ext_resolved_t *style, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_splitter_t *self);
+
+/** Draw dividers in the current arranged box using a borrowed resolved extension style.
+ * Returns -1 for invalid arguments or style, otherwise 0; paint errors latch on the target. */
+int rmgui_splitter_draw(const rmgui_ui_t *ui, const rmgui_splitter_t *splitter,
+    const rmgui_style_ext_resolved_t *style, rmgui_rect_t box);
 #endif

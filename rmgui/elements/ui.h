@@ -5,22 +5,7 @@
 #include "choice.h"
 #include "slider.h"
 
-/**
- * Shared, borrowed settings for the typed controls. The host supplies the
- * clip in target coordinates; a zero clip is empty. A NULL theme uses
- * the built-in style, and a NULL skin binding uses plain painting.
- * A zero font_px or scale_percent means 17 logical px or 100%, respectively.
- * Nothing retains this context. Slider input uses only theme and scale.
- */
-typedef struct {
-    rmgui_target_t *target;
-    rmgui_font_t *font;
-    rmgui_rect_t clip;
-    const rmgui_style_snapshot_t *theme;
-    int font_px;
-    int scale_percent;
-    const rmgui_skin_binding_t *skins;
-} rmgui_ui_t;
+#include "ui_context.h"
 
 /** A zero-initialized button with an optional borrowed, NUL-terminated label. */
 typedef struct {

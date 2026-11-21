@@ -130,5 +130,6 @@ on a pointer drag without a widget registry or retained paint context.
 For a recorded target, call `rmgui_button_prepare` for each labelled
 button before recording any commands, then call the same draw functions
 used for CPU painting. Sliders do not need glyph preparation. See the
-[public contracts index](../contracts/index.md) for `ui.h`. The homepage
-snippets and embedded showcase still use the pinned public release.
+[typed elements guide](../guides/modules.md) for the same
+paint context with other widgets. The homepage snippets and embedded showcase
+still use the pinned public release.

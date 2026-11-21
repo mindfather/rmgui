@@ -3,6 +3,7 @@
 #include "chart_bars.h"
 
 #include "draw.h"
+#include "ui_internal.h"
 
 /* The i-th of n edges splitting [base, base+w): base + i*w/n in 64 bits. */
 static int edge(int base, int w, size_t i, size_t n)
@@ -129,4 +130,31 @@ void rmgui_chart_bar_h(rmgui_fb_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_chart_bar_h_to(&target, row, clip, rs, value, v_max, fill);
+}
+
+int rmgui_chart_bars_draw(const rmgui_ui_t *ui, const rmgui_chart_bars_view_t *bars,
+                          rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || bars == NULL || bars->v_max <= 0 ||
+        (bars->groups != 0 && (bars->values == NULL || bars->series_per == 0 ||
+                               bars->groups > SIZE_MAX / bars->series_per)) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_bars_paint_to(ui->target, rect, ui->clip, &style, bars->values, bars->groups,
+                              bars->series_per, bars->v_max, bars->stacked);
+    return 0;
+}
+
+int rmgui_chart_bar_h_draw(const rmgui_ui_t *ui, const rmgui_chart_bar_h_view_t *bar,
+                           rmgui_rect_t row)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || bar == NULL || bar->v_max <= 0 ||
+        bar->series_index < 0 || bar->series_index > 5 ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_bar_h_to(ui->target, row, ui->clip, &style, bar->value, bar->v_max,
+                         style.series[bar->series_index]);
+    return 0;
 }

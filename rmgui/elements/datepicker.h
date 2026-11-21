@@ -5,6 +5,7 @@
 #include "font.h"
 #include "style_ext.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef struct { int year, month, day; } rmgui_date_t;
 typedef struct { int year, week, weekday; } rmgui_iso_week_t;
@@ -45,6 +46,15 @@ typedef struct {
 } rmgui_datepicker_layout_t;
 #define RMGUI_DATEPICKER_GRID SIZE_MAX
 #define RMGUI_DATEPICKER_STYLE_PROPERTIES 9u
+
+/** Stage the initialized calendar's current labels before recording. CPU
+ * targets need no staging. Returns 0 on success or -1 on error. */
+int rmgui_datepicker_prepare(const rmgui_ui_t *, const rmgui_datepicker_t *);
+/** Draw an arranged calendar with a borrowed, device-resolved datepicker
+ * extension style. The UI supplies the logical label size and scale. Returns
+ * -1 for invalid arguments or style; paint failures latch on the target. */
+int rmgui_datepicker_draw(const rmgui_ui_t *, const rmgui_datepicker_t *,
+    const rmgui_style_ext_resolved_t *, const rmgui_datepicker_layout_t *);
 
 int rmgui_date_valid(rmgui_date_t);
 int rmgui_date_days_from_civil(rmgui_date_t, int *);

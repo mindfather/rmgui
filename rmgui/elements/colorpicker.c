@@ -1,6 +1,7 @@
 #include "colorpicker.h"
 #include "paint.h"
 #include "target_hsv.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -241,6 +242,14 @@ rmgui_input_result_t rmgui_colorpicker_field_input(rmgui_colorpicker_t *p,
     }
     return result;
 }
+
+rmgui_input_result_t rmgui_colorpicker_field_event(rmgui_colorpicker_view_t *view,
+    size_t i, const rmgui_field_metrics_t *metrics, rmgui_rect_t rect, const rmgui_input_t *in)
+{
+    if (!view) return (rmgui_input_result_t){0};
+    return rmgui_colorpicker_field_input(&view->state, i, metrics, view->field_style, rect, in);
+}
+
 int rmgui_colorpicker_fields_layout(rmgui_colorpicker_t *p,
     const rmgui_field_metrics_t *metrics, const rmgui_style_resolved_t *style,
     const rmgui_rect_t rects[8])
@@ -254,18 +263,44 @@ int rmgui_colorpicker_fields_layout(rmgui_colorpicker_t *p,
     }
     return 0;
 }
-void rmgui_colorpicker_fields_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+static int fields_paint(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, const rmgui_colorpicker_t *p,
     const rmgui_rect_t rects[8], rmgui_rect_t clip, rmgui_field_caret_t caret)
 {
     size_t i;
-    if (target == NULL || font == NULL || style == NULL || !valid(p) ||
-        !fields_valid(p->fields) || rects == NULL) return;
+    if (!target || !style || !valid(p) || !fields_valid(p->fields) || !rects) return -1;
+    if (!font) return 0;
     for (i = 0; i < 8; ++i)
         rmgui_field_paint_to(target, font, style, rects[i], clip,
             &p->fields->field[i], &p->fields->layout[i],
             p->fields->field[i].states & RMGUI_STYLE_STATE_FOCUSED ? caret : RMGUI_FIELD_CARET_HIDDEN);
+    return 0;
 }
+void rmgui_colorpicker_fields_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_style_resolved_t *style, const rmgui_colorpicker_t *p,
+    const rmgui_rect_t rects[8], rmgui_rect_t clip, rmgui_field_caret_t caret)
+{
+    (void)fields_paint(target, font, style, p, rects, clip, caret);
+}
+
+int rmgui_colorpicker_fields_prepare(const rmgui_ui_t *ui, const rmgui_colorpicker_view_t *view)
+{
+    if (!ui || !ui->target || !view || !view->field_style || !valid(&view->state) ||
+        !fields_valid(view->state.fields)) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    const rmgui_colorpicker_fields_t *f = view->state.fields;
+    for (size_t i = 0; i < RMGUI_COLORPICKER_FIELD_COUNT; ++i)
+        if (rmgui_field_prepare(ui, &f->field[i], &f->layout[i])) return -1;
+    return 0;
+}
+
+int rmgui_colorpicker_fields_draw(const rmgui_ui_t *ui, const rmgui_colorpicker_view_t *view,
+    const rmgui_rect_t rects[RMGUI_COLORPICKER_FIELD_COUNT], rmgui_field_caret_t caret)
+{
+    if (!ui || !view) return -1;
+    return fields_paint(ui->target, ui->font, view->field_style, &view->state, rects, ui->clip, caret);
+}
+
 void rmgui_colorpicker_fields_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, const rmgui_colorpicker_t *p,
     const rmgui_rect_t rects[8], rmgui_rect_t clip, rmgui_field_caret_t caret)
@@ -403,7 +438,7 @@ static void swatches(rmgui_target_t *t, const rmgui_colorpicker_t *p,
             p->focus == RMGUI_COLORPICKER_SWATCH_BASE+(recent?p->palette_count:0)+i ? 2:1]);
     }
 }
-void rmgui_colorpicker_paint_to(rmgui_target_t *t, const rmgui_style_ext_resolved_t *rs,
+static int picker_paint(rmgui_target_t *t, const rmgui_style_ext_resolved_t *rs,
     rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_colorpicker_t *p)
 {
     picker_style s;
@@ -412,7 +447,7 @@ void rmgui_colorpicker_paint_to(rmgui_target_t *t, const rmgui_style_ext_resolve
     rmgui_colorpicker_hsva_t hsv;
     rmgui_color_t c;
     int x,y,mx,my;
-    if (t == NULL || !valid(p) || read_style(rs,&s) || geometry(s,rect,&g)) return;
+    if (t == NULL || !valid(p) || read_style(rs,&s) || geometry(s,rect,&g)) return -1;
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,t->width,t->height});
     clip=rmgui_rect_intersect(rect,clip);
     fill(t,rect,clip,s.colors[0]);
@@ -457,7 +492,28 @@ void rmgui_colorpicker_paint_to(rmgui_target_t *t, const rmgui_style_ext_resolve
     v=g.eyedropper;
     for (x=2; x<v.w-2; ++x)
         fill(t,(rmgui_rect_t){v.x+x,v.y+v.h-1-x,1,1},clip,s.colors[2]);
+    return 0;
 }
+void rmgui_colorpicker_paint_to(rmgui_target_t *t, const rmgui_style_ext_resolved_t *rs,
+    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_colorpicker_t *p)
+{
+    (void)picker_paint(t, rs, rect, clip, p);
+}
+
+int rmgui_colorpicker_draw(const rmgui_ui_t *ui, const rmgui_colorpicker_view_t *view,
+    rmgui_rect_t rect)
+{
+    if (!ui || !view) return -1;
+    return picker_paint(ui->target, view->style, rect, ui->clip, &view->state);
+}
+
+rmgui_input_result_t rmgui_colorpicker_event(rmgui_colorpicker_view_t *view,
+    rmgui_rect_t rect, const rmgui_input_t *in)
+{
+    if (!view) return (rmgui_input_result_t){0};
+    return rmgui_colorpicker_input(&view->state, view->style, rect, in);
+}
+
 void rmgui_colorpicker_paint(rmgui_fb_t *fb, const rmgui_style_ext_resolved_t *rs,
     rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_colorpicker_t *p)
 {

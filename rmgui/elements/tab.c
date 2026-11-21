@@ -9,6 +9,7 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin_internal.h"
+#include "ui_internal.h"
 
 #define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
 
@@ -398,6 +399,38 @@ void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                      RMGUI_SKIN_PART_FACE, rs->states);
 }
 
+static int view_tab_valid(const rmgui_tab_view_t *tabs, size_t index)
+{
+    return tabs != NULL && tabs->state != NULL && tabs->state->disabled != NULL &&
+           index < tabs->state->count;
+}
+
+static const char *view_label(const rmgui_tab_view_t *tabs, size_t index)
+{
+    return tabs->labels != NULL ? tabs->labels[index] : NULL;
+}
+
+int rmgui_tab_prepare(const rmgui_ui_t *ui, const rmgui_tab_view_t *tabs, size_t index)
+{
+    if (!view_tab_valid(tabs, index))
+        return -1;
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_TAB,
+        RMGUI_STYLE_STATE_NORMAL, view_label(tabs, index));
+}
+
+int rmgui_tab_draw(const rmgui_ui_t *ui, const rmgui_tab_view_t *tabs,
+                   size_t index, rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !view_tab_valid(tabs, index) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_TAB, rmgui_tab_states(tabs->state, index),
+                         &style) != 0)
+        return -1;
+    rmgui_tab_paint_to(ui->target, ui->font, &style, box, ui->clip,
+        ui->font != NULL ? view_label(tabs, index) : NULL);
+    return 0;
+}
+
 static int tab_segmented(const rmgui_style_resolved_t *rs)
 {
     const rmgui_skin_binding_t *binding;
@@ -712,15 +745,43 @@ int rmgui_tab_strip_input(rmgui_tab_strip_t *s, rmgui_rect_t popup,
     return 0;
 }
 
+enum { STRIP_CLOSE = 'x', STRIP_PREVIOUS = '<', STRIP_NEXT = '>', STRIP_LIST = 'v' };
+
 static void strip_control(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_style_resolved_t *style, rmgui_rect_t rect,
-    rmgui_rect_t clip, const char *label)
+    rmgui_rect_t clip, char glyph)
 {
     if (rect.w <= 0) return;
     rmgui_paint_box_clipped_to(target, rect, clip, style);
     rmgui_paint_text_to(target, font, rect, clip, rect.x + style->padding_x,
-        rect.y + (rect.h - style->line_height) / 2, label, strlen(label),
+        rect.y + (rect.h - style->line_height) / 2, &glyph, 1,
         style->font_px, style->text);
+}
+
+static void strip_tab(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_tab_strip_t *s, size_t row, const rmgui_style_resolved_t *style,
+    const rmgui_style_resolved_t *controls, rmgui_rect_t clip)
+{
+    const char *label = s->labels[s->tabs->first_visible + row];
+    rmgui_rect_t text_rect = s->rects[row];
+    rmgui_paint_box_clipped_to(target, text_rect, clip, style);
+    text_rect.w -= s->closes[row].w;
+    if (font != NULL && label != NULL)
+        rmgui_paint_text_to(target, font, text_rect, clip, text_rect.x + style->padding_x,
+            text_rect.y + (text_rect.h - style->line_height) / 2, label, strlen(label),
+            style->font_px, style->text);
+    strip_control(target, font, controls, s->closes[row], clip, STRIP_CLOSE);
+}
+
+static void strip_finish(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_tab_strip_t *s, const rmgui_style_resolved_t *controls, rmgui_rect_t clip)
+{
+    strip_control(target, font, controls, s->previous, clip, STRIP_PREVIOUS);
+    strip_control(target, font, controls, s->next, clip, STRIP_NEXT);
+    strip_control(target, font, controls, s->list, clip, STRIP_LIST);
+    if (s->dragging)
+        rmgui__paint_rule_to(target, s->marker.x, s->marker.y, s->marker.w,
+            s->marker.h, clip, controls->text);
 }
 
 void rmgui_tab_strip_paint_to(rmgui_target_t *target, rmgui_font_t *font,
@@ -729,24 +790,9 @@ void rmgui_tab_strip_paint_to(rmgui_target_t *target, rmgui_font_t *font,
 {
     if (!target || !s || !styles || !controls) return;
     clip = rmgui_rect_intersect(clip, s->bounds);
-    for (size_t i = 0; i < s->tabs->visible_count; ++i) {
-        size_t index = s->tabs->first_visible + i;
-        rmgui_rect_t text_rect = s->rects[i];
-        rmgui_paint_box_clipped_to(target, text_rect, clip, &styles[index]);
-        text_rect.w -= s->closes[i].w;
-        rmgui_paint_text_to(target, font, text_rect, clip,
-            text_rect.x + styles[index].padding_x,
-            text_rect.y + (text_rect.h - styles[index].line_height) / 2,
-            s->labels[index], strlen(s->labels[index]), styles[index].font_px,
-            styles[index].text);
-        strip_control(target, font, controls, s->closes[i], clip, "x");
-    }
-    strip_control(target, font, controls, s->previous, clip, "<");
-    strip_control(target, font, controls, s->next, clip, ">");
-    strip_control(target, font, controls, s->list, clip, "v");
-    if (s->dragging)
-        rmgui__paint_rule_to(target, s->marker.x, s->marker.y, s->marker.w,
-            s->marker.h, clip, controls->text);
+    for (size_t i = 0; i < s->tabs->visible_count; ++i)
+        strip_tab(target, font, s, i, &styles[s->tabs->first_visible + i], controls, clip);
+    strip_finish(target, font, s, controls, clip);
 }
 
 void rmgui_tab_strip_paint(rmgui_fb_t *fb, rmgui_font_t *font,
@@ -755,4 +801,83 @@ void rmgui_tab_strip_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_tab_strip_paint_to(&target, font, s, styles, controls, clip);
+}
+
+static int strip_valid(const rmgui_tab_strip_t *s)
+{
+    return s != NULL && s->tabs != NULL && s->tabs->disabled != NULL &&
+        s->labels != NULL && s->rects != NULL && s->closes != NULL &&
+        s->bounds.w > 0 && s->bounds.h > 0 &&
+        s->tabs->count <= s->capacity && s->tabs->first_visible < s->tabs->count &&
+        s->tabs->visible_count > 0 &&
+        s->tabs->visible_count <= s->tabs->count - s->tabs->first_visible;
+}
+
+static int strip_resolve(const rmgui_ui_t *ui, rmgui_tab_strip_style_fn resolve,
+    void *context, rmgui_style_class_t class_id, rmgui_style_states_t states,
+    rmgui_style_resolved_t *style)
+{
+    return resolve != NULL ? resolve(context, class_id, states, style) :
+        rmgui__ui_resolve(ui, class_id, states, style);
+}
+
+static int strip_prepare_control(const rmgui_ui_t *ui, const rmgui_style_resolved_t *style,
+    int width, char glyph)
+{
+    return width > 0 ? rmgui__ui_prepare_text(ui, &glyph, 1, style->font_px) : 0;
+}
+
+int rmgui_tab_strip_prepare(const rmgui_ui_t *ui, const rmgui_tab_strip_t *s,
+                            rmgui_tab_strip_style_fn resolve, void *context)
+{
+    rmgui_style_resolved_t style;
+    int close_width = 0;
+    if (ui == NULL || ui->target == NULL || !strip_valid(s))
+        return -1;
+    if (!rmgui__ui_has_record_font(ui))
+        return 0;
+    if (resolve == NULL &&
+        rmgui_style_resolve(rmgui__ui_theme(ui), RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL,
+            rmgui__ui_font_px(ui), rmgui__ui_scale(ui), &style) != 0)
+        return -1;
+    for (size_t i = 0; i < s->tabs->visible_count; ++i) {
+        size_t index = s->tabs->first_visible + i;
+        const char *label = s->labels[index];
+        if (resolve != NULL &&
+            resolve(context, RMGUI_STYLE_CLASS_TAB, rmgui_tab_states(s->tabs, index), &style) != 0)
+            return -1;
+        if (label != NULL && rmgui__ui_prepare_text(ui, label, strlen(label), style.font_px) != 0)
+            return -1;
+        if (s->closes[i].w > close_width)
+            close_width = s->closes[i].w;
+    }
+    if (close_width == 0 && s->previous.w <= 0 && s->next.w <= 0 && s->list.w <= 0)
+        return 0;
+    if (strip_resolve(ui, resolve, context, RMGUI_STYLE_CLASS_BUTTON,
+                     RMGUI_STYLE_STATE_NORMAL, &style) != 0 ||
+        strip_prepare_control(ui, &style, close_width, STRIP_CLOSE) != 0 ||
+        strip_prepare_control(ui, &style, s->previous.w, STRIP_PREVIOUS) != 0 ||
+        strip_prepare_control(ui, &style, s->next.w, STRIP_NEXT) != 0)
+        return -1;
+    return strip_prepare_control(ui, &style, s->list.w, STRIP_LIST);
+}
+
+int rmgui_tab_strip_draw(const rmgui_ui_t *ui, const rmgui_tab_strip_t *s,
+                         rmgui_tab_strip_style_fn resolve, void *context)
+{
+    rmgui_style_resolved_t style, controls;
+    if (ui == NULL || ui->target == NULL || !strip_valid(s) ||
+        strip_resolve(ui, resolve, context, RMGUI_STYLE_CLASS_BUTTON,
+                      RMGUI_STYLE_STATE_NORMAL, &controls) != 0)
+        return -1;
+    rmgui_rect_t clip = rmgui_rect_intersect(ui->clip, s->bounds);
+    for (size_t i = 0; i < s->tabs->visible_count; ++i) {
+        size_t index = s->tabs->first_visible + i;
+        if (strip_resolve(ui, resolve, context, RMGUI_STYLE_CLASS_TAB,
+                          rmgui_tab_states(s->tabs, index), &style) != 0)
+            return -1;
+        strip_tab(ui->target, ui->font, s, i, &style, &controls, clip);
+    }
+    strip_finish(ui->target, ui->font, s, &controls, clip);
+    return 0;
 }

@@ -10,6 +10,7 @@
 #include "input.h"
 #include "style.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 #define RMGUI_DROPDOWN_NONE UINT32_MAX
 
@@ -25,6 +26,33 @@ typedef struct {
     uint8_t capture;
     uint8_t states;
 } rmgui_dropdown_t;
+
+/** Borrow an initialized dropdown and its optional array of state->count
+ * NUL-terminated labels. A NULL array or entry omits the label. */
+typedef struct {
+    const rmgui_dropdown_t *state;
+    const char *const *labels;
+} rmgui_dropdown_view_t;
+
+/** Prepare the selected label and truncation dots before recording; emits no
+ * commands. Returns 0, or -1 for invalid arguments, style or preparation. */
+int rmgui_dropdown_prepare(const rmgui_ui_t *ui, const rmgui_dropdown_view_t *dropdown);
+
+/** Draw the closed row, even while the host's popup is open. Returns 0 or -1
+ * for invalid arguments or style; paint errors latch on the target. */
+int rmgui_dropdown_draw(const rmgui_ui_t *ui, const rmgui_dropdown_view_t *dropdown,
+                         rmgui_rect_t box);
+
+/** Prepare one option's label before recording, with no commands emitted.
+ * Option is an absolute index, not a visible row offset. Returns 0 or -1. */
+int rmgui_dropdown_option_prepare(const rmgui_ui_t *ui,
+    const rmgui_dropdown_view_t *dropdown, size_t option);
+
+/** Draw a LIST_ROW-styled option in a host-arranged popup row. Option is an
+ * absolute index. Returns 0 or -1 for invalid arguments or style; paint errors
+ * latch on the target. */
+int rmgui_dropdown_option_draw(const rmgui_ui_t *ui,
+    const rmgui_dropdown_view_t *dropdown, size_t option, rmgui_rect_t box);
 
 int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,
                         size_t visible_rows, size_t selected);

@@ -570,18 +570,20 @@ static int choice_install(settings_choice_t choice, size_t option)
     }
 }
 
+static const char *choice_text[CHOICE_COUNT][CHOICE_OPTIONS_MAX];
+
 /* Every option of `choice` in order: the dropdown's labels. */
 static const char *const *choice_labels(settings_choice_t choice)
 {
-    static const char *labels[CHOICE_COUNT][CHOICE_OPTIONS_MAX];
+    const char **labels = choice_text[choice];
     size_t count = choice == CHOICE_SCHEME ? SHOW(RMGUI_STYLE_SCHEME_COUNT)
                                            : option_count(choice);
     size_t i;
     for (i = 0; i < count; ++i)
-        labels[choice][i] = choice == CHOICE_SCHEME
-                                ? SHOW(rmgui_style_scheme_name)((rmgui_style_scheme_t)i)
-                                : option_label(choice, i);
-    return labels[choice];
+        labels[i] = choice == CHOICE_SCHEME
+                        ? SHOW(rmgui_style_scheme_name)((rmgui_style_scheme_t)i)
+                        : option_label(choice, i);
+    return labels;
 }
 
 /* The closed row's size: the widest option in the DROPDOWN template. */
@@ -831,25 +833,33 @@ void settings_choice_paint(rmgui_target_t *target, int prepare, const node_role_
 {
     settings_choice_t choice = (settings_choice_t)role->cell;
     const rmgui_dropdown_t *dd = &g.choice_dropdown[choice];
-    rmgui_style_resolved_t rs;
-    size_t option;
+    const rmgui_dropdown_view_t dropdown = {.state = dd, .labels = choice_text[choice]};
+    const rmgui_ui_t ui = {
+        .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+        .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+        .skins = g.assets.bound ? &g.assets.binding : NULL
+    };
 
     if (role->role == ROLE_CHOICE) {
-        if (resolve(RMGUI_STYLE_CLASS_DROPDOWN, dd->states, &rs) != 0)
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_dropdown_prepare)(&ui, &dropdown) != 0)
             return;
-        showcase_rmgui_dropdown_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                             option_label(choice, dd->selected));
+        if (!prepare && SHOW(rmgui_dropdown_draw)(&ui, &dropdown,
+                                                  show_local_rect(target, node->rect)) != 0)
+            return;
         /* The row exhibits the scheme named by the installed snapshot. */
         if (choice == CHOICE_SCHEME && node->visible && !node->clipped)
             (void)named(STYLE_SCHEME_NAMES, NAMES_COUNT(STYLE_SCHEME_NAMES),
                         (int)g.style.scheme);
         return;
     }
-    option = (size_t)dd->first_visible + (size_t)role->page;
-    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW,
-                rmgui_dropdown_option_states(dd, option), &rs) == 0)
-        showcase_rmgui_list_row_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                             option_label(choice, option));
+    const size_t option = dd->first_visible + (size_t)role->page;
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_dropdown_option_prepare)(&ui, &dropdown, option) != 0)
+        return;
+    if (!prepare && SHOW(rmgui_dropdown_option_draw)(&ui, &dropdown, option,
+                                                     show_local_rect(target, node->rect)) != 0)
+        return;
 }
 
 /* Whether node `index` of the published tree shows whole: a control the

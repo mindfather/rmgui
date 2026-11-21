@@ -7,6 +7,7 @@
 
 #include "paint.h"
 #include "skin_internal.h"
+#include "ui_internal.h"
 
 static int nonneg(int value)
 {
@@ -132,6 +133,31 @@ void rmgui_section_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
         return;
     rmgui_paint_box_clipped_to(fb, rect, clip, rs);
     paint_title(fb, font, rs, clip, title, &parts);
+}
+
+static int valid_section(const rmgui_section_t *section)
+{
+    return section != NULL && (section->align == RMGUI_SECTION_TITLE_START ||
+                              section->align == RMGUI_SECTION_TITLE_CENTER);
+}
+
+int rmgui_section_prepare(const rmgui_ui_t *ui, const rmgui_section_t *section)
+{
+    if (!valid_section(section))
+        return -1;
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL,
+                                  section->title);
+}
+
+int rmgui_section_draw(const rmgui_ui_t *ui, const rmgui_section_t *section,
+                       rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !valid_section(section) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_section_paint_to(ui->target, ui->font, &style, box, ui->clip, section->title, section->align);
+    return 0;
 }
 
 void rmgui_section_paint(rmgui_fb_t *fb, rmgui_font_t *font,

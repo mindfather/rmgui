@@ -10,6 +10,7 @@
 #include "input.h"
 #include "style.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef enum {
     RMGUI_WINDOW_FRAME_CONTROL_NONE,
@@ -130,6 +131,13 @@ typedef struct {
     uint8_t group_hover;
 } rmgui_window_frame_t;
 
+/** Caption control state and optional borrowed, NUL-terminated title.
+ * Zero-initialize state before use. The host owns arrangement and routing. */
+typedef struct {
+    rmgui_window_frame_t state;
+    const char *title;
+} rmgui_window_frame_view_t;
+
 typedef enum {
     RMGUI_WINDOW_FRAME_PART_NONE,
     RMGUI_WINDOW_FRAME_PART_MOVE,
@@ -224,5 +232,20 @@ rmgui_input_result_t rmgui_window_frame_drag(
     rmgui_size_t min_size, rmgui_rect_t bounds,
     const rmgui_window_frame_constraints_t *constraints,
     const rmgui_input_t *in, rmgui_rect_t *out_frame);
+
+/** Route one caption control event against the arranged window. */
+rmgui_input_result_t rmgui_window_frame_event(rmgui_window_frame_view_t *frame,
+    const rmgui_window_frame_window_t *window, const rmgui_input_t *event);
+
+/** Stage title glyphs for the arranged normal frame before recording, including
+ * the fitted suffix when used. CPU targets and omitted titles or fonts need
+ * no staging. Returns 0 on success or -1 on error. */
+int rmgui_window_frame_prepare(const rmgui_ui_t *ui, const rmgui_window_frame_view_t *frame,
+                                const rmgui_window_frame_window_t *window);
+
+/** Draw the arranged normal frame. A NULL font omits the title. Returns -1 for
+ * invalid arguments or style, otherwise 0; check the target for paint errors. */
+int rmgui_window_frame_draw(const rmgui_ui_t *ui, const rmgui_window_frame_view_t *frame,
+                             const rmgui_window_frame_window_t *window);
 
 #endif /* RMGUI_WINDOW_FRAME_H */

@@ -3,6 +3,7 @@
 #include "field.h"
 #include "style_ext.h"
 #include "a11y_types.h"
+#include "ui_context.h"
 typedef struct {
     int64_t minimum, maximum, step, page_step;
     uint32_t repeat_delay_ms, repeat_interval_ms, accelerate_ms, fast_interval_ms;
@@ -42,4 +43,22 @@ void rmgui_spinbox_paint(rmgui_fb_t *, rmgui_font_t *,
     const rmgui_style_resolved_t *, const rmgui_style_ext_resolved_t *,
     rmgui_rect_t, rmgui_rect_t clip, const rmgui_spinbox_t *,
     const rmgui_field_layout_t *, rmgui_field_caret_t);
+
+/** Borrowed paint inputs for an arranged spinbox. Use the same field style and
+ * extension style as for layout, with the layout in target coordinates for drawing. */
+typedef struct {
+    const rmgui_style_resolved_t *field_style;
+    const rmgui_style_ext_resolved_t *style;
+    const rmgui_field_layout_t *layout;
+} rmgui_spinbox_presentation_t;
+
+/** Stage the current field and suffix before recording. Returns 0 on success or on
+ * CPU targets, -1 on error. The field layout must use the UI font. */
+int rmgui_spinbox_prepare(const rmgui_ui_t *ui, const rmgui_spinbox_t *spinbox,
+    const rmgui_spinbox_presentation_t *presentation);
+
+/** Draw the spinbox; its current layout and UI font are required. Returns -1 for
+ * invalid arguments or style, otherwise 0; paint errors latch on the target. */
+int rmgui_spinbox_draw(const rmgui_ui_t *ui, const rmgui_spinbox_t *spinbox,
+    const rmgui_spinbox_presentation_t *presentation, rmgui_rect_t box, rmgui_field_caret_t caret);
 #endif

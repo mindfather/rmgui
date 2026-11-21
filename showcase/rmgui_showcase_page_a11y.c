@@ -120,7 +120,7 @@ static struct {
     rmgui_field_layout_t field_layout;
     rmgui_progress_t progress;
     rmgui_context_menu_t menu;
-    rmgui_window_frame_t window;
+    rmgui_window_frame_view_t window;
     rmgui_model_t model;
     rmgui_model_view_t model_list;
     rmgui_tree_t model_tree;
@@ -187,6 +187,7 @@ static int enter_page(void)
     memcpy(ap.text, initial, sizeof initial);
     ap.field.multiline = 1;
     ap.field.hint = "UTF-8 editor";
+    ap.window.title = sample_names[RMGUI_A11Y_ELEMENT_WINDOW_FRAME];
     ap.target = RMGUI_A11Y_ELEMENT_SLIDER;
     ap.action = RMGUI_A11Y_ACTION_INCREMENT;
     ap.live = RMGUI_A11Y_LIVE_POLITE;
@@ -257,7 +258,7 @@ static int refresh_records(void)
         SHOW(rmgui_a11y_from_progress)(&ap.progress, NULL, &r[8]) != 0 ||
         SHOW(rmgui_a11y_from_context_menu)(&ap.menu, RMGUI_CONTEXT_MENU_ACTION_COPY, sample_names[9], &r[9]) != 0 ||
         SHOW(rmgui_a11y_from_section)(sample_names[10], &r[10]) != 0 ||
-        SHOW(rmgui_a11y_from_window_frame)(&ap.window, sample_names[11], &r[11]) != 0 ||
+        SHOW(rmgui_a11y_from_window_frame)(&ap.window.state, ap.window.title, &r[11]) != 0 ||
         SHOW(rmgui_a11y_from_list_view)(&ap.model_list, 0, sample_names[12], &r[12]) != 0 ||
         SHOW(rmgui_a11y_from_tree)(&ap.model_tree, 0, sample_names[13], &r[13]) != 0 ||
         SHOW(rmgui_a11y_from_table)(&ap.model_table, 0, RMGUI_MODEL_NO_ROW, sample_names[14], &r[14]) != 0)
@@ -388,6 +389,14 @@ static int field_geometry(rmgui_style_resolved_t *style)
         entry_layout(node, style, &ap.field, &ap.field_layout) : -1;
 }
 
+static int window_geometry(rmgui_rect_t box, rmgui_style_resolved_t *style,
+                           rmgui_window_frame_window_t *window)
+{
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, ap.window.state.states, style) != 0)
+        return -1;
+    return showcase_window_arrange(style, box, dpx(140), RMGUI_WINDOW_FRAME_CLOSE, 0, window);
+}
+
 static int perform_action(void)
 {
     static rmgui_a11y_binding_t bindings[ELEMENT_COUNT];
@@ -397,7 +406,7 @@ static int perform_action(void)
     static rmgui_rect_t items[ELEMENT_COUNT];
     void *const objects[ELEMENT_COUNT] = {
         NULL, &ap.button, &ap.choice.state, &ap.slider, &ap.list, &ap.dropdown,
-        &ap.tab, &ap.field, &ap.progress, &ap.menu, NULL, &ap.window,
+        &ap.tab, &ap.field, &ap.progress, &ap.menu, NULL, &ap.window.state,
         &ap.model_list, &ap.model_tree, &ap.model_table,
         widgets_gallery_object(RMGUI_A11Y_ELEMENT_COMBO),
         widgets_gallery_object(RMGUI_A11Y_ELEMENT_DATEPICKER),
@@ -422,9 +431,8 @@ static int perform_action(void)
         resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, 0, &menu_style) != 0 ||
         field_geometry(&field_style) != 0)
         return -1;
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, ap.window.states, &window_style) != 0 ||
-        showcase_window_arrange(&window_style, node_rect(ap.nodes[RMGUI_A11Y_ELEMENT_WINDOW_FRAME]),
-            dpx(140), RMGUI_WINDOW_FRAME_CLOSE, 0, &window) != 0)
+    if (window_geometry(node_rect(ap.nodes[RMGUI_A11Y_ELEMENT_WINDOW_FRAME]),
+                        &window_style, &window) != 0)
         return -1;
     for (unsigned i = 0; i < ELEMENT_COUNT; ++i) {
         items[i] = node_rect(ap.nodes[i]);
@@ -527,15 +535,16 @@ static int page_event(size_t index, int cell, const rmgui_input_t *input)
             }
             break;
         }
-        case RMGUI_A11Y_ELEMENT_CONTEXT_MENU:
-            if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, ap.menu.states, &style) == 0)
-                result = rmgui_context_menu_input(&ap.menu, &style, rect, input);
+        case RMGUI_A11Y_ELEMENT_CONTEXT_MENU: {
+            const rmgui_ui_t ui = {.theme = &g.style, .font_px = SHEET_FONT_PX,
+                .scale_percent = g.scale_percent, .skins = assets_binding()};
+            result = SHOW(rmgui_context_menu_event)(&ui, &ap.menu, rect, input);
             break;
+        }
         case RMGUI_A11Y_ELEMENT_WINDOW_FRAME: {
             rmgui_window_frame_window_t window;
-            if (resolve(RMGUI_STYLE_CLASS_WINDOW, ap.window.states, &style) == 0 &&
-                showcase_window_arrange(&style, rect, dpx(140), RMGUI_WINDOW_FRAME_CLOSE, 0, &window) == 0)
-                result = rmgui_window_frame_input(&ap.window, &window, input);
+            if (window_geometry(rect, &style, &window) == 0)
+                result = SHOW(rmgui_window_frame_event)(&ap.window, &window, input);
             break;
         }
         case RMGUI_A11Y_ELEMENT_SPLITTER:
@@ -707,6 +716,67 @@ static void paint_tree(rmgui_target_t *target, int prepare, const rmgui_layout_s
     }
 }
 
+static rmgui_ui_t specimen_ui(rmgui_target_t *target, rmgui_rect_t clip)
+{
+    return (rmgui_ui_t){
+        .target = target, .font = &g.font, .clip = show_scope_clip(target, clip),
+        .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+        .skins = assets_binding()
+    };
+}
+
+static void paint_field_specimen(rmgui_target_t *target, int prepare,
+                                 const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_style_resolved_t style;
+    int focused = (ap.field.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, ap.field.states, &style) != 0)
+        return;
+    if (g.skin != 0) {
+        paint_entry(target, prepare, node, &style, &ap.field, &ap.field_layout, focused);
+        return;
+    }
+    const rmgui_ui_t ui = specimen_ui(target, node->clip);
+    const rmgui_layout_snapshot_node_t local = {.rect = show_local_rect(target, node->rect)};
+    if (entry_layout(&local, &style, &ap.field, &ap.field_layout) != 0) {
+        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &style);
+        return;
+    }
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_field_prepare)(&ui, &ap.field, &ap.field_layout) != 0) {
+        rmgui_target_refuse(target, "field specimen preparation failed");
+        return;
+    }
+    rmgui_field_caret_t caret = focused && caret_is_visible() ?
+        RMGUI_FIELD_CARET_SHOWN : RMGUI_FIELD_CARET_HIDDEN;
+    if (!prepare && SHOW(rmgui_field_draw)(&ui, &ap.field, &ap.field_layout, local.rect, caret) != 0)
+        rmgui_target_refuse(target, "field specimen draw failed");
+}
+
+static void paint_window_specimen(rmgui_target_t *target, int prepare,
+                                  const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_style_resolved_t style;
+    rmgui_window_frame_window_t window;
+    if (window_geometry(node->rect, &style, &window) != 0)
+        return;
+    if (g.skin != 0) {
+        showcase_rmgui_window_frame_paint(target, prepare, &g.font, &style, &window,
+            node->clip, ap.window.title, &ap.window.state);
+        return;
+    }
+    const rmgui_ui_t ui = specimen_ui(target, node->clip);
+    rmgui_window_frame_window_t local;
+    show_local_window(&local, target, &window);
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_window_frame_prepare)(&ui, &ap.window, &local) != 0) {
+        rmgui_target_refuse(target, "window specimen preparation failed");
+        return;
+    }
+    if (!prepare && SHOW(rmgui_window_frame_draw)(&ui, &ap.window, &local) != 0)
+        rmgui_target_refuse(target, "window specimen draw failed");
+}
+
 static void page_paint(rmgui_target_t *target, int prepare, size_t index,
     const rmgui_layout_snapshot_node_t *node, int cell)
 {
@@ -757,37 +827,27 @@ static void page_paint(rmgui_target_t *target, int prepare, size_t index,
             showcase_rmgui_slider_paint(target, prepare, &style, node->rect, node->clip, &ap.slider, NULL, 0);
         break;
     case RMGUI_A11Y_ELEMENT_FIELD:
-        if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, ap.field.states, &style) == 0)
-            paint_entry(target, prepare, node, &style, &ap.field, &ap.field_layout,
-                (ap.field.states & RMGUI_STYLE_STATE_FOCUSED) != 0);
+        paint_field_specimen(target, prepare, node);
         break;
     case RMGUI_A11Y_ELEMENT_PROGRESS:
         if (resolve(RMGUI_STYLE_CLASS_PROGRESS, 0, &style) == 0)
             showcase_rmgui_progress_paint(target, prepare, &g.font, &style, node->rect, node->clip, &ap.progress, "Completion");
         break;
     case RMGUI_A11Y_ELEMENT_CONTEXT_MENU: {
-        static rmgui_style_resolved_t action_styles[RMGUI_CONTEXT_MENU_ACTION_COUNT];
-        if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, ap.menu.states, &style) != 0)
+        const rmgui_ui_t ui = specimen_ui(target, node->clip);
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_context_menu_prepare)(&ui, &ap.menu) != 0) {
+            rmgui_target_refuse(target, "menu specimen preparation failed");
             break;
-        int valid = 1;
-        for (unsigned i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) {
-            if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU,
-                rmgui_context_menu_states(&ap.menu, i), &action_styles[i]) != 0)
-                valid = 0;
         }
-        if (valid)
-            showcase_rmgui_context_menu_paint(target, prepare, &g.font, &ap.menu, &style,
-                action_styles, node->rect, node->clip);
+        if (!prepare && SHOW(rmgui_context_menu_draw)(&ui, &ap.menu,
+                show_local_rect(target, node->rect)) != 0)
+            rmgui_target_refuse(target, "menu specimen draw failed");
         break;
     }
-    case RMGUI_A11Y_ELEMENT_WINDOW_FRAME: {
-        rmgui_window_frame_window_t window;
-        if (resolve(RMGUI_STYLE_CLASS_WINDOW, ap.window.states, &style) == 0 &&
-            showcase_window_arrange(&style, node->rect, dpx(140), RMGUI_WINDOW_FRAME_CLOSE, 0, &window) == 0)
-            showcase_rmgui_window_frame_paint(target, prepare, &g.font, &style, &window,
-                node->clip, sample_names[sample], &ap.window);
+    case RMGUI_A11Y_ELEMENT_WINDOW_FRAME:
+        paint_window_specimen(target, prepare, node);
         break;
-    }
     case RMGUI_A11Y_ELEMENT_SPLITTER:
     case RMGUI_A11Y_ELEMENT_TOGGLE:
     case RMGUI_A11Y_ELEMENT_SPINBOX:
@@ -819,9 +879,20 @@ static int page_hotspots(void)
     for (unsigned i = 0; i < ELEMENT_COUNT; ++i)
         if (push_hotspot(sample_hotspots[i], sample_names[i], g.page, node_rect(ap.nodes[i])) != 0)
             return -1;
+    rmgui_style_resolved_t style;
+    if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, ap.menu.states, &style) == 0 &&
+        push_hotspot("a11y-menu-copy", "Copy menu command", g.page,
+            rmgui_context_menu_action_rect(&ap.menu, &style,
+                node_rect(ap.nodes[RMGUI_A11Y_ELEMENT_CONTEXT_MENU]),
+                RMGUI_CONTEXT_MENU_ACTION_COPY)) != 0)
+        return -1;
+    rmgui_window_frame_window_t window;
+    if (window_geometry(node_rect(ap.nodes[RMGUI_A11Y_ELEMENT_WINDOW_FRAME]),
+                        &style, &window) == 0 &&
+        push_hotspot("a11y-window-close", "Close specimen window", g.page, window.close_button) != 0)
+        return -1;
     rmgui_a11y_text_range_t range;
     rmgui_a11y_node_t focus;
-    rmgui_style_resolved_t style;
     size_t caret = 0, start = 0, end = 0;
     int text_rc = -1;
     static tree_store_t store;

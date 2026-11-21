@@ -443,7 +443,7 @@ const char *rmgui_showcase_live_line(void)
                    (int)g.check.selected[0],
                    g.density.selected[1] != 0 ? 1 : 0,
                    (int)g.dropdown.selected, (int)g.dropdown.open,
-                   (int)g.list.selected, live_field_text(), g.activations);
+                   (int)g.list.state.selected, live_field_text(), g.activations);
     return g.line;
 }
 

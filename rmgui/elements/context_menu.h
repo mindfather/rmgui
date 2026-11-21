@@ -10,6 +10,7 @@
 #include "input.h"
 #include "style.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef enum {
     RMGUI_CONTEXT_MENU_ACTION_CUT,
@@ -60,5 +61,20 @@ rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
 void rmgui_context_menu_paint_to(rmgui_target_t *, rmgui_font_t *,
     const rmgui_context_menu_t *, const rmgui_style_resolved_t *,
     const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t);
+
+/** Route an event with the current menu metrics. No target or font is needed.
+ * Returns REFUSED without changing the initialized menu if resolution fails. */
+rmgui_input_result_t rmgui_context_menu_event(const rmgui_ui_t *ui,
+    rmgui_context_menu_t *menu, rmgui_rect_t box, const rmgui_input_t *event);
+
+/** Stage the initialized menu's labels before recording; a CPU target or
+ * NULL font needs no staging. Returns 0 on success or -1 on error. */
+int rmgui_context_menu_prepare(const rmgui_ui_t *ui, const rmgui_context_menu_t *menu);
+
+/** Draw the initialized menu and resolve each row from its current state.
+ * A NULL font omits labels. Returns -1 for invalid arguments or style,
+ * otherwise 0; check the target for paint errors. */
+int rmgui_context_menu_draw(const rmgui_ui_t *ui, const rmgui_context_menu_t *menu,
+                            rmgui_rect_t box);
 
 #endif /* RMGUI_CONTEXT_MENU_H */

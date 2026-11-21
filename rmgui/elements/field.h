@@ -14,6 +14,7 @@
 #include "draw_target.h"
 #include "host.h"
 #include "text_shape.h"
+#include "ui_context.h"
 
 typedef struct {
     uint32_t at, removed, inserted, caret, anchor, after_caret, after_anchor;
@@ -142,6 +143,22 @@ void rmgui_field_paint_to(rmgui_target_t *, rmgui_font_t *,
                           const rmgui_style_resolved_t *, rmgui_rect_t,
                           rmgui_rect_t, const rmgui_field_t *,
                           const rmgui_field_layout_t *, rmgui_field_caret_t);
+
+/** Stage the current layout's display runs, including masked text, shaping,
+ * composition and action labels, before recording. The bound field and
+ * caller-owned layout are borrowed; ui->font must match the layout font.
+ * A CPU target only needs preparation for shaped text. Returns 0 or -1 on
+ * error. */
+int rmgui_field_prepare(const rmgui_ui_t *ui, const rmgui_field_t *field,
+                         const rmgui_field_layout_t *layout);
+
+/** Draw a bound field using its current caller-owned layout and device-space
+ * text metrics. The layout and box must share target coordinates, and the
+ * layout font must match ui->font. Caret timing is caller-owned. Returns -1
+ * for invalid arguments or style, otherwise 0; check the target for errors. */
+int rmgui_field_draw(const rmgui_ui_t *ui, const rmgui_field_t *field,
+                      const rmgui_field_layout_t *layout, rmgui_rect_t box,
+                      rmgui_field_caret_t caret);
 
 rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
                                        rmgui_rect_t rect, const rmgui_input_t *in);

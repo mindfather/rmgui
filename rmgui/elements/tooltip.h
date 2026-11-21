@@ -4,6 +4,7 @@
 #include "input.h"
 #include "paint.h"
 #include "style_ext.h"
+#include "ui_context.h"
 
 typedef enum { RMGUI_TOOLTIP_TOP, RMGUI_TOOLTIP_BOTTOM,
     RMGUI_TOOLTIP_LEFT, RMGUI_TOOLTIP_RIGHT } rmgui_tooltip_side_t;
@@ -34,4 +35,25 @@ void rmgui_tooltip_paint_to(rmgui_target_t *,
 void rmgui_tooltip_paint(rmgui_fb_t *, const rmgui_style_ext_resolved_t *,
     const rmgui_tooltip_placement_t *, rmgui_rect_t clip,
     rmgui_tooltip_content_fn, void *user);
+
+/** A zero-initialized tooltip state, its borrowed timing group, and optional content hook.
+ * Keep the view at a stable address while the group references its state. */
+typedef struct {
+    rmgui_tooltip_t state;
+    rmgui_tooltip_group_t *group;
+    rmgui_tooltip_content_fn content;
+    void *user;
+} rmgui_tooltip_view_t;
+
+/** Route one event for the host-supplied anchor. Returns 1 on change, 0 on no change,
+ * or -1 for invalid arguments. Use rmgui_tooltip_step to advance the shared clock. */
+int rmgui_tooltip_event(rmgui_tooltip_view_t *tooltip, rmgui_rect_t anchor,
+    const rmgui_input_t *event);
+
+/** Draw a visible tooltip using a placement from rmgui_tooltip_place and a resolved extension
+ * style. A hidden tooltip returns 0 without using the placement or style.
+ * The host stages any glyphs used by the content hook before recording.
+ * Returns -1 for invalid arguments or style, otherwise 0; paint errors latch on the target. */
+int rmgui_tooltip_draw(const rmgui_ui_t *ui, const rmgui_tooltip_view_t *tooltip,
+    const rmgui_style_ext_resolved_t *style, const rmgui_tooltip_placement_t *placement);
 #endif

@@ -11,6 +11,7 @@
 #include "style.h"
 #include "draw_target.h"
 #include "context_menu.h"
+#include "ui_context.h"
 
 #define RMGUI_TAB_NONE UINT32_MAX
 
@@ -39,6 +40,23 @@ typedef struct {
     size_t pressed;
     uint8_t states;
 } rmgui_tab_t;
+
+/** Borrow an initialized tab model and an optional state->count array of
+ * NUL-terminated labels. A NULL array or entry omits the label. */
+typedef struct {
+    const rmgui_tab_t *state;
+    const char *const *labels;
+} rmgui_tab_view_t;
+
+/** Prepare one tab's label before recording without emitting commands.
+ * Index is an absolute tab index. Returns 0 or -1. */
+int rmgui_tab_prepare(const rmgui_ui_t *ui, const rmgui_tab_view_t *tabs, size_t index);
+
+/** Draw one tab face from the model's current state. The host supplies its
+ * box and owns panel and popup routing. Returns 0 or -1 for invalid arguments
+ * or style; paint errors latch on the target. */
+int rmgui_tab_draw(const rmgui_ui_t *ui, const rmgui_tab_view_t *tabs,
+                   size_t index, rmgui_rect_t box);
 
 int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
                    size_t count, uint64_t *saved_focus, uint8_t *disabled,
@@ -97,6 +115,25 @@ typedef struct {
     rmgui_rect_t bounds, previous, next, list, marker;
     rmgui_context_menu_t menu;
 } rmgui_tab_strip_t;
+
+/** Resolve an authored tab or control style on demand, returning 0 or -1.
+ * A NULL resolver selects the UI theme's TAB and BUTTON classes. */
+typedef int (*rmgui_tab_strip_style_fn)(void *context, rmgui_style_class_t class_id,
+    rmgui_style_states_t states, rmgui_style_resolved_t *out);
+
+/** Prepare the arranged strip's visible labels and controls before recording,
+ * without emitting commands. Use the same optional resolver as for drawing.
+ * Returns 0 or -1 for invalid arguments, style or preparation. */
+int rmgui_tab_strip_prepare(const rmgui_ui_t *ui, const rmgui_tab_strip_t *strip,
+                            rmgui_tab_strip_style_fn resolve, void *context);
+
+/** Draw the arranged strip, excluding its host-routed popup. The optional
+ * resolver supplies styles one at a time without a caller-owned style array.
+ * Returns 0 or -1 for invalid arguments or style; paint errors latch on the target.
+ * A resolver failure does not roll back tabs that were already drawn. */
+int rmgui_tab_strip_draw(const rmgui_ui_t *ui, const rmgui_tab_strip_t *strip,
+                         rmgui_tab_strip_style_fn resolve, void *context);
+
 int rmgui_tab_strip_init(rmgui_tab_strip_t *, rmgui_tab_t *,
     const char *const *labels, const uint8_t *closable, rmgui_rect_t *rects,
     rmgui_rect_t *closes, rmgui_context_menu_item_t *menu_items,

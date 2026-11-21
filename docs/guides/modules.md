@@ -58,6 +58,41 @@ New modules add `modules.d/<name>.mk` (appending to `RMGUI_MODULES` and
 defining `RMGUI_MOD_<name>_SRCS`, `_HEADERS`, `_PRIVATE`, `_DEPS` and, for
 tests, `modules.d/tests/<name>.mk`).
 
+## Typed elements
+
+Use a shared `rmgui_ui_t` for one batch of draws. It borrows the destination,
+damage clip, theme, font, scale and optional skins. The element header declares
+its typed draw API; include `ui.h` for the base button, choice and slider views,
+or `rmgui.h` for all installed modules.
+
+```c
+/* Keep this with the rest of the application's UI state, across frames. */
+rmgui_button_view_t apply = {.label = "Apply"};
+
+/* Route an event to the arranged button, then draw its current state. */
+rmgui_input_result_t result = rmgui_button_event(&apply, box, &event);
+rmgui_ui_t ui = {.target = &target, .font = &font, .clip = damage};
+if (rmgui_button_draw(&ui, &apply, box) != 0) {
+    /* Invalid arguments or style. */
+}
+```
+
+- Use the existing state type directly when it already carries the element's
+  configuration. When a view groups a label, data or style with state, it
+  borrows that data; keep it alive as long as it is used.
+- The host still owns arranged rectangles, text and selection storage, event
+  routing and elapsed time. Indexed widgets and charts borrow data rather
+  than copying it. Docking is an arrangement API; draw the controls it places.
+- Built-in controls take their theme from the context. Widgets with
+  application-registered extension classes still take the relevant resolved
+  styles explicitly. Use the same metrics for layout, input and drawing.
+- Font preparation is separate from painting. For a recorded target, call
+  the relevant `*_prepare` operations before recording commands. Plain CPU
+  text needs no prepare pass; shaped text can require it on either target.
+  Check the target itself for paint errors.
+- The lower-level `*_paint_to` APIs remain available for custom styling and
+  composition.
+
 ### Composed widgets
 
 `combo.h`, `datepicker.h`, `colorpicker.h`, `toast.h` and `richtext.h` are

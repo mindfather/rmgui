@@ -19,8 +19,10 @@ enum {
 static const char *const switch_names[] = {
     "Music", "Aim assist", "Mixed party", "Disabled", "Reduced motion"
 };
+static const char live_tool_label[] = "Live";
+static const char tip_hint[] = "Pointer or focus; press / scroll / Escape cancels";
 static const char *const tool_names[] = {
-    "Play", "Snap", "", "Undo", "Redo", "Save", "Export", "Live"
+    "Play", "Snap", "", "Undo", "Redo", "Save", "Export", live_tool_label
 };
 static const rmgui_context_menu_item_t file_menu[] = {
     {"New session", 1, 0, 0}, {"Reset panes", 2, 0, 0},
@@ -103,7 +105,8 @@ static struct {
     rmgui_splitter_t split, nested;
     rmgui_splitter_pane_t pane_config[2], nested_config[2];
     int sizes[2], work[2], nested_sizes[2], nested_work[2];
-    rmgui_toggle_t switches[5];
+    rmgui_toggle_view_t switches[5];
+    rmgui_style_ext_resolved_t switch_styles[5];
     rmgui_spinbox_t numbers[2];
     rmgui_field_layout_t fields[2];
     char number_text[2][32];
@@ -124,9 +127,8 @@ static struct {
     rmgui_rect_t tab_rects[40], close_rects[40];
     rmgui_context_menu_item_t tab_menu[40];
     rmgui_tooltip_group_t tips;
-    rmgui_tooltip_t tip_states[80];
+    rmgui_tooltip_view_t tip_views[80];
     rmgui_rect_t targets[80];
-    const char *target_names[80];
     size_t target_count;
     rmgui_rect_t board, left, right, upper, lower, switches_rect[5], numbers_rect[2], delay_rect;
     rmgui_rect_t popup_rect;
@@ -261,8 +263,12 @@ static void custom_tool(rmgui_target_t *target, rmgui_font_t *font,
     (void)user;
     rmgui_paint_box_clipped_to(target, rect, clip, style);
     rmgui_paint_text_to(target, font, rect, clip, rect.x + style->padding_x,
-        rect.y + (rect.h - style->line_height) / 2, "Live", 4, style->font_px, style->text);
+        rect.y + (rect.h - style->line_height) / 2, live_tool_label,
+        sizeof live_tool_label - 1, style->font_px, style->text);
 }
+
+static void rich_tip(rmgui_target_t *target, rmgui_rect_t content, rmgui_rect_t clip, void *user);
+
 static int initialize(void)
 {
     invalidate_styles();
@@ -279,11 +285,14 @@ static int initialize(void)
         rmgui_splitter_init(&controls.nested, SHOW(RMGUI_SPLITTER_VERTICAL),
             controls.nested_config, controls.nested_sizes, controls.nested_work, 2, 2, 8, 5, 12, 10) != 0)
         return -1;
-    for (int i = 0; i < 5; ++i)
-        if (SHOW(rmgui_toggle_init)(&controls.switches[i], i == 2 ? SHOW(RMGUI_TOGGLE_MIXED) :
+    for (int i = 0; i < 5; ++i) {
+        controls.switches[i].label = switch_names[i];
+        controls.switches[i].style = &controls.switch_styles[i];
+        if (SHOW(rmgui_toggle_init)(&controls.switches[i].state, i == 2 ? SHOW(RMGUI_TOGGLE_MIXED) :
             i == 0 ? SHOW(RMGUI_TOGGLE_ON) : SHOW(RMGUI_TOGGLE_OFF), i == 2,
             i == 1 ? SHOW(RMGUI_TOGGLE_LABEL_LEFT) : SHOW(RMGUI_TOGGLE_LABEL_RIGHT)) != 0) return -1;
-    controls.switches[3].states = RMGUI_STYLE_STATE_DISABLED;
+    }
+    controls.switches[3].state.states = RMGUI_STYLE_STATE_DISABLED;
     rmgui_spinbox_config_t numeric = {0, 999, 1, 10, 400, 120, 1400, 30, 0};
     if (SHOW(rmgui_spinbox_init)(&controls.numbers[0], controls.number_text[0], 31, &numeric, 42) != 0)
         return -1;
@@ -304,6 +313,10 @@ static int initialize(void)
         SHOW(rmgui_menubar_init)(&controls.menubar, menus, 3, controls.menu_rects, 3) != 0 ||
         SHOW(rmgui_slider_view_init)(&controls.delay, 0, 1000, DEFAULT_DELAY_MS) != 0 ||
         SHOW(rmgui_tooltip_group_init)(&controls.tips, DEFAULT_DELAY_MS, 120, 600) != 0) return -1;
+    for (size_t i = 0; i < NAMES_COUNT(controls.tip_views); ++i) {
+        controls.tip_views[i].group = &controls.tips;
+        controls.tip_views[i].content = rich_tip;
+    }
     for (size_t i = 0; i < 40; ++i) {
         controls.tab_items[i] = (rmgui_tab_item_t){1000 + i, 2000 + i, 0};
         (void)snprintf(controls.tab_text[i], sizeof controls.tab_text[i], "Quest %02u", (unsigned)i + 1);
@@ -321,9 +334,9 @@ static int initialize(void)
 static int add_target(rmgui_rect_t rect, const char *name)
 {
     if (rect.w <= 0 || rect.h <= 0) return 0;
-    if (controls.target_count == 80) return -1;
+    if (controls.target_count == NAMES_COUNT(controls.tip_views)) return -1;
     controls.targets[controls.target_count] = rect;
-    controls.target_names[controls.target_count++] = name;
+    controls.tip_views[controls.target_count++].user = (void *)name;
     return 0;
 }
 static int arrange_control_tree(void)
@@ -434,7 +447,8 @@ static int geometry(void)
             SHOW(rmgui_tab_strip_layout)(&controls.strip, tab_rect) != 0)) return -1;
     if (arrange_control_tree() != 0) return -1;
     controls.target_count = 0;
-    for (int i = 0; i < 5; ++i) if (add_target(controls.switches_rect[i], switch_names[i]) != 0) return -1;
+    for (int i = 0; i < 5; ++i)
+        if (add_target(controls.switches_rect[i], controls.switches[i].label) != 0) return -1;
     for (int i = 0; i < 2; ++i) if (add_target(controls.numbers_rect[i], i ? "Fixed-point speed: type, Enter commits; Escape reverts" : "Integer coins: hold steppers to accelerate") != 0) return -1;
     if (add_target(controls.delay_rect, "Tooltip delay in milliseconds") != 0) return -1;
     for (size_t i = 0; i < controls.toolbar.visible; ++i)
@@ -529,8 +543,9 @@ static int build_controls(int parent)
                 dpx(6), dpx(5), dpx(8), &placement) != 0) return -1;
         controls.tip_placement = placement;
         if (add_overlay(TIP, RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP, placement.rect, 0) != 0) return -1;
-        if (SHOW(rmgui_a11y_from_tooltip)(&controls.tips, &controls.tip_states[controls.hovered],
-                controls.target_names[controls.hovered], &controls.records[11]) != 0 ||
+        const rmgui_tooltip_view_t *tip = &controls.tip_views[controls.hovered];
+        if (SHOW(rmgui_a11y_from_tooltip)(tip->group, &tip->state,
+                tip->user, &controls.records[11]) != 0 ||
             rmgui_layout_set_a11y(&g.kernel, controls.nodes[TIP], &controls.records[11]) != 0) return -1;
     }
     return 0;
@@ -591,13 +606,13 @@ static void command(int value)
             SHOW(rmgui_slider_view_set_value)(&controls.delay, DEFAULT_DELAY_MS))
             controls.tips.delay_ms = DEFAULT_DELAY_MS;
     } else if (value == 4) {
-        controls.rc = SHOW(rmgui_toggle_set)(&controls.switches[0],
-            controls.switches[0].value == RMGUI_TOGGLE_ON ? RMGUI_TOGGLE_OFF : RMGUI_TOGGLE_ON,
+        controls.rc = SHOW(rmgui_toggle_set)(&controls.switches[0].state,
+            controls.switches[0].state.value == RMGUI_TOGGLE_ON ? RMGUI_TOGGLE_OFF : RMGUI_TOGGLE_ON,
             220, controls.reduced);
     } else if (value == 5) controls.rc = SHOW(rmgui_spinbox_action)(&controls.numbers[0], 1, 0);
     else if (value == 6) {
         controls.reduced ^= 1;
-        controls.rc = rmgui_toggle_set(&controls.switches[4],
+        controls.rc = rmgui_toggle_set(&controls.switches[4].state,
             controls.reduced ? RMGUI_TOGGLE_ON : RMGUI_TOGGLE_OFF, 0, 1);
     } else if (value == 7) {
         controls.rc = rmgui_tab_select(&controls.tabs, controls.tabs.count - 1, 0, RMGUI_TAB_FOCUS_KEEP, NULL);
@@ -624,15 +639,17 @@ static int controls_event(size_t index, int cell, const rmgui_input_t *in)
     rmgui_rect_t popup = active_menu() ? node_rect(controls.nodes[POPUP]) : (rmgui_rect_t){0};
     int old_popup = active_menu() != NULL, old_tip = controls.tips.visible;
     for (size_t i = 0; i < controls.target_count; ++i) {
+        rmgui_tooltip_view_t *tip = &controls.tip_views[i];
         rmgui_input_t tooltip_input = *in;
         if (in->kind == RMGUI_INPUT_KIND_FOCUS_IN) {
             size_t focused = cell == BOARD && controls.focus < 8 ? (size_t)controls.focus : SIZE_MAX;
             tooltip_input.kind = i == focused ? RMGUI_INPUT_KIND_FOCUS_IN : RMGUI_INPUT_KIND_FOCUS_OUT;
         }
-        if (SHOW(rmgui_tooltip_input)(&controls.tips, &controls.tip_states[i], controls.targets[i], &tooltip_input) < 0)
+        (void)SHOW(rmgui_tooltip_input);
+        if (SHOW(rmgui_tooltip_event)(tip, controls.targets[i], &tooltip_input) < 0)
             controls.rc = -1;
-        if (SHOW(rmgui_tooltip_visible)(&controls.tips, &controls.tip_states[i]) ||
-            controls.tips.active == &controls.tip_states[i]) controls.hovered = i;
+        if (SHOW(rmgui_tooltip_visible)(tip->group, &tip->state) ||
+            tip->group->active == &tip->state) controls.hovered = i;
     }
     if (cell == VIEWPORT) {
         r = rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, controls.scroll), in);
@@ -675,10 +692,13 @@ static int controls_event(size_t index, int cell, const rmgui_input_t *in)
                 controls.focus = 10;
         }
         int focus = controls.focus;
-        if (focus < 5 && ext_style(SWITCH_STYLE, controls.switches[focus].states, &ext) == 0) {
-            r = SHOW(rmgui_toggle_input)(&controls.switches[focus], &ext,
-                controls.switches_rect[focus], in, controls.reduced);
-            controls.reduced = controls.switches[4].value == RMGUI_TOGGLE_ON;
+        if (focus < 5) {
+            rmgui_toggle_view_t *toggle = &controls.switches[focus];
+            if (ext_style(SWITCH_STYLE, toggle->state.states, &controls.switch_styles[focus]) == 0) {
+                (void)SHOW(rmgui_toggle_input);
+                r = SHOW(rmgui_toggle_event)(toggle, controls.switches_rect[focus], in, controls.reduced);
+                controls.reduced = controls.switches[4].state.value == RMGUI_TOGGLE_ON;
+            } else controls.rc = -1;
         } else if (focus < 7) {
             rmgui_style_resolved_t field;
             int i = focus - 5;
@@ -724,15 +744,21 @@ static int prepare_text(rmgui_target_t *target, const char *text, int px)
 {
     return rmgui_font_prepare_to(&g.font, target, text, strlen(text), px);
 }
+static rmgui_ui_t control_ui(rmgui_target_t *target, rmgui_rect_t clip)
+{
+    return (rmgui_ui_t){.target = target, .font = &g.font, .clip = show_scope_clip(target, clip),
+        .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+        .skins = g.assets.bound ? &g.assets.binding : NULL};
+}
+
 static void rich_tip(rmgui_target_t *target, rmgui_rect_t content,
     rmgui_rect_t clip, void *user)
 {
     const char *text = user;
     rmgui_paint_text_to(target, &g.font, content, clip, content.x, content.y,
         text, strlen(text), body_px(), g.style.colors.text);
-    const char *hint = "Pointer or focus; press / scroll / Escape cancels";
     rmgui_paint_text_to(target, &g.font, content, clip, content.x, content.y + dpx(24),
-        hint, strlen(hint), dpx(12), g.style.colors.text_muted);
+        tip_hint, sizeof tip_hint - 1, dpx(12), g.style.colors.text_muted);
 }
 static void paint_menu(rmgui_target_t *target, int prepare,
     const rmgui_layout_snapshot_node_t *node)
@@ -762,79 +788,111 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, rmgui_rect_t clip
     static rmgui_style_resolved_t styles[8];
     static rmgui_rect_t local_rects[8];
     rmgui_style_resolved_t style;
-    if (prepare) {
-        for (size_t i = 0; i < controls.toolbar.visible; ++i)
-            if (prepare_text(target, tool_names[i], body_px()) != 0) return;
-        if (prepare_text(target, ">Live", body_px()) != 0) controls.rc = -1;
-        return;
-    }
+    const rmgui_ui_t ui = control_ui(target, clip);
+    const rmgui_toolbar_styles_t presentation = {styles, &style};
     if (bar_style(0, &style) != 0) return;
-    rmgui_toolbar_t local = controls.toolbar;
+    const rmgui_toolbar_t *toolbar = &controls.toolbar;
+    int translate = !prepare && target->kind == RMGUI_TARGET_RECORD;
     for (size_t i = 0; i < controls.toolbar.visible; ++i) {
         rmgui_style_states_t state = controls.tools[i].checked ? RMGUI_STYLE_STATE_SELECTED : 0;
         if (controls.toolbar.focus == i && controls.focus == 8) state |= RMGUI_STYLE_STATE_FOCUSED;
         if (controls.toolbar.pressed == i) state |= RMGUI_STYLE_STATE_PRESSED;
         if (bar_style(state, &styles[i]) != 0) return;
-        local_rects[i] = show_local_rect(target, controls.tool_rects[i]);
+        if (translate) local_rects[i] = show_local_rect(target, controls.tool_rects[i]);
     }
-    local.rects = local_rects; local.chevron = show_local_rect(target, local.chevron);
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_toolbar_prepare)(&ui, toolbar, &presentation) != 0) {
+        controls.rc = -1;
+        return;
+    }
+    if (prepare) {
+        for (size_t i = 0; i < toolbar->visible; ++i)
+            if (toolbar->items[i].kind == RMGUI_TOOLBAR_CUSTOM &&
+                prepare_text(target, toolbar->items[i].label, styles[i].font_px) != 0)
+                controls.rc = -1;
+        return;
+    }
+    rmgui_toolbar_t local;
+    if (translate) {
+        local = *toolbar;
+        local.rects = local_rects;
+        local.chevron = show_local_rect(target, local.chevron);
+        toolbar = &local;
+    }
     (void)SHOW(rmgui_toolbar_paint);
-    SHOW(rmgui_toolbar_paint_to)(target, &g.font, &local, styles, &style,
-        show_scope_clip(target, clip));
+    (void)SHOW(rmgui_toolbar_paint_to);
+    if (SHOW(rmgui_toolbar_draw)(&ui, toolbar, &presentation) != 0) controls.rc = -1;
 }
+
+static int tab_bar_style(void *context, rmgui_style_class_t class_id,
+    rmgui_style_states_t states, rmgui_style_resolved_t *style)
+{
+    (void)context;
+    (void)class_id;
+    return bar_style(states, style);
+}
+
 static void paint_tabs(rmgui_target_t *target, int prepare,
     const rmgui_layout_snapshot_node_t *node)
 {
-    static rmgui_style_resolved_t styles[40];
-    static rmgui_rect_t rects[40], closes[40];
-    rmgui_style_resolved_t style;
-    size_t first = controls.tabs.first_visible, count = controls.tabs.visible_count;
-    if (prepare) {
-        for (size_t i = first; i < first + count; ++i)
-            if (prepare_text(target, controls.tab_labels[i], body_px()) != 0) return;
-        if (prepare_text(target, "<>vx", body_px()) != 0) controls.rc = -1;
+    const rmgui_ui_t ui = control_ui(target, node->clip);
+    const rmgui_tab_strip_t *strip = &controls.strip;
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_tab_strip_prepare)(&ui, strip, tab_bar_style, NULL) != 0) {
+        controls.rc = -1;
         return;
     }
-    if (bar_style(0, &style) != 0) return;
-    rmgui_tab_strip_t local = controls.strip;
-    for (size_t i = 0; i < count; ++i) {
-        size_t index = first + i;
-        if (bar_style(rmgui_tab_states(&controls.tabs, index), &styles[index]) != 0) return;
-        rects[i] = show_local_rect(target, controls.tab_rects[i]);
-        closes[i] = show_local_rect(target, controls.close_rects[i]);
+    if (prepare) return;
+    rmgui_tab_strip_t local;
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        static rmgui_rect_t rects[40], closes[40];
+        local = *strip;
+        size_t first = controls.tabs.first_visible, count = controls.tabs.visible_count;
+        for (size_t i = 0; i < count; ++i) {
+            rects[i] = show_local_rect(target, controls.tab_rects[first + i]);
+            closes[i] = show_local_rect(target, controls.close_rects[first + i]);
+        }
+        local.rects = rects; local.closes = closes;
+        local.bounds = show_local_rect(target, local.bounds);
+        local.previous = show_local_rect(target, local.previous);
+        local.next = show_local_rect(target, local.next);
+        local.list = show_local_rect(target, local.list);
+        local.marker = show_local_rect(target, local.marker);
+        strip = &local;
     }
-    local.rects = rects; local.closes = closes;
-    local.bounds = show_local_rect(target, local.bounds);
-    local.previous = show_local_rect(target, local.previous);
-    local.next = show_local_rect(target, local.next);
-    local.list = show_local_rect(target, local.list);
-    local.marker = show_local_rect(target, local.marker);
     (void)SHOW(rmgui_tab_strip_paint);
-    SHOW(rmgui_tab_strip_paint_to)(target, &g.font, &local, styles, &style,
-        show_scope_clip(target, node->clip));
+    (void)SHOW(rmgui_tab_strip_paint_to);
+    if (SHOW(rmgui_tab_strip_draw)(&ui, strip, tab_bar_style, NULL) != 0) controls.rc = -1;
 }
 static void paint_board(rmgui_target_t *target, int prepare,
     const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_ext_resolved_t ext;
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
+    const rmgui_ui_t ui = control_ui(target, clip);
     showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.panel);
     label(target, prepare, controls.left, clip, 0, "PLAYER OPTIONS");
     label(target, prepare, controls.right, clip, 0, "TOOLBAR / drag this pane narrower");
     for (int i = 0; i < 5; ++i) {
+        const rmgui_toggle_view_t *toggle = &controls.switches[i];
+        rmgui_style_ext_resolved_t *style = &controls.switch_styles[i];
         if (controls.switches_rect[i].w <= 0 ||
-            ext_style(SWITCH_STYLE, controls.switches[i].states, &ext) != 0) continue;
-        rmgui_size_t size = SHOW(rmgui_toggle_measure)(&g.font, &ext, switch_names[i]);
-        rmgui_rect_t track = SHOW(rmgui_toggle_track_rect)(&controls.switches[i], &ext, controls.switches_rect[i]);
-        rmgui_rect_t knob = SHOW(rmgui_toggle_knob_rect)(&controls.switches[i], &ext, controls.switches_rect[i]);
-        (void)size; (void)track; (void)knob;
-        if (prepare) {
-            if (prepare_text(target, switch_names[i], body_px()) != 0) return;
-        } else {
+            ext_style(SWITCH_STYLE, toggle->state.states, style) != 0) continue;
+        rmgui_size_t size = SHOW(rmgui_toggle_measure)(&g.font, style, toggle->label);
+        rmgui_rect_t track = SHOW(rmgui_toggle_track_rect)(&toggle->state, style, controls.switches_rect[i]);
+        rmgui_rect_t knob = SHOW(rmgui_toggle_knob_rect)(&toggle->state, style, controls.switches_rect[i]);
+        (void)size; (void)knob;
+        if (track.w <= 0) continue;
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_toggle_prepare)(&ui, toggle) != 0) {
+            controls.rc = -1;
+            return;
+        }
+        if (!prepare) {
             (void)SHOW(rmgui_toggle_paint);
-            SHOW(rmgui_toggle_paint_to)(target, &g.font, &ext,
-                show_local_rect(target, controls.switches_rect[i]), show_scope_clip(target, clip),
-                &controls.switches[i], switch_names[i]);
+            (void)SHOW(rmgui_toggle_paint_to);
+            if (SHOW(rmgui_toggle_draw)(&ui, toggle, show_local_rect(target, controls.switches_rect[i])) != 0)
+                controls.rc = -1;
         }
     }
     for (int i = 0; i < 2; ++i) {
@@ -847,17 +905,24 @@ static void paint_board(rmgui_target_t *target, int prepare,
             0, i ? "Fixed point / step 0.25 / -100..100" : "Integer / step 1 / 0..999 / hold");
         rmgui_spinbox_geometry_t parts;
         if (SHOW(rmgui_spinbox_geometry)(controls.numbers_rect[i], &ext, &parts) != 0) return;
-        if (prepare) {
-            if (prepare_text(target, controls.numbers[i].field.text, body_px()) != 0 ||
-                prepare_text(target, controls.numbers[i].suffix, body_px()) != 0 ||
-                prepare_text(target, "+-…", body_px()) != 0) return;
-        } else {
+        const rmgui_field_layout_t *layout = &controls.fields[i];
+        if (!prepare && target->kind == RMGUI_TARGET_RECORD) {
             static rmgui_field_layout_t local;
-            local = show_local_field(target, &controls.fields[i]);
+            local = show_local_field(target, layout);
+            layout = &local;
+        }
+        const rmgui_spinbox_presentation_t presentation = {&field, &ext, layout};
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_spinbox_prepare)(&ui, &controls.numbers[i], &presentation) != 0) {
+            controls.rc = -1;
+            return;
+        }
+        if (!prepare) {
             (void)SHOW(rmgui_spinbox_paint);
-            SHOW(rmgui_spinbox_paint_to)(target, &g.font, &field, &ext,
-                show_local_rect(target, controls.numbers_rect[i]), show_scope_clip(target, clip),
-                &controls.numbers[i], &local, RMGUI_FIELD_CARET_SHOWN);
+            (void)SHOW(rmgui_spinbox_paint_to);
+            if (SHOW(rmgui_spinbox_draw)(&ui, &controls.numbers[i], &presentation,
+                    show_local_rect(target, controls.numbers_rect[i]), RMGUI_FIELD_CARET_SHOWN) != 0)
+                controls.rc = -1;
         }
     }
     char delay[64];
@@ -865,11 +930,6 @@ static void paint_board(rmgui_target_t *target, int prepare,
     label(target, prepare, (rmgui_rect_t){controls.delay_rect.x, controls.delay_rect.y - dpx(24),
         controls.delay_rect.w, dpx(24)}, clip, 0, delay);
     if (!prepare) {
-        const rmgui_ui_t ui = {
-            .target = target, .clip = show_scope_clip(target, clip),
-            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
-            .skins = g.assets.bound ? &g.assets.binding : NULL
-        };
         (void)SHOW(rmgui_slider_draw)(&ui, &controls.delay,
                                       show_local_rect(target, controls.delay_rect));
     }
@@ -886,10 +946,10 @@ static void paint_board(rmgui_target_t *target, int prepare,
     label(target, prepare, controls.lower, clip, 1, sizes);
     if (!prepare && ext_style(SPLIT_STYLE, controls.split.states, &ext) == 0) {
         (void)SHOW(rmgui_splitter_paint);
-        SHOW(rmgui_splitter_paint_to)(target, &ext, show_local_rect(target, controls.board),
-            show_scope_clip(target, clip), &controls.split);
+        if (SHOW(rmgui_splitter_draw)(&ui, &controls.split, &ext, show_local_rect(target, controls.board)) != 0)
+            controls.rc = -1;
         rmgui_rect_t nested = controls.right; nested.y += dpx(62); nested.h -= dpx(62);
-        rmgui_splitter_paint_to(target, &ext, show_local_rect(target, nested), show_scope_clip(target, clip),
+        SHOW(rmgui_splitter_paint_to)(target, &ext, show_local_rect(target, nested), ui.clip,
             &controls.nested);
     }
 }
@@ -901,19 +961,28 @@ static void controls_paint(rmgui_target_t *target, int prepare, size_t index,
     if (cell == MENU) {
         static rmgui_style_resolved_t styles[3];
         static rmgui_rect_t rects[3];
-        rmgui_menubar_t local = controls.menubar;
+        const rmgui_ui_t ui = control_ui(target, node->clip);
+        const rmgui_menubar_t *menubar = &controls.menubar;
+        int translate = !prepare && target->kind == RMGUI_TARGET_RECORD;
         for (size_t i = 0; i < 3; ++i) {
-            if (prepare) {
-                if (prepare_text(target, menus[i].label, body_px()) != 0) return;
-                continue;
-            }
             if (bar_style(controls.menubar.open == i ? RMGUI_STYLE_STATE_SELECTED : 0, &styles[i]) != 0) return;
-            rects[i] = show_local_rect(target, controls.menu_rects[i]);
+            if (translate) rects[i] = show_local_rect(target, controls.menu_rects[i]);
+        }
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_menubar_prepare)(&ui, menubar, styles) != 0) {
+            controls.rc = -1;
+            return;
         }
         if (!prepare) {
-            local.rects = rects;
+            rmgui_menubar_t local;
+            if (translate) {
+                local = *menubar;
+                local.rects = rects;
+                menubar = &local;
+            }
             (void)SHOW(rmgui_menubar_paint);
-            SHOW(rmgui_menubar_paint_to)(target, &g.font, &local, styles, show_scope_clip(target, node->clip));
+            (void)SHOW(rmgui_menubar_paint_to);
+            if (SHOW(rmgui_menubar_draw)(&ui, menubar, styles) != 0) controls.rc = -1;
         }
     } else if (cell == TABS) paint_tabs(target, prepare, node);
     else if (cell == BOARD) paint_board(target, prepare, node);
@@ -934,18 +1003,19 @@ static void controls_paint(rmgui_target_t *target, int prepare, size_t index,
             rmgui_layout_scroll_state(&g.kernel, controls.scroll), node->clip, &g.style);
     } else if (cell == TIP && controls.hovered < controls.target_count) {
         rmgui_style_ext_resolved_t ext;
-        const char *text = controls.target_names[controls.hovered];
+        const rmgui_tooltip_view_t *tip = &controls.tip_views[controls.hovered];
         if (prepare) {
-            if (prepare_text(target, text, body_px()) != 0 ||
-                prepare_text(target, "Pointer or focus; press / scroll / Escape cancels", dpx(12)) != 0) return;
+            if (prepare_text(target, tip->user, body_px()) != 0 ||
+                prepare_text(target, tip_hint, dpx(12)) != 0) return;
         } else if (ext_style(TIP_STYLE, 0, &ext) == 0) {
+            const rmgui_ui_t ui = control_ui(target, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
             rmgui_tooltip_placement_t placement = controls.tip_placement;
             placement.rect = show_local_rect(target, placement.rect);
             placement.content = show_local_rect(target, placement.content);
             placement.arrow = show_local_rect(target, placement.arrow);
             (void)SHOW(rmgui_tooltip_paint);
-            SHOW(rmgui_tooltip_paint_to)(target, &ext, &placement,
-                show_scope_clip(target, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}), rich_tip, (void *)text);
+            (void)SHOW(rmgui_tooltip_paint_to);
+            if (SHOW(rmgui_tooltip_draw)(&ui, tip, &ext, &placement) != 0) controls.rc = -1;
         }
     }
 }
@@ -954,7 +1024,7 @@ static unsigned controls_advance(uint16_t dt)
     int visible = controls.tips.visible;
     int changed = SHOW(rmgui_tooltip_step)(&controls.tips, dt);
     for (int i = 0; i < 5; ++i)
-        changed |= SHOW(rmgui_toggle_tick)(&controls.switches[i], dt, controls.reduced);
+        changed |= SHOW(rmgui_toggle_tick)(&controls.switches[i].state, dt, controls.reduced);
     for (int i = 0; i < 2; ++i) changed |= SHOW(rmgui_spinbox_step)(&controls.numbers[i], dt);
     if (visible != controls.tips.visible) g.structure_dirty = 1;
     return changed || controls.tips.active || controls.numbers[0].hold || controls.numbers[1].hold ? 1u : 0u;
@@ -966,14 +1036,14 @@ static int controls_hotspots(void)
     (void)snprintf(state, sizeof state,
         "tabs=%zu selected=%zu toolbar=%zu music=%d reduced=%d coins=%d delay=%d tooltip=%u rc=%d",
         controls.tabs.count, controls.tabs.selected, controls.toolbar.visible,
-        controls.switches[0].value, controls.reduced, (int)controls.numbers[0].value,
+        controls.switches[0].state.value, controls.reduced, (int)controls.numbers[0].value,
         (int)controls.delay.state.value, controls.tips.visible, controls.rc);
     if (push_hotspot("controls-state", state, g.page, controls.board) != 0) return -1;
     if (push_hotspot("controls-scroll", "Controls viewport", g.page, node_rect(controls.nodes[VIEWPORT])) != 0) return -1;
     const char *const switches[] = {"controls-music", "controls-aim", "controls-mixed", "controls-disabled", "controls-reduced"};
     for (size_t i = 0; i < 5; ++i)
         if (controls.switches_rect[i].w > 0 &&
-            push_hotspot(switches[i], switch_names[i], g.page, controls.switches_rect[i]) != 0) return -1;
+            push_hotspot(switches[i], controls.switches[i].label, g.page, controls.switches_rect[i]) != 0) return -1;
     for (size_t i = 0; i < 2; ++i)
         if (controls.numbers_rect[i].w > 0 &&
             push_hotspot(i ? "controls-fixed" : "controls-integer", controls.numbers[i].field.text,
@@ -1040,7 +1110,7 @@ void *controls_gallery_object(unsigned kind)
 {
     switch (kind) {
     case RMGUI_A11Y_ELEMENT_SPLITTER: return &controls.split;
-    case RMGUI_A11Y_ELEMENT_TOGGLE: return &controls.switches[0];
+    case RMGUI_A11Y_ELEMENT_TOGGLE: return &controls.switches[0].state;
     case RMGUI_A11Y_ELEMENT_SPINBOX: return &controls.numbers[0];
     case RMGUI_A11Y_ELEMENT_TOOLBAR: return &controls.toolbar;
     case RMGUI_A11Y_ELEMENT_MENUBAR: return &controls.menubar;
@@ -1051,7 +1121,7 @@ int controls_gallery_record(unsigned kind, const char *name, rmgui_a11y_record_t
 {
     switch (kind) {
     case RMGUI_A11Y_ELEMENT_SPLITTER: return SHOW(rmgui_a11y_from_splitter)(&controls.split, 0, name, out);
-    case RMGUI_A11Y_ELEMENT_TOGGLE: return SHOW(rmgui_a11y_from_toggle)(&controls.switches[0], name, out);
+    case RMGUI_A11Y_ELEMENT_TOGGLE: return SHOW(rmgui_a11y_from_toggle)(&controls.switches[0].state, name, out);
     case RMGUI_A11Y_ELEMENT_SPINBOX: return SHOW(rmgui_a11y_from_spinbox)(&controls.numbers[0], name, out);
     case RMGUI_A11Y_ELEMENT_TOOLBAR: return SHOW(rmgui_a11y_from_toolbar)(&controls.toolbar, 0, name, out);
     case RMGUI_A11Y_ELEMENT_MENUBAR: return SHOW(rmgui_a11y_from_menubar)(&controls.menubar, 0, name, out);
@@ -1075,8 +1145,8 @@ rmgui_input_result_t controls_gallery_event(unsigned kind, rmgui_rect_t rect,
     rmgui_style_ext_resolved_t ext;
     if (gallery_geometry(kind, rect) != 0) return r;
     if (kind == RMGUI_A11Y_ELEMENT_SPLITTER) return rmgui_splitter_input(&controls.split, rect, in);
-    if (kind == RMGUI_A11Y_ELEMENT_TOGGLE && ext_style(SWITCH_STYLE, controls.switches[0].states, &ext) == 0)
-        return rmgui_toggle_input(&controls.switches[0], &ext, rect, in, controls.reduced);
+    if (kind == RMGUI_A11Y_ELEMENT_TOGGLE && ext_style(SWITCH_STYLE, controls.switches[0].state.states, &ext) == 0)
+        return rmgui_toggle_input(&controls.switches[0].state, &ext, rect, in, controls.reduced);
     if (kind == RMGUI_A11Y_ELEMENT_SPINBOX) {
         rmgui_style_resolved_t field;
         rmgui_field_metrics_t metrics = {.font = &g.font, .font_px = body_px(),
@@ -1099,10 +1169,14 @@ void controls_gallery_paint(unsigned kind, rmgui_target_t *target, int prepare,
         if (!prepare && ext_style(SPLIT_STYLE, controls.split.states, &ext) == 0)
             rmgui_splitter_paint_to(target, &ext, show_local_rect(target, rect), show_scope_clip(target, clip), &controls.split);
     } else if (kind == RMGUI_A11Y_ELEMENT_TOGGLE) {
-        if (prepare) { if (prepare_text(target, "Music", body_px()) != 0) controls.rc = -1; }
-        else if (ext_style(SWITCH_STYLE, controls.switches[0].states, &ext) == 0)
-            rmgui_toggle_paint_to(target, &g.font, &ext, show_local_rect(target, rect),
-                show_scope_clip(target, clip), &controls.switches[0], "Music");
+        const rmgui_toggle_view_t *toggle = &controls.switches[0];
+        rmgui_style_ext_resolved_t *style = &controls.switch_styles[0];
+        if (ext_style(SWITCH_STYLE, toggle->state.states, style) != 0) return;
+        if (prepare) {
+            const rmgui_ui_t ui = control_ui(target, clip);
+            if (rmgui_toggle_prepare(&ui, toggle) != 0) controls.rc = -1;
+        } else rmgui_toggle_paint_to(target, &g.font, style, show_local_rect(target, rect),
+            show_scope_clip(target, clip), &toggle->state, toggle->label);
     } else if (kind == RMGUI_A11Y_ELEMENT_SPINBOX) {
         rmgui_style_resolved_t field;
         rmgui_field_metrics_t metrics = {.font = &g.font, .font_px = body_px(),

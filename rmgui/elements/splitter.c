@@ -1,6 +1,7 @@
 #include "splitter.h"
 #include <limits.h>
 #include "paint_internal.h"
+#include "ui_internal.h"
 
 static int overlap(const void *a, size_t an, const void *b, size_t bn)
 {
@@ -368,15 +369,15 @@ rmgui_input_result_t rmgui_splitter_input(rmgui_splitter_t *s,
     return result;
 }
 
-void rmgui_splitter_paint_to(rmgui_target_t *target,
+static int paint_splitter(rmgui_target_t *target,
     const rmgui_style_ext_resolved_t *style, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_splitter_t *s)
 {
     const rmgui_style_ext_resolved_property_t *line, *background, *focus;
     int64_t offset = 0;
-    if (target == NULL || style == NULL || !geometry(s, rect)) return;
+    if (target == NULL || style == NULL || !geometry(s, rect)) return -1;
     line = rmgui_style_ext_get_name(style, "line");
-    if (line == NULL || line->kind != RMGUI_STYLE_EXT_COLOR) return;
+    if (line == NULL || line->kind != RMGUI_STYLE_EXT_COLOR) return -1;
     background = rmgui_style_ext_get_name(style, "background");
     focus = rmgui_style_ext_get_name(style, "focus");
     clip = rmgui_rect_intersect(rect, clip);
@@ -393,6 +394,14 @@ void rmgui_splitter_paint_to(rmgui_target_t *target,
             focus && focus->kind == RMGUI_STYLE_EXT_COLOR)
             rmgui__paint_outline_to(target, r, clip, focus->color);
     }
+    return 0;
+}
+
+void rmgui_splitter_paint_to(rmgui_target_t *target,
+    const rmgui_style_ext_resolved_t *style, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_splitter_t *s)
+{
+    (void)paint_splitter(target, style, rect, clip, s);
 }
 
 void rmgui_splitter_paint(rmgui_fb_t *fb,
@@ -401,4 +410,11 @@ void rmgui_splitter_paint(rmgui_fb_t *fb,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_splitter_paint_to(&target, style, rect, clip, s);
+}
+
+int rmgui_splitter_draw(const rmgui_ui_t *ui, const rmgui_splitter_t *splitter,
+    const rmgui_style_ext_resolved_t *style, rmgui_rect_t box)
+{
+    if (!ui) return -1;
+    return paint_splitter(ui->target, style, box, ui->clip, splitter);
 }

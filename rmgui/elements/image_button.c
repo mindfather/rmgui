@@ -2,6 +2,7 @@
 #include "image_button.h"
 
 #include "paint_internal.h"
+#include "ui_internal.h"
 
 static int valid_sheet(const rmgui_fb_t *sheet, unsigned frame_count)
 {
@@ -49,21 +50,23 @@ rmgui_size_t rmgui_image_button_measure(const rmgui_fb_t *sheet,
     return size;
 }
 
-void rmgui_image_button_paint_to(rmgui_target_t *fb, const rmgui_fb_t *sheet,
-                             unsigned frame_count,
-                             const rmgui_style_resolved_t *rs,
-                             rmgui_rect_t rect, rmgui_rect_t clip,
-                             rmgui_style_states_t states)
+static int valid_target(const rmgui_target_t *target, const rmgui_fb_t *sheet)
+{
+    return target != NULL && target->width > 0 && target->height > 0 &&
+        (target->kind != RMGUI_TARGET_CPU ||
+         (target->destination.cpu != NULL && target->destination.cpu != sheet &&
+          target->destination.cpu->pixels != NULL &&
+          target->destination.cpu->pixels != sheet->pixels));
+}
+
+static void paint_frame(rmgui_target_t *fb, const rmgui_fb_t *sheet,
+                        unsigned frame_count, const rmgui_style_resolved_t *rs,
+                        rmgui_rect_t rect, rmgui_rect_t clip, rmgui_style_states_t states)
 {
     int height;
     unsigned frame;
 
-    if (!valid_sheet(sheet, frame_count) || fb == NULL ||
-        (fb->kind == RMGUI_TARGET_CPU &&
-         (fb->destination.cpu == NULL || fb->destination.cpu->pixels == NULL ||
-          fb->destination.cpu == sheet || fb->destination.cpu->pixels == sheet->pixels)) ||
-        fb->width <= 0 || fb->height <= 0 || rect.w <= 0 || rect.h <= 0 ||
-        clip.w <= 0 || clip.h <= 0)
+    if (rect.w <= 0 || rect.h <= 0 || clip.w <= 0 || clip.h <= 0)
         return;
     height = sheet->height / (int)frame_count;
     frame = rmgui_image_button_frame(states, frame_count);
@@ -74,6 +77,16 @@ void rmgui_image_button_paint_to(rmgui_target_t *fb, const rmgui_fb_t *sheet,
     if ((states & RMGUI_STYLE_STATE_DISABLED) && frame_count < 4 && rs != NULL)
         rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip,
                           rs->overlay_disabled);
+}
+
+void rmgui_image_button_paint_to(rmgui_target_t *fb, const rmgui_fb_t *sheet,
+                             unsigned frame_count,
+                             const rmgui_style_resolved_t *rs,
+                             rmgui_rect_t rect, rmgui_rect_t clip,
+                             rmgui_style_states_t states)
+{
+    if (valid_sheet(sheet, frame_count) && valid_target(fb, sheet))
+        paint_frame(fb, sheet, frame_count, rs, rect, clip, states);
 }
 
 void rmgui_image_button_paint(rmgui_fb_t *fb, const rmgui_fb_t *sheet,
@@ -94,4 +107,22 @@ int rmgui_image_button_shape(rmgui_mask_t *mask, const rmgui_fb_t *sheet,
         return -1;
     view = frame_view(sheet, frame_count, 0);
     return rmgui_mask_from_alpha(mask, &view);
+}
+
+int rmgui_image_button_draw(const rmgui_ui_t *ui,
+                            const rmgui_image_button_view_t *button, rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    const rmgui_style_resolved_t *overlay = NULL;
+    if (ui == NULL || button == NULL || !valid_sheet(button->sheet, button->frame_count) ||
+        !valid_target(ui->target, button->sheet))
+        return -1;
+    if ((button->state.states & RMGUI_STYLE_STATE_DISABLED) && button->frame_count < 4) {
+        if (rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_BUTTON, button->state.states, &style) != 0)
+            return -1;
+        overlay = &style;
+    }
+    paint_frame(ui->target, button->sheet, button->frame_count,
+        overlay, box, ui->clip, button->state.states);
+    return 0;
 }

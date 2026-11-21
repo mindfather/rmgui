@@ -3,6 +3,7 @@
 #include "field.h"
 #include "a11y_types.h"
 #include "style_ext.h"
+#include "ui_context.h"
 
 #define RMGUI_COMBO_NONE SIZE_MAX
 typedef enum { RMGUI_COMBO_PREFIX, RMGUI_COMBO_SUBSTRING } rmgui_combo_match_t;
@@ -23,6 +24,24 @@ typedef struct {
     unsigned flags;
     uint8_t open;
 } rmgui_combo_t;
+
+/** A combo and its borrowed, device-resolved field, normal row and active row styles.
+ * Field storage, the entries, match storage and committed text remain caller-owned. */
+typedef struct {
+    rmgui_combo_t state;
+    const rmgui_style_resolved_t *field_style, *row_style, *active_style;
+} rmgui_combo_view_t;
+
+/** Stage the laid-out field, completion suffix and visible popup labels before
+ * recording. CPU targets need no staging. Returns 0 on success or -1 on error. */
+int rmgui_combo_prepare(const rmgui_ui_t *, const rmgui_combo_view_t *,
+    const rmgui_field_layout_t *);
+/** Draw using the explicit field layout and popup box in target coordinates.
+ * Returns -1 for invalid arguments, otherwise 0; paint failures latch on the target. */
+int rmgui_combo_draw(const rmgui_ui_t *, const rmgui_combo_view_t *,
+    rmgui_rect_t row, rmgui_rect_t popup, const rmgui_field_layout_t *,
+    rmgui_field_caret_t);
+
 int rmgui_combo_bind(rmgui_combo_t *, const rmgui_field_t *,
     const char *const *entries, size_t count, size_t *matches, size_t match_capacity,
     char *committed, size_t committed_capacity, size_t visible_rows);

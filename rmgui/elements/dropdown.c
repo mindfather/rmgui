@@ -5,10 +5,12 @@
 #include <string.h>
 
 #include "font.h"
+#include "list_row.h"
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin_internal.h"
 #include "target_font.h"
+#include "ui_internal.h"
 
 enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
 
@@ -555,4 +557,71 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_dropdown_paint_to(&target, font, rs, rect, clip, label);
+}
+
+static int view_option_valid(const rmgui_dropdown_view_t *dropdown, size_t option)
+{
+    return dropdown != NULL && dropdown->state != NULL && option < dropdown->state->count;
+}
+
+static int view_selection_valid(const rmgui_dropdown_view_t *dropdown)
+{
+    return dropdown != NULL && dropdown->state != NULL &&
+           dropdown->state->selected < dropdown->state->count;
+}
+
+static const char *view_label(const rmgui_dropdown_view_t *dropdown, size_t option)
+{
+    return dropdown->labels != NULL ? dropdown->labels[option] : NULL;
+}
+
+int rmgui_dropdown_prepare(const rmgui_ui_t *ui, const rmgui_dropdown_view_t *dropdown)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !view_selection_valid(dropdown))
+        return -1;
+    if (!rmgui__ui_has_record_font(ui))
+        return 0;
+    const char *text = view_label(dropdown, dropdown->state->selected);
+    if (text == NULL || text[0] == '\0')
+        return 0;
+    if (rmgui_style_resolve(rmgui__ui_theme(ui), RMGUI_STYLE_CLASS_DROPDOWN,
+        RMGUI_STYLE_STATE_NORMAL, rmgui__ui_font_px(ui), rmgui__ui_scale(ui), &style) != 0 ||
+        rmgui__ui_prepare_text(ui, text, strlen(text), style.font_px) != 0)
+        return -1;
+    return rmgui__ui_prepare_text(ui, ELLIPSIS, sizeof ELLIPSIS - 1, style.font_px);
+}
+
+int rmgui_dropdown_draw(const rmgui_ui_t *ui, const rmgui_dropdown_view_t *dropdown,
+                         rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !view_selection_valid(dropdown) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_DROPDOWN, dropdown->state->states, &style) != 0)
+        return -1;
+    rmgui_dropdown_paint_to(ui->target, ui->font, &style, box, ui->clip,
+        ui->font != NULL ? view_label(dropdown, dropdown->state->selected) : NULL);
+    return 0;
+}
+
+int rmgui_dropdown_option_prepare(const rmgui_ui_t *ui,
+    const rmgui_dropdown_view_t *dropdown, size_t option)
+{
+    if (!view_option_valid(dropdown, option))
+        return -1;
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_LIST_ROW,
+        RMGUI_STYLE_STATE_NORMAL, view_label(dropdown, option));
+}
+
+int rmgui_dropdown_option_draw(const rmgui_ui_t *ui,
+    const rmgui_dropdown_view_t *dropdown, size_t option, rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !view_option_valid(dropdown, option) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_LIST_ROW,
+            rmgui_dropdown_option_states(dropdown->state, option), &style) != 0)
+        return -1;
+    rmgui_list_row_paint_to(ui->target, ui->font, &style, box, ui->clip,
+        ui->font != NULL ? view_label(dropdown, option) : NULL);
+    return 0;
 }

@@ -1,5 +1,6 @@
 #include "menubar.h"
 #include "paint.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -171,4 +172,32 @@ void rmgui_menubar_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_menubar_paint_to(&target, font, s, styles, clip);
+}
+
+static int menubar_presentation_valid(const rmgui_menubar_t *menubar,
+    const rmgui_style_resolved_t *styles)
+{
+    return menubar && menubar->items && menubar->rects &&
+        menubar->count && menubar->count <= menubar->capacity && styles;
+}
+
+int rmgui_menubar_prepare(const rmgui_ui_t *ui, const rmgui_menubar_t *menubar,
+    const rmgui_style_resolved_t *styles)
+{
+    if (!ui || !ui->target || !menubar_presentation_valid(menubar, styles)) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    for (size_t i = 0; i < menubar->count; ++i) {
+        const char *label = menubar->items[i].label;
+        if (!label || rmgui__ui_prepare_text(ui, label, strlen(label), styles[i].font_px) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+int rmgui_menubar_draw(const rmgui_ui_t *ui, const rmgui_menubar_t *menubar,
+    const rmgui_style_resolved_t *styles)
+{
+    if (!ui || !ui->target || !menubar_presentation_valid(menubar, styles)) return -1;
+    rmgui_menubar_paint_to(ui->target, ui->font, menubar, styles, ui->clip);
+    return 0;
 }

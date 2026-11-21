@@ -160,8 +160,8 @@ void apply_live_disabled(void)
         return;
     *states = (uint8_t)((*states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) | bit);
     if (states == &g.dropdown.states)
-        g.list.states = (uint8_t)((g.list.states &
-                                   ~(unsigned)RMGUI_STYLE_STATE_DISABLED) | bit);
+        g.list.state.states = (uint8_t)((g.list.state.states &
+                                        ~(unsigned)RMGUI_STYLE_STATE_DISABLED) | bit);
 }
 
 /* The panel strip, keeping its selection: each tab names its own panel,
@@ -218,9 +218,9 @@ void reset_live_elements(void)
                                     DROPDOWN_OPTIONS,
                                     g.dropdown.selected < DROPDOWN_OPTIONS
                                         ? g.dropdown.selected : 0);
-    (void)SHOW(rmgui_list_row_init)(&g.list, LIST_ROWS,
-                                    g.list.selected < LIST_ROWS
-                                        ? g.list.selected : 0);
+    g.list.labels = LIST_LABELS;
+    (void)SHOW(rmgui_list_row_init)(&g.list.state, LIST_ROWS,
+                                    g.list.state.selected < LIST_ROWS ? g.list.state.selected : 0);
     (void)SHOW(rmgui_context_menu_init)(&g.menu, MENU_ITEMS,
                                         RMGUI_CONTEXT_MENU_ACTION_COUNT);
     (void)init_strip(&g.live_tab, TAG_CELL, 96u, 1, 0);
@@ -1333,7 +1333,7 @@ rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in)
         break;
     case TARGET_LIST:
         part_rects(ROLE_SPECIMEN, SPEC_LIST_ROW, parts, LIST_ROWS);
-        r = SHOW(rmgui_list_row_input)(&g.list, parts, in);
+        r = SHOW(rmgui_list_row_input)(&g.list.state, parts, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             emit_value("change", "row=%d label=\"%s\"", r.value,
                        LIST_LABELS[r.value]);
@@ -1593,6 +1593,20 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
                                  text);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
+        if (purpose == SPEC_LIST_ROW && g.skin == 0) {
+            const rmgui_ui_t ui = {
+                .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+                .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent
+            };
+            size_t row = (size_t)g.specimen_meta[slot].index;
+            if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+                SHOW(rmgui_list_row_prepare)(&ui, &g.list, row) != 0)
+                break;
+            if (!prepare)
+                (void)SHOW(rmgui_list_row_draw)(&ui, &g.list, row, show_local_rect(target, r));
+            break;
+        }
+        /* The skinned class specimens override the disabled ink after resolution. */
         ((void)SHOW(rmgui_list_row_paint), showcase_rmgui_list_row_paint)(target, prepare, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
@@ -1796,7 +1810,7 @@ static void readout_dropdown(rmgui_target_t *target, int prepare, readout_t *out
             rows[0].w, rows[0].h, rows[1].w, rows[1].h, rows[2].w, rows[2].h);
     readout(target, prepare, out, 1, "selected=%d \"%s\" open=%d", (int)g.dropdown.selected,
             DROPDOWN_LABELS[g.dropdown.selected], (int)g.dropdown.open);
-    readout(target, prepare, out, 1, "list row=%d", (int)g.list.selected);
+    readout(target, prepare, out, 1, "list row=%d", (int)g.list.state.selected);
 }
 
 static void readout_slider(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)

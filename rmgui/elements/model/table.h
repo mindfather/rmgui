@@ -24,4 +24,24 @@ int rmgui_table_input(rmgui_table_t *, rmgui_rect_t,
 int rmgui_table_paint_to(rmgui_target_t *, rmgui_font_t *, rmgui_table_t *,
     const rmgui_model_style_t *body, const rmgui_model_style_t *header,
     rmgui_rect_t, rmgui_rect_t, const rmgui_model_painter_t *);
+
+/** Borrowed, resolved body and header appearance. The body painter is not
+ * used for header labels; header must point to a device-pixel style. */
+typedef struct {
+    rmgui_model_appearance_t body;
+    const rmgui_model_style_t *header;
+} rmgui_table_appearance_t;
+
+/** Prepare visible cells and headers before recording, with the same
+ * column order, scroll and frozen column as drawing. CPU targets do no
+ * work. Updates visible-range counters on the record path. Returns 0 on
+ * success, -1 on error. */
+int rmgui_table_prepare(const rmgui_ui_t *, rmgui_table_t *,
+    const rmgui_table_appearance_t *, rmgui_rect_t viewport);
+
+/** Draw the table in viewport using its resolved appearance. Returns -1
+ * for invalid arguments or model errors, otherwise 0; paint errors latch
+ * on the target. Route input with rmgui_table_input. */
+int rmgui_table_draw(const rmgui_ui_t *, rmgui_table_t *,
+    const rmgui_table_appearance_t *, rmgui_rect_t viewport);
 #endif

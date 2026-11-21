@@ -12,6 +12,7 @@
 #include "rounded.h"
 #include "skin.h"
 #include "target_effects.h"
+#include "ui_internal.h"
 
 #define STRIPE_TILE_PX 8
 
@@ -422,15 +423,13 @@ static void paint_text(rmgui_target_t *fb, rmgui_font_t *font,
                      text, length, rs->font_px, rs->text);
 }
 
-void rmgui_progress_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+static void paint_progress(rmgui_target_t *fb, rmgui_font_t *font,
                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                           rmgui_rect_t clip, const rmgui_progress_t *self,
                           const char *text)
 {
     rmgui_rect_t visible;
     bar_t bar;
-    if (!paint_args_valid(fb, rs, self))
-        return;
     visible = rmgui_rect_intersect(rect, clip);
     visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, fb->width, fb->height});
     if (visible.w <= 0 || visible.h <= 0)
@@ -442,6 +441,15 @@ void rmgui_progress_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     paint_text(fb, font, rs, rect, visible, text);
 }
 
+void rmgui_progress_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const rmgui_progress_t *self,
+                          const char *text)
+{
+    if (paint_args_valid(fb, rs, self))
+        paint_progress(fb, font, rs, rect, clip, self, text);
+}
+
 void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                           rmgui_rect_t clip, const rmgui_progress_t *self,
@@ -449,6 +457,26 @@ void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_progress_paint_to(&target, font, rs, rect, clip, self, text);
+}
+
+int rmgui_progress_prepare(const rmgui_ui_t *ui, const rmgui_progress_t *progress,
+                           const char *text)
+{
+    if (!valid_progress(progress))
+        return -1;
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_PROGRESS, RMGUI_STYLE_STATE_NORMAL, text);
+}
+
+int rmgui_progress_draw(const rmgui_ui_t *ui, const rmgui_progress_t *progress,
+                        rmgui_rect_t box, const char *text)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_PROGRESS, RMGUI_STYLE_STATE_NORMAL, &style) != 0 ||
+        !paint_args_valid(ui->target, &style, progress))
+        return -1;
+    paint_progress(ui->target, ui->font, &style, box, ui->clip, progress, text);
+    return 0;
 }
 
 /* ------------------------------------------------------------------- step */

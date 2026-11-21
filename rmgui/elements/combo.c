@@ -1,6 +1,7 @@
 #include "combo.h"
 #include "list_row.h"
 #include "paint.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -195,6 +196,42 @@ void rmgui_combo_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_combo_paint_to(&target, font, field, normal, active, row, popup, clip, s, layout, caret);
 }
+
+static int view_ready(const rmgui_combo_view_t *view)
+{
+    return view && view->field_style && view->row_style && view->active_style &&
+        ready(&view->state);
+}
+
+int rmgui_combo_prepare(const rmgui_ui_t *ui, const rmgui_combo_view_t *view,
+    const rmgui_field_layout_t *layout)
+{
+    if (!ui || !ui->target || !view_ready(view) || !layout) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    const rmgui_combo_t *s = &view->state;
+    if (rmgui_field_prepare(ui, &s->field, layout)) return -1;
+    if (!s->open) return 0;
+    const char *suffix = rmgui_combo_suggestion(s);
+    if (suffix && rmgui__ui_prepare_text(ui, suffix, strlen(suffix), view->field_style->font_px))
+        return -1;
+    for (size_t i = s->first, n = 0; i < s->match_count && n < s->visible_rows; ++i, ++n) {
+        const rmgui_style_resolved_t *style = i == s->active ? view->active_style : view->row_style;
+        const char *label = s->entries[s->matches[i]];
+        if (rmgui__ui_prepare_text(ui, label, strlen(label), style->font_px)) return -1;
+    }
+    return 0;
+}
+
+int rmgui_combo_draw(const rmgui_ui_t *ui, const rmgui_combo_view_t *view,
+    rmgui_rect_t row, rmgui_rect_t popup, const rmgui_field_layout_t *layout,
+    rmgui_field_caret_t caret)
+{
+    if (!ui || !ui->target || !view_ready(view) || !layout) return -1;
+    rmgui_combo_paint_to(ui->target, ui->font, view->field_style, view->row_style,
+        view->active_style, row, popup, ui->clip, &view->state, layout, caret);
+    return 0;
+}
+
 int rmgui_a11y_from_combo(const rmgui_combo_t *s, const char *name,
     uint64_t active_id, rmgui_a11y_record_t *out)
 {

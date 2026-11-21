@@ -5,6 +5,7 @@
 
 #include "draw.h"
 #include "paint.h"
+#include "ui_internal.h"
 
 #define CHART_ONE_Q16 65536 /* one device px in the aa shapes' Q16 */
 
@@ -39,12 +40,16 @@ static int view_y(const rmgui_chart_view_t *view, rmgui_rect_t rect, int32_t v)
     return (int)y;
 }
 
+static int view_valid(const rmgui_chart_view_t *view)
+{
+    return view != NULL && view->v0 < view->v1 && (int32_t)(view->t1 - view->t0) > 0;
+}
+
 /* A view/rect pair a painter accepts: ascending window on both axes and a
  * non-empty rect. */
 static int view_paintable(const rmgui_chart_view_t *view, rmgui_rect_t rect)
 {
-    return view != NULL && view->v0 < view->v1 &&
-           (int32_t)(view->t1 - view->t0) > 0 && rect.w > 0 && rect.h > 0;
+    return view_valid(view) && rect.w > 0 && rect.h > 0;
 }
 
 /* rs->series[i] with the index held in 0..5 so the read stays in bounds
@@ -74,14 +79,19 @@ static plot_t plot_setup(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t cli
     return p;
 }
 
+static int plot_options_valid(int series_index, unsigned flags)
+{
+    return series_index >= 0 && series_index <= 5 &&
+           (flags & ~(RMGUI_CHART_PLOT_LINE | RMGUI_CHART_PLOT_AREA |
+                      RMGUI_CHART_PLOT_BAND)) == 0;
+}
+
 /* What the plot painters refuse beyond their NULL arguments: an out-of-
  * range series index, unknown flag bits, an empty clip-rect overlap, an
  * empty or inverted view or rect. */
 static int plot_refused(const plot_t *p, int series_index, unsigned flags)
 {
-    return series_index < 0 || series_index > 5 ||
-           (flags & ~(RMGUI_CHART_PLOT_LINE | RMGUI_CHART_PLOT_AREA |
-                      RMGUI_CHART_PLOT_BAND)) != 0 ||
+    return !plot_options_valid(series_index, flags) ||
            p->frame.w <= 0 || p->frame.h <= 0 || !view_paintable(p->view, p->rect);
 }
 
@@ -461,4 +471,81 @@ void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_chart_legend_paint_to(&target, rect, clip, rs, font, font_px, names, name_lens, count);
+}
+
+int rmgui_chart_plot_samples_draw(const rmgui_ui_t *ui,
+                                  const rmgui_chart_plot_samples_view_t *plot,
+                                  rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || plot == NULL || plot->series == NULL ||
+        !view_valid(plot->view) || !plot_options_valid(plot->series_index, plot->flags) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_plot_samples_to(ui->target, rect, ui->clip, plot->view, &style,
+                                plot->series, plot->series_index, plot->flags);
+    return 0;
+}
+
+int rmgui_chart_plot_columns_draw(const rmgui_ui_t *ui,
+                                  const rmgui_chart_plot_columns_view_t *plot,
+                                  rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || plot == NULL ||
+        (plot->columns == NULL && plot->count != 0) ||
+        !view_valid(plot->view) || !plot_options_valid(plot->series_index, plot->flags) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_plot_columns_to(ui->target, rect, ui->clip, plot->view, &style,
+                                plot->columns, plot->count, plot->series_index, plot->flags);
+    return 0;
+}
+
+int rmgui_chart_crosshair_draw(const rmgui_ui_t *ui,
+                               const rmgui_chart_plot_samples_view_t *plot,
+                               size_t index, rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || plot == NULL || !view_valid(plot->view) ||
+        index >= rmgui_chart_series_count(plot->series) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_crosshair_paint_to(ui->target, rect, ui->clip, plot->view, &style,
+                                   plot->series, index, NULL, 0);
+    return 0;
+}
+
+static int legend_valid(const rmgui_chart_legend_view_t *legend)
+{
+    return legend != NULL && legend->count >= 0 &&
+           (legend->count == 0 || (legend->names != NULL && legend->name_lens != NULL));
+}
+
+int rmgui_chart_legend_prepare(const rmgui_ui_t *ui,
+                               const rmgui_chart_legend_view_t *legend)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !legend_valid(legend))
+        return -1;
+    if (!rmgui__ui_has_record_font(ui) || legend->count == 0)
+        return 0;
+    if (rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    for (int i = 0; i < legend->count; ++i)
+        if (rmgui__ui_prepare_text(ui, legend->names[i], legend->name_lens[i], style.font_px) != 0)
+            return -1;
+    return 0;
+}
+
+int rmgui_chart_legend_draw(const rmgui_ui_t *ui, const rmgui_chart_legend_view_t *legend,
+                            rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || !legend_valid(legend) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_legend_paint_to(ui->target, rect, ui->clip, &style, ui->font, style.font_px,
+                                legend->names, legend->name_lens, legend->count);
+    return 0;
 }

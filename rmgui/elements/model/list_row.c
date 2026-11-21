@@ -8,6 +8,8 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin_internal.h"
+#include "model_internal.h"
+#include "ui_internal.h"
 
 int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected)
 {
@@ -88,6 +90,26 @@ rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
     if ((self->states & RMGUI_STYLE_STATE_FOCUSED) != 0 && self->focus == row)
         states |= RMGUI_STYLE_STATE_FOCUSED;
     return states;
+}
+
+int rmgui_list_row_prepare(const rmgui_ui_t *ui,
+    const rmgui_list_row_view_t *view, size_t row)
+{
+    if (!view || row >= view->state.count) return -1;
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_LIST_ROW,
+        rmgui_list_row_states(&view->state, row), view->labels ? view->labels[row] : NULL);
+}
+
+int rmgui_list_row_draw(const rmgui_ui_t *ui,
+    const rmgui_list_row_view_t *view, size_t row, rmgui_rect_t box)
+{
+    rmgui_style_resolved_t style;
+    if (!ui || !ui->target || !view || row >= view->state.count ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_LIST_ROW,
+            rmgui_list_row_states(&view->state, row), &style)) return -1;
+    rmgui_list_row_paint_to(ui->target, ui->font, &style, box, ui->clip,
+        view->labels ? view->labels[row] : NULL);
+    return 0;
 }
 
 static void list_select(rmgui_list_row_t *self, size_t row,
@@ -230,55 +252,111 @@ int rmgui_model_style(const rmgui_style_ext_resolved_t *resolved,
     return 0;
 }
 
+int rmgui__model_cell(const rmgui__model_paint_t *pass,
+    const rmgui_model_view_t *view, const rmgui_model_style_t *style,
+    const rmgui_model_row_t *item, size_t row, size_t column,
+    rmgui_rect_t rect, rmgui_rect_t clip, unsigned parts)
+{
+    const rmgui_model_painter_t *painter = pass->painter;
+    if (rect.w <= 0 || rect.h <= 0) return 0;
+    clip = rmgui_rect_intersect(rect, clip);
+    if (pass->prepare) {
+        if (clip.w <= 0 || clip.h <= 0 || !(parts & RMGUI__MODEL_CONTENT))
+            return 0;
+    } else {
+        rmgui_style_resolved_t face = {0};
+        face.background = view && rmgui_model_is_selected(view, item->id)
+            ? style->selected : (row & 1 ? style->alternate : style->background);
+        face.border = style->border;
+        rmgui_list_row_paint_to(pass->target, pass->font, &face, rect, clip, NULL);
+    }
+    if (parts & RMGUI__MODEL_CONTENT) {
+        rmgui_rect_t content = rmgui_paint_content_box(rect,
+            (rmgui_paint_inset_t){style->padding, style->padding});
+        if (painter && painter->row) {
+            if (pass->prepare)
+                return pass->prepare_content ? pass->prepare_content(painter->user,
+                    pass->prepare, item, row, column, content, clip, style) : 0;
+            painter->row(painter->user, pass->target, pass->font,
+                item, row, column, content, clip, style);
+        } else {
+            if (painter && painter->icon && item->icon && content.h > 0) {
+                int side = content.h < content.w ? content.h : content.w;
+                rmgui_rect_t icon = {content.x, content.y, side, side};
+                if (pass->prepare) {
+                    if (pass->prepare_content && pass->prepare_content(painter->user,
+                        pass->prepare, item, row, column, icon, clip, style)) return -1;
+                } else {
+                    painter->icon(painter->user, pass->target, item->icon, icon, clip);
+                }
+                content.x += side;
+                content.w -= side;
+            }
+            if (pass->prepare)
+                return rmgui__model_overlaps(content, clip)
+                    ? rmgui__ui_prepare_text(pass->prepare, item->text, item->length, style->font_px)
+                    : 0;
+            rmgui_paint_text_to(pass->target, pass->font, content, clip, content.x, content.y,
+                item->text, item->length, style->font_px, style->text);
+        }
+    }
+    if ((parts & RMGUI__MODEL_FOCUS) && view && view->focused && view->focus == item->id)
+        rmgui__paint_outline_to(pass->target, rect, clip, style->focus);
+    return 0;
+}
+
 void rmgui_list_view_cell_to(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_model_view_t *view, const rmgui_model_style_t *style,
     const rmgui_model_row_t *item, size_t row, size_t column,
     rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_model_painter_t *painter)
 {
-    int selected = 0;
-    rmgui_rect_t content;
-    rmgui_style_resolved_t face = {0};
-    if (!target || !view || !style || !item || rect.w <= 0 || rect.h <= 0) return;
-    clip = rmgui_rect_intersect(rect, clip);
-    selected = rmgui_model_is_selected(view, item->id);
-    face.background = selected ? style->selected : (row & 1 ? style->alternate : style->background);
-    face.border = style->border;
-    face.padding_x = face.padding_y = style->padding;
-    face.font_px = style->font_px;
-    face.text = style->text;
-    rmgui_list_row_paint_to(target, font, &face, rect, clip, NULL);
-    content = rmgui_paint_content_box(rect,
-        (rmgui_paint_inset_t){style->padding, style->padding});
-    if (painter && painter->row) {
-        painter->row(painter->user, target, font, item, row, column, content, clip, style);
-    } else {
-        if (painter && painter->icon && item->icon && content.h > 0) {
-            int side = content.h < content.w ? content.h : content.w;
-            painter->icon(painter->user, target, item->icon,
-                (rmgui_rect_t){content.x, content.y, side, side}, clip);
-            content.x += side; content.w -= side;
-        }
-        rmgui_paint_text_to(target, font, content, clip, content.x, content.y,
-            item->text, item->length, style->font_px, style->text);
-    }
-    if (view->focused && view->focus == item->id)
-        rmgui__paint_outline_to(target, rect, clip, style->focus);
+    const rmgui__model_paint_t pass = {.target = target, .font = font, .painter = painter};
+    if (!target || !view || !style || !item) return;
+    (void)rmgui__model_cell(&pass, view, style, item, row, column, rect, clip,
+        RMGUI__MODEL_CONTENT | RMGUI__MODEL_FOCUS);
 }
 
-int rmgui_list_view_paint_to(rmgui_target_t *target, rmgui_font_t *font,
-    rmgui_model_view_t *view, const rmgui_model_style_t *style,
-    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_model_painter_t *painter)
+static int list_render(const rmgui__model_paint_t *pass, rmgui_model_view_t *view,
+    const rmgui_model_style_t *style, rmgui_rect_t rect, rmgui_rect_t clip)
 {
     size_t first, end;
-    if (!target || !style || rmgui_model_visible(view, rect, &first, &end)) return -1;
+    if (!pass->target || !style ||
+        rmgui__model_paint_visible(pass, view, rect, clip, &first, &end)) return -1;
     clip = rmgui_rect_intersect(rect, clip);
     for (size_t i = first; i < end; ++i) {
         rmgui_model_row_t item;
         rmgui_rect_t row;
         if (view->model->get(view->model->user, i, 0, &item) ||
             rmgui_model_row_rect(view, rect, i, &row)) return -1;
-        rmgui_list_view_cell_to(target, font, view, style, &item, i, 0, row, clip, painter);
+        if (rmgui__model_cell(pass, view, style, &item, i, 0, row, clip,
+            RMGUI__MODEL_CONTENT | RMGUI__MODEL_FOCUS)) return -1;
     }
-    return target->kind == RMGUI_TARGET_RECORD &&
-        target->destination.record->status != RMGUI_TARGET_OK ? -1 : 0;
+    return 0;
+}
+
+int rmgui_list_view_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+    rmgui_model_view_t *view, const rmgui_model_style_t *style,
+    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_model_painter_t *painter)
+{
+    const rmgui__model_paint_t pass = {.target = target, .font = font, .painter = painter};
+    return list_render(&pass, view, style, rect, clip) || rmgui__model_paint_status(target) ? -1 : 0;
+}
+
+int rmgui_list_view_prepare(const rmgui_ui_t *ui, rmgui_model_view_t *view,
+    const rmgui_model_appearance_t *appearance, rmgui_rect_t rect)
+{
+    if (!view || !rmgui__model_appearance_valid(ui, appearance)) return -1;
+    if (!rmgui__model_has_preparation(ui, appearance)) return 0;
+    const rmgui__model_paint_t pass = {.target = ui->target, .painter = appearance->painter,
+        .prepare = ui, .prepare_content = appearance->prepare};
+    return list_render(&pass, view, appearance->style, rect, ui->clip);
+}
+
+int rmgui_list_view_draw(const rmgui_ui_t *ui, rmgui_model_view_t *view,
+    const rmgui_model_appearance_t *appearance, rmgui_rect_t rect)
+{
+    if (!view || !rmgui__model_appearance_valid(ui, appearance)) return -1;
+    const rmgui__model_paint_t pass = {.target = ui->target, .font = ui->font,
+        .painter = appearance->painter};
+    return list_render(&pass, view, appearance->style, rect, ui->clip);
 }

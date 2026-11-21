@@ -25,10 +25,10 @@ from your event loop:
    pointer events to the hit control or the one holding capture, and
    keys and text to the focused control. Apply results such as activation
    to your application. See [input, editing and gestures](guides/input.md).
-4. **Resolve style.** Pass the class, current state flags, font size and
-   UI scale to `rmgui_style_resolve`. A press or hover can change the
-   resolved values without changing the rectangle. See
-   [style, skins and recipes](guides/styling.md).
+4. **Style the control.** In current source, put the theme, font and scale in
+   an `rmgui_ui_t` shared across controls. Typed draw calls resolve the style
+   for the current state. The released examples spell out that step with
+   `rmgui_style_resolve`. See [style, skins and recipes](guides/styling.md).
 5. **Paint and track damage.** Repaint the whole framebuffer to start.
    With [retained layout](guides/layout.md), arrange changes to publish
    geometry and damage; clip scene painting to the damage regions. Redraw
@@ -46,9 +46,8 @@ from your event loop:
   a command, a [toggle](contracts/toggle.md) for an on/off setting, a
   [slider](contracts/slider.md) for a bounded value, or a
   [spin box](contracts/spinbox.md) when the value also needs precise typing.
-  For the current source API, see [typed controls](contracts/index.md):
-  buttons, sliders, checkboxes and radios accept arranged boxes and resolve
-  their own paint style.
+  See [typed elements](guides/modules.md) for the common
+  drawing API in current source.
 - **Text and pickers.** Use a [field](contracts/field.md) for editable
   text, a [combo](contracts/combo.md) for a searchable set of choices,
   and a [date](contracts/datepicker.md) or [color picker](contracts/colorpicker.md)

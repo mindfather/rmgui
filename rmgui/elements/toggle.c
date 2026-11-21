@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <string.h>
 #include "paint_internal.h"
+#include "ui_internal.h"
 
 static int destination(rmgui_toggle_value_t value)
 {
@@ -268,17 +269,17 @@ static const rmgui_style_ext_resolved_property_t *color(
     return p && p->kind == RMGUI_STYLE_EXT_COLOR ? p : NULL;
 }
 
-void rmgui_toggle_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+static int paint_toggle(rmgui_target_t *target, rmgui_font_t *font,
     const rmgui_style_ext_resolved_t *style, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_toggle_t *s, const char *label)
 {
     metrics_t m;
     rmgui_rect_t t, k, text_rect;
     const rmgui_style_ext_resolved_property_t *off, *on, *mixed, *thumb, *border, *text, *focus;
-    if (target == NULL || !valid(s) || !metrics(style, &m) || !geometry(rect, &m)) return;
+    if (target == NULL || !valid(s) || !metrics(style, &m) || !geometry(rect, &m)) return -1;
     off = color(style, "off"); on = color(style, "on"); mixed = color(style, "mixed");
     thumb = color(style, "knob"); border = color(style, "border"); text = color(style, "text");
-    if (!off || !on || !mixed || !thumb || !border || !text) return;
+    if (!off || !on || !mixed || !thumb || !border || !text) return -1;
     focus = color(style, "focus");
     clip = rmgui_rect_intersect(rect, clip);
     t = track(s, &m, rect); k = knob(s, &m, rect);
@@ -301,6 +302,14 @@ void rmgui_toggle_paint_to(rmgui_target_t *target, rmgui_font_t *font,
             label, strlen(label), m.font_px, text->color);
     if ((s->states & RMGUI_STYLE_STATE_FOCUSED) && focus)
         rmgui__paint_outline_to(target, rect, clip, focus->color);
+    return 0;
+}
+
+void rmgui_toggle_paint_to(rmgui_target_t *target, rmgui_font_t *font,
+    const rmgui_style_ext_resolved_t *style, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_toggle_t *s, const char *label)
+{
+    (void)paint_toggle(target, font, style, rect, clip, s, label);
 }
 
 void rmgui_toggle_paint(rmgui_fb_t *fb, rmgui_font_t *font,
@@ -309,4 +318,27 @@ void rmgui_toggle_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_toggle_paint_to(&target, font, style, rect, clip, s, label);
+}
+
+rmgui_input_result_t rmgui_toggle_event(rmgui_toggle_view_t *toggle, rmgui_rect_t box,
+    const rmgui_input_t *event, int reduced_motion)
+{
+    return toggle ? rmgui_toggle_input(&toggle->state, toggle->style, box, event, reduced_motion) :
+        (rmgui_input_result_t){0};
+}
+
+int rmgui_toggle_prepare(const rmgui_ui_t *ui, const rmgui_toggle_view_t *toggle)
+{
+    metrics_t m;
+    if (!ui || !ui->target || !toggle) return -1;
+    if (!rmgui__ui_has_record_font(ui) || !toggle->label || !toggle->label[0]) return 0;
+    if (!metrics(toggle->style, &m)) return -1;
+    return rmgui__ui_prepare_text(ui, toggle->label, strlen(toggle->label), m.font_px);
+}
+
+int rmgui_toggle_draw(const rmgui_ui_t *ui, const rmgui_toggle_view_t *toggle, rmgui_rect_t box)
+{
+    if (!ui || !toggle) return -1;
+    return paint_toggle(ui->target, ui->font, toggle->style, box, ui->clip,
+        &toggle->state, toggle->label);
 }

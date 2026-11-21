@@ -7,6 +7,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "ui_context.h"
 
 typedef enum { RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_AXES_BOTH } rmgui_scroll_axes_t;
 
@@ -65,6 +66,12 @@ void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t
 void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
                               rmgui_rect_t clip,
                               const rmgui_style_resolved_t *rs);
+
+/** Draw the arranged scrollbar(s) with the context's theme and skins.
+ * Use the same theme and scale during layout. Returns -1 for a missing
+ * context, target, scroll state or invalid style; paint errors latch on the
+ * target. No font is required. */
+int rmgui_scroll_draw(const rmgui_ui_t *ui, const rmgui_scroll_t *scroll);
 
 int rmgui_scroll_step(rmgui_scroll_t *self, uint16_t dt_ms);
 

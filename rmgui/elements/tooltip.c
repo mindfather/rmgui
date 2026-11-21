@@ -1,6 +1,7 @@
 #include "tooltip.h"
 #include <limits.h>
 #include "paint_internal.h"
+#include "ui_internal.h"
 
 int rmgui_tooltip_group_init(rmgui_tooltip_group_t *g, uint32_t delay,
     uint32_t hide, uint32_t warm)
@@ -145,7 +146,7 @@ int rmgui_tooltip_place(rmgui_rect_t a, rmgui_rect_t b, rmgui_size_t size,
     }
     *out=p; return 0;
 }
-void rmgui_tooltip_paint_to(rmgui_target_t *target,
+static int paint_tooltip(rmgui_target_t *target,
     const rmgui_style_ext_resolved_t *ext, const rmgui_tooltip_placement_t *p,
     rmgui_rect_t clip, rmgui_tooltip_content_fn content, void *user)
 {
@@ -155,7 +156,7 @@ void rmgui_tooltip_paint_to(rmgui_target_t *target,
     rmgui_style_resolved_t style={0};
     if (!target || !p || !bg || !border || !width || bg->kind != RMGUI_STYLE_EXT_COLOR ||
         border->kind != RMGUI_STYLE_EXT_COLOR || width->kind != RMGUI_STYLE_EXT_LENGTH ||
-        width->integer < 0) return;
+        width->integer < 0) return -1;
     style.background=bg->color; style.border=border->color; style.border_width=width->integer;
     rmgui_paint_box_clipped_to(target,p->rect,clip,&style);
     /* Each arrow band is disjoint, so translucent colours blend once. */
@@ -168,6 +169,14 @@ void rmgui_tooltip_paint_to(rmgui_target_t *target,
                 p->arrow.h-2*inset,clip,bg->color);
     }
     if (content) content(target,p->content,rmgui_rect_intersect(p->content,clip),user);
+    return 0;
+}
+
+void rmgui_tooltip_paint_to(rmgui_target_t *target,
+    const rmgui_style_ext_resolved_t *ext, const rmgui_tooltip_placement_t *p,
+    rmgui_rect_t clip, rmgui_tooltip_content_fn content, void *user)
+{
+    (void)paint_tooltip(target, ext, p, clip, content, user);
 }
 void rmgui_tooltip_paint(rmgui_fb_t *fb, const rmgui_style_ext_resolved_t *ext,
     const rmgui_tooltip_placement_t *p, rmgui_rect_t clip,
@@ -175,4 +184,21 @@ void rmgui_tooltip_paint(rmgui_fb_t *fb, const rmgui_style_ext_resolved_t *ext,
 {
     rmgui_target_t target=rmgui_target_cpu(fb);
     rmgui_tooltip_paint_to(&target,ext,p,clip,content,user);
+}
+
+int rmgui_tooltip_event(rmgui_tooltip_view_t *tooltip, rmgui_rect_t anchor,
+    const rmgui_input_t *event)
+{
+    if (!tooltip) return -1;
+    return rmgui_tooltip_input(tooltip->group, &tooltip->state, anchor, event);
+}
+
+int rmgui_tooltip_draw(const rmgui_ui_t *ui, const rmgui_tooltip_view_t *tooltip,
+    const rmgui_style_ext_resolved_t *style, const rmgui_tooltip_placement_t *placement)
+{
+    if (!ui || !ui->target || !tooltip || !tooltip->group) return -1;
+    if (!rmgui_tooltip_visible(tooltip->group, &tooltip->state)) return 0;
+    if (!placement || !valid_rect(placement->rect) || placement->side < RMGUI_TOOLTIP_TOP ||
+        placement->side > RMGUI_TOOLTIP_RIGHT) return -1;
+    return paint_tooltip(ui->target, style, placement, ui->clip, tooltip->content, tooltip->user);
 }

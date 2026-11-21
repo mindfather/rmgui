@@ -1,8 +1,11 @@
 #include "toast.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
+
+static const char close_label[] = "x";
 
 static int ready(const rmgui_toast_t *s)
 {
@@ -191,7 +194,7 @@ void rmgui_toast_paint_to(rmgui_target_t *target, rmgui_font_t *font,
             rect.y+style->padding_y, item->text, strlen(item->text), style->font_px, style->text);
         rmgui_rect_t close = {rect.x+rect.w-rect.h, rect.y, rect.h, rect.h};
         rmgui_paint_text_to(target, font, close, clip, close.x+style->padding_x,
-            close.y+style->padding_y, "x", 1, style->font_px, style->text);
+            close.y+style->padding_y, close_label, sizeof close_label - 1, style->font_px, style->text);
         if (item->action) {
             rmgui_rect_t action = {close.x-2*rect.h, rect.y, 2*rect.h, rect.h};
             rmgui_paint_text_to(target, font, action, clip, action.x+style->padding_x,
@@ -205,6 +208,33 @@ void rmgui_toast_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_toast_paint_to(&target, font, styles, clip, s);
 }
+
+int rmgui_toast_prepare(const rmgui_ui_t *ui, const rmgui_toast_t *s,
+    const rmgui_style_resolved_t styles[4])
+{
+    if (!ui || !ui->target || !ready(s) || !styles) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    size_t count = visible(s);
+    for (size_t i = 0; i < count; ++i) {
+        const rmgui_toast_item_t *item = &s->items[i];
+        if (!item->placed) continue;
+        int px = styles[item->severity].font_px;
+        if (rmgui__ui_prepare_text(ui, item->text, strlen(item->text), px) ||
+            rmgui__ui_prepare_text(ui, close_label, sizeof close_label - 1, px) ||
+            (item->action && rmgui__ui_prepare_text(ui, item->action, strlen(item->action), px)))
+            return -1;
+    }
+    return 0;
+}
+
+int rmgui_toast_draw(const rmgui_ui_t *ui, const rmgui_toast_t *s,
+    const rmgui_style_resolved_t styles[4])
+{
+    if (!ui || !ui->target || !ready(s) || !styles) return -1;
+    rmgui_toast_paint_to(ui->target, ui->font, styles, ui->clip, s);
+    return 0;
+}
+
 int rmgui_a11y_from_toast(const rmgui_toast_t *s, size_t i, rmgui_a11y_record_t *out)
 {
     rmgui_a11y_record_t r = {0};

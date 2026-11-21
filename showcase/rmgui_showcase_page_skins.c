@@ -441,6 +441,35 @@ static void sk_paint_form(rmgui_target_t *target, int prepare, int skinned, rmgu
 }
 
 __attribute__((noinline))
+static void sk_paint_plain_tabs(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
+{
+    static uint8_t disabled[SK_TABS];
+    static const rmgui_tab_t state = {
+        .disabled = disabled, .count = SK_TABS, .selected = 1, .visible_count = SK_TABS,
+        .hover = 2, .pressed = RMGUI_TAB_NONE
+    };
+    static const rmgui_tab_view_t tabs = {.state = &state, .labels = SK_TAB_LABELS};
+    static const rmgui_section_t section = {.align = RMGUI_SECTION_TITLE_START};
+    const rmgui_ui_t ui = {
+        .target = target, .font = &g.font, .clip = show_scope_clip(target, clip),
+        .theme = &sk_plain, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent
+    };
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_section_prepare)(&ui, &section) != 0)
+        return;
+    if (!prepare && SHOW(rmgui_section_draw)(&ui, &section,
+                                            show_local_rect(target, sk_at(sk_geo.panel))) != 0)
+        return;
+    for (size_t i = 0; i < SK_TABS; ++i) {
+        if ((prepare || target->kind == RMGUI_TARGET_CPU) && SHOW(rmgui_tab_prepare)(&ui, &tabs, i) != 0)
+            return;
+        if (!prepare && SHOW(rmgui_tab_draw)(&ui, &tabs, i,
+                                            show_local_rect(target, sk_at(sk_geo.tab[i]))) != 0)
+            return;
+    }
+}
+
+__attribute__((noinline))
 static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
 {
     static const unsigned states[SK_TABS] = {0, RMGUI_STYLE_STATE_SELECTED,
@@ -449,14 +478,16 @@ static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgu
     rmgui_rect_t panel = sk_at(sk_geo.panel);
     int i;
 
-    if (skinned) {
-        if (sk_resolve(1, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0)
-            (void)((void)SHOW(rmgui_skin_paint), showcase_rmgui_skin_paint)(target, prepare, &rs, RMGUI_SKIN_TARGET_PANEL,
-                                         RMGUI_SKIN_PART_FACE, 0, panel, clip, panel.x,
-                                         panel.y);
-    } else if (sk_resolve(0, RMGUI_STYLE_CLASS_TEXT_FIELD, 0, g.scale_percent, &rs) == 0) {
-        showcase_rmgui_paint_box_clipped(target, prepare, panel, clip, &rs);
+    if (!skinned) {
+        sk_paint_plain_tabs(target, prepare, clip);
+        if (sk_resolve(0, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0)
+            showcase_rmgui_tab_paint_shelf(target, prepare, &rs, sk_at(sk_geo.tabs), clip, sk_at(sk_geo.tab[1]));
+        return;
     }
+    if (sk_resolve(1, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0)
+        (void)((void)SHOW(rmgui_skin_paint), showcase_rmgui_skin_paint)(target, prepare, &rs, RMGUI_SKIN_TARGET_PANEL,
+                                     RMGUI_SKIN_PART_FACE, 0, panel, clip, panel.x,
+                                     panel.y);
     if (sk_resolve(skinned, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0 &&
         showcase_tabs_segmented(&rs)) {
         rmgui_rect_t bar = sk_at(sk_geo.tabs);
@@ -468,8 +499,6 @@ static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgu
             showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, sk_at(sk_geo.tab[i]), clip,
                 SK_TAB_LABELS[i], i == 0 ? RMGUI_TAB_SEGMENT_FIRST :
                 i + 1 == SK_TABS ? RMGUI_TAB_SEGMENT_LAST : RMGUI_TAB_SEGMENT_MIDDLE);
-    if (!skinned && sk_resolve(0, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0)
-        showcase_rmgui_tab_paint_shelf(target, prepare, &rs, sk_at(sk_geo.tabs), clip, sk_at(sk_geo.tab[1]));
 }
 
 __attribute__((noinline))

@@ -79,6 +79,14 @@ show x-a11y-menu --size 1600x2600 --page "$a11y_page" \
 receipt_has "$f" 1 'HOT hotspot=a11y-readout .* label="target=5 action=6 rc=0 .* dropdown=1 ' ||
     fail "accessibility: SHOW_MENU did not open the real dropdown"
 
+f=$out/x-a11y-specimen-actions.txt
+show x-a11y-specimen-actions --size 1600x2600 --page "$a11y_page" \
+    --click a11y-menu-copy --receipt --click a11y-window-close --receipt ||
+    fail "accessibility: specimen actions refused"
+receipt_has "$f" 1 'target=accessibility result=ACTION' &&
+receipt_has "$f" 2 'target=accessibility result=ACTION' ||
+    fail "accessibility: clicking the menu row or window close did not activate it"
+
 # Every gallery selection is applied to a real attached semantic record;
 # the displayed names, not coverage-only calls, produce the enum receipt.
 set -- --size 1180x1200 --page "$a11y_page" --receipt

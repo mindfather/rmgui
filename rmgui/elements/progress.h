@@ -7,6 +7,7 @@
 #include "geom.h"
 #include "style.h"
 #include "draw_target.h"
+#include "ui_context.h"
 
 typedef enum { RMGUI_PROGRESS_DETERMINATE,
                RMGUI_PROGRESS_INDETERMINATE } rmgui_progress_mode_t;
@@ -21,6 +22,19 @@ typedef struct {
     uint16_t phase_ms, stripe_phase_ms;
     uint8_t mode, orientation, reduced_motion;
 } rmgui_progress_t;
+
+/** Prepare the optional NUL-terminated display text before recording. The
+ * retained label remains the accessibility name. Emits no commands; returns
+ * 0 or -1 for invalid arguments, style or preparation. */
+int rmgui_progress_prepare(const rmgui_ui_t *ui, const rmgui_progress_t *progress,
+                           const char *text);
+
+/** Draw the current bar with optional NUL-terminated display text. Does not
+ * advance animation. Returns 0 or -1 for invalid arguments or style; paint
+ * errors latch on the target. */
+int rmgui_progress_draw(const rmgui_ui_t *ui, const rmgui_progress_t *progress,
+                        rmgui_rect_t box, const char *text);
+
 typedef struct {
     uint32_t minimum, maximum, value;
     const char *label;

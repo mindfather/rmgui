@@ -19,6 +19,7 @@
 #include "target_font.h"
 #include "target_scroll.h"
 #include "target_effects.h"
+#include "ui_internal.h"
 
 #define NO_ROW UINT32_MAX
 #define ROW_NONE UINT16_MAX
@@ -1550,6 +1551,12 @@ static void paint_row(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_
     }
 }
 
+static uint32_t preedit_byte(const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                             const rmgui_field_row_t *row)
+{
+    return display_byte(layout, self->caret < row->end ? self->caret : row->end);
+}
+
 /* Preedit occupies the insertion column without mutating committed text or
  * its wrap cache. The suffix on this row moves right; clipping bounds the
  * transient IME run until TEXT commits and reflows it. */
@@ -1559,7 +1566,7 @@ static void paint_preedit_row(rmgui_target_t *fb, rmgui_font_t *font,
                               unsigned index, rmgui_rect_t clip)
 {
     const rmgui_field_row_t *row = &layout->row[index - layout->base];
-    uint32_t at = display_byte(layout, self->caret < row->end ? self->caret : row->end);
+    uint32_t at = preedit_byte(self, layout, row);
     uint32_t start = display_byte(layout, row->start), end = display_byte(layout, row->end);
     const char *preedit = display_preedit(self, layout);
     size_t length = display_preedit_length(self, layout);
@@ -1583,17 +1590,26 @@ static void paint_preedit_row(rmgui_target_t *fb, rmgui_font_t *font,
     rmgui_font_draw_to(font, fb, clip, x + width, y, layout->text + at, end - at, px, rs->text);
 }
 
+static rmgui_text_shaped_t shaped_rows(const rmgui_field_layout_t *layout,
+                                       unsigned first, unsigned end)
+{
+    const rmgui_text_shaped_line_t *lines = layout->shaped.lines;
+    size_t start = lines[first].first;
+    rmgui_text_shaped_t row = layout->shaped;
+    if (row.glyphs != NULL) row.glyphs += start;
+    row.glyph_count = lines[end - 1u].first + lines[end - 1u].count - start;
+    return row;
+}
+
 static void paint_shaped_row(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                             const rmgui_field_t *self, const rmgui_field_layout_t *layout,
                             unsigned index, rmgui_rect_t clip)
 {
     const rmgui_text_shaped_line_t *line = &layout->shaped.lines[index];
-    rmgui_text_shaped_t row = layout->shaped;
+    rmgui_text_shaped_t row = shaped_rows(layout, index, index + 1u);
     int x = layout->content.x;
     int y = layout->content.y + (int)(index - layout->first) * layout->metrics.line_height;
     int preedit = self->preedit_length != 0 && index == layout->caret_row;
-    row.glyphs += line->first;
-    row.glyph_count = line->count;
     if (preedit) {
         int at = x + layout->caret_x, width = layout->shaped_aux.width;
         rmgui_rect_t left = rmgui_rect_intersect(clip,
@@ -2016,6 +2032,18 @@ static void paint_actions(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_st
     }
 }
 
+static int shows_hint(const rmgui_field_t *self)
+{
+    return self->length == 0 && self->hint != NULL && self->preedit_length == 0;
+}
+
+static unsigned visible_end(const rmgui_field_layout_t *layout)
+{
+    unsigned end = (unsigned)layout->first + layout->visible;
+    unsigned retained_end = (unsigned)layout->base + layout->count;
+    return end < retained_end ? end : retained_end;
+}
+
 /* rmgui_field_paint, animating the rows `glyphs` (when not NULL) touches. */
 static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
@@ -2043,7 +2071,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
     if (self->text_options != NULL || self->mask.codepoint != 0) glyphs = NULL;
-    if (self->length == 0 && self->hint != NULL && self->preedit_length == 0) {
+    if (shows_hint(self)) {
         if (self->text_options != NULL) {
             if (layout->shaped_aux.length != 0)
                 rmgui_text_shape_draw_to(&layout->shaped_aux, fb, text_clip,
@@ -2051,8 +2079,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
         } else rmgui_font_draw_to(font, fb, text_clip, layout->content.x, layout->content.y,
             self->hint, strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
     }
-    end = (unsigned)layout->first + layout->visible;
-    if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
+    end = visible_end(layout);
     for (index = layout->first; index < end; ++index) {
         if (self->text_options != NULL)
             paint_shaped_row(fb, rs, self, layout, index, text_clip);
@@ -2095,6 +2122,104 @@ void rmgui_field_paint_to(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_st
                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
 {
     field_paint(fb, font, rs, rect, clip, self, layout, caret, NULL, RMGUI_FIELD_GLYPHS_WIPE);
+}
+
+static int field_ready(const rmgui_ui_t *ui, const rmgui_field_t *self,
+                       const rmgui_field_layout_t *layout)
+{
+    if (self->text == NULL || !layout_current(layout, self) ||
+        ui->font == NULL || ui->font != layout->metrics.font)
+        return 0;
+    if (self->mask.codepoint == 0)
+        return 1;
+    /* Do not stage a retained run unless it came from the masked display. */
+    if (layout->mask_bytes == 0 || layout->text != self->mask.utf8)
+        return 0;
+    if (self->text_options == NULL)
+        return 1;
+    if (layout->shaped.text != layout->text)
+        return 0;
+    if (self->preedit_length != 0)
+        return layout->shaped_aux.text == display_preedit(self, layout);
+    return !shows_hint(self) || layout->shaped_aux.length == 0 ||
+           layout->shaped_aux.text == self->hint;
+}
+
+static int prepare_shaped(const rmgui_ui_t *ui, const rmgui_field_t *self,
+                           const rmgui_field_layout_t *layout, unsigned end)
+{
+    if (((shows_hint(self) && layout->shaped_aux.length != 0) ||
+         (self->preedit_length != 0 && layout->caret_row >= layout->first &&
+          layout->caret_row < end)) &&
+        rmgui_text_shape_prepare_to(&layout->shaped_aux, ui->target) != 0)
+        return -1;
+    if (layout->first >= end)
+        return 0;
+    rmgui_text_shaped_t visible = shaped_rows(layout, layout->first, end);
+    return rmgui_text_shape_prepare_to(&visible, ui->target);
+}
+
+static int prepare_row(const rmgui_ui_t *ui, const rmgui_field_t *self,
+                        const rmgui_field_layout_t *layout, unsigned index)
+{
+    const rmgui_field_row_t *row = &layout->row[index - layout->base];
+    uint32_t from = display_byte(layout, row->start), to = display_byte(layout, row->end);
+    int px = layout->metrics.font_px;
+    if (self->preedit_length != 0 && index == layout->caret_row) {
+        uint32_t at = preedit_byte(self, layout, row);
+        if (rmgui__ui_prepare_text(ui, layout->text + from, at - from, px) != 0 ||
+            rmgui__ui_prepare_text(ui, display_preedit(self, layout),
+                                   display_preedit_length(self, layout), px) != 0)
+            return -1;
+        from = at;
+    }
+    return rmgui__ui_prepare_text(ui, layout->text + from, to - from, px);
+}
+
+int rmgui_field_prepare(const rmgui_ui_t *ui, const rmgui_field_t *field,
+                         const rmgui_field_layout_t *layout)
+{
+    if (ui == NULL || ui->target == NULL || field == NULL || layout == NULL)
+        return -1;
+    int cpu = ui->target->kind == RMGUI_TARGET_CPU;
+    if (cpu && field->text_options == NULL)
+        return 0;
+    if (!field_ready(ui, field, layout) || !actions_valid(field->actions))
+        return -1;
+    int px = layout->metrics.font_px;
+    if (!cpu && field->actions != NULL) {
+        for (unsigned i = 0; i < field->actions->count; ++i) {
+            if (layout->action[i].w <= 0 || layout->action[i].h <= 0) continue;
+            const char *label = field->actions->action[i].label;
+            if (rmgui__ui_prepare_text(ui, label, strlen(label), px) != 0)
+                return -1;
+        }
+    }
+    if (layout->content.w <= 0 || layout->content.h <= 0)
+        return 0;
+    if (field->text_options != NULL)
+        return prepare_shaped(ui, field, layout, visible_end(layout));
+    if (shows_hint(field) && rmgui__ui_prepare_text(ui, field->hint, strlen(field->hint), px) != 0)
+        return -1;
+    unsigned end = visible_end(layout);
+    for (unsigned index = layout->first; index < end; ++index)
+        if (prepare_row(ui, field, layout, index) != 0)
+            return -1;
+    return 0;
+}
+
+int rmgui_field_draw(const rmgui_ui_t *ui, const rmgui_field_t *field,
+                      const rmgui_field_layout_t *layout, rmgui_rect_t box,
+                      rmgui_field_caret_t caret)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || field == NULL || layout == NULL ||
+        (caret != RMGUI_FIELD_CARET_HIDDEN && caret != RMGUI_FIELD_CARET_SHOWN) ||
+        !field_ready(ui, field, layout) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_TEXT_FIELD, field->states, &style) != 0)
+        return -1;
+    rmgui_field_paint_to(ui->target, ui->font, &style, box, ui->clip, field, layout, caret);
+    return 0;
 }
 
 void rmgui_field_glyphs_paint_to(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,

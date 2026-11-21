@@ -118,37 +118,62 @@ int rmgui_tree_input(rmgui_tree_t *tree, rmgui_rect_t rect,
     }
     return rmgui_model_input(&tree->view, rect, in, NULL, out);
 }
-int rmgui_tree_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_tree_t *tree,
-    const rmgui_model_style_t *style, rmgui_rect_t rect, rmgui_rect_t clip,
-    const rmgui_model_painter_t *painter)
+static int tree_render(const rmgui__model_paint_t *pass, rmgui_tree_t *tree,
+    const rmgui_model_style_t *style, rmgui_rect_t rect, rmgui_rect_t clip)
 {
     size_t first, end;
-    if (!target || !tree || !style || rmgui_model_visible(&tree->view, rect, &first, &end)) return -1;
+    if (!pass->target || !tree || !style ||
+        rmgui__model_paint_visible(pass, &tree->view, rect, clip, &first, &end)) return -1;
     clip = rmgui_rect_intersect(rect, clip);
     for (size_t i = first; i < end; ++i) {
-        rmgui_model_row_t item, blank;
+        rmgui_model_row_t item;
         rmgui_rect_t row, content, mark;
-        rmgui_model_view_t unfocused = tree->view;
         int offset;
         if (tree->view.model->get(tree->view.model->user, i, 0, &item) ||
             rmgui_model_row_rect(&tree->view, rect, i, &row) ||
             tree_offset(tree, item.depth, &offset)) return -1;
-        blank = item; blank.text = NULL; blank.length = 0; blank.icon = 0;
-        rmgui_list_view_cell_to(target, font, &tree->view, style, &blank, i, 0, row, clip, NULL);
+        if (!pass->prepare && rmgui__model_cell(pass, &tree->view, style,
+            &item, i, 0, row, clip, RMGUI__MODEL_FOCUS)) return -1;
         if (offset >= row.w) continue;
         content = row; content.x += offset; content.w -= offset;
-        unfocused.focused = 0;
-        rmgui_list_view_cell_to(target, font, &unfocused, style, &item, i, 0, content, clip, painter);
-        if (!item.has_children) continue;
+        if (rmgui__model_cell(pass, &tree->view, style, &item, i, 0, content,
+            clip, RMGUI__MODEL_CONTENT)) return -1;
+        if (pass->prepare || !item.has_children) continue;
         mark = (rmgui_rect_t){content.x - tree->indent + tree->indent / 4,
             row.y + row.h / 2, tree->indent / 2, 1};
-        rmgui_draw_fill_rect_to(target, rmgui_rect_intersect(mark, clip), style->text);
+        rmgui_draw_fill_rect_to(pass->target, rmgui_rect_intersect(mark, clip), style->text);
         if (!item.expanded) {
             mark = (rmgui_rect_t){content.x - tree->indent / 2,
                 row.y + row.h / 2 - tree->indent / 4, 1, tree->indent / 2};
-            rmgui_draw_fill_rect_to(target, rmgui_rect_intersect(mark, clip), style->text);
+            rmgui_draw_fill_rect_to(pass->target, rmgui_rect_intersect(mark, clip), style->text);
         }
     }
-    return target->kind == RMGUI_TARGET_RECORD &&
-        target->destination.record->status != RMGUI_TARGET_OK ? -1 : 0;
+    return 0;
+}
+
+int rmgui_tree_paint_to(rmgui_target_t *target, rmgui_font_t *font, rmgui_tree_t *tree,
+    const rmgui_model_style_t *style, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_model_painter_t *painter)
+{
+    const rmgui__model_paint_t pass = {.target = target, .font = font, .painter = painter};
+    return tree_render(&pass, tree, style, rect, clip) || rmgui__model_paint_status(target) ? -1 : 0;
+}
+
+int rmgui_tree_prepare(const rmgui_ui_t *ui, rmgui_tree_t *tree,
+    const rmgui_model_appearance_t *appearance, rmgui_rect_t rect)
+{
+    if (!tree || !rmgui__model_appearance_valid(ui, appearance)) return -1;
+    if (!rmgui__model_has_preparation(ui, appearance)) return 0;
+    const rmgui__model_paint_t pass = {.target = ui->target, .painter = appearance->painter,
+        .prepare = ui, .prepare_content = appearance->prepare};
+    return tree_render(&pass, tree, appearance->style, rect, ui->clip);
+}
+
+int rmgui_tree_draw(const rmgui_ui_t *ui, rmgui_tree_t *tree,
+    const rmgui_model_appearance_t *appearance, rmgui_rect_t rect)
+{
+    if (!tree || !rmgui__model_appearance_valid(ui, appearance)) return -1;
+    const rmgui__model_paint_t pass = {.target = ui->target, .font = ui->font,
+        .painter = appearance->painter};
+    return tree_render(&pass, tree, appearance->style, rect, ui->clip);
 }

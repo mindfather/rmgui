@@ -2,6 +2,7 @@
 #include "chart_candles.h"
 
 #include "draw.h"
+#include "ui_internal.h"
 
 /* `v` pulled into [view->v0, view->v1]: a bar outside the view paints at
  * the rect's edge instead of outside the rect, and a malformed bar (high
@@ -108,4 +109,19 @@ void rmgui_chart_candles_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_chart_candles_paint_to(&target, rect, clip, view, rs, candles, count);
+}
+
+int rmgui_chart_candles_draw(const rmgui_ui_t *ui,
+                             const rmgui_chart_candles_view_t *candles,
+                             rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || candles == NULL || candles->view == NULL ||
+        (candles->candles == NULL && candles->count != 0) ||
+        candles->view->v0 >= candles->view->v1 || candles->view->t0 >= candles->view->t1 ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_candles_paint_to(ui->target, rect, ui->clip, candles->view, &style,
+                                 candles->candles, candles->count);
+    return 0;
 }

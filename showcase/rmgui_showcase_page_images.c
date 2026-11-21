@@ -112,8 +112,9 @@ static struct {
     uint32_t photo_fnv;
     int icon_semi; /* pixels of the icon neither transparent nor opaque */
     rmgui_button_t buttons[CELL_COUNT];
+    rmgui_image_button_view_t image_button;
     int cell_size;
-    int disabled, activations;
+    int activations;
     int attempts;
     struct {
         int made, asset, damage, status, untouched, intact;
@@ -223,6 +224,8 @@ static int load_artwork(void)
         rmgui_mask_alloc(&im.button_mask, natural.w, natural.h) != 0 ||
         SHOW(rmgui_image_button_shape)(&im.button_mask, &im.sheet, FRAMES) != 0)
         goto fail;
+    im.image_button.sheet = &im.sheet;
+    im.image_button.frame_count = FRAMES;
     rmgui_fb_blit_filtered(&im.thumb, &im.photo,
                            (rmgui_rect_t){0, 0, im.photo.width, im.photo.height}, whole_thumb,
                            whole_thumb);
@@ -278,6 +281,11 @@ static int add_caption(int parent, const char *text)
     return add_label(parent, text_slot(NULL, "%s", text), -1, 1, 0, NULL);
 }
 
+static int image_button_disabled(void)
+{
+    return (im.image_button.state.states & RMGUI_STYLE_STATE_DISABLED) != 0;
+}
+
 static const char *disable_label(int disabled)
 {
     return disabled ? "Enable the image button" : "Disable the image button";
@@ -293,7 +301,7 @@ static const char *button_label(int cell)
     case CELL_CORRUPT:
         return "Decode a corrupted copy";
     default:
-        return disable_label(im.disabled);
+        return disable_label(image_button_disabled());
     }
 }
 
@@ -309,7 +317,7 @@ static int add_button(int parent, int cell)
         return -1;
     size = SHOW(rmgui_button_measure)(&g.font, &rs, button_label(cell), 0);
     if (cell == CELL_DISABLE) {
-        other = rmgui_button_measure(&g.font, &rs, disable_label(!im.disabled), 0);
+        other = rmgui_button_measure(&g.font, &rs, disable_label(!image_button_disabled()), 0);
         if (other.w > size.w)
             size.w = other.w;
     }
@@ -502,7 +510,7 @@ static int add_button_section(int column)
                             "IMAGE BUTTON. A %dx%d sprite sheet of %d frames: REST, HOVER, PRESSED, "
                             "DISABLED. rmgui_image_button_measure sizes the node, "
                             "rmgui_image_button_frame picks the frame its state set asks for, "
-                            "rmgui_image_button_paint draws it, and rmgui_image_button_shape turns "
+                            "rmgui_image_button_draw draws it, and rmgui_image_button_shape turns "
                             "the REST alpha into the node's shape: the transparent corners are "
                             "dead (rmgui_input_shape, then rmgui_button_input).",
                             im.sheet.width, im.sheet.height, FRAMES)) != 0 ||
@@ -817,7 +825,7 @@ static const char *state_text(unsigned states, char *out, size_t cap)
 
 static unsigned button_frame(void)
 {
-    return SHOW(rmgui_image_button_frame)(im.buttons[CELL_IBUTTON].states, FRAMES);
+    return SHOW(rmgui_image_button_frame)(im.image_button.state.states, im.image_button.frame_count);
 }
 
 static void paint_button_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
@@ -830,7 +838,7 @@ static void paint_button_info(rmgui_target_t *target, int prepare, const rmgui_l
                    natural.w, natural.h, FRAMES, im.button_mask.width, im.button_mask.height);
     paint_line(target, prepare, node, 0, line, 0);
     (void)snprintf(line, sizeof line, "states %s -> frame %u %s",
-                   state_text(im.buttons[CELL_IBUTTON].states, states, sizeof states),
+                   state_text(im.image_button.state.states, states, sizeof states),
                    button_frame(), FRAME_NAMES[button_frame()]);
     paint_line(target, prepare, node, 1, line, 0);
     (void)snprintf(line, sizeof line, "activations %d", im.activations);
@@ -840,15 +848,20 @@ static void paint_button_info(rmgui_target_t *target, int prepare, const rmgui_l
 
 static void paint_button_cell(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
-    rmgui_style_resolved_t rs;
-    rmgui_style_states_t states = im.buttons[cell].states;
-
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) != 0)
+    if (cell == CELL_IBUTTON) {
+        if (!prepare) {
+            const rmgui_ui_t ui = {
+                .target = target, .clip = show_scope_clip(target, node->clip),
+                .theme = &g.style, .scale_percent = g.scale_percent, .skins = assets_binding()
+            };
+            pin_artwork(target, prepare, im.image_button.sheet, NULL);
+            (void)SHOW(rmgui_image_button_draw)(&ui, &im.image_button,
+                                                show_local_rect(target, node->rect));
+        }
         return;
-    if (cell == CELL_IBUTTON) pin_artwork(target, prepare, &im.sheet, NULL);
-    if (cell == CELL_IBUTTON)
-        ((void)SHOW(rmgui_image_button_paint), showcase_rmgui_image_button_paint)(target, prepare, &im.sheet, FRAMES, &rs, node->rect, node->clip, states);
-    else
+    }
+    rmgui_style_resolved_t rs;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, im.buttons[cell].states, &rs) == 0)
         showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, button_label(cell));
 }
 
@@ -870,7 +883,8 @@ static void paint_frames(rmgui_target_t *target, int prepare, const rmgui_layout
         rmgui_rect_t r = {node->rect.x + (int)i * (dpx(MINI_FRAME) + dpx(4)), node->rect.y,
                           dpx(MINI_FRAME), dpx(MINI_FRAME)};
         fill_clipped(target, prepare, r, node->clip, g.style.colors.background);
-        showcase_rmgui_image_button_paint(target, prepare, &im.sheet, FRAMES, &rs, r, node->clip, STATES[i]);
+        ((void)SHOW(rmgui_image_button_paint), showcase_rmgui_image_button_paint)(
+            target, prepare, &im.sheet, FRAMES, &rs, r, node->clip, STATES[i]);
         outline(target, prepare, r, node->clip,
                 i == active ? g.style.colors.accent : g.style.colors.border);
     }
@@ -1026,17 +1040,16 @@ static void report_activation(int cell)
         decode_corrupt();
         break;
     case CELL_DISABLE:
-        im.disabled = !im.disabled;
-        if (im.disabled) {
-            im.buttons[CELL_IBUTTON].states |= RMGUI_STYLE_STATE_DISABLED;
-            im.buttons[CELL_IBUTTON].states &=
+        if (!image_button_disabled()) {
+            im.image_button.state.states |= RMGUI_STYLE_STATE_DISABLED;
+            im.image_button.state.states &=
                 (uint8_t)~(RMGUI_STYLE_STATE_PRESSED | RMGUI_STYLE_STATE_HOVER);
-            im.buttons[CELL_IBUTTON].capture = 0;
+            im.image_button.state.capture = 0;
         } else {
-            im.buttons[CELL_IBUTTON].states &= (uint8_t)~RMGUI_STYLE_STATE_DISABLED;
+            im.image_button.state.states &= (uint8_t)~RMGUI_STYLE_STATE_DISABLED;
         }
         g.structure_dirty = 1;
-        emit_value("image-button", "disabled=%d frame=%u", im.disabled, button_frame());
+        emit_value("image-button", "disabled=%d frame=%u", image_button_disabled(), button_frame());
         break;
     default:
         ++im.activations;
@@ -1059,7 +1072,7 @@ static int images_event(size_t index, int cell, const rmgui_input_t *in)
          * button hears. */
         rmgui_input_t filtered;
         SHOW(rmgui_input_shape)(&im.button_mask, node_rect(index), in, &filtered);
-        r = rmgui_button_input(&im.buttons[cell], node_rect(index), &filtered);
+        r = rmgui_button_input(&im.image_button.state, node_rect(index), &filtered);
     } else {
         r = rmgui_button_input(&im.buttons[cell], node_rect(index), in);
     }
@@ -1143,8 +1156,8 @@ static int image_button_hotspots(void)
     (void)snprintf(button, sizeof button,
                    "frame=%u state=%s count=%d disabled=%d mask=%dx%d measure=%dx%d decoded=%s",
                    button_frame(),
-                   state_text(im.buttons[CELL_IBUTTON].states, states, sizeof states),
-                   im.activations, im.disabled, im.button_mask.width, im.button_mask.height,
+                   state_text(im.image_button.state.states, states, sizeof states),
+                   im.activations, image_button_disabled(), im.button_mask.width, im.button_mask.height,
                    rmgui_image_button_measure(&im.sheet, FRAMES).w,
                    rmgui_image_button_measure(&im.sheet, FRAMES).h,
                    im.last.made ? (im.last.status == 0 ? "accepted" : "refused") : "none");
@@ -1156,8 +1169,9 @@ static int image_button_hotspots(void)
 static void leave_images(void)
 {
     memset(im.buttons, 0, sizeof im.buttons);
-    if (im.disabled)
-        im.buttons[CELL_IBUTTON].states |= RMGUI_STYLE_STATE_DISABLED;
+    im.image_button.state = (rmgui_button_t){
+        .states = (uint8_t)(im.image_button.state.states & RMGUI_STYLE_STATE_DISABLED)
+    };
     sync_size_buttons();
     memset(im.built, 0, sizeof im.built);
     im.mode = IMAGE_MODE_NONE;

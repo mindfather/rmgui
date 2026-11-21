@@ -7,6 +7,7 @@
 #include "a11y_types.h"
 #include "style_ext.h"
 #include "motion.h"
+#include "ui_context.h"
 typedef enum { RMGUI_TOAST_INFO, RMGUI_TOAST_SUCCESS, RMGUI_TOAST_WARNING,
                RMGUI_TOAST_ERROR } rmgui_toast_severity_t;
 typedef enum { RMGUI_TOAST_TOP_LEFT, RMGUI_TOAST_TOP_RIGHT,
@@ -28,6 +29,18 @@ typedef struct {
     uint8_t reduced_motion, pressed_action;
     rmgui_rect_t viewport;
 } rmgui_toast_t;
+
+/** Stage the current arranged messages, actions and close labels before
+ * recording. Styles are borrowed, device-resolved and in severity order.
+ * CPU targets need no staging. Returns 0 on success or -1 on error. */
+int rmgui_toast_prepare(const rmgui_ui_t *, const rmgui_toast_t *,
+    const rmgui_style_resolved_t styles[4]);
+/** Draw the arranged queue with four device-resolved styles in severity
+ * order. Returns -1 for invalid arguments, otherwise 0; paint failures latch
+ * on the target. */
+int rmgui_toast_draw(const rmgui_ui_t *, const rmgui_toast_t *,
+    const rmgui_style_resolved_t styles[4]);
+
 int rmgui_toast_init(rmgui_toast_t *, rmgui_toast_item_t *, size_t capacity, size_t max_visible);
 int rmgui_toast_enqueue(rmgui_toast_t *, uint32_t id, const char *text,
     const char *action, rmgui_toast_severity_t, uint32_t timeout_ms);

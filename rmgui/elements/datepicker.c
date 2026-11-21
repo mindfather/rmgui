@@ -1,5 +1,6 @@
 #include "datepicker.h"
 #include "paint_internal.h"
+#include "ui_internal.h"
 #include <limits.h>
 #include <string.h>
 
@@ -451,6 +452,106 @@ static void number(char *buf,int n,int digits)
     while(i) buf[j++]=rev[--i];
     buf[j]='\0';
 }
+
+static void title_number(const rmgui_datepicker_t *s, char *buf)
+{
+    if (s->zoom != RMGUI_DATEPICKER_DECADE) {
+        number(buf, s->year, 4);
+        return;
+    }
+    int base = s->year / 10 * 10;
+    number(buf, base, 4);
+    buf[4] = '-';
+    number(buf + 5, base + 9, 4);
+}
+
+static const char *weekday_label(const rmgui_datepicker_t *s, size_t col)
+{ return s->config.weekdays[(col + (size_t)s->config.week_start) % 7]; }
+
+static int week_label(const rmgui_datepicker_t *s, size_t row, char *buf)
+{
+    rmgui_iso_week_t w;
+    rmgui_date_t d;
+    /* The ISO row label belongs to its Thursday, even in Sunday-first rows. */
+    int z = cell_day(s, row * 7), offset = (4 - weekday(z) + 7) % 7;
+    if (rmgui_date_civil_from_days(z + offset, &d) || rmgui_date_iso_week(d, &w))
+        return -1;
+    number(buf, w.week, 2);
+    return 0;
+}
+
+static void time_label(const rmgui_datepicker_t *s, size_t i, char *buf)
+{
+    int part = (int)i / 2 + 1, unit = part == 1 ? 3600 : part == 2 ? 60 : 1;
+    buf[0] = i % 2 ? '+' : '-';
+    number(buf + 1, s->seconds / unit % (part == 1 ? 24 : 60), 2);
+}
+
+static int calendar_font_px(const rmgui_ui_t *ui, const rmgui_datepicker_t *s)
+{
+    int scale = rmgui__ui_scale(ui), logical = rmgui__ui_font_px(ui);
+    if (!s || s->year < 1 || s->year > 9999 || s->month < 1 || s->month > 12 ||
+        (unsigned)s->zoom > RMGUI_DATEPICKER_DECADE ||
+        !s->config.months || s->config.month_count < 12 ||
+        !s->config.weekdays || s->config.weekday_count < 7 ||
+        (unsigned)s->config.week_start > 6 || (unsigned)s->seconds > 86399 ||
+        scale < 1 || scale > 400 || logical < 1)
+        return -1;
+    int64_t device = ((int64_t)logical * scale + 50) / 100;
+    return device >= 1 && device <= 512 ? (int)device : -1;
+}
+
+static int prepare_label(const rmgui_ui_t *ui, const char *label, int px)
+{ return label ? rmgui__ui_prepare_text(ui, label, strlen(label), px) : 0; }
+
+static int prepare_days(const rmgui_ui_t *ui, const rmgui_datepicker_t *s, int px)
+{
+    char buf[12];
+    int first = cell_day(s, 0);
+    for (int i = 0; i < 42; ++i) {
+        rmgui_date_t day;
+        if (rmgui_date_civil_from_days(first + i, &day)) continue;
+        number(buf, day.day, 1);
+        if (prepare_label(ui, buf, px)) return -1;
+    }
+    if (s->config.iso_weeks)
+        for (size_t i = 0; i < 6; ++i)
+            if (week_label(s, i, buf) == 0 && prepare_label(ui, buf, px)) return -1;
+    return 0;
+}
+
+int rmgui_datepicker_prepare(const rmgui_ui_t *ui, const rmgui_datepicker_t *s)
+{
+    char buf[12];
+    if (!ui || !ui->target) return -1;
+    int px = calendar_font_px(ui, s);
+    if (px < 0) return -1;
+    if (!rmgui__ui_has_record_font(ui)) return 0;
+    title_number(s, buf);
+    if (prepare_label(ui, "<", px) || prepare_label(ui, ">", px) ||
+        prepare_label(ui, buf, px)) return -1;
+    if (s->zoom == RMGUI_DATEPICKER_MONTH) {
+        if (prepare_label(ui, s->config.months[s->month - 1], px)) return -1;
+        for (size_t i = 0; i < 7; ++i)
+            if (prepare_label(ui, weekday_label(s, i), px)) return -1;
+        if (prepare_days(ui, s, px)) return -1;
+    } else for (size_t i = 0; i < 12; ++i) {
+        const char *label = s->config.months[i];
+        if (s->zoom == RMGUI_DATEPICKER_DECADE) {
+            int year = zoom_year(s, i);
+            if (year < 1 || year > 9999) continue;
+            number(buf, year, 4);
+            label = buf;
+        }
+        if (prepare_label(ui, label, px)) return -1;
+    }
+    if (s->config.time_row) for (size_t i = 0; i < 6; ++i) {
+        time_label(s, i, buf);
+        if (prepare_label(ui, buf, px)) return -1;
+    }
+    return 0;
+}
+
 static void fill(rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,rmgui_color_t c)
 { rmgui_draw_fill_rect_to(t,rmgui_rect_intersect(r,clip),c); }
 static void outline(rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,rmgui_color_t c)
@@ -477,37 +578,31 @@ static void text(rmgui_target_t *t,rmgui_font_t *f,rmgui_rect_t r,rmgui_rect_t c
     if(x>INT_MAX) x=INT_MAX;
     rmgui_paint_text_to(t,f,r,clip,(int)x,(int)y,str,len,px,c);
 }
-void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
+static int calendar_paint(rmgui_target_t *t,rmgui_font_t *font,
     const rmgui_style_ext_resolved_t *style,int px,const rmgui_datepicker_t *s,
     const rmgui_datepicker_layout_t *l,rmgui_rect_t clip)
 {
     rmgui_color_t c[9]; size_t i,n;
     rmgui_datepicker_cell_t cells[42];
-    char buf[32],other[12];
-    if(!t || !style || !s || !l || px<1 || px>512) return;
+    char buf[12];
+    if(!t || !style || !s || !l || px<1 || px>512) return -1;
     for(i=0;i<9;++i) {
         const rmgui_style_ext_resolved_property_t *p=rmgui_style_ext_get(style,i);
-        if(!p || p->kind!=RMGUI_STYLE_EXT_COLOR) return;
+        if(!p || p->kind!=RMGUI_STYLE_EXT_COLOR) return -1;
         c[i]=p->color;
     }
     clip=rmgui_rect_intersect(l->bounds,clip);
     fill(t,l->bounds,clip,c[0]); outline(t,l->bounds,clip,c[7]);
     text(t,font,l->previous,clip,"<",px,c[1],s->config.align); text(t,font,l->next,clip,">",px,c[1],s->config.align);
-    number(buf,s->year,4);
+    title_number(s,buf);
     if(s->zoom==RMGUI_DATEPICKER_MONTH) {
         rmgui_rect_t left=l->title, right=l->title;
         int split=(int)((int64_t)left.w*2/3);
         left.w=split; right.x+=split; right.w-=split;
         text(t,font,left,clip,s->config.months[s->month-1],px,c[1],s->config.align);
         text(t,font,right,clip,buf,px,c[1],s->config.align);
-        for(i=0;i<7;++i) text(t,font,l->weekdays[i],clip,s->config.weekdays[(i+(size_t)s->config.week_start)%7],px,c[8],s->config.align);
-    } else {
-        if(s->zoom==RMGUI_DATEPICKER_DECADE) {
-            number(buf,s->year/10*10,4); number(other,s->year/10*10+9,4);
-            strcat(buf,"-"); strcat(buf,other);
-        }
-        text(t,font,l->title,clip,buf,px,c[1],s->config.align);
-    }
+        for(i=0;i<7;++i) text(t,font,l->weekdays[i],clip,weekday_label(s,i),px,c[8],s->config.align);
+    } else text(t,font,l->title,clip,buf,px,c[1],s->config.align);
     if(s->zoom==RMGUI_DATEPICKER_MONTH) rmgui_datepicker_cells(s,cells,42);
     n=s->zoom==RMGUI_DATEPICKER_MONTH?42:12;
     for(i=0;i<n;++i) {
@@ -534,22 +629,30 @@ void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
         text(t,font,r,clip,label,px,disabled?c[4]:selected?c[3]:
             s->zoom==RMGUI_DATEPICKER_MONTH && !cells[i].in_month?c[8]:c[1],s->config.align);
     }
-    if(s->config.iso_weeks && s->zoom==RMGUI_DATEPICKER_MONTH) for(i=0;i<6;++i) {
-        rmgui_iso_week_t w;
-        /* ISO row label belongs to its Thursday even for Sunday-first rows. */
-        int z=cell_day(s,i*7), offset=(4-weekday(z)+7)%7;
-        rmgui_date_t d;
-        if(!rmgui_date_civil_from_days(z+offset,&d) && !rmgui_date_iso_week(d,&w)) {
-            number(buf,w.week,2); text(t,font,l->weeks[i],clip,buf,px,c[8],s->config.align);
-        }
-    }
+    if(s->config.iso_weeks && s->zoom==RMGUI_DATEPICKER_MONTH) for(i=0;i<6;++i)
+        if(week_label(s,i,buf)==0) text(t,font,l->weeks[i],clip,buf,px,c[8],s->config.align);
     if(s->config.time_row) for(i=0;i<6;++i) {
-        int part=(int)i/2+1, unit=part==1?3600:part==2?60:1;
-        buf[0]=i%2?'+':'-'; number(buf+1,s->seconds/unit%(part==1?24:60),2);
+        int part=(int)i/2+1;
+        time_label(s,i,buf);
         text(t,font,l->time[i],clip,buf,px,(s->states&RMGUI_STYLE_STATE_DISABLED)?c[4]:c[1],s->config.align);
         if(s->time_part==part && (s->states&RMGUI_STYLE_STATE_FOCUSED)) outline(t,l->time[i],clip,c[6]);
     }
+    return 0;
 }
+void rmgui_datepicker_paint_to(rmgui_target_t *t,rmgui_font_t *font,
+    const rmgui_style_ext_resolved_t *style,int px,const rmgui_datepicker_t *s,
+    const rmgui_datepicker_layout_t *l,rmgui_rect_t clip)
+{
+    (void)calendar_paint(t,font,style,px,s,l,clip);
+}
+
+int rmgui_datepicker_draw(const rmgui_ui_t *ui, const rmgui_datepicker_t *s,
+    const rmgui_style_ext_resolved_t *style, const rmgui_datepicker_layout_t *layout)
+{
+    if (!ui) return -1;
+    return calendar_paint(ui->target, ui->font, style, calendar_font_px(ui, s), s, layout, ui->clip);
+}
+
 void rmgui_datepicker_paint(rmgui_fb_t *fb,rmgui_font_t *font,
     const rmgui_style_ext_resolved_t *style,int px,const rmgui_datepicker_t *s,
     const rmgui_datepicker_layout_t *l,rmgui_rect_t clip)

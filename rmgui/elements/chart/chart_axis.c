@@ -5,6 +5,7 @@
 
 #include "draw.h"
 #include "paint.h"
+#include "ui_internal.h"
 
 static int64_t floor_div(int64_t a, int64_t d)
 {
@@ -193,4 +194,23 @@ void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_chart_axis_paint_to(&target, rect, clip, view, rs, font, font_px);
+}
+
+int rmgui_chart_axis_prepare(const rmgui_ui_t *ui)
+{
+    /* Time labels only emit decimal digits and colons. */
+    return rmgui__ui_prepare_label(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL,
+                                   "0123456789:");
+}
+
+int rmgui_chart_axis_draw(const rmgui_ui_t *ui, const rmgui_chart_view_t *view,
+                          rmgui_rect_t rect)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || view == NULL || view->v0 >= view->v1 ||
+        !time_window_valid(view->t0, view->t1) ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &style) != 0)
+        return -1;
+    rmgui_chart_axis_paint_to(ui->target, rect, ui->clip, view, &style, ui->font, style.font_px);
+    return 0;
 }

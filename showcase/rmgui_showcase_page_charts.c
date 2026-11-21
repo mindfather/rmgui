@@ -523,6 +523,21 @@ static int32_t heat_value(size_t row, size_t col)
 
 /* -------------------------------------------------------------- paint */
 
+static rmgui_ui_t chart_ui(rmgui_target_t *target, rmgui_rect_t clip)
+{
+    return (rmgui_ui_t){
+        .target = target, .font = &g.font, .clip = show_scope_clip(target, clip),
+        .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+        .skins = g.assets.bound ? &g.assets.binding : NULL
+    };
+}
+
+static void chart_draw_result(rmgui_target_t *target, int result)
+{
+    if (result != 0)
+        rmgui_target_refuse(target, "chart draw arguments or style");
+}
+
 static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
@@ -530,6 +545,7 @@ static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_s
     rmgui_chart_view_t view;
     static const char *const names[] = {"sine", "heap"};
     static const uint32_t lens[] = {4, 4};
+    static const rmgui_chart_legend_view_t labels = {names, lens, 2};
     int32_t vticks[4];
     size_t n, i;
 
@@ -539,20 +555,34 @@ static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_s
     plot_rects(node->rect, &legend, &plot);
     if (plot.h <= 0)
         return;
-    ((void)SHOW(rmgui_chart_legend_paint), showcase_rmgui_chart_legend_paint)(target, prepare, legend, node->clip, &rs, &g.font,
-                                   rs.font_px, names, lens, 2);
+    const rmgui_ui_t ui = chart_ui(target, node->clip);
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_chart_legend_prepare)(&ui, &labels) != 0)
+        return;
+    if (!prepare) {
+        /* The typed draw uses the same legacy painter. */
+        (void)SHOW(rmgui_chart_legend_paint);
+        exhibit("rmgui_chart_legend_paint_to");
+        chart_draw_result(target, SHOW(rmgui_chart_legend_draw)(&ui, &labels,
+                          show_local_rect(target, legend)));
+    }
     if (chart_view(&view) != 0)
         return;
-    ((void)SHOW(rmgui_chart_axis_paint), showcase_rmgui_chart_axis_paint)(target, prepare, plot, node->clip, &view, &rs, &g.font,
-                                 rs.font_px);
-    /* Z-order: the sine's area fill first, then the series lines — no
-     * line paints over another series' fill. The heap's reduced columns
-     * live in their own strip cell under this one. */
-    ((void)SHOW(rmgui_chart_plot_samples), showcase_rmgui_chart_plot_samples)(target, prepare, plot, node->clip, &view, &rs, &ct.s[0], 0,
-                                   (unsigned)SHOW(RMGUI_CHART_PLOT_AREA) |
-                                       (unsigned)SHOW(RMGUI_CHART_PLOT_LINE));
-    ((void)SHOW(rmgui_chart_plot_samples), showcase_rmgui_chart_plot_samples)(target, prepare, plot, node->clip, &view, &rs, &ct.s[1], 1,
-                                   (unsigned)SHOW(RMGUI_CHART_PLOT_LINE));
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_chart_axis_prepare)(&ui) != 0)
+        return;
+    const rmgui_chart_plot_samples_view_t sine = {&view, &ct.s[0], 0,
+        (unsigned)SHOW(RMGUI_CHART_PLOT_AREA) | (unsigned)SHOW(RMGUI_CHART_PLOT_LINE)};
+    if (!prepare) {
+        const rmgui_rect_t local = show_local_rect(target, plot);
+        const rmgui_chart_plot_samples_view_t heap = {&view, &ct.s[1], 1, RMGUI_CHART_PLOT_LINE};
+        (void)SHOW(rmgui_chart_axis_paint);
+        exhibit("rmgui_chart_axis_paint_to");
+        chart_draw_result(target, SHOW(rmgui_chart_axis_draw)(&ui, &view, local));
+        /* The heap's reduced columns live in the separate ghost strip. */
+        chart_draw_result(target, SHOW(rmgui_chart_plot_samples_draw)(&ui, &sine, local));
+        chart_draw_result(target, rmgui_chart_plot_samples_draw(&ui, &heap, local));
+    }
     /* The host's value labels, from the same ticks the grid consumes. */
     n = SHOW(rmgui_chart_ticks)(view.v0, view.v1, 3, vticks, 4);
     for (i = 0; i < n; ++i) {
@@ -565,10 +595,12 @@ static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_s
                          map_y(&view, plot, vticks[i]) - rs.line_height / 2, label,
                          strlen(label), rs.font_px, rs.text);
     }
-    if (ct.hit >= 0)
-        ((void)SHOW(rmgui_chart_crosshair_paint), showcase_rmgui_chart_crosshair_paint)(target, prepare, plot, node->clip, &view, &rs,
-                                          &ct.s[0], (size_t)ct.hit, &g.font,
-                                          rs.font_px);
+    if (!prepare && ct.hit >= 0) {
+        (void)SHOW(rmgui_chart_crosshair_paint);
+        exhibit("rmgui_chart_crosshair_paint_to");
+        chart_draw_result(target, SHOW(rmgui_chart_crosshair_draw)(&ui, &sine, (size_t)ct.hit,
+                          show_local_rect(target, plot)));
+    }
 }
 
 /* The ghost strip, the cell directly under the plot: the SAME heap the
@@ -592,7 +624,7 @@ static void paint_ghost(rmgui_target_t *target, int prepare, const rmgui_layout_
                      g.style.colors.text_muted);
     strip.y += rmgui_font_line_height(body_px()) + dpx(2);
     strip.h -= rmgui_font_line_height(body_px()) + dpx(2);
-    if (strip.h <= 0 || ghost_view(&view) != 0)
+    if (prepare || strip.h <= 0 || ghost_view(&view) != 0)
         return;
     count = SHOW(rmgui_chart_series_count)(&ct.s[1]);
     n = count / GHOST_REDUCTION;
@@ -601,19 +633,29 @@ static void paint_ghost(rmgui_target_t *target, int prepare, const rmgui_layout_
     columns = n > 0 ? SHOW(rmgui_chart_series_columns)(&ct.s[1], view.t0, view.t1,
                                                        ghost, n)
                     : 0;
-    if (columns > 0)
-        ((void)SHOW(rmgui_chart_plot_columns), showcase_rmgui_chart_plot_columns)(target, prepare, strip, node->clip, &view, &rs, ghost,
-                                       columns, 1,
-                                       (unsigned)SHOW(RMGUI_CHART_PLOT_BAND));
+    if (columns > 0) {
+        const rmgui_ui_t ui = chart_ui(target, node->clip);
+        const rmgui_chart_plot_columns_view_t band = {&view, ghost, columns, 1,
+            (unsigned)SHOW(RMGUI_CHART_PLOT_BAND)};
+        (void)SHOW(rmgui_chart_plot_columns);
+        exhibit("rmgui_chart_plot_columns_to");
+        chart_draw_result(target, SHOW(rmgui_chart_plot_columns_draw)(&ui, &band,
+                          show_local_rect(target, strip)));
+    }
 }
 
 static void paint_spark(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (prepare || resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
-    ((void)SHOW(rmgui_chart_spark_paint), showcase_rmgui_chart_spark_paint)(target, prepare, node->rect, node->clip, &rs, &ct.s[2], 0, 1);
+    const rmgui_ui_t ui = chart_ui(target, node->clip);
+    const rmgui_chart_spark_view_t spark = {&ct.s[2], 0, 1};
+    (void)SHOW(rmgui_chart_spark_paint);
+    exhibit("rmgui_chart_spark_paint_to");
+    chart_draw_result(target, SHOW(rmgui_chart_spark_draw)(&ui, &spark,
+                      show_local_rect(target, node->rect)));
 }
 
 static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
@@ -623,9 +665,10 @@ static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_s
     int strip = dpx(14);
     rmgui_rect_t chart = node->rect;
 
-    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (prepare || resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    const rmgui_ui_t ui = chart_ui(target, node->clip);
     /* One horizontal fill per live series: where its newest sample sits
      * in today's fit. A series with no sample yet paints nothing. */
     if (chart.h > strip && chart_view(&view) == 0) {
@@ -644,52 +687,67 @@ static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_s
             row1.h = rows.h - row0.h - 1;
             if (k > 0) {
                 (void)rmgui_chart_series_at(&ct.s[0], k - 1, NULL, &v);
-                ((void)SHOW(rmgui_chart_bar_h), showcase_rmgui_chart_bar_h)(target, prepare, row0, node->clip, &rs, v - view.v0,
-                                        view.v1 - view.v0, rs.series[0]);
+                const rmgui_chart_bar_h_view_t row = {v - view.v0, view.v1 - view.v0, 0};
+                chart_draw_result(target, SHOW(rmgui_chart_bar_h_draw)(&ui, &row,
+                                  show_local_rect(target, row0)));
             }
             k = SHOW(rmgui_chart_series_count)(&ct.s[1]);
             if (k > 0) {
                 (void)rmgui_chart_series_at(&ct.s[1], k - 1, NULL, &v);
-                showcase_rmgui_chart_bar_h(target, prepare, row1, node->clip, &rs, v - view.v0,
-                                  view.v1 - view.v0, rs.series[1]);
+                ((void)SHOW(rmgui_chart_bar_h), showcase_rmgui_chart_bar_h)(
+                    target, prepare, row1, node->clip, &rs, v - view.v0,
+                    view.v1 - view.v0, rs.series[1]);
             }
         }
     }
     chart.h = chart.h > strip ? chart.h - strip : 0;
-    ((void)SHOW(rmgui_chart_bars_paint), showcase_rmgui_chart_bars_paint)(target, prepare, chart, node->clip, &rs, BAR_VALUES,
-                                 BAR_GROUPS, BAR_SERIES, BAR_MAX, 1);
+    const rmgui_chart_bars_view_t bars = {BAR_VALUES, BAR_GROUPS, BAR_SERIES, BAR_MAX, 1};
+    chart_draw_result(target, SHOW(rmgui_chart_bars_draw)(&ui, &bars,
+                      show_local_rect(target, chart)));
 }
 
 static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    int rows, depth;
+    static const rmgui_chart_flame_view_t flame = {FRAMES, FRAMES_N, FRAME_TOTAL};
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
-    /* Each clipped pass preserves the painter's layout and label contrast. */
-    rows = fixture_rows();
-    for (depth = 0; depth <= rows; ++depth) {
-        rmgui_color_t original = rs.series[depth % 6];
-        rmgui_color_t c = rs.series[0];
-        rmgui_rect_t band = node->rect;
-        int step;
-        for (step = 0; step < depth * FLAME_DEPTH_STEP; ++step) {
-            c.r = (uint8_t)((c.r * 224 + rs.background.r * 32) / 256);
-            c.g = (uint8_t)((c.g * 224 + rs.background.g * 32) / 256);
-            c.b = (uint8_t)((c.b * 224 + rs.background.b * 32) / 256);
+    rmgui_ui_t ui = chart_ui(target, node->clip);
+    if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_chart_flame_prepare)(&ui, &flame) != 0)
+        return;
+    if (!prepare) {
+        int rows = fixture_rows();
+        /* The root uses the theme's first series colour. The descendants
+         * use custom shades of it, painted through the same flame layout. */
+        for (int depth = 0; depth <= rows; ++depth) {
+            rmgui_rect_t band = node->rect;
+            band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
+            band.h = node->rect.y +
+                     (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
+            rmgui_rect_t clip = rmgui_rect_intersect(band, node->clip);
+            if (depth == 0) {
+                ui.clip = show_scope_clip(target, clip);
+                chart_draw_result(target, SHOW(rmgui_chart_flame_draw)(&ui, &flame,
+                                  show_local_rect(target, node->rect)));
+                continue;
+            }
+            rmgui_color_t original = rs.series[depth % 6];
+            rmgui_color_t c = rs.series[0];
+            for (int step = 0; step < depth * FLAME_DEPTH_STEP; ++step) {
+                c.r = (uint8_t)((c.r * 224 + rs.background.r * 32) / 256);
+                c.g = (uint8_t)((c.g * 224 + rs.background.g * 32) / 256);
+                c.b = (uint8_t)((c.b * 224 + rs.background.b * 32) / 256);
+            }
+            c.a = 255;
+            rs.series[depth % 6] = c;
+            ((void)SHOW(rmgui_chart_flame_paint), showcase_rmgui_chart_flame_paint)(
+                target, prepare, node->rect, clip, &rs, &g.font, rs.font_px,
+                FRAMES, FRAMES_N, FRAME_TOTAL);
+            rs.series[depth % 6] = original;
         }
-        c.a = 255;
-        rs.series[depth % 6] = c;
-        band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
-        band.h = node->rect.y +
-                 (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
-        ((void)SHOW(rmgui_chart_flame_paint), showcase_rmgui_chart_flame_paint)(target, prepare, node->rect,
-                                      rmgui_rect_intersect(band, node->clip), &rs,
-                                      &g.font, rs.font_px, FRAMES, FRAMES_N,
-                                      FRAME_TOTAL);
-        rs.series[depth % 6] = original;
     }
     /* The frame under the pointer takes the class's SELECTED face, its
      * label repainted so it stays readable. */
@@ -713,12 +771,16 @@ static void paint_candles(rmgui_target_t *target, int prepare, const rmgui_layou
 {
     rmgui_style_resolved_t rs;
     rmgui_chart_view_t view;
-    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (prepare || resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     candle_view(&view);
-    ((void)SHOW(rmgui_chart_candles_paint), showcase_rmgui_chart_candles_paint)(target, prepare, node->rect, node->clip, &view, &rs,
-                                    ct.ring, CANDLE_VISIBLE);
+    const rmgui_ui_t ui = chart_ui(target, node->clip);
+    const rmgui_chart_candles_view_t candles = {&view, ct.ring, CANDLE_VISIBLE};
+    (void)SHOW(rmgui_chart_candles_paint);
+    exhibit("rmgui_chart_candles_paint_to");
+    chart_draw_result(target, SHOW(rmgui_chart_candles_draw)(&ui, &candles,
+                      show_local_rect(target, node->rect)));
 }
 
 static void paint_heat(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
@@ -729,7 +791,7 @@ static void paint_heat(rmgui_target_t *target, int prepare, const rmgui_layout_s
     int swatch = dpx(8);
     size_t row, col;
 
-    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (prepare || resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     /* The ramp's two stops beside the strip: the coldest and the hottest
@@ -748,8 +810,12 @@ static void paint_heat(rmgui_target_t *target, int prepare, const rmgui_layout_s
     for (row = 0; row < HEAT_ROWS; ++row)
         for (col = 0; col < HEAT_COLS; ++col)
             cells[row * HEAT_COLS + col] = heat_value(row, col);
-    ((void)SHOW(rmgui_chart_heat_paint), showcase_rmgui_chart_heat_paint)(target, prepare, strip, node->clip, &rs, cells, HEAT_ROWS,
-                                 HEAT_COLS, HEAT_V0, HEAT_V1);
+    const rmgui_ui_t ui = chart_ui(target, node->clip);
+    const rmgui_chart_heat_view_t heat = {cells, HEAT_ROWS, HEAT_COLS, HEAT_V0, HEAT_V1};
+    (void)SHOW(rmgui_chart_heat_paint);
+    exhibit("rmgui_chart_heat_paint_to");
+    chart_draw_result(target, SHOW(rmgui_chart_heat_draw)(&ui, &heat,
+                      show_local_rect(target, strip)));
     showcase_skin_panel_edges(target, prepare, &rs, node);
 }
 

@@ -3,6 +3,7 @@
 #include "field.h"
 #include "style_ext.h"
 #include "a11y_types.h"
+#include "ui_context.h"
 
 typedef struct { uint16_t h, s, v; uint8_t a; } rmgui_colorpicker_hsva_t;
 int rmgui_colorpicker_rgb_to_hsv(rmgui_color_t, rmgui_colorpicker_hsva_t *out);
@@ -40,6 +41,35 @@ typedef struct {
     const rmgui_host_t *host;
     rmgui_colorpicker_fields_t *fields;
 } rmgui_colorpicker_t;
+
+/** A picker with a borrowed device-resolved extension style and, when
+ * component fields are bound, a borrowed device-resolved text field style. */
+typedef struct {
+    rmgui_colorpicker_t state;
+    const rmgui_style_ext_resolved_t *style;
+    const rmgui_style_resolved_t *field_style;
+} rmgui_colorpicker_view_t;
+
+/** Draw the picker, excluding the optional fields. Returns -1 for invalid
+ * arguments or style, otherwise 0; paint failures latch on the target. */
+int rmgui_colorpicker_draw(const rmgui_ui_t *, const rmgui_colorpicker_view_t *, rmgui_rect_t);
+/** Route one event to the picker with its bound style. Invalid arguments
+ * produce an empty result. The host still handles eyedropper actions. */
+rmgui_input_result_t rmgui_colorpicker_event(rmgui_colorpicker_view_t *,
+    rmgui_rect_t, const rmgui_input_t *);
+/** Route one event to a bound component field using its current metrics and
+ * box. Invalid arguments produce an empty result. The host owns routing. */
+rmgui_input_result_t rmgui_colorpicker_field_event(rmgui_colorpicker_view_t *,
+    size_t field, const rmgui_field_metrics_t *, rmgui_rect_t, const rmgui_input_t *);
+/** Stage the laid-out component fields before recording. CPU targets need no
+ * staging. Returns 0 on success or -1 on error. */
+int rmgui_colorpicker_fields_prepare(const rmgui_ui_t *, const rmgui_colorpicker_view_t *);
+/** Draw the bound and laid-out component fields using caller-owned boxes in
+ * component order. A NULL font omits the fields. Returns -1 for invalid
+ * arguments, otherwise 0; paint failures latch on the target. */
+int rmgui_colorpicker_fields_draw(const rmgui_ui_t *, const rmgui_colorpicker_view_t *,
+    const rmgui_rect_t rects[RMGUI_COLORPICKER_FIELD_COUNT], rmgui_field_caret_t);
+
 int rmgui_colorpicker_init(rmgui_colorpicker_t *, rmgui_color_t,
     const rmgui_color_t *palette, size_t palette_count,
     rmgui_color_t *recent, size_t recent_capacity);

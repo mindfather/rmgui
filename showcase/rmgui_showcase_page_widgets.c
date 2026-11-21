@@ -33,7 +33,7 @@ static const named_t vocabulary[]={
     NAMED(RMGUI_RICHTEXT_RIGHT),NAMED(RMGUI_RICHTEXT_COPY)
 };
 static struct {
-    rmgui_combo_t combo;
+    rmgui_combo_view_t combo;
     rmgui_field_layout_t combo_layout, editor_layout;
     rmgui_field_t editor;
     char entries[5000][24], draft[65], committed[65], source[2049], plain[2049], clipboard[2049];
@@ -42,7 +42,7 @@ static struct {
     rmgui_datepicker_layout_t calendar;
     rmgui_datepicker_zoom_t calendar_zoom;
     int calendar_iso_weeks, calendar_time_row;
-    rmgui_colorpicker_t colour;
+    rmgui_colorpicker_view_t colour;
     rmgui_colorpicker_fields_t colour_fields;
     char colour_bytes[8][16];
     rmgui_rect_t colour_rects[8];
@@ -51,7 +51,7 @@ static struct {
     rmgui_toast_t toast;
     rmgui_toast_item_t notifications[16];
     rmgui_button_t button[BUTTON_COUNT];
-    rmgui_richtext_t rich;
+    rmgui_richtext_view_t rich;
     rmgui_richtext_span_t spans[256];
     rmgui_richtext_paragraph_t paragraphs[128];
     rmgui_richtext_line_t lines[256];
@@ -121,7 +121,7 @@ static int register_rich(void)
 }
 static int styles(void)
 {
-    const rmgui_style_states_t states[]={widgets.combo.field.states,widgets.date.states,widgets.colour.states};
+    const rmgui_style_states_t states[]={widgets.combo.state.field.states,widgets.date.states,widgets.colour.state.states};
     if (widgets.style_scale==g.scale_percent && widgets.style_generation==g.style_generation &&
         memcmp(widgets.style_states,states,sizeof states)==0) return 0;
     widgets.style_scale=0;
@@ -203,10 +203,10 @@ static int parse(void)
     }
     for (size_t i=0;i<widgets.markdown.document.paragraph_count;++i)
         widgets.paragraphs[i].align=(rmgui_richtext_align_t)widgets.rich_mode;
-    if (rich_layout(dpx(360))!=0 || SHOW(rmgui_richtext_init)(&widgets.rich,&widgets.rich_layout)!=0) return -1;
-    widgets.rich.host=&widgets.host;
-    /* Shaping is opt-in; this page paints the unshaped path, so the shaped
-     * entry points and the new calls are exhibited here without a call. */
+    if (rich_layout(dpx(360))!=0 || SHOW(rmgui_richtext_init)(&widgets.rich.state,&widgets.rich_layout)!=0) return -1;
+    widgets.rich.state.host=&widgets.host;
+    widgets.rich.inline_paint=inline_gem;
+    /* This page uses an unshaped layout. */
     (void)SHOW(rmgui_richtext_prepare_to); (void)SHOW(rmgui_a11y_richtext_selection);
     (void)SHOW(rmgui_backdrop_tile_clipped_to); (void)SHOW(rmgui_style_decode_with_assets_and_ext_kdl);
     return 0;
@@ -234,6 +234,11 @@ static int refresh_fonts(void)
 static int enter(void)
 {
     if (widgets.entered) return refresh_fonts()!=0?-1:styles();
+    widgets.combo.field_style=&widgets.field_style;
+    widgets.combo.row_style=&widgets.normal_style;
+    widgets.combo.active_style=&widgets.active_style;
+    widgets.colour.style=&widgets.resolved[2];
+    widgets.colour.field_style=&widgets.field_style;
     widgets.host=(rmgui_host_t){.clipboard_get=clipboard_get,.clipboard_set=clipboard_set};
     if (rmgui_style_ext_init(&widgets.extensions,widgets.classes,5,widgets.properties,40)!=0 ||
         SHOW(rmgui_combo_style_register)(&widgets.extensions,&widgets.class_ids[0])!=0 ||
@@ -253,20 +258,20 @@ static int enter(void)
     }
     rmgui_field_t field={0}; field.host=&widgets.host;
     if (rmgui_field_bind(&field,widgets.draft,64)!=0 ||
-        SHOW(rmgui_combo_bind)(&widgets.combo,&field,widgets.entry_ptrs,5000,widgets.matches,5000,
+        SHOW(rmgui_combo_bind)(&widgets.combo.state,&field,widgets.entry_ptrs,5000,widgets.matches,5000,
             widgets.committed,sizeof widgets.committed,5)!=0) return -1;
-    widgets.combo.flags=RMGUI_COMBO_FREE_TEXT|RMGUI_COMBO_AUTOCOMPLETE;
-    if (SHOW(rmgui_combo_commit)(&widgets.combo,42)!=0) return -1;
+    widgets.combo.state.flags=RMGUI_COMBO_FREE_TEXT|RMGUI_COMBO_AUTOCOMPLETE;
+    if (SHOW(rmgui_combo_commit)(&widgets.combo.state,42)!=0) return -1;
     rmgui_datepicker_config_t config={.months=months,.weekdays=weekdays,.month_count=12,.weekday_count=7,
         .week_start=1,.minimum={1900,1,1},.maximum={2400,12,31},.initial={2026,11,17},.today={2026,11,17},
         .disabled=weekends,.mode=RMGUI_DATEPICKER_RANGE,.show_today=1,.iso_weeks=1,.time_row=1,.seconds=12*3600};
     if (SHOW(rmgui_datepicker_init)(&widgets.date,&config)!=0 ||
-        SHOW(rmgui_colorpicker_init)(&widgets.colour,palette[3],palette,5,widgets.recent,12)!=0) return -1;
-    widgets.colour.host=&widgets.host;
+        SHOW(rmgui_colorpicker_init)(&widgets.colour.state,palette[3],palette,5,widgets.recent,12)!=0) return -1;
+    widgets.colour.state.host=&widgets.host;
     char *buffers[8]; size_t capacities[8];
     for (int i=0;i<8;++i) { buffers[i]=widgets.colour_bytes[i]; capacities[i]=15; }
-    if (SHOW(rmgui_colorpicker_bind_fields)(&widgets.colour,&widgets.colour_fields,buffers,capacities)!=0 ||
-        SHOW(rmgui_colorpicker_remember)(&widgets.colour)!=0 ||
+    if (SHOW(rmgui_colorpicker_bind_fields)(&widgets.colour.state,&widgets.colour_fields,buffers,capacities)!=0 ||
+        SHOW(rmgui_colorpicker_remember)(&widgets.colour.state)!=0 ||
         SHOW(rmgui_toast_init)(&widgets.toast,widgets.notifications,16,3)!=0) return -1;
     static const char help[]="# Quest briefing\n**Choose a quest** and *plan your dates*.\n- Tune the `RGBA` colour and save a swatch.\n- Gem `\xef\xbf\xbc` uses the inline glyph hook.\n- [Open help](help) or select and copy this text.\nEdit this Markdown below; the view updates live.";
     memcpy(widgets.source,help,sizeof help);
@@ -363,7 +368,7 @@ static int colour_layout(rmgui_rect_t r)
     int width=box.w/4;
     for (int i=0;i<8;++i) widgets.colour_rects[i]=(rmgui_rect_t){box.x+(i%4)*width,
         box.y+dpx(226+(i/4)*35),width-dpx(3),dpx(30)};
-    if (SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour,&m,&widgets.field_style,widgets.colour_rects)!=0) return -1;
+    if (SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour.state,&m,widgets.colour.field_style,widgets.colour_rects)!=0) return -1;
     widgets.colour_bounds=r;
     return 0;
 }
@@ -383,33 +388,17 @@ static int calendar_layout(rmgui_rect_t box)
 }
 static void title(rmgui_target_t *target,int prepare,rmgui_rect_t r,rmgui_rect_t clip,const char *text)
 { showcase_rmgui_paint_text(target,prepare,&g.font,r,clip,r.x+dpx(6),r.y+dpx(4),text,strlen(text),body_px(),g.style.colors.text); }
-static int prepare_text(rmgui_target_t *target,rmgui_font_t *font,const char *text,int px)
-{ return rmgui_font_prepare_to(font,target,text,strlen(text),px); }
-static int prepare_calendar(rmgui_target_t *target)
-{
-    int px=body_px();
-    if (prepare_text(target,&g.font,"0123456789 :-+<>/",px)!=0) return -1;
-    if (widgets.date.zoom==RMGUI_DATEPICKER_MONTH) {
-        if (prepare_text(target,&g.font,months[widgets.date.month-1],px)!=0) return -1;
-        for (int i=0;i<7;++i) if (prepare_text(target,&g.font,weekdays[i],px)!=0) return -1;
-    } else if (widgets.date.zoom==RMGUI_DATEPICKER_YEAR) {
-        for (int i=0;i<12;++i) if (prepare_text(target,&g.font,months[i],px)!=0) return -1;
-    }
-    return 0;
-}
-static void paint_toasts(rmgui_target_t *target,int prepare,rmgui_rect_t r,rmgui_rect_t clip)
+static void paint_toasts(const rmgui_ui_t *ui,int prepare,rmgui_rect_t r)
 {
     widgets.toast.width=r.w<dpx(440)?r.w:dpx(440);
     widgets.toast.height=dpx(38); widgets.toast.gap=dpx(4);
     if (SHOW(rmgui_toast_arrange)(&widgets.toast,r)!=0) return;
-    if (prepare) {
-        if (!widgets.toast.count || prepare_text(target,&g.font,"xUndo",body_px())!=0) return;
-        for (size_t i=0;i<widgets.toast.count && i<widgets.toast.max_visible;++i)
-            if (prepare_text(target,&g.font,widgets.notifications[i].text,body_px())!=0) return;
-    } else if (target->kind==RMGUI_TARGET_CPU) {
-        exhibit("rmgui_toast_paint_to");
-        SHOW(rmgui_toast_paint)(target->destination.cpu,&g.font,widgets.toast_styles,clip,&widgets.toast);
-    } else SHOW(rmgui_toast_paint_to)(target,&g.font,widgets.toast_styles,clip,&widgets.toast);
+    if ((prepare || ui->target->kind==RMGUI_TARGET_CPU) &&
+        SHOW(rmgui_toast_prepare)(ui,&widgets.toast,widgets.toast_styles)!=0) return;
+    if (prepare) return;
+    if (SHOW(rmgui_toast_draw)(ui,&widgets.toast,widgets.toast_styles)!=0) return;
+    exhibit("rmgui_toast_paint_to");
+    if (ui->target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_toast_paint");
 }
 static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_layout_snapshot_node_t *node,int cell)
 {
@@ -425,29 +414,27 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         return;
     }
     showcase_rmgui_draw_fill_rect(target,prepare,rmgui_rect_intersect(r,clip),g.style.colors.panel);
+    const rmgui_ui_t ui={.target=target,.font=&g.font,.clip=clip,.theme=&g.style,
+        .font_px=SHEET_FONT_PX,.scale_percent=g.scale_percent};
     if (cell==COMBO) {
         title(target,prepare,r,clip,"Quest / type to filter; arrows and Enter commit");
+        rmgui_combo_t *combo=&widgets.combo.state;
         rmgui_rect_t row=combo_row(r),popup=combo_popup(r);
-        rmgui_field_caret_t caret=widgets.combo.field.states&RMGUI_STYLE_STATE_FOCUSED?
+        rmgui_field_caret_t caret=combo->field.states&RMGUI_STYLE_STATE_FOCUSED?
             RMGUI_FIELD_CARET_SHOWN:RMGUI_FIELD_CARET_HIDDEN;
-        if (field_layout(&widgets.combo.field,&widgets.combo_layout,row)!=0) return;
-        if (prepare) {
-            showcase_rmgui_field_paint(target,1,&g.font,&widgets.field_style,row,clip,&widgets.combo.field,&widgets.combo_layout,RMGUI_FIELD_CARET_SHOWN);
-            if (widgets.combo.open) {
-                for (size_t i=0;i<widgets.combo.visible_rows && widgets.combo.first+i<widgets.combo.match_count;++i)
-                    if (prepare_text(target,&g.font,widgets.entry_ptrs[widgets.matches[widgets.combo.first+i]],body_px())!=0) return;
-                const char *suggestion=SHOW(rmgui_combo_suggestion)(&widgets.combo);
-                if (suggestion && prepare_text(target,&g.font,suggestion,body_px())!=0) return;
-            }
-        } else if (target->kind==RMGUI_TARGET_CPU) {
+        if (field_layout(&combo->field,&widgets.combo_layout,row)!=0) return;
+        if ((prepare || target->kind==RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_combo_prepare)(&ui,&widgets.combo,&widgets.combo_layout)!=0) return;
+        if (!prepare) {
+            if (SHOW(rmgui_combo_draw)(&ui,&widgets.combo,row,popup,&widgets.combo_layout,caret)!=0) return;
             exhibit("rmgui_combo_paint_to");
             exhibit("rmgui_combo_suggestion");
-            SHOW(rmgui_combo_paint)(target->destination.cpu,&g.font,&widgets.field_style,&widgets.normal_style,&widgets.active_style,row,popup,clip,&widgets.combo,&widgets.combo_layout,caret);
-        } else SHOW(rmgui_combo_paint_to)(target,&g.font,&widgets.field_style,&widgets.normal_style,&widgets.active_style,row,popup,clip,&widgets.combo,&widgets.combo_layout,caret);
-        char status[128]; (void)snprintf(status,sizeof status,"%zu matches / %s / %s",widgets.combo.match_count,
-            widgets.combo.flags&RMGUI_COMBO_FREE_TEXT?"free text":"restricted",widgets.combo.mode==RMGUI_COMBO_PREFIX?"prefix":"substring");
+            if (target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_combo_paint");
+        }
+        char status[128]; (void)snprintf(status,sizeof status,"%zu matches / %s / %s",combo->match_count,
+            combo->flags&RMGUI_COMBO_FREE_TEXT?"free text":"restricted",combo->mode==RMGUI_COMBO_PREFIX?"prefix":"substring");
         rmgui_rect_t status_rect=r; status_rect.y+=dpx(230); title(target,prepare,status_rect,clip,status);
-        if (!widgets.combo.open) paint_toasts(target,prepare,toast_area(r),clip);
+        if (!combo->open) paint_toasts(&ui,prepare,toast_area(r));
     } else if (cell==DATE) {
         rmgui_date_t civil; rmgui_iso_week_t week; char caption[128];
         if (SHOW(rmgui_date_civil_from_days)(widgets.date.focus,&civil)!=0 ||
@@ -456,37 +443,38 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
             civil.year,civil.month,civil.day,week.year,week.week);
         title(target,prepare,r,clip,caption);
         if (calendar_layout(content(r))!=0) return;
-        if (prepare) {
-            if (prepare_calendar(target)!=0) return;
-        } else if (target->kind==RMGUI_TARGET_CPU) {
+        if ((prepare || target->kind==RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_datepicker_prepare)(&ui,&widgets.date)!=0) return;
+        if (!prepare) {
+            if (SHOW(rmgui_datepicker_draw)(&ui,&widgets.date,&widgets.resolved[1],&widgets.calendar)!=0) return;
             exhibit("rmgui_datepicker_paint_to");
-            SHOW(rmgui_datepicker_paint)(target->destination.cpu,&g.font,&widgets.resolved[1],body_px(),&widgets.date,&widgets.calendar,clip);
-        } else SHOW(rmgui_datepicker_paint_to)(target,&g.font,&widgets.resolved[1],body_px(),&widgets.date,&widgets.calendar,clip);
+            if (target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_datepicker_paint");
+        }
     } else if (cell==COLOUR) {
         title(target,prepare,r,clip,widgets.sample_requested?
             "Eyedropper armed / click a pixel in this panel; Escape cancels":
             "Colour / SV, hue, alpha; HEX R G B / H S V A");
         if (colour_layout(r)!=0) return;
-        rmgui_rect_t area=colour_area(r);
+        if ((prepare || target->kind==RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_colorpicker_fields_prepare)(&ui,&widgets.colour)!=0) return;
         if (!prepare) {
-            if (target->kind==RMGUI_TARGET_CPU) {
+            if (SHOW(rmgui_colorpicker_draw)(&ui,&widgets.colour,colour_area(r))==0) {
                 exhibit("rmgui_colorpicker_paint_to");
-                SHOW(rmgui_colorpicker_paint)(target->destination.cpu,&widgets.resolved[2],area,clip,&widgets.colour);
-            } else SHOW(rmgui_colorpicker_paint_to)(target,&widgets.resolved[2],area,clip,&widgets.colour);
+                if (target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_colorpicker_paint");
+            }
+            if (SHOW(rmgui_colorpicker_fields_draw)(&ui,&widgets.colour,widgets.colour_rects,
+                    RMGUI_FIELD_CARET_SHOWN)==0) {
+                exhibit("rmgui_colorpicker_fields_paint_to");
+                if (target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_colorpicker_fields_paint");
+            }
         }
-        if (prepare) for (int i=0;i<8;++i) {
-            if (prepare_text(target,&g.font,widgets.colour_fields.field[i].text,body_px())!=0) return;
-        }
-        else if (target->kind==RMGUI_TARGET_CPU) {
-            exhibit("rmgui_colorpicker_fields_paint_to");
-            SHOW(rmgui_colorpicker_fields_paint)(target->destination.cpu,&g.font,&widgets.field_style,&widgets.colour,widgets.colour_rects,clip,RMGUI_FIELD_CARET_SHOWN);
-        } else SHOW(rmgui_colorpicker_fields_paint_to)(target,&g.font,&widgets.field_style,&widgets.colour,widgets.colour_rects,clip,RMGUI_FIELD_CARET_SHOWN);
+        const rmgui_colorpicker_t *colour=&widgets.colour.state;
         rmgui_colorpicker_hsva_t hsv; rmgui_color_t roundtrip,newest; char values[160];
-        if (SHOW(rmgui_colorpicker_rgb_to_hsv)(widgets.colour.rgba,&hsv)!=0 ||
+        if (SHOW(rmgui_colorpicker_rgb_to_hsv)(colour->rgba,&hsv)!=0 ||
             SHOW(rmgui_colorpicker_hsv_to_rgb)(hsv,&roundtrip)!=0 ||
-            SHOW(rmgui_colorpicker_recent)(&widgets.colour,0,&newest)!=0) return;
-        int error=abs((int)roundtrip.r-widgets.colour.rgba.r)+abs((int)roundtrip.g-widgets.colour.rgba.g)+
-            abs((int)roundtrip.b-widgets.colour.rgba.b);
+            SHOW(rmgui_colorpicker_recent)(colour,0,&newest)!=0) return;
+        int error=abs((int)roundtrip.r-colour->rgba.r)+abs((int)roundtrip.g-colour->rgba.g)+
+            abs((int)roundtrip.b-colour->rgba.b);
         (void)snprintf(values,sizeof values,"H %u / S %u / V %u; round-trip sum error %d; recent #%02x%02x%02x",
             hsv.h,hsv.s,hsv.v,error,newest.r,newest.g,newest.b);
         rmgui_rect_t telemetry=r; telemetry.y+=dpx(207); title(target,prepare,telemetry,clip,values);
@@ -498,13 +486,13 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
             rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
             if (target->kind==RMGUI_TARGET_RECORD) {
                 if (show_scope_surface_begin(target,card,clip,&transform,&shadow)==0) {
-                    rmgui_draw_fill_rounded_to(target,show_local_rect(target,card),dpx(12),widgets.colour.rgba);
+                    rmgui_draw_fill_rounded_to(target,show_local_rect(target,card),dpx(12),colour->rgba);
                     show_scope_end(target);
                 }
             } else {
                 rmgui_layer_target_t out;
                 if (rmgui_layer_begin(&widgets.preview,target->destination.cpu,card,clip,&transform,&shadow,&out)==0) {
-                    rmgui_draw_fill_rounded(out.fb,out.rect,dpx(12),widgets.colour.rgba);
+                    rmgui_draw_fill_rounded(out.fb,out.rect,dpx(12),colour->rgba);
                     rmgui_layer_end(&widgets.preview);
                 }
             }
@@ -514,20 +502,13 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         title(target,prepare,r,clip,"Live help / select, copy, and activate links");
         rmgui_rect_t box=content(r);
         if (rich_layout(box.w)!=0) return;
-        if (prepare) {
-            for (size_t i=0;i<widgets.markdown.document.span_count;++i) {
-                const rmgui_richtext_span_t *s=widgets.spans+i;
-                if (s->inline_width>0) continue;
-                rmgui_font_t *font=s->flags&RMGUI_RICHTEXT_MONO?&widgets.mono:
-                    s->flags&RMGUI_RICHTEXT_BOLD?&widgets.bold:s->flags&RMGUI_RICHTEXT_ITALIC?&widgets.italic:&g.font;
-                if (rmgui_font_prepare_to(font,target,widgets.plain+s->start,s->length,
-                        s->font_px?s->font_px:widgets.rich_layout.style.font_px)!=0) return;
-            }
-            if (prepare_text(target,&g.font,"\xe2\x80\xa2",widgets.rich_layout.style.font_px)!=0) return;
-        } else if (target->kind==RMGUI_TARGET_CPU) {
+        if ((prepare || target->kind==RMGUI_TARGET_CPU) &&
+            SHOW(rmgui_richtext_prepare)(&ui,&widgets.rich)!=0) return;
+        if (!prepare) {
+            if (SHOW(rmgui_richtext_draw)(&ui,&widgets.rich,box)!=0) return;
             exhibit("rmgui_richtext_paint_to");
-            SHOW(rmgui_richtext_paint)(target->destination.cpu,&widgets.rich,box,clip,inline_gem,NULL);
-        } else SHOW(rmgui_richtext_paint_to)(target,&widgets.rich,box,clip,inline_gem,NULL);
+            if (target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_richtext_paint");
+        }
     } else if (cell==EDITOR) {
         title(target,prepare,r,clip,"Markdown editor / **bold**, *italic*, `mono`, [link](id), lists and headings");
         rmgui_rect_t box=content(r);
@@ -545,36 +526,37 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
 static void trigger(int button)
 {
     widgets.rc=0;
+    rmgui_combo_t *combo=&widgets.combo.state;
     if (button<4) {
-        widgets.rc=SHOW(rmgui_combo_open)(&widgets.combo,0);
+        widgets.rc=SHOW(rmgui_combo_open)(combo,0);
         if (!widgets.rc) widgets.rc=SHOW(rmgui_toast_enqueue)(&widgets.toast,++widgets.next_toast,
             buttons[button],button==1?"Undo":NULL,(rmgui_toast_severity_t)button,4000);
     }
-    else if (button==4) widgets.combo.flags^=RMGUI_COMBO_FREE_TEXT;
-    else if (button==5) { widgets.combo.mode=widgets.combo.mode==RMGUI_COMBO_PREFIX?RMGUI_COMBO_SUBSTRING:RMGUI_COMBO_PREFIX;
-        widgets.rc=SHOW(rmgui_combo_filter)(&widgets.combo); }
-    else if (button==6) widgets.combo.flags^=RMGUI_COMBO_AUTOCOMPLETE;
-    else if (button==7) widgets.rc=SHOW(rmgui_combo_revert)(&widgets.combo);
+    else if (button==4) combo->flags^=RMGUI_COMBO_FREE_TEXT;
+    else if (button==5) { combo->mode=combo->mode==RMGUI_COMBO_PREFIX?RMGUI_COMBO_SUBSTRING:RMGUI_COMBO_PREFIX;
+        widgets.rc=SHOW(rmgui_combo_filter)(combo); }
+    else if (button==6) combo->flags^=RMGUI_COMBO_AUTOCOMPLETE;
+    else if (button==7) widgets.rc=SHOW(rmgui_combo_revert)(combo);
     else if (button==8) widgets.rc=SHOW(rmgui_datepicker_zoom)(&widgets.date,(rmgui_datepicker_zoom_t)((widgets.date.zoom+1)%3));
     else if (button==9) { widgets.date.config.mode=widgets.date.config.mode==RMGUI_DATEPICKER_RANGE?RMGUI_DATEPICKER_SINGLE:RMGUI_DATEPICKER_RANGE; widgets.date.pending=0; }
-    else if (button==10) widgets.rc=SHOW(rmgui_colorpicker_remember)(&widgets.colour);
-    else if (button==11) widgets.rc=SHOW(rmgui_richtext_select)(&widgets.rich,0,widgets.markdown.document.length);
+    else if (button==10) widgets.rc=SHOW(rmgui_colorpicker_remember)(&widgets.colour.state);
+    else if (button==11) widgets.rc=SHOW(rmgui_richtext_select)(&widgets.rich.state,0,widgets.markdown.document.length);
     else if (button==12) {
         size_t bytes;
-        widgets.rc=SHOW(rmgui_richtext_copy)(&widgets.rich,widgets.clipboard,sizeof widgets.clipboard,&bytes);
+        widgets.rc=SHOW(rmgui_richtext_copy)(&widgets.rich.state,widgets.clipboard,sizeof widgets.clipboard,&bytes);
         if (!widgets.rc) widgets.clipboard_length=bytes;
     } else if (button==13) widgets.toast.corner=(rmgui_toast_corner_t)((widgets.toast.corner+1)%4);
     else if (button==14) widgets.toast.reduced_motion^=1;
     else if (button==15) {
         rmgui_input_result_t result;
-        widgets.rc=SHOW(rmgui_colorpicker_accessibility_action)(&widgets.colour,RMGUI_COLORPICKER_HUE,1,0,&result);
+        widgets.rc=SHOW(rmgui_colorpicker_accessibility_action)(&widgets.colour.state,RMGUI_COLORPICKER_HUE,1,0,&result);
     } else if (button==16) {
         rmgui_input_result_t result;
         widgets.rc=SHOW(rmgui_datepicker_a11y_action)(&widgets.date,RMGUI_DATEPICKER_GRID,1,0,&result);
     } else if (button==17) {
         rmgui_input_result_t result;
         for (size_t i=0;i<widgets.markdown.document.span_count;++i) if (widgets.spans[i].link_id) {
-            widgets.rc=SHOW(rmgui_richtext_a11y_action)(&widgets.rich,i,&result);
+            widgets.rc=SHOW(rmgui_richtext_a11y_action)(&widgets.rich.state,i,&result);
             if (!widgets.rc) widgets.last_link=result.value;
             break;
         }
@@ -595,7 +577,7 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
         int x=in->u.pointer.x,y=in->u.pointer.y;
         if (x<0 || y<0 || x>=g.fb.width || y>=g.fb.height) return result;
         const uint8_t *pixel=g.fb.pixels+((size_t)y*(size_t)g.fb.width+(size_t)x)*4;
-        widgets.rc=SHOW(rmgui_colorpicker_set_rgba)(&widgets.colour,
+        widgets.rc=SHOW(rmgui_colorpicker_set_rgba)(&widgets.colour.state,
             (rmgui_color_t){pixel[0],pixel[1],pixel[2],pixel[3]});
         widgets.sample_requested=0;
         return (rmgui_input_result_t){.kind=widgets.rc?RMGUI_INPUT_RESULT_REFUSED:RMGUI_INPUT_RESULT_CHANGE,
@@ -610,8 +592,8 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
             if (inside(widgets.colour_rects[i],in->u.pointer.x,in->u.pointer.y)) hit=i;
         if (focused>=0 && focused!=hit) {
             rmgui_input_t out={.kind=RMGUI_INPUT_KIND_FOCUS_OUT};
-            result=SHOW(rmgui_colorpicker_field_input)(&widgets.colour,(size_t)focused,&m,
-                &widgets.field_style,widgets.colour_rects[focused],&out);
+            result=SHOW(rmgui_colorpicker_field_event)(&widgets.colour,(size_t)focused,&m,
+                widgets.colour_rects[focused],&out);
             if (result.kind==RMGUI_INPUT_RESULT_CHANGE) exhibit("rmgui_colorpicker_field_commit");
         }
         if (hit>=0 && hit!=focused) {
@@ -622,8 +604,9 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
         focused=hit;
     }
     if (focused>=0 && in->kind!=RMGUI_INPUT_KIND_FOCUS_IN) {
-        result=SHOW(rmgui_colorpicker_field_input)(&widgets.colour,(size_t)focused,&m,
-            &widgets.field_style,widgets.colour_rects[focused],in);
+        result=SHOW(rmgui_colorpicker_field_event)(&widgets.colour,(size_t)focused,&m,
+            widgets.colour_rects[focused],in);
+        exhibit("rmgui_colorpicker_field_input");
         if (result.kind==RMGUI_INPUT_RESULT_CHANGE &&
             (in->kind==RMGUI_INPUT_KIND_FOCUS_OUT ||
              (in->kind==RMGUI_INPUT_KIND_KEY && in->u.key.key==RMGUI_INPUT_KEY_ENTER))) {
@@ -633,10 +616,11 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
         }
         if (result.consumed) return result;
     }
-    result=SHOW(rmgui_colorpicker_input)(&widgets.colour,&widgets.resolved[2],colour_area(r),in);
+    result=SHOW(rmgui_colorpicker_event)(&widgets.colour,colour_area(r),in);
+    exhibit("rmgui_colorpicker_input");
     if (result.kind==RMGUI_INPUT_RESULT_CHANGE) {
         exhibit("rmgui_colorpicker_fields_sync");
-        if (widgets.colour.focus>=RMGUI_COLORPICKER_SWATCH_BASE) {
+        if (widgets.colour.state.focus>=RMGUI_COLORPICKER_SWATCH_BASE) {
             exhibit("rmgui_colorpicker_choose"); exhibit("rmgui_colorpicker_set_rgba");
         } else exhibit("rmgui_colorpicker_set_hsva");
     }
@@ -657,10 +641,10 @@ static int event(size_t index,int cell,const rmgui_input_t *in)
         size_t count=widgets.toast.count;
         if (in->kind==RMGUI_INPUT_KIND_POINTER_PRESS)
             widgets.toast_keyboard=!inside(combo_row(r),in->u.pointer.x,in->u.pointer.y);
-        if (!widgets.combo.open) result=SHOW(rmgui_toast_input)(&widgets.toast,
+        if (!widgets.combo.state.open) result=SHOW(rmgui_toast_input)(&widgets.toast,
             widgets.toast_keyboard?0:SIZE_MAX,in);
         if (widgets.toast.count<count) exhibit("rmgui_toast_dismiss");
-        if (!result.consumed) result=SHOW(rmgui_combo_input)(&widgets.combo,&widgets.combo_layout,combo_row(r),combo_popup(r),in);
+        if (!result.consumed) result=SHOW(rmgui_combo_input)(&widgets.combo.state,&widgets.combo_layout,combo_row(r),combo_popup(r),in);
         if (result.kind==RMGUI_INPUT_RESULT_SUBMIT) exhibit("rmgui_combo_commit");
     }
     else if (cell==DATE) {
@@ -674,7 +658,7 @@ static int event(size_t index,int cell,const rmgui_input_t *in)
     else if (cell==COLOUR) {
         result=colour_event(r,in);
     } else if (cell==HELP) {
-        result=SHOW(rmgui_richtext_input)(&widgets.rich,content(r),in);
+        result=SHOW(rmgui_richtext_input)(&widgets.rich.state,content(r),in);
         if (result.kind==RMGUI_INPUT_RESULT_ACTIVATE) widgets.last_link=result.value;
     } else if (cell==EDITOR) {
         result=rmgui_field_input(&widgets.editor,&widgets.editor_layout,content(r),in);
@@ -704,9 +688,11 @@ static int hotspots(void)
         calendar_layout(content(node_rect(widgets.nodes[DATE])))!=0 ||
         colour_layout(node_rect(widgets.nodes[COLOUR]))!=0 ||
         rich_layout(content(node_rect(widgets.nodes[HELP])).w)!=0) return -1;
+    const rmgui_combo_t *combo=&widgets.combo.state;
+    rmgui_color_t rgba=widgets.colour.state.rgba;
     (void)snprintf(state,sizeof state,"matches=%zu selected=%zu date=%d range=%d colour=#%02x%02x%02x%02x queue=%zu link=%d clipboard=%zu rc=%d help=%zu draft=%.64s",
-        widgets.combo.match_count,widgets.combo.selected,widgets.date.focus,widgets.date.pending,widgets.colour.rgba.r,widgets.colour.rgba.g,widgets.colour.rgba.b,widgets.colour.rgba.a,
-        widgets.toast.count,widgets.last_link,widgets.clipboard_length,widgets.rc,widgets.markdown.document.length,widgets.combo.field.text);
+        combo->match_count,combo->selected,widgets.date.focus,widgets.date.pending,rgba.r,rgba.g,rgba.b,rgba.a,
+        widgets.toast.count,widgets.last_link,widgets.clipboard_length,widgets.rc,widgets.markdown.document.length,combo->field.text);
     if (push_hotspot("widgets-state",state,g.page,node_rect(widgets.nodes[COMBO]))!=0) return -1;
     for (int i=0;i<6;++i) {
         rmgui_rect_t rect=node_rect(widgets.nodes[i]);
@@ -729,7 +715,7 @@ static int hotspots(void)
         if (push_hotspot("widgets-date",label,g.page,rect)!=0) return -1;
     }
     rmgui_colorpicker_geometry_t geometry;
-    if (SHOW(rmgui_colorpicker_geometry)(&widgets.resolved[2],colour_area(node_rect(widgets.nodes[COLOUR])),&geometry)!=0) return -1;
+    if (SHOW(rmgui_colorpicker_geometry)(widgets.colour.style,colour_area(node_rect(widgets.nodes[COLOUR])),&geometry)!=0) return -1;
     geometry.palette.w=geometry.recent.w=widgets.resolved[2].properties[2].integer;
     if (push_hotspot("widgets-sv","Saturation / value drag",g.page,geometry.sv)!=0 ||
         push_hotspot("widgets-hue","Hue strip",g.page,geometry.hue)!=0 ||
@@ -759,7 +745,7 @@ static int hotspots(void)
             const rmgui_richtext_line_t *line=widgets.lines+n;
             if (s->start<line->start || s->start>=line->end) continue;
             int prefix=rmgui_font_measure(&g.font,widgets.plain+line->start,s->start-line->start,body_px());
-            rmgui_rect_t rect={help.x+line->x+prefix,help.y+line->y-widgets.rich.scroll_y,
+            rmgui_rect_t rect={help.x+line->x+prefix,help.y+line->y-widgets.rich.state.scroll_y,
                 rmgui_font_measure(&g.font,widgets.plain+s->start,s->length,body_px()),line->height};
             rmgui_richtext_hit_t hit;
             if (SHOW(rmgui_richtext_hit)(&widgets.rich_layout,rect.x-help.x+1,line->y,&hit)!=0) return -1;
@@ -784,7 +770,7 @@ static int command(int action)
 {
     size_t focused; rmgui_field_t *field=NULL;
     if (rmgui_focus_node(&g.kernel,&focused)!=0) return 0;
-    if (focused==widgets.nodes[COMBO] && !widgets.toast_keyboard) field=&widgets.combo.field;
+    if (focused==widgets.nodes[COMBO] && !widgets.toast_keyboard) field=&widgets.combo.state.field;
     else if (focused==widgets.nodes[EDITOR]) field=&widgets.editor;
     else if (focused==widgets.nodes[COLOUR]) {
         for (int i=0;i<8;++i)
@@ -798,11 +784,11 @@ static int command(int action)
     }
     if (focused!=widgets.nodes[HELP]) return 0;
     if (action==RMGUI_SHOWCASE_COMMAND_SELECT_ALL)
-        widgets.rc=SHOW(rmgui_richtext_select)(&widgets.rich,0,widgets.markdown.document.length);
+        widgets.rc=SHOW(rmgui_richtext_select)(&widgets.rich.state,0,widgets.markdown.document.length);
     else if (action==RMGUI_SHOWCASE_COMMAND_COPY) {
         rmgui_input_t in={.kind=RMGUI_INPUT_KIND_KEY,
             .u.key={.key=RMGUI_INPUT_KEY_CHAR,.mods=RMGUI_INPUT_MOD_CTRL,.codepoint='c'}};
-        rmgui_input_result_t result=SHOW(rmgui_richtext_input)(&widgets.rich,content(node_rect(focused)),&in);
+        rmgui_input_result_t result=SHOW(rmgui_richtext_input)(&widgets.rich.state,content(node_rect(focused)),&in);
         note_result("widgets",result);
     } else return 0;
     return 1;
@@ -822,11 +808,11 @@ void widgets_gallery_leave(void) { leave(); }
 void *widgets_gallery_object(unsigned kind)
 {
     switch (kind) {
-    case RMGUI_A11Y_ELEMENT_COMBO: return &widgets.combo;
+    case RMGUI_A11Y_ELEMENT_COMBO: return &widgets.combo.state;
     case RMGUI_A11Y_ELEMENT_DATEPICKER: return &widgets.date;
-    case RMGUI_A11Y_ELEMENT_COLORPICKER: return &widgets.colour;
+    case RMGUI_A11Y_ELEMENT_COLORPICKER: return &widgets.colour.state;
     case RMGUI_A11Y_ELEMENT_TOAST: return &widgets.toast;
-    case RMGUI_A11Y_ELEMENT_RICHTEXT: return &widgets.rich;
+    case RMGUI_A11Y_ELEMENT_RICHTEXT: return &widgets.rich.state;
     default: return NULL;
     }
 }
@@ -834,17 +820,17 @@ int widgets_gallery_record(unsigned kind,const char *name,rmgui_a11y_record_t *o
 {
     switch (kind) {
     case RMGUI_A11Y_ELEMENT_COMBO:
-        return SHOW(rmgui_a11y_from_combo)(&widgets.combo,name,0,out);
+        return SHOW(rmgui_a11y_from_combo)(&widgets.combo.state,name,0,out);
     case RMGUI_A11Y_ELEMENT_DATEPICKER:
         return SHOW(rmgui_a11y_from_datepicker)(&widgets.date,RMGUI_DATEPICKER_GRID,name,out);
     case RMGUI_A11Y_ELEMENT_COLORPICKER:
-        return SHOW(rmgui_a11y_from_colorpicker)(&widgets.colour,RMGUI_COLORPICKER_HUE,name,out);
+        return SHOW(rmgui_a11y_from_colorpicker)(&widgets.colour.state,RMGUI_COLORPICKER_HUE,name,out);
     case RMGUI_A11Y_ELEMENT_TOAST:
         if (!widgets.toast.count && SHOW(rmgui_toast_enqueue)(&widgets.toast,++widgets.next_toast,
             "Accessible status notification","Undo",RMGUI_TOAST_INFO,0)!=0) return -1;
         return SHOW(rmgui_a11y_from_toast)(&widgets.toast,0,out);
     case RMGUI_A11Y_ELEMENT_RICHTEXT:
-        return SHOW(rmgui_a11y_from_richtext)(&widgets.rich,SIZE_MAX,name,out);
+        return SHOW(rmgui_a11y_from_richtext)(&widgets.rich.state,SIZE_MAX,name,out);
     default: return -1;
     }
 }
