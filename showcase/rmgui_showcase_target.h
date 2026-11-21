@@ -603,14 +603,17 @@ static inline void showcase_rmgui_particle_paint(rmgui_target_t *target, int pre
     }
     exhibit("rmgui_particle_paint_to");
     if (target->kind == RMGUI_TARGET_RECORD && pool != NULL) {
+        clip = show_scope_clip(target, clip);
         size_t i;
         for (i = 0; i < capacity; ++i) {
+            if (!pool[i].life_ms)
+                continue;
             rmgui_particle_t local = pool[i];
             rmgui_draw_point_t p = {local.x_q16, local.y_q16};
             p = show_local_point(target, p);
             local.x_q16 = p.x_q16;
             local.y_q16 = p.y_q16;
-            rmgui_particle_paint_to(target, show_scope_clip(target, clip), &local, 1, mode, fade, streak_ms);
+            rmgui_particle_paint_to(target, clip, &local, 1, mode, fade, streak_ms);
         }
     } else rmgui_particle_paint_to(target, clip, pool, capacity, mode, fade, streak_ms);
 }

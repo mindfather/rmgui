@@ -379,6 +379,53 @@ int main(void)
         goto free_pixels;
     }
     {
+        int effects = page_named("EFFECTS");
+        rmgui_rect_t body = {0};
+        active_skin = "none";
+        rmgui_showcase_reset();
+        if (rmgui_showcase_select_skin(active_skin) != 0 ||
+            rmgui_showcase_select_scheme("default") != 0 ||
+            effects < 0 || rmgui_showcase_select_page(effects) != 0 ||
+            rmgui_showcase_frame() != 0)
+            goto free_pixels;
+        for (int i = 0; i < g.hotspot_count; ++i)
+            if (strcmp(g.hotspots[i].kind, "body") == 0)
+                body = g.hotspots[i].rect;
+        if (body.w <= 0 || body.h <= 0)
+            goto free_pixels;
+        for (int live = 0; live <= 1; ++live) {
+            active_view = live ? "particles-live" : "particles-idle";
+            if (live) {
+                int x = body.x + body.w * 3 / 10, y = body.y + body.h / 5;
+                rmgui_showcase_pointer_move(x, y);
+                rmgui_showcase_pointer_button(x, y, 1);
+                rmgui_showcase_pointer_button(x, y, 0);
+                (void)rmgui_showcase_advance(16);
+            }
+            if (rmgui_showcase_frame() != 0 || rmgui_showcase_repaint() != 0)
+                goto free_pixels;
+            memcpy(reference, fb->pixels, bytes);
+            memset(fb->pixels, 0xa5, bytes);
+            target = rmgui_target_record(&stream, fb->width, fb->height);
+            if (rmgui_showcase_target_prepare(&target) != 0 ||
+                paint_record(&target, &capture) != 0 || recording_allocations != 0 ||
+                memcmp(reference, fb->pixels, bytes) != 0) {
+                (void)fail("Effects differs from CPU record replay or allocates while recording", effects);
+                goto free_pixels;
+            }
+            size_t particles = 0;
+            for (size_t i = 0; i < stream.command_count; ++i)
+                particles += stream.commands[i].op == RMGUI_CMD_PARTICLES;
+            if ((particles != 0) != live) {
+                (void)fail("only active particles should be recorded", effects);
+                goto free_pixels;
+            }
+            printf("PAGE label=EFFECTS view=%s verdict=PASS differential=byte-equal "
+                   "particle_commands=%zu\n", active_view, particles);
+            rmgui_target_discard(&stream);
+        }
+    }
+    {
         rmgui_rect_t open = {0};
         active_skin = "lion";
         active_view = "settings";
