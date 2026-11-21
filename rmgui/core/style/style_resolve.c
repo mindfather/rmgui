@@ -114,12 +114,18 @@ static void resolve_dropdown(const rmgui_style_snapshot_t *style,
         out->min_height = scale(I(DROPDOWN, min_height), percent);
 }
 
+int rmgui__style_slider_thumb_width(const rmgui_style_snapshot_t *style,
+                                   int scale_percent)
+{
+    return scale(I(SLIDER, thumb_width), scale_percent);
+}
+
 static void resolve_slider(const rmgui_style_snapshot_t *style,
                            rmgui_style_states_t states, int percent,
                            rmgui_style_resolved_t *out)
 {
     out->track_height = scale(I(SLIDER, track_height), percent);
-    out->thumb_width = scale(I(SLIDER, thumb_width), percent);
+    out->thumb_width = rmgui__style_slider_thumb_width(style, percent);
     out->background = C(SLIDER, track);
     out->track_filled = HAS(states, DISABLED) ? C(SLIDER, thumb_border)
                                               : C(SLIDER, track_filled);

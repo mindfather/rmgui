@@ -110,23 +110,27 @@ Do not commit Doxygen HTML, extracted packages or assembled site files.
 
 ## Try the typed controls experiment
 
-`docs/examples/widget-pilot.c` uses private button and slider bindings on
-top of the released C API. Build it against the extracted native archive:
+`docs/examples/widget-pilot.c` is a four-control mixer using an experimental
+checkout-only C API. Build it against the native archive from this checkout:
 
 ```sh
-pkg=/path/to/extracted-native-package
-cc -std=c11 -I"$pkg/include" docs/examples/widget-pilot.c \
-  "$pkg/librmgui.a" "$pkg/libckdl.a" -lm -o /tmp/rmgui-controls
+make native
+cc -std=c11 -Ibuild/native/include -Ibuild/native/include/rmgui \
+  docs/examples/widget-pilot.c build/native/librmgui.a \
+  build/native/libckdl.a -lm -o /tmp/rmgui-controls
 /tmp/rmgui-controls assets/fonts/NotoSans-Regular.ttf > /tmp/controls.rgba
-magick -size 360x76 -depth 8 rgba:/tmp/controls.rgba /tmp/controls.png
+magick -size 360x120 -depth 8 rgba:/tmp/controls.rgba /tmp/controls.png
 ```
 
-The controls hold their state and borrow their label or detents. Layout
-still supplies each box; the host still routes events and acts on results.
-Bind one style cache per theme, font size and scale, and rebind it whenever
-any of those change (including an in-place theme edit). A paint context
-borrows that cache, a draw target, a font and a clip. The cache holds one
-resolved style per class; changing a control's state can replace it.
-For a recorded target, the host still prepares label glyphs before
-recording commands. The paint context does not change that contract.
-The header is not installed, and the site still shows the released API.
+Each control keeps its input state together with its borrowed label or
+detent marks. The host still supplies each box, routes input, and responds
+to activation. One `rmgui_ui_t` borrows the target, font, clip and optional
+theme. Omitted theme, font size and scale use the built-in theme, 17 px
+and 100%. Use the same theme and scale for slider input and drawing;
+input does not need a target, clip or font.
+
+There is no style cache or invalidation step. Draws resolve the current
+style; slider pointer events read just the thumb width at the current
+scale. Keyboard events do not consult the style. Recorded text still
+requires glyph preparation before recording. The header is not installed,
+and the homepage snippets still show the released API.

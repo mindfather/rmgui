@@ -456,6 +456,8 @@ void rmgui__style_field_store(rmgui_style_snapshot_t *style,
                               const rmgui_style_field_t *field, int value);
 void rmgui__style_copy_error(char *error, size_t cap, const char *message);
 int rmgui__style_scheme_find(const char *name, rmgui_style_scheme_t *out);
+int rmgui__style_slider_thumb_width(const rmgui_style_snapshot_t *style,
+                                   int scale_percent);
 typedef enum { STYLE_VALUE_INTEGER, STYLE_VALUE_NAME, STYLE_VALUE_COLOR } style_value_kind_t;
 typedef struct {
     uint8_t kind;
