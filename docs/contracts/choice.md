@@ -3,6 +3,17 @@
 choice.h — the choice element: a group of checkbox or radio options, each
 an indicator plus its label. Style class RADIO.
 
+## Typed choice groups
+
+From the current checkout, [ui.h](../../rmgui/elements/ui.h) groups the
+same selection state with its labels. Use `rmgui_choice_view_init` with
+caller-owned selection bytes and an optional array of labels in option
+order. Route one event to the group with `rmgui_choice_event`; it uses the
+arranged option rectangles and updates those selection bytes in place.
+Draw each visible option with `rmgui_choice_draw`. For recording, call
+`rmgui_choice_prepare` for each option you will draw before recording any
+commands. The lower-level APIs below remain available for custom painting.
+
 ## `rmgui_choice_kind_t`
 
 How options select: CHECK toggles each option independently, RADIO keeps

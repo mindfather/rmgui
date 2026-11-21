@@ -29,8 +29,9 @@ For integration order, go back to the [first frame guide](../index.md).
 ## Choose controls and compose a screen
 
 - From the current checkout, use [ui.h](../../rmgui/elements/ui.h) for
-  caller-owned buttons and sliders. Keep each control's state with its
-  label or detents, and pass a shared `rmgui_ui_t` to draw. The context
+  caller-owned buttons, sliders, checkboxes and radio groups. Keep each
+  control's state with its labels or detents, and pass a shared `rmgui_ui_t`
+  to draw. The context
   borrows the target, font, theme and optional skin binding. Layout,
   focus routing, capture routing and damage stay with the host.
   Use the same theme and scale for slider input and drawing; only

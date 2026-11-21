@@ -216,7 +216,7 @@ $(eval $(call rmgui_element,dock,rmgui/elements/dock.c,rmgui/elements/dock.h,bas
 $(eval $(call rmgui_element,charts,rmgui/elements/chart/chart_series.c rmgui/elements/chart/chart_axis.c rmgui/elements/chart/chart_candles.c rmgui/elements/chart/chart_plot.c rmgui/elements/chart/chart_spark.c rmgui/elements/chart/chart_bars.c rmgui/elements/chart/chart_flame.c rmgui/elements/chart/chart_heat.c,rmgui/elements/chart/chart_series.h rmgui/elements/chart/chart_axis.h rmgui/elements/chart/chart_candles.h rmgui/elements/chart/chart_bars.h rmgui/elements/chart/chart_flame.h rmgui/elements/chart/chart_heat.h rmgui/elements/chart/chart_plot.h rmgui/elements/chart/chart_spark.h,$(RMGUI_ELEMENT_DEPS)))
 
 # The typed controls share a borrowed paint context and reuse the element modules.
-$(eval $(call rmgui_element,widgets,rmgui/elements/ui.c,rmgui/elements/ui.h,$(RMGUI_ELEMENT_DEPS) button slider))
+$(eval $(call rmgui_element,widgets,rmgui/elements/ui.c,rmgui/elements/ui.h,$(RMGUI_ELEMENT_DEPS) button choice slider))
 
 # One element's authored interaction motion (hover glow, press pop, drag
 # lift, shakes), the store that keys them for immediate-mode hosts.

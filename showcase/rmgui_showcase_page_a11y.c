@@ -107,7 +107,7 @@ static struct {
     size_t controls[CONTROL_COUNT], nodes[ELEMENT_COUNT], group, viewport;
     uint32_t scroll;
     rmgui_button_t buttons[CONTROL_COUNT], button;
-    rmgui_choice_t choice;
+    rmgui_choice_view_t choice;
     uint8_t selected[1];
     rmgui_slider_t slider;
     rmgui_list_row_t list;
@@ -191,7 +191,8 @@ static int enter_page(void)
     ap.action = RMGUI_A11Y_ACTION_INCREMENT;
     ap.live = RMGUI_A11Y_LIVE_POLITE;
     ap.tab_items[0] = (rmgui_tab_item_t){sample_id(RMGUI_A11Y_ELEMENT_TAB), sample_id(RMGUI_A11Y_ELEMENT_SECTION), 0};
-    if (rmgui_choice_init(&ap.choice, RMGUI_CHOICE_KIND_CHECK, 1, ap.selected, 1) != 0 ||
+    if (SHOW(rmgui_choice_view_init)(&ap.choice, RMGUI_CHOICE_KIND_CHECK, 1,
+            ap.selected, sizeof ap.selected, &sample_names[RMGUI_A11Y_ELEMENT_CHOICE]) != 0 ||
         rmgui_slider_init(&ap.slider, 0, 100, 35) != 0 ||
         rmgui_list_row_init(&ap.list, 1, RMGUI_LIST_ROW_NONE) != 0 ||
         rmgui_dropdown_init(&ap.dropdown, 1, 1, 0) != 0 ||
@@ -247,7 +248,7 @@ static int refresh_records(void)
     r[0].flows_to = (rmgui_a11y_ids_t){ap.relations, 2};
     r[0].active_descendant = ap.relations[0];
     if (SHOW(rmgui_a11y_from_button)(&ap.button, sample_names[1], &r[1]) != 0 ||
-        SHOW(rmgui_a11y_from_choice)(&ap.choice, 0, sample_names[2], &r[2]) != 0 ||
+        SHOW(rmgui_a11y_from_choice)(&ap.choice.state, 0, ap.choice.labels[0], &r[2]) != 0 ||
         SHOW(rmgui_a11y_from_slider)(&ap.slider, sample_names[3], &r[3]) != 0 ||
         SHOW(rmgui_a11y_from_list_row)(&ap.list, 0, sample_names[4], &r[4]) != 0 ||
         SHOW(rmgui_a11y_from_dropdown)(&ap.dropdown, sample_names[5], &r[5]) != 0 ||
@@ -395,7 +396,7 @@ static int perform_action(void)
     rmgui_input_result_t result = {0};
     static rmgui_rect_t items[ELEMENT_COUNT];
     void *const objects[ELEMENT_COUNT] = {
-        NULL, &ap.button, &ap.choice, &ap.slider, &ap.list, &ap.dropdown,
+        NULL, &ap.button, &ap.choice.state, &ap.slider, &ap.list, &ap.dropdown,
         &ap.tab, &ap.field, &ap.progress, &ap.menu, NULL, &ap.window,
         &ap.model_list, &ap.model_tree, &ap.model_table,
         widgets_gallery_object(RMGUI_A11Y_ELEMENT_COMBO),
@@ -508,7 +509,7 @@ static int page_event(size_t index, int cell, const rmgui_input_t *input)
             result = rmgui_button_input(&ap.button, rect, input);
             break;
         case RMGUI_A11Y_ELEMENT_CHOICE:
-            result = rmgui_choice_input(&ap.choice, &rect, input);
+            result = SHOW(rmgui_choice_event)(&ap.choice, &rect, input);
             break;
         case RMGUI_A11Y_ELEMENT_SLIDER:
             if (resolve(RMGUI_STYLE_CLASS_SLIDER, ap.slider.states, &style) == 0)
@@ -737,11 +738,20 @@ static void page_paint(rmgui_target_t *target, int prepare, size_t index,
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, ap.button.states, &style) == 0)
             showcase_rmgui_button_paint(target, prepare, &g.font, &style, node->rect, node->clip, sample_names[sample]);
         break;
-    case RMGUI_A11Y_ELEMENT_CHOICE:
-        if (resolve(RMGUI_STYLE_CLASS_CHOICE, rmgui_choice_states(&ap.choice, 0), &style) == 0)
-            showcase_rmgui_choice_paint(target, prepare, &g.font, &style, g.scale_percent,
-                node->rect, node->clip, RMGUI_CHOICE_KIND_CHECK, sample_names[sample]);
+    case RMGUI_A11Y_ELEMENT_CHOICE: {
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+            .skins = assets_binding()
+        };
+        if (prepare || target->kind == RMGUI_TARGET_CPU) {
+            if (SHOW(rmgui_choice_prepare)(&ui, &ap.choice, 0) != 0)
+                break;
+        }
+        if (!prepare)
+            (void)SHOW(rmgui_choice_draw)(&ui, &ap.choice, 0, show_local_rect(target, node->rect));
         break;
+    }
     case RMGUI_A11Y_ELEMENT_SLIDER:
         if (resolve(RMGUI_STYLE_CLASS_SLIDER, ap.slider.states, &style) == 0)
             showcase_rmgui_slider_paint(target, prepare, &style, node->rect, node->clip, &ap.slider, NULL, 0);

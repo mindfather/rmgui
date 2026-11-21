@@ -42,7 +42,7 @@ static struct {
     rmgui_button_t budget;
     int budget_tight, budget_result, budget_unchanged;
     size_t budget_bytes;
-    rmgui_choice_t size;
+    rmgui_choice_view_t size;
     uint8_t size_selected[3];
     void *scratch;
     size_t scratch_bytes, embedded_bytes, model_record_bytes;
@@ -335,7 +335,8 @@ int taskbar_mesh_prepare(void)
     if (size_scratch() != 0)
         goto fail;
     for (i = 0; i < 3; ++i) tb.size_selected[i] = i == tb.size_index;
-    if (rmgui_choice_init(&tb.size, RMGUI_CHOICE_KIND_RADIO, 3, tb.size_selected, 3) != 0)
+    if (rmgui_choice_view_init(&tb.size, RMGUI_CHOICE_KIND_RADIO, NAMES_COUNT(SIZE_NAMES),
+            tb.size_selected, sizeof tb.size_selected, SIZE_NAMES) != 0)
         goto fail;
     tb.loaded = 1;
     return 0;
@@ -810,9 +811,16 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, size_t index, con
     if (cell == CELL_INFO) {
         paint_info(target, prepare, node);
     } else if (cell >= CELL_SIZE && cell < CELL_SIZE + 3) {
-        unsigned option = (unsigned)(cell - CELL_SIZE);
-        if (resolve(RMGUI_STYLE_CLASS_CHOICE, rmgui_choice_states(&tb.size, option), &rs) == 0)
-            showcase_rmgui_choice_paint(target, prepare, &g.font, &rs, g.scale_percent, node->rect, node->clip, RMGUI_CHOICE_KIND_RADIO, SIZE_NAMES[option]);
+        size_t option = (size_t)(cell - CELL_SIZE);
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+            .skins = assets_binding()
+        };
+        if (prepare)
+            (void)rmgui_choice_prepare(&ui, &tb.size, option);
+        else
+            (void)rmgui_choice_draw(&ui, &tb.size, option, show_local_rect(target, node->rect));
     } else if (cell == CELL_MINUS || cell == CELL_PLUS) {
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, tb.counts[cell - CELL_MINUS].states, &rs) == 0)
             showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, cell == CELL_MINUS ? "-1" : "+1");
@@ -854,8 +862,8 @@ static int taskbar_event(size_t index, int cell, const rmgui_input_t *in)
         for (i = 0; i < 3; ++i)
             options[i] = cell_node(CELL_SIZE + i)->rect;
         if (in->kind == RMGUI_INPUT_KIND_FOCUS_IN)
-            tb.size.focus = (uint8_t)(cell - CELL_SIZE);
-        result = rmgui_choice_input(&tb.size, options, in);
+            tb.size.state.focus = (size_t)(cell - CELL_SIZE);
+        result = rmgui_choice_event(&tb.size, options, in);
         if (result.kind == RMGUI_INPUT_RESULT_CHANGE) {
             tb.size_index = result.value;
             g.structure_dirty = 1;
@@ -894,7 +902,7 @@ static int taskbar_hotspots(void)
     if (desktop_hotspots() != 0)
         return -1;
     for (i = 0; i < 3; ++i)
-        if (push_hotspot(size_hot[i], SIZE_NAMES[i], g.page, cell_node(CELL_SIZE + i)->rect) != 0)
+        if (push_hotspot(size_hot[i], tb.size.labels[i], g.page, cell_node(CELL_SIZE + i)->rect) != 0)
             return -1;
     if (push_hotspot("taskbar-count-minus", "notifications -1", g.page, cell_node(CELL_MINUS)->rect) != 0 ||
         push_hotspot("taskbar-count-plus", "notifications +1", g.page, cell_node(CELL_PLUS)->rect) != 0 ||
