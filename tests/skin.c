@@ -928,6 +928,7 @@ static size_t allocator_calls;
 #define rmgui_style_resolve_with_skins counted_resolve_with_skins
 #define rmgui_style_resolve counted_resolve
 #define rmgui_style_resolve_desktop counted_resolve_desktop
+#define rmgui__style_slider_thumb_width counted_slider_thumb_width
 #define rmgui_style_states_name counted_states_name
 #define rmgui_draw_nine_patch counted_nine_patch
 #define rmgui_draw_tile counted_tile
@@ -1002,6 +1003,7 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui_style_resolve
 #undef rmgui_style_states_name
 #undef rmgui_style_resolve_desktop
+#undef rmgui__style_slider_thumb_width
 #undef rmgui_style_resolve_with_skins
 #undef rmgui_skin_paint
 #undef rmgui_skin_bind
