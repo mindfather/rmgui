@@ -107,3 +107,26 @@ the example, regenerate the clip or reproduce an individual frame.
 For a new release, update the guide and contract content, Wasm and showcase
 archive pins, download links and demo page numbers against the new tag.
 Do not commit Doxygen HTML, extracted packages or assembled site files.
+
+## Try the typed controls experiment
+
+`docs/examples/widget-pilot.c` uses private button and slider bindings on
+top of the released C API. Build it against the extracted native archive:
+
+```sh
+pkg=/path/to/extracted-native-package
+cc -std=c11 -I"$pkg/include" docs/examples/widget-pilot.c \
+  "$pkg/librmgui.a" "$pkg/libckdl.a" -lm -o /tmp/rmgui-controls
+/tmp/rmgui-controls assets/fonts/NotoSans-Regular.ttf > /tmp/controls.rgba
+magick -size 360x76 -depth 8 rgba:/tmp/controls.rgba /tmp/controls.png
+```
+
+The controls hold their state and borrow their label or detents. Layout
+still supplies each box; the host still routes events and acts on results.
+Bind one style cache per theme, font size and scale, and rebind it whenever
+any of those change (including an in-place theme edit). A paint context
+borrows that cache, a draw target, a font and a clip. The cache holds one
+resolved style per class; changing a control's state can replace it.
+For a recorded target, the host still prepares label glyphs before
+recording commands. The paint context does not change that contract.
+The header is not installed, and the site still shows the released API.
