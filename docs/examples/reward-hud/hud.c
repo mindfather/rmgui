@@ -15,9 +15,12 @@ static const rmgui_color_t sparks[] = {
     {108, 227, 190, 255}, {255, 210, 127, 255}, {150, 199, 255, 255},
     {255, 148, 145, 255}, {235, 248, 255, 255},
 };
+enum { BURST_EDGES = 4 };
+/* Visit interior points first, then fill in the rest of the edge. */
+static const int burst_sixteenths[] = {7, 11, 3, 13, 5, 9};
 static const rmgui_particle_emitter_t burst = {
-    .angle_turns_q16 = -16384, .angle_spread_q16 = 12000,
-    .speed_min = 95, .speed_max = 235, .life_min_ms = 430,
+    .angle_spread_q16 = 9000,
+    .speed_min = 95, .speed_max = 205, .life_min_ms = 430,
     .life_max_ms = 690, .spin_rate_max = 240,
     .w_min = 3, .w_max = 6, .h_min = 3, .h_max = 5,
     .shape = RMGUI_PARTICLE_SHAPE_RECT,
@@ -124,6 +127,45 @@ static void sync_focus(hud_t *h, size_t node)
     damage_card(h, next);
 }
 
+static int emit_card_burst(hud_t *h, int item, const rmgui_track_event_t *event)
+{
+    rmgui_particle_emitter_t emitter = *event->burst;
+    emitter.speed_min *= h->scale;
+    emitter.speed_max *= h->scale;
+    emitter.w_min *= h->scale;
+    emitter.w_max *= h->scale;
+    emitter.h_min *= h->scale;
+    emitter.h_max *= h->scale;
+
+    const rmgui_rect_t rect = hud_rect(h, h->cards[item]);
+    const int inset = 3 * h->scale;
+    size_t spawned = 0;
+    for (size_t slot = 0; slot < HUD_PARTICLES && spawned < event->burst_count;
+         ++slot) {
+        if (h->particles[slot].life_ms) continue;
+        unsigned edge = h->next_burst_edge[item];
+        int along = burst_sixteenths[spawned / BURST_EDGES];
+        int x, y;
+        /* The quarter turns start at the top and proceed clockwise. */
+        if (edge & 1) {
+            x = edge == 1 ? rect.w - inset : inset;
+            y = rect.h * along / 16;
+        } else {
+            x = rect.w * along / 16;
+            y = edge == 0 ? inset : rect.h - inset;
+        }
+        emitter.x_q16 = (rect.x + x) * Q16;
+        emitter.y_q16 = (rect.y + y) * Q16;
+        emitter.angle_turns_q16 = ((int)edge - 1) * (Q16 / BURST_EDGES);
+        if (!rmgui_particle_emit(&h->particles[slot], 1, &emitter, &h->rng, 1))
+            break;
+        ++spawned;
+        /* Carry the next edge forward if the pool fills partway around. */
+        h->next_burst_edge[item] = (edge + 1) % BURST_EDGES;
+    }
+    return spawned != 0;
+}
+
 static void drain_events(hud_t *h)
 {
     for (size_t i = 0; i < h->tracks.event_count; ++i) {
@@ -131,18 +173,7 @@ static void drain_events(hud_t *h)
         int owner = (int)event->event_id;
         h->playing[owner] = INVALID_SLOT;
         if (h->reduced || !event->burst) continue;
-        rmgui_particle_emitter_t emitter = *event->burst;
-        rmgui_rect_t rect = hud_rect(h, h->cards[owner]);
-        emitter.x_q16 = (rect.x + rect.w / 2) * Q16;
-        emitter.y_q16 = (rect.y + 31 * h->scale) * Q16;
-        emitter.speed_min *= h->scale;
-        emitter.speed_max *= h->scale;
-        emitter.w_min *= h->scale;
-        emitter.w_max *= h->scale;
-        emitter.h_min *= h->scale;
-        emitter.h_max *= h->scale;
-        if (rmgui_particle_emit(h->particles, HUD_PARTICLES, &emitter, &h->rng,
-                                event->burst_count) > 0) {
+        if (emit_card_burst(h, owner, event)) {
             damage(h, hud_burst_rect(h));
             h->particles_live = 1;
         }
@@ -188,7 +219,7 @@ static int equip(hud_t *h, int item)
     cue.hold = 0;
     cue.event_id = (uint32_t)item;
     cue.burst = points ? &burst : NULL;
-    cue.burst_count = points ? 22 : 0;
+    cue.burst_count = points ? BURST_EDGES * COUNT(burst_sixteenths) : 0;
     if (rmgui_tracks_play(&h->tracks, &cue, 1, RMGUI_TRACK_PARALLEL,
                           &h->playing[item])) return -1;
     damage_card(h, item);
@@ -289,8 +320,9 @@ int hud_advance(hud_t *h, uint32_t ms)
         uint16_t step = ms < 8 ? (uint16_t)ms : 8;
         ms -= step;
         if (h->particles_live) {
-            const rmgui_particle_physics_t physics = {0, 410 * h->scale, 54};
+            const rmgui_particle_physics_t physics = {0, 260 * h->scale, 54};
             rmgui_particle_step(h->particles, HUD_PARTICLES, &physics, step);
+            /* Repaint the whole effect band, including newly vacated pixels. */
             damage(h, hud_burst_rect(h));
             h->particles_live = 0;
             for (int i = 0; i < HUD_PARTICLES; ++i)

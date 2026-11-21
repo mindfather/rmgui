@@ -67,6 +67,11 @@ int hud_paint(const hud_t *h, rmgui_fb_t *fb, rmgui_font_t *font,
     const int s = h->scale;
     const int w = h->view.w;
     rmgui_fb_fill_rect(fb, clip, face->backdrop);
+    if (h->particles_live) {
+        rmgui_particle_paint(fb, rmgui_rect_intersect(hud_burst_rect(h), clip),
+                             h->particles, HUD_PARTICLES, RMGUI_DRAW_MODE_OVER,
+                             RMGUI_MOTION_EASE_LINEAR, 0);
+    }
     if (clip.y < 68 * s) {
         solid(fb, clip, (rmgui_rect_t){26 * s, 22 * s, 3 * s, 35 * s},
               face->accent);
@@ -80,11 +85,6 @@ int hud_paint(const hud_t *h, rmgui_fb_t *fb, rmgui_font_t *font,
     }
     for (int i = 0; i < HUD_N; ++i)
         if (paint_card(h, fb, font, clip, face, i)) return -1;
-    if (h->particles_live) {
-        rmgui_particle_paint(fb, rmgui_rect_intersect(hud_burst_rect(h), clip),
-                             h->particles, HUD_PARTICLES, RMGUI_DRAW_MODE_OVER,
-                             RMGUI_MOTION_EASE_LINEAR, 0);
-    }
     rmgui_rect_t meter = hud_rect(h, h->meter);
     if (clip.y + clip.h > meter.y) {
         int current = rmgui_tracks_value(&h->tracks, HUD_CHARGE, h->score * Q16);

@@ -32,6 +32,7 @@ typedef struct {
     rmgui_motion_rng_t rng;
     rmgui_particle_t particles[HUD_PARTICLES];
     int particles_live;
+    uint8_t next_burst_edge[HUD_N];
 } hud_t;
 
 typedef struct {
@@ -49,9 +50,12 @@ static inline rmgui_rect_t hud_rect(const hud_t *h, size_t node)
     return rmgui_layout_snapshot_node(&h->layout, node)->rect;
 }
 
+/* Shared paint and damage bounds for the confetti layer. */
 static inline rmgui_rect_t hud_burst_rect(const hud_t *h)
 {
-    return (rmgui_rect_t){0, 58 * h->scale, h->view.w, 150 * h->scale};
+    rmgui_rect_t row = hud_rect(h, h->row);
+    int margin = 44 * h->scale;
+    return (rmgui_rect_t){0, row.y - margin, h->view.w, row.h + 2 * margin};
 }
 
 extern const hud_face_t hud_faces[2];

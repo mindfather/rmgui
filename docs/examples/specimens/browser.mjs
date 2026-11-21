@@ -4,7 +4,8 @@ const specimens = new Map([
     ['slider', { id: 1, faceCount: 0, keyOffset: 8,
         keys: [...navigation, 'PageUp', 'PageDown'] }],
     ['chart', { id: 2, faceCount: 1, keyOffset: 8, keys: navigation }],
-    ['rich-text', { id: 3, faceCount: 4, keyOffset: 6, keys: ['Enter', null, ...navigation] }],
+    ['rich-text', { id: 3, faceCount: 4, keyOffset: 6,
+        keys: ['Enter', null, ...navigation, 'PageUp', 'PageDown'] }],
 ]);
 const faceNames = ['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf',
     'NotoSans-Italic.ttf', 'NotoSansMono-Regular.ttf'];
@@ -83,7 +84,7 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
                 }
             });
         }
-        return Boolean(flags & 4);
+        return flags;
     }
 
     function pointer(action, event) {
@@ -94,7 +95,7 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
 
     canvas.addEventListener('pointerdown', event => {
         if (!event.isPrimary || event.button !== 0 || tracking !== null) return;
-        if (pointer(1, event)) {
+        if (pointer(1, event) & 4) {
             canvas.focus({preventScroll: true});
             canvas.setPointerCapture(event.pointerId);
             tracking = event.pointerId;
@@ -128,10 +129,80 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
         if (!(button || event.key === 'Enter') || !event.repeat)
             send(keyOffset + key, 0, 0, event.shiftKey);
     });
+    if (notes) canvas.addEventListener('wheel', event => {
+        if (!event.deltaY || event.ctrlKey) return;
+        const scale = canvas.height / canvas.clientHeight;
+        const units = event.deltaMode === 1 ? 30 : event.deltaMode === 2 ? 120 : scale;
+        const delta = Math.sign(event.deltaY) *
+            Math.min(1200, Math.max(1, Math.round(Math.abs(event.deltaY) * units)));
+        if (send(16, delta) & 1) event.preventDefault();
+    }, {passive: false});
     if (button) canvas.addEventListener('click', event => {
         if (event.detail === 0) send(keyOffset);
     });
     canvas.tabIndex = 0;
+}
+
+function loadLibrary() {
+    return library ??= import('./specimens.mjs').then(({ default: create }) => create());
+}
+
+async function paintCode(source) {
+    const ready = loadLibrary();
+    const [wasm] = await Promise.all([ready, installFont(ready, faceNames[3], 3)]);
+    const lines = [...source.querySelectorAll('.c-line')];
+    const view = document.createElement('div');
+    view.className = 'c-canvas-view';
+    view.tabIndex = 0;
+    view.setAttribute('role', 'region');
+    view.setAttribute('aria-label', 'Rendered C code. Choose Selectable source for text.');
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-hidden', 'true');
+    const rowHeight = 22;
+    const columns = Math.max(...lines.map(line => line.textContent.length));
+    const width = canvas.width = 50 + 10 * columns;
+    canvas.height = rowHeight * lines.length;
+    const context = canvas.getContext('2d', {alpha: false});
+    if (!context) return;
+    const encoder = new TextEncoder();
+    const scratch = wasm._malloc(Math.max(4, columns * 3));
+    if (!scratch) return;
+    const ink = {'c-keyword': 1, 'c-symbol': 2, 'c-literal': 3, 'c-comment': 4};
+    try {
+        const ptr = wasm._specimen_web_code_row(width);
+        if (!ptr) return;
+        const image = new ImageData(new Uint8ClampedArray(wasm.HEAPU8.buffer, ptr,
+            width * rowHeight * 4), width, rowHeight);
+        function span(text, x, color) {
+            const bytes = encoder.encode(text);
+            wasm.HEAPU8.set(bytes, scratch);
+            return wasm._specimen_web_code_span(scratch, bytes.length, x, color);
+        }
+        lines.forEach((line, i) => {
+            if (i) wasm._specimen_web_code_row(width);
+            span(String(i + 1).padStart(2, ' '), 10, 4);
+            let x = 38;
+            for (const node of line.childNodes)
+                x = span(node.textContent, x, ink[node.className] ?? 0);
+            context.putImageData(image, 0, i * rowHeight);
+        });
+    } finally {
+        wasm._free(scratch);
+    }
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'c-view-toggle';
+    toggle.textContent = 'Selectable source';
+    const showSource = visible => {
+        source.hidden = !visible;
+        view.hidden = visible;
+        toggle.setAttribute('aria-pressed', visible);
+    };
+    toggle.addEventListener('click', () => showSource(source.hidden));
+    view.append(canvas);
+    source.before(toggle, view);
+    const selected = document.getSelection();
+    showSource(document.activeElement === source || source.contains(selected?.anchorNode));
 }
 
 async function paint(canvas) {
@@ -139,9 +210,9 @@ async function paint(canvas) {
     const { id, faceCount } = spec;
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw new Error('Canvas 2D is unavailable');
-    library ??= import('./specimens.mjs').then(({ default: create }) => create());
-    const [wasm] = await Promise.all([library, ...faceNames.slice(0, faceCount)
-        .map((name, index) => installFont(library, name, index))]);
+    const ready = loadLibrary();
+    const [wasm] = await Promise.all([ready, ...faceNames.slice(0, faceCount)
+        .map((name, index) => installFont(ready, name, index))]);
     const { width, height } = canvas;
     let image;
     function repaint() {
@@ -164,16 +235,20 @@ function showFailure(canvas, error) {
     console.error(error);
 }
 
-const canvases = document.querySelectorAll('canvas.specimen[data-specimen]');
+const targets = document.querySelectorAll('canvas.specimen[data-specimen], pre.c-source');
+function mount(target) {
+    if (target.tagName === 'PRE') paintCode(target).catch(console.error);
+    else paint(target).catch(error => showFailure(target, error));
+}
 if ('IntersectionObserver' in globalThis) {
     const observer = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
             if (!isIntersecting) continue;
             observer.unobserve(target);
-            paint(target).catch((error) => showFailure(target, error));
+            mount(target);
         }
     });
-    for (const canvas of canvases) observer.observe(canvas);
+    for (const target of targets) observer.observe(target);
 } else {
-    for (const canvas of canvases) paint(canvas).catch(error => showFailure(canvas, error));
+    for (const target of targets) mount(target);
 }

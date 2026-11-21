@@ -5,6 +5,7 @@
 #include <rmgui/chart_plot.h>
 #include <rmgui/font.h>
 #include <rmgui/richtext.h>
+#include <rmgui/scroll.h>
 #include <rmgui/style.h>
 #include <rmgui/slider.h>
 
@@ -27,22 +28,28 @@ enum specimen_face {
 enum { SPECIMEN_WIDTH = 420, SPECIMEN_SMALL = 104, SPECIMEN_LARGE = 156 };
 
 typedef struct {
+    rmgui_richtext_t view;
+    rmgui_richtext_layout_t layout;
+    rmgui_richtext_markdown_t parsed;
+    rmgui_scroll_t scroll;
+    char text[768];
+    rmgui_richtext_span_t spans[48];
+    rmgui_richtext_paragraph_t paragraphs[20];
+    rmgui_richtext_line_t lines[32];
+} specimen_article_t;
+
+typedef struct {
     rmgui_button_t button;
     rmgui_slider_t slider;
     rmgui_chart_series_t series;
     rmgui_chart_sample_t samples[7];
     int chart_index;  /* -1 before a sample is inspected */
-    rmgui_richtext_t rich;
-    rmgui_richtext_layout_t rich_layout;
-    rmgui_richtext_markdown_t rich_parsed;
-    char rich_text[128];
-    rmgui_richtext_span_t rich_spans[16];
-    rmgui_richtext_paragraph_t rich_paragraphs[8];
-    rmgui_richtext_line_t rich_lines[8];
+    specimen_article_t article;
 } specimen_widgets_t;
 
 extern const rmgui_rect_t specimen_button_box, specimen_slider_box;
 extern const rmgui_rect_t specimen_chart_box, specimen_rich_box;
+extern const rmgui_rect_t specimen_rich_viewport;
 extern const rmgui_chart_view_t specimen_chart_view;
 int specimen_widgets_init(specimen_widgets_t *widgets);
 

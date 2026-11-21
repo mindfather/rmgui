@@ -18,6 +18,7 @@ awk -v directory="$tmp" -f "$root/docs/examples/snippets.awk" \
 mkdir -p -- "$out"
 exports=_malloc,_free,_specimen_web_font,_specimen_web_paint,_specimen_web_input
 exports=$exports,_specimen_web_slider_value,_specimen_web_chart_index,_specimen_web_chart_value
+exports=$exports,_specimen_web_code_row,_specimen_web_code_span
 "${EMCC:-emcc}" -std=c11 -Oz -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$here/browser.c" "$here/paint.c" \
     "$package/librmgui.a" "$package/libckdl.a" -lm --no-entry \

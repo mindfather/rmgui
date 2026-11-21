@@ -82,12 +82,20 @@ rmgui_chart_axis_paint(fb, box, clip, view, chart_style, font, 13);
 
 ## Rich text
 
-![Field notes with bold, italic, code, a bullet and a link](images/rich-text.png)
+![A scrollable article with headings, inline styles and an underlined link](images/rich-text.png)
 
 ```c
 static const char markdown[] = "# Field notes\n"
-    "**Bold**, *italic*, and `inline code`.\n"
-    "- Read the [release notes](notes).";
+    "A **field guide** to the *signal*.\n"
+    "- Read the [release notes](notes).\n"
+    "## In the workshop\n"
+    "The host supplies `layout` and chooses the viewport. A narrow view "
+    "wraps the same text without changing the source.\n"
+    "- **Measure** the document before painting it.\n"
+    "- *Clip* to the visible page, not the framebuffer.\n"
+    "- Move the `scroll_y` offset to reveal more.\n"
+    "## Last stop\n"
+    "The whole article stays selectable as you scroll.";
 
 if (!rich->layout) {
     if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
@@ -108,5 +116,9 @@ rmgui_richtext_paint(fb, rich, box, clip, NULL, NULL);
 | `fonts`, `style` | Real font variants and paint metrics. Missing variants use regular. |
 | `layout` | Caller-owned line array sized for the whole document. Pass `NULL` as the first argument to use the default text options. |
 | Lifetimes | Keep source, parsed buffers, fonts, and line storage alive and unchanged through paint and input. |
+
+For bounded views, use `rmgui_scroll_t` for the scrollbar and keep its vertical
+offset in sync with `rich->scroll_y`. Route scrollbar gestures before text
+selection. Pass the actual viewport width (excluding the scrollbar) to layout.
 
 [Rich-text and Markdown contracts](../contracts/richtext.md)

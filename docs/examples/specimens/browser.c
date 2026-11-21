@@ -30,6 +30,29 @@ const uint8_t *specimen_web_paint(enum specimen_id id, int width, int height)
     return pixels;
 }
 
+enum { CODE_ROW_HEIGHT = 22, CODE_MAX_WIDTH = 1024 };
+static rmgui_fb_t code_row = {.pixels = pixels, .height = CODE_ROW_HEIGHT};
+
+const uint8_t *specimen_web_code_row(int width)
+{
+    if (width <= 0 || width > CODE_MAX_WIDTH) return NULL;
+    code_row.width = width;
+    rmgui_fb_clear(&code_row, (rmgui_color_t){29, 36, 49, 255});
+    return pixels;
+}
+
+int specimen_web_code_span(const char *text, size_t length, int x, unsigned ink)
+{
+    static const rmgui_color_t colors[] = {
+        {236, 239, 244, 255}, {198, 177, 240, 255}, {143, 205, 240, 255},
+        {172, 219, 155, 255}, {168, 181, 197, 255},
+    };
+    rmgui_font_t *font = &fonts[SPECIMEN_MONO];
+    rmgui_rect_t clip = {0, 0, code_row.width, code_row.height};
+    rmgui_font_draw(font, &code_row, clip, x, 3, text, length, 14, colors[ink]);
+    return x + rmgui_font_measure(font, text, length, 14);
+}
+
 static int chart_input(const rmgui_input_t *in)
 {
     int before = widgets.chart_index;
@@ -76,8 +99,27 @@ int specimen_web_chart_value(void)
         == 0 ? value : -1;
 }
 
-/* 0–3 pointer, 4–5 focus, 6+ keyboard. Return repaint, activation and pointer
- * capture flags. JS does not reproduce RMGui's hit testing or value math. */
+static rmgui_input_result_t article_input(specimen_article_t *article,
+                                          const rmgui_input_t *in)
+{
+    rmgui_input_result_t bar = {0};
+    if (!article->view.capture || in->kind == RMGUI_INPUT_KIND_POINTER_LEAVE)
+        bar = rmgui_scroll_input(&article->scroll, in);
+    if (bar.consumed || bar.captured) {
+        article->view.scroll_y = article->scroll.offset_y;
+        return bar;
+    }
+    rmgui_input_result_t text =
+        rmgui_richtext_input(&article->view, specimen_rich_viewport, in);
+    if (article->scroll.offset_y != article->view.scroll_y)
+        rmgui_scroll_set_offset(&article->scroll, RMGUI_SCROLL_AXES_Y,
+                                article->view.scroll_y);
+    text.repaint |= bar.repaint;
+    return text;
+}
+
+/* 0–3 pointer, 4–5 focus, 6–15 keys, 16 vertical scroll pixels.
+ * Result bits: repaint, activation, pointer capture, link hover. */
 int specimen_web_input(enum specimen_id id, unsigned action, int x, int y, int shift)
 {
     static const rmgui_input_kind_t kinds[] = {
@@ -92,6 +134,14 @@ int specimen_web_input(enum specimen_id id, unsigned action, int x, int y, int s
         RMGUI_INPUT_KEY_PAGE_DOWN,
     };
     rmgui_input_t in;
+    if (id == SPECIMEN_RICH_TEXT && action == 16) {
+        /* x carries a signed pixel delta for wheel/trackpad scrolling. */
+        specimen_article_t *article = &widgets.article;
+        int changed = rmgui_scroll_set_offset(&article->scroll, RMGUI_SCROLL_AXES_Y,
+                                             article->scroll.offset_y + x);
+        article->view.scroll_y = article->scroll.offset_y;
+        return changed;
+    }
     if (action < sizeof(kinds) / sizeof(*kinds)) {
         in = (rmgui_input_t){.kind = kinds[action], .u.pointer = {
             .x = x, .y = y, .clicks = 1, .mods = shift ? RMGUI_INPUT_MOD_SHIFT : 0}};
@@ -113,7 +163,7 @@ int specimen_web_input(enum specimen_id id, unsigned action, int x, int y, int s
     } else if (id == SPECIMEN_CHART) {
         return chart_input(&in);
     } else if (id == SPECIMEN_RICH_TEXT) {
-        result = rmgui_richtext_input(&widgets.rich, specimen_rich_box, &in);
+        result = article_input(&widgets.article, &in);
     } else {
         return -1;
     }

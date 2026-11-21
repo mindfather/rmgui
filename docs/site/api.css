@@ -32,9 +32,52 @@ html {
     }
 }
 
+.contents > .textblock {
+    max-width: 84ch;
+    padding-bottom: 1rem;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+
+.contents > .textblock :is(h1, h2, h3, h4) {
+    margin-block: 1.5em 0.5em;
+    line-height: 1.25;
+}
+
+.contents > .textblock :is(ul, ol) {
+    padding-inline-start: 1.5em;
+}
+
+.contents > .textblock li + li {
+    margin-top: 0.45em;
+}
+
+.contents .textblock img {
+    max-width: 100%;
+    height: auto;
+}
+
+.contents .markdownTable :is(th, td) {
+    padding: 0.45em 0.65em;
+}
+
+.contents .markdownTable .markdownTableHeadNone {
+    text-align: start;
+}
+
 .contents .fragment {
     padding: 0.6rem 0.8rem;
     border-radius: 4px;
+}
+
+.textblock :is(pre.fragment, .fragment div.line) {
+    white-space: pre;
+    overflow-wrap: normal;
+}
+
+.textblock .fragment div.line {
+    padding-inline-start: 0;
+    text-indent: 0;
 }
 
 .fragment div.line {
@@ -53,7 +96,7 @@ html {
     color: var(--code-preprocessor-color);
 }
 
-.contents :is(tt, code) {
+.contents :is(tt, code):not(.fragment *) {
     display: inline;
     padding: 0.08em 0.24em;
     border-radius: 3px;
@@ -62,4 +105,15 @@ html {
     font-family: var(--font-family-monospace);
     font-size: 0.92em;
     overflow-wrap: anywhere;
+}
+
+@media (max-width: 48rem) {
+    #side-nav {
+        display: none;
+    }
+
+    #doc-content {
+        /* Doxygen sets the tree width as an inline margin. */
+        margin-left: 0 !important;
+    }
 }

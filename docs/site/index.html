@@ -35,22 +35,29 @@
       <h3>Reward HUD</h3>
       <p id="reward-controls">Click or tap a card, or focus the HUD and use the
         arrow keys and Enter. The locked card shakes; equipping the others
-        charges the meter.</p>
-      <canvas class="specimen reward-canvas" id="reward-preview" width="600" height="300"
-              aria-label="Loadout: Bolt drive, Ion link, Nova core"
-              aria-describedby="reward-controls">
-        The HUD requires a browser with Canvas and WebAssembly support.
-      </canvas>
-      <p id="reward-status" role="status" hidden></p>
-      <pre><code>rmgui_track_spec_t pop;
-if (rmgui_tracks_feel(&amp;pop, RMGUI_TRACK_FEEL_FLOAT_POP, channel,
-                      one, one + one / 12, duration_ms))
-    return -1;
+        charges the meter and sends confetti out from behind the card.</p>
+      <div class="example">
+        <div>
+          <canvas class="specimen reward-canvas" id="reward-preview" width="600" height="300"
+                  aria-label="Loadout: Bolt drive, Ion link, Nova core"
+                  aria-describedby="reward-controls">
+            The HUD requires a browser with Canvas and WebAssembly support.
+          </canvas>
+          <p id="reward-status" role="status" hidden></p>
+        </div>
+        <!-- code:c
+// Ask the track to post a burst event at the end of the pop.
+cue.event_id = (uint32_t)item;
+cue.burst = points ? &burst : NULL;
+cue.burst_count = points ? BURST_EDGES * COUNT(burst_sixteenths) : 0;
+if (rmgui_tracks_play(&h->tracks, &cue, 1, RMGUI_TRACK_PARALLEL,
+                      &h->playing[item])) return -1;
 
-pop.hold = 0;
-pop.burst = &amp;confetti;
-pop.burst_count = 22;
-return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code></pre>
+// In the track event handler, emit across all four edges.
+if (event->burst && !h->reduced)
+    emit_card_burst(h, (int)event->event_id, event);
+        -->
+      </div>
       <p><a href="reward-hud/">Open the HUD with repaint counters</a>
         · <a href="reward-hud.tar.gz" download>Download the C example</a>
         · <a href="showcase/?page=29">See Motion tracks in the showcase</a></p>
@@ -99,13 +106,13 @@ return rmgui_tracks_play(tracks, &amp;pop, 1, RMGUI_TRACK_PARALLEL, NULL);</code
     </section>
     <section id="rich-text">
       <h3>Rich text</h3>
-      <p>Drag to select text or click the release notes link. With the canvas
-        focused, use the arrow keys to move and Shift to extend the selection.</p>
+      <p>Scroll with the wheel, drag the scrollbar thumb, or use Page Up and
+        Page Down. Drag across words to select them, or try the release notes link.</p>
       <div class="example">
         <div>
           <canvas class="specimen" data-specimen="rich-text" width="420" height="156"
-                  aria-label="Field notes. Bold, italic, and inline code. Read the release notes.">
-            Field notes with bold, italic, code and a link.
+                  aria-label="Scrollable field notes with headings, emphasis, code, lists and a release notes link">
+            Scrollable field notes with headings, emphasis, code, lists and a link.
           </canvas>
           <details>
             <summary>Release notes</summary>

@@ -77,10 +77,12 @@ under `/showcase/`.
 
 The homepage displays and compiles the same C snippets as
 [Four small RMGui examples](../guides/first-examples.md). The four specimens
-share one Wasm module and subsetted fonts. The specimens and Reward HUD load
-only as they enter the viewport. All five handle input on the homepage:
-the chart inspects samples and rich text supports selection and link activation.
-The demos repaint on input or while HUD motion is active, never at rest.
+and numbered, highlighted source views share one Wasm module and subsetted
+fonts. The browser loads them and the Reward HUD only as they enter the
+viewport. Use **Selectable source** to switch a code canvas to native text
+for selection and copying. The chart inspects samples; rich text has a
+draggable scrollbar, text selection and a link. The demos repaint on
+input or while HUD motion is active, never at rest.
 The build caps the combined demo payload at 512 KiB uncompressed.
 The standalone HUD uses the same browser host and adds repaint counters.
 

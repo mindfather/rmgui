@@ -22,7 +22,7 @@ The optional window uses SDL2 and `pkg-config`. It is not needed for replay.
 | Control | Result |
 | --- | --- |
 | Click Bolt drive | Locked: the card shakes without changing its layout. |
-| Click Ion link or Nova core | Equip, pop, gain charge and burst. Try Nova while the first meter spring is moving. |
+| Click Ion link or Nova core | Equip, pop, gain charge, then send confetti outward from several points along each card edge. Try Nova while the first meter spring is moving. |
 | Left/Right or Tab/Shift+Tab; Enter/Space | Move focus; equip the focused card. |
 | T | Switch between Orbital glass and Relay hardware. |
 | M | Toggle reduced motion. Complete the same application action without confetti. |
@@ -87,9 +87,9 @@ sh capture.sh "$PACKAGE" "$FONT" /tmp/reward.gif
 
 | File | Change here |
 | --- | --- |
-| `hud.c` | Card charge gain, motion timing and amplitude, and the shared event policy. |
+| `hud.c` | Card charge gain, motion timing and amplitude, and confetti origins and trajectories. |
 | `faces.c` | Face layers, state masks and colors. Rounded glass vs stepped hardware changes the paint recipe, not the input or layout. |
-| `paint.c` | Card painting and how motion values project to paint rectangles. |
+| `paint.c` | Card painting, with the confetti layer behind both card faces and labels. |
 | `window.c` / `replay.c` | Live input and display vs deterministic input and pixel comparison. |
 | `browser.c` / `browser.mjs` | Link the same C model to DOM input, a host clock and a dirty Canvas upload. |
 
