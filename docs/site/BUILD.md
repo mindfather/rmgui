@@ -108,29 +108,27 @@ For a new release, update the guide and contract content, Wasm and showcase
 archive pins, download links and demo page numbers against the new tag.
 Do not commit Doxygen HTML, extracted packages or assembled site files.
 
-## Try the typed controls experiment
+## Build the typed-controls mixer
 
-`docs/examples/widget-pilot.c` is a four-control mixer using an experimental
-checkout-only C API. Build it against the native archive from this checkout:
+`docs/examples/widget-pilot.c` uses the installed `<rmgui/ui.h>` API
+from this checkout. Build it against the checkout's native archive:
 
 ```sh
 make native
-cc -std=c11 -Ibuild/native/include -Ibuild/native/include/rmgui \
+cc -std=c11 -Ibuild/native/include \
   docs/examples/widget-pilot.c build/native/librmgui.a \
   build/native/libckdl.a -lm -o /tmp/rmgui-controls
 /tmp/rmgui-controls assets/fonts/NotoSans-Regular.ttf > /tmp/controls.rgba
 magick -size 360x120 -depth 8 rgba:/tmp/controls.rgba /tmp/controls.png
 ```
 
-Each control keeps its input state together with its borrowed label or
-detent marks. The host still supplies each box, routes input, and responds
-to activation. One `rmgui_ui_t` borrows the target, font, clip and optional
-theme. Omitted theme, font size and scale use the built-in theme, 17 px
-and 100%. Use the same theme and scale for slider input and drawing;
-input does not need a target, clip or font.
+The four controls keep their input state next to their labels or detents.
+The host supplies the boxes, routes focus and capture, and responds to
+activation. The mixer resets gain on button activation and changes pan
+on a pointer drag without a widget registry or retained paint context.
 
-There is no style cache or invalidation step. Draws resolve the current
-style; slider pointer events read just the thumb width at the current
-scale. Keyboard events do not consult the style. Recorded text still
-requires glyph preparation before recording. The header is not installed,
-and the homepage snippets still show the released API.
+For a recorded target, call `rmgui_button_prepare` for each labelled
+button before recording any commands, then call the same draw functions
+used for CPU painting. Sliders do not need glyph preparation. See the
+[public contracts index](../contracts/index.md) for `ui.h`. The homepage
+snippets and embedded showcase still use the pinned public release.

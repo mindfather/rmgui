@@ -9,6 +9,7 @@
 #include <string.h>
 
 enum { MENU, TABS, BOARD, TIP, POPUP, CATCHER, STATUS, VIEWPORT, CELL_COUNT };
+enum { DEFAULT_DELAY_MS = 450 };
 enum { SWITCH_STYLE, SPLIT_STYLE, NUMBER_STYLE, TIP_STYLE, BAR_STYLE, STYLE_COUNT };
 /* The extension registry only authors overrides for these states. */
 enum {
@@ -106,7 +107,7 @@ static struct {
     rmgui_spinbox_t numbers[2];
     rmgui_field_layout_t fields[2];
     char number_text[2][32];
-    rmgui_slider_t delay;
+    rmgui_slider_view_t delay;
     rmgui_toolbar_t toolbar;
     rmgui_toolbar_item_t tools[8];
     rmgui_rect_t tool_rects[8];
@@ -301,8 +302,8 @@ static int initialize(void)
     if (SHOW(rmgui_toolbar_init)(&controls.toolbar, controls.tools, 8, controls.tool_rects,
             controls.tool_menu, 8, 0) != 0 ||
         SHOW(rmgui_menubar_init)(&controls.menubar, menus, 3, controls.menu_rects, 3) != 0 ||
-        SHOW(rmgui_slider_init)(&controls.delay, 0, 1000, 450) != 0 ||
-        SHOW(rmgui_tooltip_group_init)(&controls.tips, 450, 120, 600) != 0) return -1;
+        SHOW(rmgui_slider_view_init)(&controls.delay, 0, 1000, DEFAULT_DELAY_MS) != 0 ||
+        SHOW(rmgui_tooltip_group_init)(&controls.tips, DEFAULT_DELAY_MS, 120, 600) != 0) return -1;
     for (size_t i = 0; i < 40; ++i) {
         controls.tab_items[i] = (rmgui_tab_item_t){1000 + i, 2000 + i, 0};
         (void)snprintf(controls.tab_text[i], sizeof controls.tab_text[i], "Quest %02u", (unsigned)i + 1);
@@ -586,6 +587,9 @@ static void command(int value)
             controls.right.h - dpx(62));
         if (!controls.rc && value == 1) controls.rc = SHOW(rmgui_spinbox_set)(&controls.numbers[0], 42);
         if (!controls.rc && value == 1) controls.rc = rmgui_spinbox_set(&controls.numbers[1], 125);
+        if (!controls.rc && value == 1 &&
+            SHOW(rmgui_slider_view_set_value)(&controls.delay, DEFAULT_DELAY_MS))
+            controls.tips.delay_ms = DEFAULT_DELAY_MS;
     } else if (value == 4) {
         controls.rc = SHOW(rmgui_toggle_set)(&controls.switches[0],
             controls.switches[0].value == RMGUI_TOGGLE_ON ? RMGUI_TOGGLE_OFF : RMGUI_TOGGLE_ON,
@@ -688,9 +692,9 @@ static int controls_event(size_t index, int cell, const rmgui_input_t *in)
                     controls.numbers_rect[i], &ext, in);
             }
         } else if (focus == 7) {
-            if (resolve(RMGUI_STYLE_CLASS_SLIDER, controls.delay.states, &style) == 0)
-                r = rmgui_slider_input(&controls.delay, &style, controls.delay_rect, in);
-            controls.tips.delay_ms = (uint32_t)controls.delay.value;
+            const rmgui_ui_t ui = {.theme = &g.style, .scale_percent = g.scale_percent};
+            r = SHOW(rmgui_slider_event)(&ui, &controls.delay, controls.delay_rect, in);
+            controls.tips.delay_ms = (uint32_t)controls.delay.state.value;
         } else if (focus == 8) {
             r = rmgui_toolbar_input(&controls.toolbar, popup, &style, in);
             if (r.kind == RMGUI_INPUT_RESULT_ACTION) controls.last_command = 100 + r.value;
@@ -857,12 +861,18 @@ static void paint_board(rmgui_target_t *target, int prepare,
         }
     }
     char delay[64];
-    (void)snprintf(delay, sizeof delay, "Tooltip delay: %d ms", (int)controls.delay.value);
+    (void)snprintf(delay, sizeof delay, "Tooltip delay: %d ms", (int)controls.delay.state.value);
     label(target, prepare, (rmgui_rect_t){controls.delay_rect.x, controls.delay_rect.y - dpx(24),
         controls.delay_rect.w, dpx(24)}, clip, 0, delay);
-    rmgui_style_resolved_t slider;
-    if (resolve(RMGUI_STYLE_CLASS_SLIDER, controls.delay.states, &slider) == 0)
-        showcase_rmgui_slider_paint(target, prepare, &slider, controls.delay_rect, clip, &controls.delay, NULL, 0);
+    if (!prepare) {
+        const rmgui_ui_t ui = {
+            .target = target, .clip = show_scope_clip(target, clip),
+            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+            .skins = g.assets.bound ? &g.assets.binding : NULL
+        };
+        (void)SHOW(rmgui_slider_draw)(&ui, &controls.delay,
+                                      show_local_rect(target, controls.delay_rect));
+    }
     if (controls.right.w > dpx(30)) paint_toolbar(target, prepare, clip);
     showcase_rmgui_draw_rect(target, prepare, rmgui_rect_intersect(controls.upper, clip), g.style.colors.accent);
     showcase_rmgui_draw_rect(target, prepare, rmgui_rect_intersect(controls.lower, clip), g.style.colors.accent);
@@ -957,7 +967,7 @@ static int controls_hotspots(void)
         "tabs=%zu selected=%zu toolbar=%zu music=%d reduced=%d coins=%d delay=%d tooltip=%u rc=%d",
         controls.tabs.count, controls.tabs.selected, controls.toolbar.visible,
         controls.switches[0].value, controls.reduced, (int)controls.numbers[0].value,
-        (int)controls.delay.value, controls.tips.visible, controls.rc);
+        (int)controls.delay.state.value, controls.tips.visible, controls.rc);
     if (push_hotspot("controls-state", state, g.page, controls.board) != 0) return -1;
     if (push_hotspot("controls-scroll", "Controls viewport", g.page, node_rect(controls.nodes[VIEWPORT])) != 0) return -1;
     const char *const switches[] = {"controls-music", "controls-aim", "controls-mixed", "controls-disabled", "controls-reduced"};

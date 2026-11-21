@@ -106,6 +106,9 @@
 #if __has_include("slider.h")
 #include "slider.h"
 #endif
+#if __has_include("ui.h")
+#include "ui.h"
+#endif
 #if __has_include("list_row.h")
 #include "list_row.h"
 #endif
@@ -293,8 +296,8 @@
 
 #define RMGUI_VERSION_MAJOR 0
 #define RMGUI_VERSION_MINOR 12
-#define RMGUI_VERSION_PATCH 1
-#define RMGUI_VERSION_STRING "0.12.1"
+#define RMGUI_VERSION_PATCH 2
+#define RMGUI_VERSION_STRING "0.12.2"
 
 #define RMGUI_ABI_VERSION 12
 

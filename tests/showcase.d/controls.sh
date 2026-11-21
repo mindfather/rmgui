@@ -73,6 +73,15 @@ receipt_has "$f" 1 'HOT hotspot=controls-state .*tooltip=0 ' &&
 receipt_has "$f" 2 'HOT hotspot=controls-state .*tooltip=1 ' &&
 receipt_has "$f" 3 'HOT hotspot=controls-state .*tooltip=0 ' ||
     fail "Tooltip delay/cancellation did not follow supplied dt"
+show x-controls-delay --size 1280x800 --page "$controls_page" --damage-check \
+    --drag controls-delay @-400,0 --receipt --click controls-delay --key end --receipt \
+    --key alt+f --key enter --receipt ||
+    fail "Controls slider input/reset stream refused"
+f=$out/x-controls-delay.txt
+receipt_has "$f" 1 'HOT hotspot=controls-state .*delay=0 ' &&
+    receipt_has "$f" 2 'HOT hotspot=controls-state .*delay=1000 ' &&
+    receipt_has "$f" 3 'HOT hotspot=controls-state .*delay=450 ' ||
+    fail "Tooltip delay did not follow pointer capture, keyboard input and New session"
 set -- --size 1280x800 --page "$controls_page" --receipt
 controls_side=0
 while [ "$controls_side" -lt 4 ]; do
@@ -84,4 +93,4 @@ for symbol in RMGUI_TOOLTIP_TOP RMGUI_TOOLTIP_BOTTOM RMGUI_TOOLTIP_LEFT RMGUI_TO
     grep -q "^rmgui-showcase: EXHIBIT name=$symbol pages=" "$out/x-controls-tooltip-sides.txt" ||
         fail "$symbol did not drive the visible placement control"
 done
-printf 'showcase controls: fields, switches, overflow, Alt mnemonics, tab close/reorder and tooltip timers PASS\n'
+printf 'showcase controls: fields, switches, overflow, Alt mnemonics, tabs, slider and tooltip timers PASS\n'

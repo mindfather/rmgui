@@ -203,6 +203,7 @@ $(eval $(call rmgui_element,button,rmgui/elements/button.c,rmgui/elements/button
 $(eval $(call rmgui_element,image_button,rmgui/elements/image_button.c,rmgui/elements/image_button.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,choice,rmgui/elements/choice.c,rmgui/elements/choice.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,slider,rmgui/elements/slider.c,rmgui/elements/slider.h,$(RMGUI_ELEMENT_DEPS)))
+RMGUI_MOD_slider_PRIVATE = rmgui/elements/slider_internal.h
 $(eval $(call rmgui_element,list_row,rmgui/elements/model/list_row.c,rmgui/elements/model/list_row.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,dropdown,rmgui/elements/dropdown.c,rmgui/elements/dropdown.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,tab,rmgui/elements/tab.c,rmgui/elements/tab.h,$(RMGUI_ELEMENT_DEPS)))
@@ -213,6 +214,9 @@ $(eval $(call rmgui_element,progress,rmgui/elements/progress.c,rmgui/elements/pr
 $(eval $(call rmgui_element,section,rmgui/elements/section.c,rmgui/elements/section.h,$(RMGUI_ELEMENT_DEPS)))
 $(eval $(call rmgui_element,dock,rmgui/elements/dock.c,rmgui/elements/dock.h,base))
 $(eval $(call rmgui_element,charts,rmgui/elements/chart/chart_series.c rmgui/elements/chart/chart_axis.c rmgui/elements/chart/chart_candles.c rmgui/elements/chart/chart_plot.c rmgui/elements/chart/chart_spark.c rmgui/elements/chart/chart_bars.c rmgui/elements/chart/chart_flame.c rmgui/elements/chart/chart_heat.c,rmgui/elements/chart/chart_series.h rmgui/elements/chart/chart_axis.h rmgui/elements/chart/chart_candles.h rmgui/elements/chart/chart_bars.h rmgui/elements/chart/chart_flame.h rmgui/elements/chart/chart_heat.h rmgui/elements/chart/chart_plot.h rmgui/elements/chart/chart_spark.h,$(RMGUI_ELEMENT_DEPS)))
+
+# The typed controls share a borrowed paint context and reuse the element modules.
+$(eval $(call rmgui_element,widgets,rmgui/elements/ui.c,rmgui/elements/ui.h,$(RMGUI_ELEMENT_DEPS) button slider))
 
 # One element's authored interaction motion (hover glow, press pop, drag
 # lift, shakes), the store that keys them for immediate-mode hosts.

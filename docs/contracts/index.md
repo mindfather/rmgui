@@ -28,7 +28,15 @@ For integration order, go back to the [first frame guide](../index.md).
 
 ## Choose controls and compose a screen
 
-- Invoke commands and edit bounded values: [button.h](button.md),
+- From the current checkout, use [ui.h](../../rmgui/elements/ui.h) for
+  caller-owned buttons and sliders. Keep each control's state with its
+  label or detents, and pass a shared `rmgui_ui_t` to draw. The context
+  borrows the target, font, theme and optional skin binding. Layout,
+  focus routing, capture routing and damage stay with the host.
+  Use the same theme and scale for slider input and drawing; only
+  pointer events use these metrics.
+- Use the lower-level APIs for explicit style resolution and custom painting:
+  [button.h](button.md),
   [image_button.h](image_button.md), [choice.h](choice.md), [toggle.h](toggle.md),
   [slider.h](slider.md), [spinbox.h](spinbox.md).
 - Edit, choose or display text and values: [field.h](field.md),

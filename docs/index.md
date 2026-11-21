@@ -46,6 +46,8 @@ from your event loop:
   a command, a [toggle](contracts/toggle.md) for an on/off setting, a
   [slider](contracts/slider.md) for a bounded value, or a
   [spin box](contracts/spinbox.md) when the value also needs precise typing.
+  For the current source API, see [typed buttons and sliders](contracts/index.md):
+  pass a widget and its arranged rectangle instead of resolving its style yourself.
 - **Text and pickers.** Use a [field](contracts/field.md) for editable
   text, a [combo](contracts/combo.md) for a searchable set of choices,
   and a [date](contracts/datepicker.md) or [color picker](contracts/colorpicker.md)

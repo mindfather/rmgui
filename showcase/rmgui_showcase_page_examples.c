@@ -5,9 +5,6 @@
 
 enum { EXAMPLE_NEXT, EXAMPLE_ACCENT, EXAMPLE_BACKGROUND, EXAMPLE_RESET,
        EXAMPLE_ACTION_COUNT, EXAMPLE_VIEWPORT, EXAMPLE_DATA };
-static const char *const action_labels[EXAMPLE_ACTION_COUNT] = {
-    "Next scheme", "Accent +32", "Background +16", "Reset copy"
-};
 static const char *const action_hotspots[EXAMPLE_ACTION_COUNT] = {
     "examples-next-scheme", "examples-edit-accent", "examples-edit-background", "examples-reset-copy"
 };
@@ -15,12 +12,17 @@ static struct {
     rmgui_style_palette_t palette;
     rmgui_style_palette_refs_t refs;
     rmgui_style_snapshot_t snapshot;
-    rmgui_button_t buttons[EXAMPLE_ACTION_COUNT];
+    rmgui_button_view_t buttons[EXAMPLE_ACTION_COUNT];
     size_t actions[EXAMPLE_ACTION_COUNT], viewport, data;
     uint32_t scroll;
     rmgui_style_scheme_t scheme;
     int ready;
-} examples;
+} examples = {.buttons = {
+    [EXAMPLE_NEXT] = {.label = "Next scheme"},
+    [EXAMPLE_ACCENT] = {.label = "Accent +32"},
+    [EXAMPLE_BACKGROUND] = {.label = "Background +16"},
+    [EXAMPLE_RESET] = {.label = "Reset copy"}
+}};
 
 static int apply_copy(void)
 {
@@ -54,7 +56,7 @@ static int build_examples(int parent)
     if (node_append(&node, parent, &row) != 0) return -1;
     for (int i = 0; i < EXAMPLE_ACTION_COUNT; ++i) {
         node = node_new(node_id(TAG_EXHIBIT, (unsigned)i), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-        node.text = action_labels[i];
+        node.text = examples.buttons[i].label;
         node.font_px = body_px();
         node.preferred_w = dpx(155);
         node.preferred_h = dpx(36);
@@ -136,10 +138,17 @@ static void paint_examples(rmgui_target_t *target, int prepare, size_t index,
 {
     (void)index;
     if (cell >= 0 && cell < EXAMPLE_ACTION_COUNT) {
-        rmgui_style_resolved_t style;
-        if (resolve(RMGUI_STYLE_CLASS_BUTTON, examples.buttons[cell].states, &style) == 0)
-            showcase_rmgui_button_paint(target, prepare, &g.font, &style,
-                node->rect, node->clip, action_labels[cell]);
+        const rmgui_ui_t ui = {
+            .target = target, .font = &g.font, .clip = show_scope_clip(target, node->clip),
+            .theme = &g.style, .font_px = SHEET_FONT_PX, .scale_percent = g.scale_percent,
+            .skins = g.assets.bound ? &g.assets.binding : NULL
+        };
+        if (prepare || target->kind == RMGUI_TARGET_CPU)
+            if (SHOW(rmgui_button_prepare)(&ui, &examples.buttons[cell]) != 0)
+                return;
+        if (!prepare)
+            (void)SHOW(rmgui_button_draw)(&ui, &examples.buttons[cell],
+                                          show_local_rect(target, node->rect));
     } else if (cell == EXAMPLE_VIEWPORT) {
         paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, examples.scroll),
             node->clip, &g.style);
@@ -155,7 +164,7 @@ static int examples_event(size_t index, int cell, const rmgui_input_t *input)
         return result.consumed;
     }
     if (cell < 0 || cell >= EXAMPLE_ACTION_COUNT) return 0;
-    rmgui_input_result_t result = rmgui_button_input(&examples.buttons[cell], node_rect(index), input);
+    rmgui_input_result_t result = SHOW(rmgui_button_event)(&examples.buttons[cell], node_rect(index), input);
     if (result.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
         int status;
         if (cell == EXAMPLE_NEXT || cell == EXAMPLE_RESET) {
@@ -193,7 +202,9 @@ static int examples_hotspots(void)
 
 static void leave_examples(void)
 {
-    memset(&examples, 0, sizeof examples);
+    for (int i = 0; i < EXAMPLE_ACTION_COUNT; ++i)
+        examples.buttons[i].state = (rmgui_button_t){0};
+    examples.ready = 0;
 }
 
 const page_hooks_t EXAMPLES_PAGE = {
