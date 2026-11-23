@@ -96,6 +96,7 @@ static void mesh_load(void)
         CHECK(rmgui_mesh_large_load(models[i], model_bytes, bytes, (size_t)length, NULL) == RMGUI_MESH_OK);
         free(bytes);
     }
+    CHECK(models[0]->clip_count == 1);
     for (int i = 0; i < MI; ++i) {
         int model = i == MI - 1 ? 0 : i % 4 + 1;
         poses[i] = malloc(rmgui_mesh_large_instance_size(models[model])); CHECK(poses[i]);
@@ -110,7 +111,8 @@ static void mesh_layout(int state)
         CHECK(rmgui_mesh_large_instance_init(poses[i],
             rmgui_mesh_large_instance_size(models[model]), models[model]) == RMGUI_MESH_OK);
         if (state == 1 && i == MI - 1)
-            CHECK(rmgui_mesh_large_sample(poses[i], models[model]->duration * 0.25f, 0) == RMGUI_MESH_OK);
+            CHECK(rmgui_mesh_large_sample_clip(poses[i], 0,
+                models[model]->clips[0].duration * 0.25f, 0) == RMGUI_MESH_OK);
         rmgui_mesh_style_t style = rmgui_mesh_style_default(); style.supersample = state >= 4 ? 2 : 1;
         rmgui_mesh_camera_t camera = rmgui_mesh_camera_default(); camera.scale = 2.2f;
         if (model == 0 && state <= 4) style.outline_width = 0;
@@ -324,7 +326,8 @@ static void mesh_retention(rmgui_showcase_native_mesh_t *bridge, int animated)
     sg_commit();
     if (!animated) return;
     for (int step = 1; step <= 2; ++step) {
-        CHECK(rmgui_mesh_large_sample(poses[MI - 1], models[0]->duration * (0.3f + 0.1f * step), 0) == RMGUI_MESH_OK);
+        CHECK(rmgui_mesh_large_sample_clip(poses[MI - 1], 0,
+            models[0]->clips[0].duration * (0.3f + 0.1f * step), 0) == RMGUI_MESH_OK);
         CHECK(rmgui_showcase_native_mesh_prepare(bridge, mesh_items, MI) == 0);
         s = rmgui_showcase_native_mesh_stats(bridge);
         CHECK(s.draws == 2 && s.item_draws[MI - 1] == 2 && s.conversion_draws == 1 &&

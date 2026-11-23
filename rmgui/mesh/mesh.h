@@ -10,6 +10,7 @@ typedef struct {
     size_t views, accessors, nodes, meshes, primitives, materials;
     size_t vertices, triangles, channels, keys, name_bytes;
     size_t png_bytes, png_dimension, png_pixels;
+    size_t clips, total_keys;
 } rmgui_mesh_limits_t;
 
 typedef enum {
@@ -57,9 +58,18 @@ typedef struct {
 } rmgui_mesh_channel_t;
 
 typedef struct {
+    const char *name; /* NULL if omitted; name_length excludes the terminator. */
+    size_t name_length;
+    uint32_t first_channel, channel_count;
+    float duration;
+} rmgui_mesh_clip_t;
+
+enum { RMGUI_MESH_REST = -2 };
+
+typedef struct {
     uint32_t node_count, mesh_count, primitive_count, material_count;
     uint32_t vertex_count, index_count, triangle_count, draw_count, channel_count;
-    float duration;
+    uint32_t clip_count;
     size_t storage_size;
     rmgui_mesh_vertex_t *vertices;
     uint16_t *indices;
@@ -67,6 +77,7 @@ typedef struct {
     rmgui_mesh_material_t *materials;
     rmgui_mesh_node_t *nodes;
     rmgui_mesh_channel_t *channels;
+    rmgui_mesh_clip_t *clips;
     rmgui_fb_t atlas;
 } rmgui_mesh_model_t;
 
@@ -90,8 +101,9 @@ rmgui_mesh_result_t rmgui_mesh_instance_init(rmgui_mesh_instance_t *out,
                                              size_t storage_size,
                                              const rmgui_mesh_model_t *model);
 int rmgui_mesh_node_find(const rmgui_mesh_model_t *model, const char *name);
-rmgui_mesh_result_t rmgui_mesh_sample(rmgui_mesh_instance_t *instance,
-                                      float seconds, int loop);
+int rmgui_mesh_clip_find(const rmgui_mesh_model_t *model, const char *name);
+rmgui_mesh_result_t rmgui_mesh_sample_clip(rmgui_mesh_instance_t *instance,
+                                          int clip, float seconds, int loop);
 rmgui_mesh_result_t rmgui_mesh_visible(rmgui_mesh_instance_t *instance,
                                        int node, int visible);
 rmgui_mesh_result_t rmgui_mesh_badge(rmgui_mesh_instance_t *instance, int count);

@@ -704,6 +704,9 @@ static void image_cases(void)
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     for (size_t icon = 1; icon < COUNT(icons); ++icon) {
         if (!load_model(model, icons[icon])) continue;
+        if (icon >= 3 && model->clip_count != 1) {
+            result("hover-clip", 0); rmgui_mesh_release(model); continue;
+        }
         rmgui_gpu_mesh_t *gpu = NULL;
         if (rmgui_gpu_mesh_create(&gpu, &description, model) != RMGUI_GPU_OK) {
             result("gpu-mesh-create", 0); rmgui_mesh_release(model); continue;
@@ -725,7 +728,8 @@ static void image_cases(void)
                     result("badge", rmgui_mesh_badge(instance, counts[state]) == RMGUI_MESH_OK);
                     (void)snprintf(frame, sizeof frame, "badge_%02d", counts[state]);
                 } else if (icon >= 3 && state) {
-                    result("hover-sample", rmgui_mesh_sample(instance, model->duration * (float)state / 4, 0) == RMGUI_MESH_OK);
+                    result("hover-sample", rmgui_mesh_sample_clip(instance, 0,
+                        model->clips[0].duration * (float)state / 4, 0) == RMGUI_MESH_OK);
                     (void)snprintf(frame, sizeof frame, "hover_%s", state == 1 ? "025" : "050");
                 } else (void)snprintf(frame, sizeof frame, "rest");
                 (void)snprintf(name, sizeof name, "%s_%d_%s", icons[icon], t.size, frame);
@@ -959,6 +963,9 @@ static void globe_cases(void)
     if (!good || rmgui_mesh_large_load(model, TEST_MODEL_BYTES, bytes, (size_t)size, NULL) != RMGUI_MESH_OK) {
         result("globe-load", 0); goto done;
     }
+    if (model->clip_count != 1) {
+        result("globe-hover-clip", 0); goto done;
+    }
     result("globe-48612-triangles-88435-vertices", model->triangle_count == 48612 &&
         model->vertex_count == 88435);
     result("globe-two-opaque-surface-and-recess-draws", model->draw_count == 2 &&
@@ -986,8 +993,8 @@ static void globe_cases(void)
         result("globe-instance", rmgui_mesh_large_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK);
         if (!s) large_refusals(&t, gpu, instance, &camera, &style);
         for (size_t pose = 0; pose < COUNT(poses); ++pose) {
-            result("globe-hover-sample", rmgui_mesh_large_sample(instance,
-                model->duration * (float)pose / 4.0f, 0) == RMGUI_MESH_OK);
+            result("globe-hover-sample", rmgui_mesh_large_sample_clip(instance, 0,
+                model->clips[0].duration * (float)pose / 4.0f, 0) == RMGUI_MESH_OK);
             result("globe-cpu-oracle", large_cpu(&t, instance, &camera, &style));
             target_begin(&t);
             rmgui_gpu_mesh_begin(gpu, &(rmgui_gpu_frame_t){t.size, t.size});
@@ -1055,7 +1062,7 @@ static void large_seam_cases(void)
     for (int band = 0; band < 3; ++band)
         for (int channel = 0; channel < 3; ++channel) style.bands[band][channel] = 1;
     target_t t = {0};
-    if (!target_create(&t, 64)) { result("u32-seam-target", 0); goto done; }
+    if (!target_create(&t, 64, NULL)) { result("u32-seam-target", 0); goto done; }
     large_scratch(&t, model, style.supersample);
     rmgui_gpu_mesh_t *refused = NULL;
     uint32_t valid_index = model->indices[5];

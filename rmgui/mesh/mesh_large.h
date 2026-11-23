@@ -6,7 +6,7 @@
 typedef struct {
     uint32_t node_count, mesh_count, primitive_count, material_count;
     uint32_t vertex_count, index_count, triangle_count, draw_count, channel_count;
-    float duration;
+    uint32_t clip_count;
     size_t storage_size;
     rmgui_mesh_vertex_t *vertices;
     uint32_t *indices;
@@ -14,6 +14,7 @@ typedef struct {
     rmgui_mesh_material_t *materials;
     rmgui_mesh_node_t *nodes;
     rmgui_mesh_channel_t *channels;
+    rmgui_mesh_clip_t *clips;
     rmgui_fb_t atlas;
     int atlas_repeat_u, atlas_repeat_v, atlas_linear;
 } rmgui_mesh_large_model_t;
@@ -39,8 +40,9 @@ rmgui_mesh_result_t rmgui_mesh_large_instance_init(rmgui_mesh_large_instance_t *
                                                  size_t storage_size,
                                                  const rmgui_mesh_large_model_t *model);
 int rmgui_mesh_large_node_find(const rmgui_mesh_large_model_t *model, const char *name);
-rmgui_mesh_result_t rmgui_mesh_large_sample(rmgui_mesh_large_instance_t *instance,
-                                          float seconds, int loop);
+int rmgui_mesh_large_clip_find(const rmgui_mesh_large_model_t *model, const char *name);
+rmgui_mesh_result_t rmgui_mesh_large_sample_clip(rmgui_mesh_large_instance_t *instance,
+                                                int clip, float seconds, int loop);
 rmgui_mesh_result_t rmgui_mesh_large_visible(rmgui_mesh_large_instance_t *instance,
                                            int node, int visible);
 rmgui_mesh_result_t rmgui_mesh_large_badge(rmgui_mesh_large_instance_t *instance,

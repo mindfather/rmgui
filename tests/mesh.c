@@ -116,6 +116,26 @@ typedef struct {
     size_t length, binary_offset;
 } glb_t;
 
+static uint8_t *begin_glb(glb_t *out, const char *json, size_t length, unsigned binary_length)
+{
+    size_t padded = (length + 3) & ~(size_t)3;
+    if (28 + padded + binary_length > sizeof out->bytes)
+        exit(1);
+    memset(out, 0, sizeof *out);
+    out->binary_offset = 28 + padded;
+    out->length = out->binary_offset + binary_length;
+    put32(out->bytes, 0x46546c67u);
+    put32(out->bytes+4, 2);
+    put32(out->bytes+8, (uint32_t)out->length);
+    put32(out->bytes+12, (uint32_t)padded);
+    put32(out->bytes+16, 0x4e4f534au);
+    memcpy(out->bytes+20, json, length);
+    memset(out->bytes+20+length, ' ', padded-length);
+    put32(out->bytes+20+padded, binary_length);
+    put32(out->bytes+24+padded, 0x004e4942u);
+    return out->bytes + out->binary_offset;
+}
+
 static void quad(geometry_t *g, unsigned p, float z, float red, float green,
                  float blue, float alpha)
 {
@@ -266,23 +286,7 @@ static void make_glb(glb_t *out, const geometry_t *g, fault_t fault)
     n = snprintf(json+used, sizeof json-used, "]}]%s}", extra);
     if (n < 0 || (size_t)n >= sizeof json-used)
         exit(1);
-    used += (size_t)n;
-    while (used % 4)
-        json[used++] = ' ';
-    memset(out, 0, sizeof *out);
-    out->binary_offset = 28 + used;
-    out->length = out->binary_offset + binary_length;
-    if (out->length > sizeof out->bytes)
-        exit(1);
-    put32(out->bytes, 0x46546c67u);
-    put32(out->bytes+4, 2);
-    put32(out->bytes+8, (uint32_t)out->length);
-    put32(out->bytes+12, (uint32_t)used);
-    put32(out->bytes+16, 0x4e4f534au);
-    memcpy(out->bytes+20, json, used);
-    put32(out->bytes+20+used, binary_length);
-    put32(out->bytes+24+used, 0x004e4942u);
-    uint8_t *binary = out->bytes + out->binary_offset;
+    uint8_t *binary = begin_glb(out, json, used + (size_t)n, binary_length);
     for (unsigned v = 0; v < g->vertices; ++v) {
         for (unsigned c = 0; c < 3; ++c) {
             put_float(binary+v*12+c*4, g->positions[v][c]);
@@ -786,7 +790,7 @@ static void check_paint_refusals(void)
                 expect(memcmp(fb.pixels+(y*32+x)*4,before+(y*32+x)*4,4) == 0,
                        "paint clip", "outside intersection changed");
     copy_instance(saved, instance);
-    expect(rmgui_mesh_sample(instance,NAN,0) != RMGUI_MESH_OK &&
+    expect(rmgui_mesh_sample_clip(instance,RMGUI_MESH_REST,NAN,0) != RMGUI_MESH_OK &&
            same_instance(saved, instance),
            "NaN sample", "instance changed on refusal");
     expect(rmgui_mesh_visible(instance,(int)model->node_count,0) != RMGUI_MESH_OK &&
@@ -868,20 +872,21 @@ static void channel_value(const rmgui_mesh_channel_t *channel, double time,
         normalize4(out);
 }
 
-static void reference_pose(const rmgui_mesh_model_t *model, double time,
-                           double world[TEST_ORACLE_NODES][16])
+static void reference_pose(const rmgui_mesh_node_t *nodes, uint32_t node_count,
+                           const rmgui_mesh_channel_t *channels, uint32_t channel_count,
+                           double time, double world[TEST_ORACLE_NODES][16])
 {
     double local[TEST_ORACLE_NODES][16];
-    for (uint32_t n = 0; n < model->node_count; ++n) {
-        const rmgui_mesh_node_t *node = model->nodes+n;
+    for (uint32_t n = 0; n < node_count; ++n) {
+        const rmgui_mesh_node_t *node = nodes+n;
         double t[4] = {node->translation[0],node->translation[1],node->translation[2],0};
         double q[4] = {node->rotation[0],node->rotation[1],node->rotation[2],node->rotation[3]};
         double s[4] = {node->scale[0],node->scale[1],node->scale[2],0};
-        for (uint32_t c = 0; c < model->channel_count; ++c)
-            if (model->channels[c].node == (int)n)
-                channel_value(model->channels+c,time,
-                    model->channels[c].path == RMGUI_MESH_TRANSLATION ? t :
-                    model->channels[c].path == RMGUI_MESH_ROTATION ? q : s);
+        for (uint32_t c = 0; c < channel_count; ++c)
+            if (channels[c].node == (int)n)
+                channel_value(channels+c,time,
+                    channels[c].path == RMGUI_MESH_TRANSLATION ? t :
+                    channels[c].path == RMGUI_MESH_ROTATION ? q : s);
         normalize4(q);
         double x = q[0], y = q[1], z = q[2], w = q[3];
         double matrix[16] = {
@@ -892,15 +897,15 @@ static void reference_pose(const rmgui_mesh_model_t *model, double time,
         };
         memcpy(local[n],matrix,sizeof matrix);
     }
-    for (uint32_t n = 0; n < model->node_count; ++n) {
+    for (uint32_t n = 0; n < node_count; ++n) {
         double result[16];
         memcpy(result,local[n],sizeof result);
-        int parent = model->nodes[n].parent;
-        for (uint32_t depth = 0; parent >= 0 && depth < model->node_count; ++depth) {
+        int parent = nodes[n].parent;
+        for (uint32_t depth = 0; parent >= 0 && depth < node_count; ++depth) {
             double next[16];
             multiply(next,local[parent],result);
             memcpy(result,next,sizeof result);
-            parent = model->nodes[parent].parent;
+            parent = nodes[parent].parent;
         }
         memcpy(world[n],result,sizeof result);
     }
@@ -911,38 +916,41 @@ static void check_animation(const char *name, const rmgui_mesh_model_t *model)
     rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
     rmgui_mesh_instance_t *start = allocate(TEST_INSTANCE_BYTES);
     double reference[TEST_ORACLE_NODES][16];
-    expect(model->duration > 0 && model->channel_count > 0,
-           name, "expected Hover animation missing");
-    if (model->duration <= 0 || model->channel_count == 0)
+    expect(model->clip_count == 1 && model->clips[0].duration > 0 &&
+           model->clips[0].channel_count > 0, name, "expected Hover animation missing");
+    if (model->clip_count != 1 || model->clips[0].duration <= 0 ||
+        model->clips[0].channel_count == 0)
         goto done;
+    const rmgui_mesh_clip_t *clip = &model->clips[0];
+    float duration = clip->duration;
     expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
            name, "instance initialization failed");
-    float times[] = {0,model->duration*0.5f,model->duration,-1,model->duration+1,
-                     model->duration*0.137f,model->duration*0.731f};
+    float times[] = {0,duration*0.5f,duration,-1,duration+1,duration*0.137f,duration*0.731f};
     for (size_t sample = 0; sample < COUNT(times); ++sample) {
-        expect(rmgui_mesh_sample(instance,times[sample],0) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_sample_clip(instance,0,times[sample],0) == RMGUI_MESH_OK,
                name, "clamped sample refused");
         double time = times[sample];
         if (time < 0) time = 0;
-        if (time > model->duration) time = model->duration;
-        reference_pose(model,time,reference);
+        if (time > duration) time = duration;
+        reference_pose(model->nodes,model->node_count,model->channels+clip->first_channel,
+                       clip->channel_count,time,reference);
         for (uint32_t n = 0; n < model->node_count; ++n)
             for (unsigned c = 0; c < 16; ++c)
                 expect(fabs(instance->world[n][c]-reference[n][c]) < 0.00003,
                        name, "sample differs from independent TRS/slerp oracle");
     }
-    expect(rmgui_mesh_sample(instance,0,1) == RMGUI_MESH_OK,name,"start sample refused");
+    expect(rmgui_mesh_sample_clip(instance,0,0,1) == RMGUI_MESH_OK,name,"start sample refused");
     copy_instance(start, instance);
     for (unsigned loop = 1; loop <= 4; loop *= 2) {
-        expect(rmgui_mesh_sample(instance,model->duration*(float)loop,1) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_sample_clip(instance,0,duration*(float)loop,1) == RMGUI_MESH_OK,
                name,"loop seam sample refused");
         expect(memcmp(start->world,instance->world,model->node_count * sizeof *start->world) == 0,
                name,"loop seam is not exactly start pose");
     }
-    expect(rmgui_mesh_sample(instance,model->duration*0.5f,1) == RMGUI_MESH_OK,
+    expect(rmgui_mesh_sample_clip(instance,0,duration*0.5f,1) == RMGUI_MESH_OK,
            name,"middle loop sample refused");
     copy_instance(start, instance);
-    expect(rmgui_mesh_sample(instance,-model->duration*0.5f,1) == RMGUI_MESH_OK,
+    expect(rmgui_mesh_sample_clip(instance,0,-duration*0.5f,1) == RMGUI_MESH_OK,
            name,"negative loop sample refused");
     for (uint32_t n = 0; n < model->node_count; ++n)
         for (unsigned c = 0; c < 16; ++c)
@@ -958,7 +966,8 @@ static void check_single_key(const rmgui_mesh_model_t *model)
     static const float expected[16] = {1,0,0,0,0,1,0,0,0,0,1,0,1,2,3,1};
     static const float times[] = {0,-1,17};
     rmgui_mesh_instance_t *instance = allocate(TEST_INSTANCE_BYTES);
-    expect(model->duration == 0 && model->channel_count == 1,
+    expect(model->clip_count == 1 && model->clips[0].duration == 0 &&
+           model->clips[0].channel_count == 1,
            "single-key Hover","zero-duration channel missing");
     int result = rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model);
     expect(result == RMGUI_MESH_OK,"single-key Hover","initialization failed");
@@ -968,7 +977,7 @@ static void check_single_key(const rmgui_mesh_model_t *model)
                "single-key rest","initialization must retain rest pose");
         for (int loop = 0; loop <= 1; ++loop)
             for (size_t t = 0; t < COUNT(times); ++t) {
-                expect(rmgui_mesh_sample(instance,times[t],loop) == RMGUI_MESH_OK,
+                expect(rmgui_mesh_sample_clip(instance,0,times[t],loop) == RMGUI_MESH_OK,
                        "single-key Hover","finite sample refused");
                 expect(memcmp(instance->world[0],expected,sizeof expected) == 0,
                        "single-key Hover","zero-duration sample skipped keyed translation");
@@ -1043,6 +1052,9 @@ static void check_badge(const rmgui_mesh_model_t *model)
     expect(badge >= 0 && ones >= 0 && tens >= 0,"badge nodes","named nodes missing");
     if (badge < 0 || ones < 0 || tens < 0)
         goto done;
+    expect(model->clip_count == 1,"badge animation","expected Hover animation missing");
+    if (model->clip_count != 1)
+        goto done;
     expect(rmgui_mesh_instance_init(instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK &&
            rmgui_mesh_instance_init(other, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK,
            "badge instances","initialization failed");
@@ -1065,7 +1077,7 @@ static void check_badge(const rmgui_mesh_model_t *model)
         expect(rmgui_mesh_badge(instance,counts[i]) == RMGUI_MESH_OK &&
                same_instance(saved, instance),
                "badge idempotence","repeated count accumulates UV changes");
-        expect(rmgui_mesh_sample(instance,model->duration*0.5f,0) == RMGUI_MESH_OK,
+        expect(rmgui_mesh_sample_clip(instance,0,model->clips[0].duration*0.5f,0) == RMGUI_MESH_OK,
                "badge animation","sample refused");
         expect(memcmp(saved->uv,instance->uv,model->vertex_count * sizeof *saved->uv) == 0 &&
                memcmp(saved->visible,instance->visible,model->node_count) == 0,
@@ -1329,6 +1341,10 @@ static void animation_evidence(const char *name, rmgui_mesh_instance_t *instance
                                 const rmgui_mesh_camera_t *camera)
 {
     enum { SIZE = 48, FRAMES = 17 };
+    expect(instance->model->clip_count == 1,name,"expected Hover animation missing");
+    if (instance->model->clip_count != 1)
+        return;
+    float duration = instance->model->clips[0].duration;
     for (int ss = 1; ss <= 4; ss *= 2) {
         rmgui_fb_t current = {0}, previous = {0}, reference = {0}, strip = {0};
         if (rmgui_fb_alloc(&current,SIZE,SIZE) != 0 ||
@@ -1341,8 +1357,8 @@ static void animation_evidence(const char *name, rmgui_mesh_instance_t *instance
         rmgui_mesh_style_t style = rmgui_mesh_style_default();
         style.supersample = ss;
         for (int frame = 0; frame < FRAMES; ++frame) {
-            expect(rmgui_mesh_sample(instance,instance->model->duration*(float)frame/
-                   (FRAMES-1),0) == RMGUI_MESH_OK,name,"animation sample refused");
+            expect(rmgui_mesh_sample_clip(instance,0,duration*(float)frame/(FRAMES-1),0)
+                   == RMGUI_MESH_OK,name,"animation sample refused");
             rmgui_fb_clear(&current,(rmgui_color_t){0,0,0,0});
             rmgui_fb_clear(&reference,(rmgui_color_t){0,0,0,0});
             if (!render(&current,instance,camera,&style))
@@ -1517,16 +1533,19 @@ static void check_assets(void)
                     if (n < 0 || (size_t)n >= sizeof name) exit(1);
                     image_case(name,instance,sizes[s],&camera,&style);
                 }
-        if (strcmp(manifest->name,"bug") == 0 || strcmp(manifest->name,"gear") == 0)
-            for (unsigned quarter = 1; quarter <= 2; ++quarter) {
-                expect(rmgui_mesh_sample(instance,model->duration*(float)quarter/4,0)
-                       == RMGUI_MESH_OK,manifest->name,"animation image sample refused");
-                char name[96];
-                int n = snprintf(name,sizeof name,"%s_64_t_%sT",manifest->name,
-                                 quarter == 1 ? "025" : "050");
-                if (n < 0 || (size_t)n >= sizeof name) exit(1);
-                image_case(name,instance,64,&camera,&style);
-            }
+        if (strcmp(manifest->name,"bug") == 0 || strcmp(manifest->name,"gear") == 0) {
+            expect(model->clip_count == 1,manifest->name,"expected Hover animation missing");
+            if (model->clip_count == 1)
+                for (unsigned quarter = 1; quarter <= 2; ++quarter) {
+                    expect(rmgui_mesh_sample_clip(instance,0,model->clips[0].duration*(float)quarter/4,0)
+                           == RMGUI_MESH_OK,manifest->name,"animation image sample refused");
+                    char name[96];
+                    int n = snprintf(name,sizeof name,"%s_64_t_%sT",manifest->name,
+                                     quarter == 1 ? "025" : "050");
+                    if (n < 0 || (size_t)n >= sizeof name) exit(1);
+                    image_case(name,instance,64,&camera,&style);
+                }
+        }
         /* Visibility inheritance must suppress the entire scene when all roots hide. */
         for (uint32_t n = 0; n < model->node_count; ++n)
             if (model->nodes[n].parent < 0)
@@ -1594,6 +1613,7 @@ int main(int argc, char **argv)
         check_orb();
         check_loader();
         check_synthetic_animation();
+        check_clip_fixtures();
         check_outline();
         check_alpha();
         check_paint_refusals();

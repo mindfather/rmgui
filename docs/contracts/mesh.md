@@ -14,6 +14,12 @@ for untrusted documents. The u16 API exports at most
 UINT16_MAX + 1 vertices. JSON tokens use unsigned indices, reserving zero
 and an end sentinel (at most UINT_MAX - 2 tokens). All arena byte sizes
 must fit size_t; GPU draw index counts additionally fit int.
+Clip IDs are nonnegative `int` indices; `clips` limits the clip count.
+`channels` independently bounds the total number of channels and the total
+number of samplers across the file. `keys` bounds one sampler's key count;
+`total_keys` independently bounds the sum of sampler keys and the sum of
+channel keys (a sampler used by multiple channels counts once per channel
+against the latter limit). Set these budgets for user-provided assets.
 
 ## `rmgui_mesh_result_t`
 
@@ -90,12 +96,28 @@ Three-component local axis scale.
 Strictly increasing finite seconds; STEP when step is nonzero, otherwise
 linear vectors/shortest-path normalized slerp. Arrays borrow model storage.
 
+## `rmgui_mesh_clip_t`
+
+One glTF animation in file order. `first_channel` and `channel_count`
+select a contiguous range in the model's `channels` array. `duration`
+is the latest channel key in seconds. `name` is NULL for an omitted name;
+otherwise it is decoded UTF-8 borrowed from model storage, terminated after
+`name_length` bytes. Names need not be unique or nonempty. Enumerate by ID
+to select unnamed clips, duplicates, or names with embedded NUL bytes.
+
+## `RMGUI_MESH_REST`
+
+Explicit selector for the authored node transforms, not the first pose
+of any clip. Distinct from the `-1` returned by a failed name lookup.
+
 ## `rmgui_mesh_model_t`
 
 Immutable after loading. All arrays/names/keys borrow the caller's aligned
 buffer of storage_size bytes, including this header. Atlas pixels alone
 are library-owned. Do not copy the header to relocate a loaded model.
-Counts bound all valid entries; draw_count counts scene instances.
+Counts bound all valid entries; `draw_count` counts scene instances.
+`clip_count` is zero for a static model. `channel_count` is the total
+across its clips, not a playable animation on its own.
 
 ## `rmgui_mesh_instance_t`
 
@@ -116,7 +138,10 @@ Pass the measured size as storage_size. Temporary heap storage and PNG
 decoding allocate; atlas pixels are the sole retained allocation.
 Refusal preserves the entire caller buffer. NULL limits means type ceilings.
 One default scene, triangle lists, f32 attributes/u16 indices, TRS,
-optional Hover LINEAR/STEP animation and one embedded PNG are supported.
+any number of supported LINEAR/STEP clips, and one embedded PNG are supported.
+Clips can target translation, rotation, or scale. Two channels in one clip
+cannot target the same node/path; different clips can. Unsupported
+interpolation, morph weights and other unsupported paths refuse the load.
 Textures require explicit CLAMP_TO_EDGE wrapping and nearest filtering;
 NEAREST_MIPMAP_NEAREST deliberately samples base-level NEAREST (no mipmaps),
 and omitted filter modes select nearest. Skins, sparse data, external URIs,
@@ -145,15 +170,22 @@ The loaded instance cannot be relocated by copying its header.
 
 Find an exact node name, or return -1 for no match/NULL inputs.
 
-## `rmgui_mesh_sample`
+## `rmgui_mesh_clip_find`
 
-Evaluate Hover from the rest TRS without resetting visibility or UVs.
-Finite time seconds clamps to [0,duration], or wraps if loop != 0.
-A loop seam maps exactly to the start pose. Rotation components within
-1e-6 of zero snap to zero before normalization, making full-turn endpoints
-exact. No animation means rest pose; a zero-duration single-key animation
-evaluates its keyed pose at every time. No allocation; failure leaves the
-published instance unchanged; its scratch array is unspecified.
+Return the ID of a unique exact, case-sensitive C-string match. Return `-1`
+for no match, duplicate matches or NULL arguments.
+
+## `rmgui_mesh_sample_clip`
+
+Evaluate the selected clip from the authored rest TRS without resetting
+visibility or UVs. Pass `RMGUI_MESH_REST` to restore those transforms
+without evaluating a clip. Finite time in seconds clamps to `[0, duration]`
+or wraps if `loop != 0`. A loop seam maps exactly to the clip's first pose.
+Rotation components within 1e-6 of zero snap to zero before normalization,
+making full-turn endpoints exact. A zero-duration clip evaluates its keyed
+pose at every time. Nonfinite time or an invalid clip ID returns
+`RMGUI_MESH_ARGUMENT`. No allocation; failure leaves the published pose
+unchanged, with scratch contents unspecified.
 
 ## `rmgui_mesh_visible`
 

@@ -201,8 +201,13 @@ static int oracle(int size, int scale)
             goto done;
         }
         model = globe.instance->model;
+        int hover = rmgui_mesh_large_clip_find(model, "Hover");
+        if (hover < 0 || model->clips[hover].duration != 4.0f) {
+            fprintf(stderr, "tray-icons: globe needs a unique four-second Hover clip\n");
+            goto done;
+        }
         if (model->triangle_count != 48612 || model->vertex_count != 88435 ||
-            model->duration != 4.0f || model->atlas.width != 512 || model->atlas.height != 256 ||
+            model->atlas.width != 512 || model->atlas.height != 256 ||
             model->primitive_count != 2 || model->material_count != 2 || model->draw_count != 2 ||
             !model->materials[0].textured || model->materials[1].textured) {
             fprintf(stderr, "tray-icons: globe geometry, atlas or surface/recess materials differ from delivered GLB\n");

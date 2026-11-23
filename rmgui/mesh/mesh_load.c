@@ -1063,79 +1063,88 @@ static int badge_layout(mesh_reader *r)
     return 1;
 }
 
-static int animation_sampler(mesh_reader *r, unsigned object,
-                              const mesh_accessor **input, const mesh_accessor **output, int *step)
+typedef struct {
+    const mesh_accessor *input, *output;
+    int step;
+} mesh_sampler;
+
+static int count_keys(mesh_reader *r, size_t *total, size_t count)
+{
+    if (count > ceiling(r->limits.total_keys, SIZE_MAX) - *total)
+        return refuse(r, RMGUI_MESH_LIMIT);
+    *total += count;
+    return 1;
+}
+
+static int read_sampler(mesh_reader *r, unsigned object, mesh_sampler *sampler, size_t *total)
 {
     unsigned index;
     if (!kind(r, object, J_OBJECT) ||
         !reference(r, member(r, object, "input"), r->accessor_count, &index)) return 0;
-    *input = &r->accessors[index];
+    const mesh_accessor *input = &r->accessors[index];
     if (!reference(r, member(r, object, "output"), r->accessor_count, &index)) return 0;
-    *output = &r->accessors[index];
+    const mesh_accessor *output = &r->accessors[index];
     unsigned interpolation = member(r, object, "interpolation");
-    if (interpolation && !text(r, interpolation, "LINEAR") && !text(r, interpolation, "STEP"))
+    int step = text(r, interpolation, "STEP");
+    if (interpolation && !step && !text(r, interpolation, "LINEAR"))
         return refuse(r, RMGUI_MESH_UNSUPPORTED);
-    *step = text(r, interpolation, "STEP");
-    if ((*input)->component != 5126 || (*input)->components != 1 ||
-        (*output)->component != 5126 || ((*output)->components != 3 && (*output)->components != 4))
+    if (input->component != 5126 || input->components != 1 ||
+        output->component != 5126 || (output->components != 3 && output->components != 4))
         return refuse(r, RMGUI_MESH_UNSUPPORTED);
-    if ((*input)->count > ceiling(r->limits.keys, UINT32_MAX)) return refuse(r, RMGUI_MESH_LIMIT);
-    if ((*input)->count != (*output)->count || r->views[(*input)->view].target ||
-        r->views[(*output)->view].target || r->views[(*input)->view].stride ||
-        r->views[(*output)->view].stride) return refuse(r, RMGUI_MESH_INVALID);
+    if (input->count > ceiling(r->limits.keys, UINT32_MAX)) return refuse(r, RMGUI_MESH_LIMIT);
+    if (input->count != output->count || r->views[input->view].target ||
+        r->views[output->view].target || r->views[input->view].stride ||
+        r->views[output->view].stride) return refuse(r, RMGUI_MESH_INVALID);
+    if (!count_keys(r, total, input->count)) return 0;
     float prior = -1;
-    for (size_t k = 0; k < (*input)->count; ++k) {
+    for (size_t k = 0; k < input->count; ++k) {
         float time;
-        if (!accessor_floats(r, *input, k, &time)) return 0;
+        if (!accessor_floats(r, input, k, &time)) return 0;
         if (time < 0 || (k && time <= prior)) return refuse(r, RMGUI_MESH_INVALID);
         prior = time;
     }
+    *sampler = (mesh_sampler){input, output, step};
     return 1;
 }
 
-static int read_animation(mesh_reader *r)
+static int read_clip_channels(mesh_reader *r, unsigned animation, rmgui_mesh_clip_t *clip,
+    mesh_sampler *samplers, size_t *sampler_keys, size_t *channel_keys)
 {
-    unsigned animations = member(r, 1, "animations"), animation_count;
-    if (!array_count(r, animations, UINT_MAX - 1u, &animation_count)) return 0;
-    if (animation_count > 1) return refuse(r, RMGUI_MESH_UNSUPPORTED);
-    if (!animation_count) return 1;
-    unsigned animation = element(r, animations, 0);
-    if (!kind(r, animation, J_OBJECT)) return 0;
-    if (!text(r, member(r, animation, "name"), "Hover")) return refuse(r, RMGUI_MESH_UNSUPPORTED);
-    unsigned samplers = member(r, animation, "samplers"), sampler_count;
-    unsigned channels = member(r, animation, "channels"), channel_count;
-    if (!array_count(r, samplers, (unsigned)ceiling(r->limits.channels, INT_MAX), &sampler_count) ||
-        !array_count(r, channels, (unsigned)ceiling(r->limits.channels, INT_MAX), &channel_count)) return 0;
-    if (!channel_count || !sampler_count) return refuse(r, RMGUI_MESH_INVALID);
-    if (!ALLOCATE(r, r->model.channels, channel_count)) return 0;
-    r->model.channel_count = channel_count;
-    for (unsigned i = 0; i < sampler_count; ++i) {
-        const mesh_accessor *input, *output;
-        int step;
-        if (!animation_sampler(r, element(r, samplers, i), &input, &output, &step)) return 0;
-    }
-    for (unsigned i = 0; i < channel_count; ++i) {
-        unsigned object = element(r, channels, i), sampler, node;
+    unsigned array = member(r, animation, "samplers");
+    unsigned sampler_count = r->tokens[array].count;
+    unsigned object = array + 1;
+    for (unsigned i = 0; i < sampler_count; ++i, object = r->tokens[object].next)
+        if (!read_sampler(r, object, &samplers[i], sampler_keys)) return 0;
+
+    /* The scene-root marks are no longer needed. Reuse the node scratch
+     * for target masks, clearing just the nodes this clip touched. */
+    uint8_t *paths = r->included;
+    rmgui_mesh_channel_t *channels = r->model.channels + clip->first_channel;
+    object = member(r, animation, "channels") + 1;
+    for (uint32_t i = 0; i < clip->channel_count; ++i, object = r->tokens[object].next) {
+        unsigned sampler, node;
         if (!kind(r, object, J_OBJECT) ||
             !reference(r, member(r, object, "sampler"), sampler_count, &sampler)) return 0;
         unsigned target = member(r, object, "target");
         if (!kind(r, target, J_OBJECT)) return 0;
         if (member(r, target, "extensions")) return refuse(r, RMGUI_MESH_UNSUPPORTED);
         if (!reference(r, member(r, target, "node"), r->model.node_count, &node)) return 0;
-        rmgui_mesh_channel_t *channel = &r->model.channels[i];
+        rmgui_mesh_channel_t *channel = &channels[i];
         unsigned path = member(r, target, "path");
         if (text(r, path, "translation")) channel->path = RMGUI_MESH_TRANSLATION;
         else if (text(r, path, "rotation")) channel->path = RMGUI_MESH_ROTATION;
         else if (text(r, path, "scale")) channel->path = RMGUI_MESH_SCALE;
         else return refuse(r, RMGUI_MESH_UNSUPPORTED);
+        const unsigned bit = 1u << channel->path;
+        if (paths[node] & bit) return refuse(r, RMGUI_MESH_INVALID);
+        paths[node] |= bit;
         channel->node = (int)node;
-        for (unsigned j = 0; j < i; ++j)
-            if (r->model.channels[j].node == channel->node && r->model.channels[j].path == channel->path)
-                return refuse(r, RMGUI_MESH_INVALID);
-        const mesh_accessor *input, *output;
-        if (!animation_sampler(r, element(r, samplers, sampler), &input, &output, &channel->step)) return 0;
+        const mesh_accessor *input = samplers[sampler].input;
+        const mesh_accessor *output = samplers[sampler].output;
+        channel->step = samplers[sampler].step;
         unsigned components = channel->path == RMGUI_MESH_ROTATION ? 4 : 3;
         if (output->components != components) return refuse(r, RMGUI_MESH_INVALID);
+        if (!count_keys(r, channel_keys, input->count)) return 0;
         channel->key_count = (uint32_t)input->count;
         if (!ALLOCATE(r, channel->times, channel->key_count) ||
             !ALLOCATE(r, channel->values, channel->key_count)) return 0;
@@ -1145,10 +1154,59 @@ static int read_animation(mesh_reader *r)
             if (components == 4 && !normalized(r, channel->values[k], 4)) return 0;
         }
         float end = channel->times[channel->key_count - 1];
-        if (end > r->model.duration) r->model.duration = end;
+        if (end > clip->duration) clip->duration = end;
     }
-    r->model.channel_count = channel_count;
+    for (uint32_t i = 0; i < clip->channel_count; ++i)
+        paths[channels[i].node] = 0;
     return 1;
+}
+
+static int read_animations(mesh_reader *r)
+{
+    unsigned animations = member(r, 1, "animations"), count;
+    if (!array_count(r, animations, (unsigned)ceiling(r->limits.clips, INT_MAX), &count))
+        return 0;
+    if (!count) return 1;
+    if (!r->model.node_count) return refuse(r, RMGUI_MESH_INVALID);
+    if (!ALLOCATE(r, r->model.clips, count)) return 0;
+    r->model.clip_count = count;
+    const unsigned limit = (unsigned)ceiling(r->limits.channels, INT_MAX);
+    unsigned channel_count = 0, sampler_count = 0, largest = 0;
+    unsigned object = animations + 1;
+    for (unsigned i = 0; i < count; ++i, object = r->tokens[object].next) {
+        unsigned channels, samplers;
+        if (!kind(r, object, J_OBJECT) ||
+            !array_count(r, member(r, object, "channels"), limit - channel_count, &channels) ||
+            !array_count(r, member(r, object, "samplers"), limit - sampler_count, &samplers)) return 0;
+        if (!channels || !samplers) return refuse(r, RMGUI_MESH_INVALID);
+        rmgui_mesh_clip_t *clip = &r->model.clips[i];
+        clip->first_channel = channel_count;
+        clip->channel_count = channels;
+        channel_count += channels;
+        sampler_count += samplers;
+        if (samplers > largest) largest = samplers;
+        unsigned name = member(r, object, "name");
+        if (name) {
+            if (!kind(r, name, J_STRING)) return 0;
+            const json_token *token = &r->tokens[name];
+            if (token->length >= ceiling(r->limits.name_bytes, SIZE_MAX))
+                return refuse(r, RMGUI_MESH_LIMIT);
+            clip->name = r->json + token->start;
+            clip->name_length = token->length;
+        }
+    }
+    if (!ALLOCATE(r, r->model.channels, channel_count)) return 0;
+    r->model.channel_count = channel_count;
+    mesh_sampler *samplers;
+    if (!ALLOCATE(r, samplers, largest)) return 0;
+    memset(r->included, 0, r->model.node_count);
+    size_t sampler_keys = 0, channel_keys = 0;
+    int ok = 1;
+    object = animations + 1;
+    for (unsigned i = 0; ok && i < count; ++i, object = r->tokens[object].next)
+        ok = read_clip_channels(r, object, &r->model.clips[i], samplers, &sampler_keys, &channel_keys);
+    free(samplers);
+    return ok;
 }
 
 static void reader_free(mesh_reader *r)
@@ -1166,6 +1224,7 @@ static void reader_free(mesh_reader *r)
     free(r->model.primitives);
     free(r->model.materials);
     free(r->model.channels);
+    free(r->model.clips);
     rmgui_fb_free(&r->model.atlas);
     free(r->json);
     free(r->tokens);
@@ -1188,7 +1247,7 @@ static rmgui_mesh_result_t parse_model(const uint8_t *bytes, size_t length, int 
     if (limits) r->limits = *limits;
     if (!glb_chunks(r, bytes, length) || !read_views(r) || !read_accessors(r) ||
         !read_materials(r) || !read_meshes(r) || !read_nodes(r) || !badge_layout(r) ||
-        !read_animation(r) || !read_atlas(r)) {
+        !read_animations(r) || !read_atlas(r)) {
         rmgui_mesh_result_t error = r->error;
         reader_free(r);
         return error;
@@ -1235,12 +1294,24 @@ static size_t model_pack(const rmgui_mesh_large_model_t *source, int large,
     PACK(materials, source->material_count);
     PACK(nodes, source->node_count);
     PACK(channels, source->channel_count);
+    if (source->clip_count) PACK(clips, source->clip_count);
 #undef PACK
     for (uint32_t n = 0; n < source->node_count; ++n) {
         size_t bytes = strlen(source->nodes[n].name) + 1;
         char *name = pack_take(buffer, &offset, bytes, 1);
         if (offset == SIZE_MAX) return 0;
         if (buffer) { memcpy(name, source->nodes[n].name, bytes); m.nodes[n].name = name; }
+    }
+    for (uint32_t i = 0; i < source->clip_count; ++i) {
+        const rmgui_mesh_clip_t *clip = &source->clips[i];
+        if (!clip->name) continue;
+        char *name = pack_take(buffer, &offset, clip->name_length + 1, 1);
+        if (offset == SIZE_MAX) return 0;
+        if (buffer) {
+            memcpy(name, clip->name, clip->name_length);
+            name[clip->name_length] = 0;
+            m.clips[i].name = name;
+        }
     }
     for (uint32_t c = 0; c < source->channel_count; ++c) {
         const rmgui_mesh_channel_t *channel = &source->channels[c];
@@ -1309,7 +1380,7 @@ static rmgui_mesh_result_t load(void *out, size_t capacity, const uint8_t *bytes
 #define COPY(field) m.field = packed.field
         COPY(node_count); COPY(mesh_count); COPY(primitive_count); COPY(material_count);
         COPY(vertex_count); COPY(index_count); COPY(triangle_count); COPY(draw_count);
-        COPY(channel_count); COPY(duration); COPY(storage_size); COPY(vertices);
+        COPY(channel_count); COPY(clip_count); COPY(clips); COPY(storage_size); COPY(vertices);
         COPY(primitives); COPY(materials); COPY(nodes); COPY(channels); COPY(atlas);
 #undef COPY
         m.indices = (uint16_t *)(void *)packed.indices;

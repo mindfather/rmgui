@@ -1,4 +1,262 @@
 /* Included by mesh.c to share its asset, image and assertion helpers. */
+typedef enum {
+    CLIP_FIXTURE_VALID, CLIP_FIXTURE_REST, CLIP_FIXTURE_DUPLICATE_TARGET,
+    CLIP_FIXTURE_CUBIC, CLIP_FIXTURE_EXTRA_SAMPLERS
+} clip_fixture_t;
+
+static const char clip_unicode_name[] = "Z\xc3\xa9 \xf0\x9f\x9a\x80";
+
+static void make_clip_fixture(glb_t *out, clip_fixture_t variant)
+{
+    static const float data[] = {
+        0,0,0, 1,0,0, 0,1,0,           /* Positions */
+        0,0,1, 0,0,1, 0,0,1,           /* Normals */
+        0,0, 1,0, 0,1,                 /* UVs */
+        0,2, 0,4,                      /* Short and long time tracks */
+        3,1,1, 5,1,1,                  /* Short clip translation and scale */
+        20,0,0, 28,0,0,                /* Long clip translation */
+        0,0,0, 20,0,0, 0,0,0,          /* Cubic spline: in tangent, value, out tangent */
+        0,0,0, 28,0,0, 0,0,0
+    };
+    char animations[1024] = "", json[2048];
+    if (variant != CLIP_FIXTURE_REST) {
+        int n = snprintf(animations, sizeof animations,
+            ",\"animations\":[{\"samplers\":[{\"input\":3,\"output\":5}],\"channels\":["
+            "{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},"
+            "{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"scale\"}}]},"
+            "{\"name\":\"Z\\u00e9 \\ud83d\\ude80\",\"samplers\":[{\"input\":4,\"output\":6}],"
+            "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]},"
+            "{\"name\":\"again\",\"samplers\":[{\"input\":3,\"output\":5}],"
+            "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"scale\"}}]},"
+            "{\"name\":\"\\u0061gain\",\"samplers\":[{\"input\":3,\"output\":%d%s}%s],"
+            "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}%s]}]",
+            variant == CLIP_FIXTURE_CUBIC ? 7 : 6,
+            variant == CLIP_FIXTURE_CUBIC ? ",\"interpolation\":\"CUBICSPLINE\"" : "",
+            variant == CLIP_FIXTURE_EXTRA_SAMPLERS ?
+                ",{\"input\":3,\"output\":5},{\"input\":4,\"output\":6}" : "",
+            variant == CLIP_FIXTURE_DUPLICATE_TARGET ?
+                ",{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}" : "");
+        if (n < 0 || (size_t)n >= sizeof animations) exit(1);
+    }
+    int n = snprintf(json, sizeof json,
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+        "\"nodes\":[{\"mesh\":0,\"translation\":[7,0,0],\"scale\":[2,1,1]}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2}}]}],"
+        "\"buffers\":[{\"byteLength\":%zu}],\"bufferViews\":["
+        "{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24},"
+        "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":%zu}],\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+        "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[2]},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"byteOffset\":8,\"min\":[0],\"max\":[4]},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\",\"byteOffset\":16},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\",\"byteOffset\":40},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":6,\"type\":\"VEC3\",\"byteOffset\":64}]%s}",
+        4 * COUNT(data), 4 * COUNT(data) - 96, animations);
+    if (n < 0 || (size_t)n >= sizeof json) exit(1);
+    uint8_t *binary = begin_glb(out, json, (size_t)n, 4 * COUNT(data));
+    for (size_t i = 0; i < COUNT(data); ++i) put_float(binary + 4 * i, data[i]);
+}
+
+static void check_clip_table(const rmgui_mesh_clip_t *clips, uint32_t clip_count,
+                             uint32_t channel_count, int animated, const char *label)
+{
+    static const struct {
+        const char *name;
+        uint32_t first, count;
+        float duration;
+    } expected[] = {
+        {NULL, 0, 2, 2}, {clip_unicode_name, 2, 1, 4},
+        {"again", 3, 1, 2}, {"again", 4, 1, 2}
+    };
+    expect(clip_count == (animated ? COUNT(expected) : 0) &&
+           channel_count == (animated ? 5u : 0u) && (!animated || clips),
+           label, "wrong clip table or aggregate counts");
+    if (!animated || clip_count != COUNT(expected) || !clips) return;
+    for (size_t i = 0; i < COUNT(expected); ++i) {
+        const char *name = expected[i].name;
+        expect(name ? clips[i].name && clips[i].name_length == strlen(name) &&
+                      strcmp(clips[i].name, name) == 0
+                    : clips[i].name == NULL && clips[i].name_length == 0,
+               label, "clip name or file order changed");
+        expect(clips[i].first_channel == expected[i].first &&
+               clips[i].channel_count == expected[i].count &&
+               clips[i].duration == expected[i].duration,
+               label, "wrong channel slice or duration");
+    }
+}
+
+static void check_clip_sample_refusals(rmgui_mesh_instance_t *small,
+                                       rmgui_mesh_large_instance_t *large, int animated)
+{
+    const int past_end = animated ? 4 : 0;
+    const int valid = animated ? 1 : RMGUI_MESH_REST;
+    const struct { int id; float seconds; } probes[] = {
+        {-1, 0}, {RMGUI_MESH_REST - 1, 0}, {past_end, 0},
+        {valid, NAN}, {valid, INFINITY}
+    };
+    size_t small_bytes = small->storage_size, large_bytes = large->storage_size;
+    uint8_t *small_before = allocate(small_bytes);
+    uint8_t *large_before = allocate(large_bytes);
+    memcpy(small_before, small, small_bytes);
+    memcpy(large_before, large, large_bytes);
+    for (size_t i = 0; i < COUNT(probes); ++i) {
+        expect(rmgui_mesh_sample_clip(small, probes[i].id, probes[i].seconds, 1) != RMGUI_MESH_OK &&
+               memcmp(small, small_before, small_bytes) == 0,
+               "small clip sample refusal", "invalid ID or time accepted or instance changed");
+        expect(rmgui_mesh_large_sample_clip(large, probes[i].id, probes[i].seconds, 1) != RMGUI_MESH_OK &&
+               memcmp(large, large_before, large_bytes) == 0,
+               "large clip sample refusal", "invalid ID or time accepted or instance changed");
+    }
+    free(large_before);
+    free(small_before);
+}
+
+static void check_clip_samples(const rmgui_mesh_model_t *small_model,
+                               const rmgui_mesh_large_model_t *large_model, int animated)
+{
+    static const struct {
+        int clip;
+        float seconds;
+        int loop;
+        float x, yz, scale;
+        const char *label;
+    } samples[] = {
+        {0, 3, 0, 5, 1, 5, "unnamed clip clamps at its endpoint"},
+        {0, 3, 1, 4, 1, 4, "unnamed clip wraps at two seconds"},
+        {1, 3, 1, 26, 0, 2, "long clip does not wrap early and resets scale"},
+        {1, 5, 1, 22, 0, 2, "long clip wraps at four seconds"},
+        {2, 1, 0, 7, 0, 4, "first duplicate by ID resets translation"},
+        {3, 1, 0, 24, 0, 2, "second duplicate by ID resets scale"},
+        {RMGUI_MESH_REST, 3, 1, 7, 0, 2, "true rest ignores all clips"}
+    };
+    size_t small_bytes = rmgui_mesh_instance_size(small_model);
+    size_t large_bytes = rmgui_mesh_large_instance_size(large_model);
+    rmgui_mesh_instance_t *small = allocate(small_bytes);
+    rmgui_mesh_large_instance_t *large = allocate(large_bytes);
+    memset(small, 0, small_bytes);
+    memset(large, 0, large_bytes);
+    int small_rc = rmgui_mesh_instance_init(small, small_bytes, small_model);
+    int large_rc = rmgui_mesh_large_instance_init(large, large_bytes, large_model);
+    expect(small_rc == RMGUI_MESH_OK && large_rc == RMGUI_MESH_OK,
+           "clip instances", "initialization refused");
+    if (small_rc != RMGUI_MESH_OK || large_rc != RMGUI_MESH_OK) goto done;
+    expect(rmgui_mesh_visible(small, 0, 0) == RMGUI_MESH_OK, "small clips", "hide refused");
+    expect(rmgui_mesh_large_visible(large, 0, 0) == RMGUI_MESH_OK, "large clips", "hide refused");
+    small->uv[0][0] = 0.25f;
+    large->uv_offset[0][0] = 0.5f;
+    for (size_t i = animated ? 0 : COUNT(samples) - 1; i < COUNT(samples); ++i) {
+        if (samples[i].clip == RMGUI_MESH_REST)
+            check_clip_sample_refusals(small, large, animated);
+        float scale = samples[i].scale, x = samples[i].x, yz = samples[i].yz;
+        int clip = samples[i].clip, loop = samples[i].loop;
+        float seconds = samples[i].seconds;
+        const char *label = samples[i].label;
+        expect(rmgui_mesh_sample_clip(small, clip, seconds, loop) == RMGUI_MESH_OK &&
+               small->world[0][0] == scale && small->world[0][12] == x &&
+               small->world[0][13] == yz && small->world[0][14] == yz,
+               label, "small instance pose differs");
+        expect(rmgui_mesh_large_sample_clip(large, clip, seconds, loop) == RMGUI_MESH_OK &&
+               large->world[0][0] == scale && large->world[0][12] == x &&
+               large->world[0][13] == yz && large->world[0][14] == yz,
+               label, "large instance pose differs");
+        expect(!small->visible[0] && !large->visible[0] &&
+               small->uv[0][0] == 0.25f && large->uv_offset[0][0] == 0.5f,
+               label, "sampling reset visibility or UV customization");
+    }
+done:
+    free(large);
+    free(small);
+}
+
+static void check_clip_load_refusals(glb_t *glb, rmgui_mesh_model_t *small, size_t small_bytes,
+                                    rmgui_mesh_large_model_t *large, size_t large_bytes)
+{
+    static const struct {
+        clip_fixture_t variant;
+        rmgui_mesh_limits_t limits;
+        int error;
+        const char *label;
+    } cases[] = {
+        {CLIP_FIXTURE_VALID, {.clips = 3}, RMGUI_MESH_LIMIT, "clip count budget"},
+        {CLIP_FIXTURE_VALID, {.channels = 4}, RMGUI_MESH_LIMIT, "aggregate channel budget"},
+        {CLIP_FIXTURE_EXTRA_SAMPLERS, {.channels = 5}, RMGUI_MESH_LIMIT, "aggregate sampler budget"},
+        {CLIP_FIXTURE_VALID, {.total_keys = 9}, RMGUI_MESH_LIMIT, "aggregate channel key budget"},
+        {CLIP_FIXTURE_EXTRA_SAMPLERS, {.total_keys = 10}, RMGUI_MESH_LIMIT, "aggregate sampler key budget"},
+        {CLIP_FIXTURE_DUPLICATE_TARGET, {0}, RMGUI_MESH_INVALID, "duplicate target in the last clip"},
+        {CLIP_FIXTURE_CUBIC, {0}, RMGUI_MESH_UNSUPPORTED, "cubic interpolation in the last clip"}
+    };
+    size_t before_bytes = small_bytes > large_bytes ? small_bytes : large_bytes;
+    uint8_t *before = allocate(before_bytes);
+    memset(before, 0xa5, before_bytes);
+    for (size_t i = 0; i < COUNT(cases); ++i) {
+        make_clip_fixture(glb, cases[i].variant);
+        const rmgui_mesh_limits_t *limits = &cases[i].limits;
+        size_t small_size = 0x1234, large_size = 0x1234;
+        expect(rmgui_mesh_measure(glb->bytes, glb->length, limits, &small_size) == cases[i].error &&
+               small_size == 0x1234, cases[i].label, "small measure returned wrong status or changed output");
+        expect(rmgui_mesh_large_measure(glb->bytes, glb->length, limits, &large_size) == cases[i].error &&
+               large_size == 0x1234, cases[i].label, "large measure returned wrong status or changed output");
+        memcpy(small, before, small_bytes);
+        memcpy(large, before, large_bytes);
+        int small_rc = rmgui_mesh_load(small, small_bytes, glb->bytes, glb->length, limits);
+        int large_rc = rmgui_mesh_large_load(large, large_bytes, glb->bytes, glb->length, limits);
+        expect(small_rc == cases[i].error && memcmp(small, before, small_bytes) == 0,
+               cases[i].label, "small load returned wrong status or changed arena");
+        expect(large_rc == cases[i].error && memcmp(large, before, large_bytes) == 0,
+               cases[i].label, "large load returned wrong status or changed arena");
+        if (small_rc == RMGUI_MESH_OK) rmgui_mesh_release(small);
+        if (large_rc == RMGUI_MESH_OK) rmgui_mesh_large_release(large);
+    }
+    free(before);
+}
+
+static void check_clip_fixtures(void)
+{
+    static const rmgui_mesh_limits_t limits = {.clips = 4, .channels = 5, .keys = 2, .total_keys = 10};
+    glb_t glb;
+    for (int animated = 0; animated <= 1; ++animated) {
+        make_clip_fixture(&glb, animated ? CLIP_FIXTURE_VALID : CLIP_FIXTURE_REST);
+        size_t small_bytes = 0, large_bytes = 0;
+        int small_rc = rmgui_mesh_measure(glb.bytes, glb.length, &limits, &small_bytes);
+        int large_rc = rmgui_mesh_large_measure(glb.bytes, glb.length, &limits, &large_bytes);
+        expect(small_rc == RMGUI_MESH_OK && large_rc == RMGUI_MESH_OK,
+               "clip fixture", "measure refused");
+        if (small_rc != RMGUI_MESH_OK || large_rc != RMGUI_MESH_OK) continue;
+        rmgui_mesh_model_t *small = allocate(small_bytes);
+        rmgui_mesh_large_model_t *large = allocate(large_bytes);
+        small_rc = rmgui_mesh_load(small, small_bytes, glb.bytes, glb.length, &limits);
+        large_rc = rmgui_mesh_large_load(large, large_bytes, glb.bytes, glb.length, &limits);
+        expect(small_rc == RMGUI_MESH_OK && large_rc == RMGUI_MESH_OK,
+               "clip fixture", "load refused measured storage");
+        if (small_rc == RMGUI_MESH_OK && large_rc == RMGUI_MESH_OK) {
+            const struct { const char *name; int id; } names[] = {
+                {clip_unicode_name, animated ? 1 : -1}, {"again", -1},
+                {"z\xc3\xa9 \xf0\x9f\x9a\x80", -1}, {"Z\xc3\xa9", -1},
+                {"", -1}, {NULL, -1}
+            };
+            check_clip_table(small->clips, small->clip_count, small->channel_count, animated,
+                             "small clip table");
+            check_clip_table(large->clips, large->clip_count, large->channel_count, animated,
+                             "large clip table");
+            for (size_t i = 0; i < COUNT(names); ++i) {
+                expect(rmgui_mesh_clip_find(small, names[i].name) == names[i].id,
+                       "small clip lookup", "wrong ID, case sensitivity, or ambiguity handling");
+                expect(rmgui_mesh_large_clip_find(large, names[i].name) == names[i].id,
+                       "large clip lookup", "wrong ID, case sensitivity, or ambiguity handling");
+            }
+            check_clip_samples(small, large, animated);
+        }
+        if (small_rc == RMGUI_MESH_OK) rmgui_mesh_release(small);
+        if (large_rc == RMGUI_MESH_OK) rmgui_mesh_large_release(large);
+        if (animated) check_clip_load_refusals(&glb, small, small_bytes, large, large_bytes);
+        free(large);
+        free(small);
+    }
+}
+
 static uint8_t *large_fixture(uint32_t vertices, uint32_t triangles, int wide, size_t *length)
 {
     size_t attribute_bytes = (size_t)vertices * 12;
@@ -144,7 +402,7 @@ static void check_metadata_capacities(void)
         size_t pose_bytes = rmgui_mesh_instance_size(model);
         rmgui_mesh_instance_t *pose = allocate(pose_bytes);
         expect(rmgui_mesh_instance_init(pose, pose_bytes, model) == RMGUI_MESH_OK &&
-               rmgui_mesh_sample(pose, 32, 0) == RMGUI_MESH_OK,
+               rmgui_mesh_sample_clip(pose, 0, 32, 0) == RMGUI_MESH_OK,
                "expanded mesh pose", "more than 32 nodes or 64 keys refused");
         expect(rmgui_mesh_scratch_size(model, 1025, 1, 1) != 0,
                "renderer beyond old dimension", "valid caller-sized dimensions refused");
@@ -277,21 +535,18 @@ static void check_large_globe(void)
     int loaded = rmgui_mesh_large_load(model, model_bytes, bytes, length, NULL);
     expect(loaded == RMGUI_MESH_OK, "Earth globe", "delivered GLB refused");
     if (loaded != RMGUI_MESH_OK) goto done;
-    rmgui_mesh_model_t *legacy = allocate(sizeof *legacy);
     size_t legacy_bytes = 0x1234;
     expect(rmgui_mesh_measure(bytes, length, NULL, &legacy_bytes) == RMGUI_MESH_LIMIT &&
            legacy_bytes == 0x1234,
            "u16 exported index ceiling", "more than 65536 exported vertices accepted");
-    memset(legacy, 0, sizeof *legacy);
-    legacy->node_count = model->node_count;
-    legacy->channel_count = model->channel_count;
-    legacy->nodes = model->nodes;
-    legacy->channels = model->channels;
     expect(model->vertex_count == 88435 && model->triangle_count == 48612 &&
            model->primitive_count == 2 && model->draw_count == 2 && model->material_count == 2 &&
            model->atlas.width == 512 && model->atlas.height == 256 &&
-           model->atlas_repeat_u && model->atlas_linear && model->duration == 4,
+           model->atlas_repeat_u && model->atlas_linear && model->clip_count == 1 &&
+           model->clips[0].duration == 4,
            "Earth globe contract", "geometry, texture or Hover contract differs");
+    if (model->clip_count != 1) goto release;
+    const rmgui_mesh_clip_t *clip = &model->clips[0];
     expect(rmgui_mesh_large_node_find(model, "GlobeAxis") >= 0 &&
            rmgui_mesh_large_node_find(model, "GlobeSpin") >= 0 &&
            rmgui_mesh_large_node_find(model, "GlobeSurface") >= 0,
@@ -302,15 +557,15 @@ static void check_large_globe(void)
     static const float times[] = {0, 0.547f, 1, 2.917f, 4};
     for (size_t t = 0; t < COUNT(times); ++t) {
         double reference[TEST_ORACLE_NODES][16];
-        reference_pose(legacy, times[t], reference);
-        expect(rmgui_mesh_large_sample(instance, times[t], 0) == RMGUI_MESH_OK,
+        reference_pose(model->nodes, model->node_count, model->channels + clip->first_channel,
+                       clip->channel_count, times[t], reference);
+        expect(rmgui_mesh_large_sample_clip(instance, 0, times[t], 0) == RMGUI_MESH_OK,
                "globe Hover oracle", "sample refused");
         for (uint32_t n = 0; n < model->node_count; ++n)
             for (int k = 0; k < 16; ++k)
                 expect(fabs(instance->world[n][k] - reference[n][k]) < 0.00003,
                        "globe Hover oracle", "TRS/slerp differs from independent oracle");
     }
-    free(legacy);
     rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
     rmgui_mesh_style_t style = rmgui_mesh_style_default();
     style.outline_width = 0;
@@ -324,11 +579,11 @@ static void check_large_globe(void)
         size_t scratch_bytes = rmgui_mesh_large_scratch_size(model, size, size, style.supersample);
         void *scratch = allocate(scratch_bytes);
         rmgui_rect_t rect = {0, 0, size, size};
-        expect(rmgui_mesh_large_sample(instance, 0, 1) == RMGUI_MESH_OK &&
+        expect(rmgui_mesh_large_sample_clip(instance, 0, 0, 1) == RMGUI_MESH_OK &&
                rmgui_mesh_large_paint(&rest, rect, rect, instance, &camera, &style,
                                       scratch, scratch_bytes) == RMGUI_MESH_OK,
                "globe rest", "paint refused");
-        expect(rmgui_mesh_large_sample(instance, 1, 1) == RMGUI_MESH_OK &&
+        expect(rmgui_mesh_large_sample_clip(instance, 0, 1, 1) == RMGUI_MESH_OK &&
                rmgui_mesh_large_paint(&hover, rect, rect, instance, &camera, &style,
                                       scratch, scratch_bytes) == RMGUI_MESH_OK,
                "globe Hover", "paint refused");
@@ -356,6 +611,7 @@ images_done:
         rmgui_fb_free(&hover);
         rmgui_fb_free(&rest);
     }
+release:
     rmgui_mesh_large_release(model);
 done:
     free(instance);
@@ -414,7 +670,7 @@ static void benchmark_large_globe(void)
         size_t scratch_size = rmgui_mesh_large_scratch_size(model, size, size, style.supersample);
         void *scratch = allocate(scratch_size);
         rmgui_rect_t rect = {0, 0, size, size};
-        if (rmgui_mesh_large_sample(instance, 0, 1) != RMGUI_MESH_OK ||
+        if (rmgui_mesh_large_sample_clip(instance, 0, 0, 1) != RMGUI_MESH_OK ||
             rmgui_mesh_large_paint(&cached, rect, rect, instance, &camera, &style,
                                    scratch, scratch_size) != RMGUI_MESH_OK) {
             expect(0, "globe benchmark", "rest paint failed");
@@ -428,7 +684,7 @@ static void benchmark_large_globe(void)
                 double first = large_benchmark_now();
                 if (hover) {
                     rmgui_fb_clear(&cached, (rmgui_color_t){0, 0, 0, 0});
-                    if (rmgui_mesh_large_sample(instance, frame / 60.0f, 1) != RMGUI_MESH_OK ||
+                    if (rmgui_mesh_large_sample_clip(instance, 0, frame / 60.0f, 1) != RMGUI_MESH_OK ||
                         rmgui_mesh_large_paint(&cached, rect, rect, instance, &camera, &style,
                                                scratch, scratch_size) != RMGUI_MESH_OK) {
                         expect(0, "globe benchmark", "Hover paint failed");

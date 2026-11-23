@@ -18,12 +18,13 @@ defined=$(printf '%s\n' "$listing" | awk 'NF == 3 && $2 ~ /^[A-Z]$/ { print $3 }
 for symbol in rmgui_mesh_large_measure rmgui_mesh_large_load \
     rmgui_mesh_large_release rmgui_mesh_large_instance_init \
     rmgui_mesh_instance_size rmgui_mesh_large_instance_size \
-    rmgui_mesh_large_node_find rmgui_mesh_large_sample \
+    rmgui_mesh_large_node_find rmgui_mesh_clip_find rmgui_mesh_large_clip_find \
+    rmgui_mesh_sample_clip rmgui_mesh_large_sample_clip \
     rmgui_mesh_large_visible rmgui_mesh_large_badge \
     rmgui_mesh_large_scratch_size rmgui_mesh_large_paint \
     rmgui_gpu_mesh_large_create rmgui_gpu_mesh_large_draw; do
     if ! printf '%s\n' "$defined" | grep -Fx "$symbol" >/dev/null; then
-        printf 'symbols: FAIL missing large-mesh export %s\n' "$symbol" >&2
+        printf 'symbols: FAIL missing mesh export %s\n' "$symbol" >&2
         exit 1
     fi
 done

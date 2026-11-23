@@ -116,19 +116,39 @@ image button whose transparent corners are not clickable.
 
 ## Meshes
 
-`mesh/mesh.h` retains the ABI 5 fixed-record GLB API for small scenes.
-`mesh_large.h` adds exact-sized owned geometry, 32-bit indices, at most 65,536
-triangles, 131,072 exported vertices and 8 MiB of GLB input. Release loaded
-large models with `rmgui_mesh_large_release`; their small caller-owned poses
-borrow the live model and store only per-primitive UV offsets. Both APIs
-support embedded Hover animation, visibility and notification badges.
-`mesh_paint.h` and `mesh_large_paint.h` rasterize cel bands and device-pixel
-outlines with caller-owned supersampling scratch; the large path also supports
-repeating UVs and sRGB-correct base-level bilinear PNG sampling. GPU large-mesh
-entry points share the ordinary textured-mesh renderer. Desktop Environment's Earth
-jigsaw globe is the start button: Hover rotates it, and clicking reopens
-closed windows. Its rest image is cached. The five embedded showcase GLBs
-are not installed or packaged with the library.
+`<rmgui/mesh.h>` loads GLB scenes with 16-bit geometry indices.
+`<rmgui/mesh_large.h>` adds 32-bit indices and uses per-primitive UV offsets
+instead of per-vertex UVs. Both measure the storage needed for the model
+and its independently mutable poses. The two paint APIs rasterize cel
+bands and device-pixel outlines with caller-owned supersampling scratch;
+the large path also supports repeating UVs and sRGB-correct base-level
+bilinear PNG sampling. GPU meshes consume the same poses as CPU paint.
+
+Each GLB can supply any number of rigid node animation clips within the
+load budgets. Choose a clip ID from `model->clips`, or look up a unique name
+once with `rmgui_mesh_large_clip_find`. Sample before painting:
+
+```c
+int clip = rmgui_mesh_large_clip_find(model, "Inspect");
+if (clip < 0)
+    return RMGUI_MESH_ARGUMENT; /* Explicit binding failed. */
+return rmgui_mesh_large_sample_clip(pose, clip, phase_seconds, 1);
+```
+
+The host owns time, input routing and bindings. It can keep a loop's phase
+while changing its speed, sample a one-shot with `loop = 0`, or set the
+authored rest pose with `RMGUI_MESH_REST`. Sampling preserves node visibility
+and notification badge changes. It does not start a timer or schedule paints.
+The desktop showcase binds its bundled icons' `Hover` clips explicitly and
+caches the globe's idle image. The bundled GLBs are not installed with the
+library.
+
+ABI 13 replaces the implicit `*_sample` functions and model-wide `duration`
+with explicit clip selection and per-clip durations. Rebuild consumers
+against the matching headers and archive. To retain legacy frame-zero
+behavior, resolve `Hover` in the host and sample that clip at time zero;
+`RMGUI_MESH_REST` may produce a different pose. See the
+[mesh contracts](../contracts/mesh.md) for the supported GLB subset and limits.
 
 ## CPU and recording targets
 

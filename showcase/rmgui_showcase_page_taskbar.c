@@ -27,15 +27,18 @@ static const rmgui_mesh_limits_t MESH_LIMITS = {
     .views = 1024, .accessors = 1024, .nodes = 256, .meshes = 256,
     .primitives = 512, .materials = 256, .vertices = 262144,
     .triangles = 131072, .channels = 256, .keys = 4096, .name_bytes = 4096,
+    .clips = 256, .total_keys = 256u * 4096u,
     .png_bytes = 8u * 1024u * 1024u, .png_dimension = 4096, .png_pixels = 16777216
 };
 static struct {
     rmgui_mesh_large_model_t *models[ICONS];
     rmgui_mesh_large_instance_t *poses[ICONS];
+    int hover_clips[ICONS];
     float sampled_at[ICONS];
     unsigned sampled;
     rmgui_mesh_model_t *compatibility_model;
     rmgui_mesh_instance_t *compatibility_pose;
+    int compatibility_hover_clip;
     int compatibility_side, compatibility_count;
     rmgui_mesh_large_instance_t *bake_pose;
     rmgui_button_t counts[2];
@@ -302,6 +305,13 @@ int taskbar_mesh_prepare(void)
             tb.models[i] = calloc(1, measured);
             if (!tb.models[i] || SHOW(rmgui_mesh_large_load)(tb.models[i], measured,
                 asset.bytes, asset.length, &MESH_LIMITS) != RMGUI_MESH_OK) goto fail;
+            if (i == 1) {
+                tb.hover_clips[i] = SHOW(RMGUI_MESH_REST);
+            } else {
+                tb.hover_clips[i] = SHOW(rmgui_mesh_large_clip_find)(tb.models[i], "Hover");
+                if (tb.hover_clips[i] < 0)
+                    goto fail;
+            }
             size_t pose_bytes = SHOW(rmgui_mesh_large_instance_size)(tb.models[i]);
             tb.poses[i] = malloc(pose_bytes);
             painted[i].pose = malloc(pose_bytes);
@@ -321,6 +331,8 @@ int taskbar_mesh_prepare(void)
     } else {
         exhibit("rmgui_mesh_large_measure");
         exhibit("rmgui_mesh_large_load");
+        exhibit("rmgui_mesh_large_clip_find");
+        exhibit("RMGUI_MESH_REST");
         for (i = 0; i < ICONS; ++i)
             if (SHOW(rmgui_mesh_large_instance_init)(tb.poses[i],
                 SHOW(rmgui_mesh_large_instance_size)(tb.models[i]), tb.models[i]) != RMGUI_MESH_OK)
@@ -372,7 +384,7 @@ int taskbar_globe_bake(rmgui_fb_t *destination, rmgui_rect_t rect)
     }
     if (SHOW(rmgui_mesh_large_instance_init)(pose,
         SHOW(rmgui_mesh_large_instance_size)(tb.models[0]), tb.models[0]) != RMGUI_MESH_OK ||
-        SHOW(rmgui_mesh_large_sample)(pose, 0, 1) != RMGUI_MESH_OK)
+        SHOW(rmgui_mesh_large_sample_clip)(pose, tb.hover_clips[0], 0, 1) != RMGUI_MESH_OK)
         return -1;
     return SHOW(rmgui_mesh_large_paint)(destination, rect, rect, pose, &camera,
         &style, tb.scratch, tb.scratch_bytes) == RMGUI_MESH_OK ? 0 : -1;
@@ -390,6 +402,7 @@ static int compatibility_prepare(void)
     size_t pose_bytes = 0;
     if (!tb.compatibility_model ||
         SHOW(rmgui_mesh_load)(tb.compatibility_model, bytes, asset.bytes, asset.length, &MESH_LIMITS) != RMGUI_MESH_OK ||
+        (tb.compatibility_hover_clip = SHOW(rmgui_mesh_clip_find)(tb.compatibility_model, "Hover")) < 0 ||
         (pose_bytes = SHOW(rmgui_mesh_instance_size)(tb.compatibility_model)) == 0 ||
         (tb.compatibility_pose = malloc(pose_bytes)) == NULL ||
         SHOW(rmgui_mesh_instance_init)(tb.compatibility_pose, pose_bytes, tb.compatibility_model) != RMGUI_MESH_OK) {
@@ -653,10 +666,10 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
     seconds = hovered && (icon == 0 || icon >= 2) ? (float)elapsed_ms() / 1000.0f : 0;
     const unsigned bit = 1u << icon;
     if ((tb.sampled & bit) && tb.sampled_at[icon] == seconds) {
-        exhibit("rmgui_mesh_large_sample");
+        exhibit("rmgui_mesh_large_sample_clip");
         tb.paint_result = RMGUI_MESH_OK;
     } else {
-        tb.paint_result = SHOW(rmgui_mesh_large_sample)(tb.poses[icon], seconds, 1);
+        tb.paint_result = SHOW(rmgui_mesh_large_sample_clip)(tb.poses[icon], tb.hover_clips[icon], seconds, 1);
         if (tb.paint_result == RMGUI_MESH_OK) {
             tb.sampled_at[icon] = seconds;
             tb.sampled |= bit;
@@ -733,7 +746,7 @@ static void compatibility_paint(rmgui_target_t *target, int prepare,
         int badge = SHOW(rmgui_mesh_node_find)(tb.compatibility_model, "NotificationBadge");
         if (SHOW(rmgui_mesh_badge)(tb.compatibility_pose, tb.count) != RMGUI_MESH_OK ||
             SHOW(rmgui_mesh_visible)(tb.compatibility_pose, badge, tb.count != 0) != RMGUI_MESH_OK ||
-            SHOW(rmgui_mesh_sample)(tb.compatibility_pose, 0, 1) != RMGUI_MESH_OK) {
+            SHOW(rmgui_mesh_sample_clip)(tb.compatibility_pose, tb.compatibility_hover_clip, 0, 1) != RMGUI_MESH_OK) {
             note_diagnostic("u16 mesh specimen pose refused");
             return;
         }
@@ -773,13 +786,15 @@ static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_s
 {
     char text[256];
     const rmgui_mesh_large_model_t *m = tb.models[tb.selected];
+    int clip = tb.hover_clips[tb.selected];
     int i;
     if (rmgui_rect_intersect(node->rect, node->clip).w <= 0 ||
         rmgui_rect_intersect(node->rect, node->clip).h <= 0)
         return;
     (void)snprintf(text, sizeof text, "%s · %d px mesh · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
-                   (double)m->duration, tb.active == 0 || tb.active >= 2 ? "playing" : "rest");
+                   clip >= 0 ? (double)m->clips[clip].duration : 0.0,
+                   tb.active == 0 || tb.active >= 2 ? "playing" : "rest");
     line(target, prepare, node, 0, text);
     (void)snprintf(text, sizeof text, "GLBs %zu bytes · model records %zu bytes · scratch %zu bytes · CPU/GPU textured cel",
                    tb.embedded_bytes, tb.model_record_bytes, tb.scratch_bytes);

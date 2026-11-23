@@ -43,11 +43,17 @@ relocate a loaded instance by copying its header.
 
 Return the index of an exact node name, or -1 for no match/NULL inputs.
 
-## `rmgui_mesh_large_sample`
+## `rmgui_mesh_large_clip_find`
 
-Evaluate embedded Hover in finite seconds; loop wraps, otherwise clamps.
-Preserve visibility/UV offsets. No allocation; failure preserves the published
-pose, while scratch storage is unspecified.
+As `rmgui_mesh_clip_find`: return a unique exact name match or `-1`. Clip
+IDs are in glTF file order, including unnamed and duplicate clips.
+
+## `rmgui_mesh_large_sample_clip`
+
+As `rmgui_mesh_sample_clip`: sample a clip ID or `RMGUI_MESH_REST` at a
+caller-supplied finite time. Unkeyed transforms come from the model.
+Preserve visibility/UV offsets. No allocation; failure preserves the
+published pose, while scratch storage is unspecified.
 
 ## `rmgui_mesh_large_visible`
 

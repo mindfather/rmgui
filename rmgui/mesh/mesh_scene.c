@@ -172,8 +172,7 @@ rmgui_mesh_result_t rmgui_mesh_instance_init(rmgui_mesh_instance_t *out,
     rmgui_mesh_instance_t instance = {.model = model, .storage_size = needed};
     (void)instance_layout(out, sizeof instance, model->node_count, model->vertex_count,
         &instance.world, &instance.scratch, &instance.uv, &instance.visible);
-    if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                            model->channel_count, -1, instance.scratch))
+    if (!mesh_world_matrices(model->nodes, model->node_count, NULL, 0, -1, instance.scratch))
         return RMGUI_MESH_INVALID;
     memcpy(instance.world, instance.scratch, model->node_count * sizeof *instance.world);
     memset(instance.visible, 1, model->node_count);
@@ -193,31 +192,60 @@ int rmgui_mesh_node_find(const rmgui_mesh_model_t *model, const char *name)
     return -1;
 }
 
-rmgui_mesh_result_t rmgui_mesh_sample(rmgui_mesh_instance_t *instance,
-                                      float seconds, int loop)
+static int mesh_clip_find(const rmgui_mesh_clip_t *clips, uint32_t count, const char *name)
 {
-    if (instance == NULL || instance->model == NULL || !isfinite(seconds))
-        return RMGUI_MESH_ARGUMENT;
-    const rmgui_mesh_model_t *model = instance->model;
-    float time = seconds;
-    if (model->channel_count == 0)
-        time = -1;
-    else if (model->duration <= 0)
-        time = 0;
-    else if (loop) {
-        time = fmodf(seconds, model->duration);
-        if (time < 0)
-            time += model->duration;
-    } else if (time < 0) {
-        time = 0;
-    } else if (time > model->duration) {
-        time = model->duration;
+    if (!name) return -1;
+    const size_t length = strlen(name);
+    int found = -1;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (clips[i].name && clips[i].name_length == length &&
+            memcmp(clips[i].name, name, length) == 0) {
+            if (found >= 0) return -1;
+            found = (int)i;
+        }
     }
-    if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, time, instance->scratch))
+    return found;
+}
+
+static rmgui_mesh_result_t mesh_sample_clip(const rmgui_mesh_node_t *nodes, uint32_t node_count,
+    const rmgui_mesh_clip_t *clips, uint32_t clip_count, const rmgui_mesh_channel_t *channels,
+    int clip, float seconds, int loop, float (*world)[16], float (*scratch)[16])
+{
+    if (!isfinite(seconds)) return RMGUI_MESH_ARGUMENT;
+    float time = -1;
+    uint32_t count = 0;
+    if (clip != RMGUI_MESH_REST) {
+        if (clip < 0 || (uint32_t)clip >= clip_count) return RMGUI_MESH_ARGUMENT;
+        const rmgui_mesh_clip_t *selected = &clips[clip];
+        channels += selected->first_channel;
+        count = selected->channel_count;
+        const float duration = selected->duration;
+        if (duration <= 0) time = 0;
+        else if (loop) {
+            time = fmodf(seconds, duration);
+            if (time < 0) time += duration;
+        } else {
+            time = seconds < 0 ? 0 : seconds > duration ? duration : seconds;
+        }
+    }
+    if (!mesh_world_matrices(nodes, node_count, channels, count, time, scratch))
         return RMGUI_MESH_INVALID;
-    memcpy(instance->world, instance->scratch, model->node_count * sizeof *instance->world);
+    memcpy(world, scratch, node_count * sizeof *world);
     return RMGUI_MESH_OK;
+}
+
+int rmgui_mesh_clip_find(const rmgui_mesh_model_t *model, const char *name)
+{
+    return model ? mesh_clip_find(model->clips, model->clip_count, name) : -1;
+}
+
+rmgui_mesh_result_t rmgui_mesh_sample_clip(rmgui_mesh_instance_t *instance,
+    int clip, float seconds, int loop)
+{
+    if (!instance || !instance->model) return RMGUI_MESH_ARGUMENT;
+    const rmgui_mesh_model_t *model = instance->model;
+    return mesh_sample_clip(model->nodes, model->node_count, model->clips, model->clip_count,
+                            model->channels, clip, seconds, loop, instance->world, instance->scratch);
 }
 
 rmgui_mesh_result_t rmgui_mesh_visible(rmgui_mesh_instance_t *instance,
@@ -293,8 +321,7 @@ rmgui_mesh_result_t rmgui_mesh_large_instance_init(rmgui_mesh_large_instance_t *
     rmgui_mesh_large_instance_t instance = {.model = model, .storage_size = needed};
     (void)instance_layout(out, sizeof instance, model->node_count, model->primitive_count,
         &instance.world, &instance.scratch, &instance.uv_offset, &instance.visible);
-    if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                            model->channel_count, -1, instance.scratch))
+    if (!mesh_world_matrices(model->nodes, model->node_count, NULL, 0, -1, instance.scratch))
         return RMGUI_MESH_INVALID;
     memcpy(instance.world, instance.scratch, model->node_count * sizeof *instance.world);
     memset(instance.visible, 1, model->node_count);
@@ -311,24 +338,18 @@ int rmgui_mesh_large_node_find(const rmgui_mesh_large_model_t *model, const char
     return -1;
 }
 
-rmgui_mesh_result_t rmgui_mesh_large_sample(rmgui_mesh_large_instance_t *instance,
-                                           float seconds, int loop)
+int rmgui_mesh_large_clip_find(const rmgui_mesh_large_model_t *model, const char *name)
 {
-    if (!instance || !instance->model || !isfinite(seconds)) return RMGUI_MESH_ARGUMENT;
+    return model ? mesh_clip_find(model->clips, model->clip_count, name) : -1;
+}
+
+rmgui_mesh_result_t rmgui_mesh_large_sample_clip(rmgui_mesh_large_instance_t *instance,
+    int clip, float seconds, int loop)
+{
+    if (!instance || !instance->model) return RMGUI_MESH_ARGUMENT;
     const rmgui_mesh_large_model_t *model = instance->model;
-    float time = seconds;
-    if (!model->channel_count) time = -1;
-    else if (model->duration <= 0) time = 0;
-    else if (loop) {
-        time = fmodf(seconds, model->duration);
-        if (time < 0) time += model->duration;
-    } else if (time < 0) time = 0;
-    else if (time > model->duration) time = model->duration;
-    if (!mesh_world_matrices(model->nodes, model->node_count, model->channels,
-                             model->channel_count, time, instance->scratch))
-        return RMGUI_MESH_INVALID;
-    memcpy(instance->world, instance->scratch, model->node_count * sizeof *instance->world);
-    return RMGUI_MESH_OK;
+    return mesh_sample_clip(model->nodes, model->node_count, model->clips, model->clip_count,
+                            model->channels, clip, seconds, loop, instance->world, instance->scratch);
 }
 
 rmgui_mesh_result_t rmgui_mesh_large_visible(rmgui_mesh_large_instance_t *instance,
