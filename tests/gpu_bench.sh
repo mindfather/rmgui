@@ -309,7 +309,9 @@ native_accept()
         else empty end),
       ($missing[] | "NATIVE_ACCEPT FAIL missing_scene=\(.)"),
       (if $comparable then empty else "NATIVE_ACCEPT FAIL counter profile mismatch: cpu=\($root.cpu_work|tojson) gpu=\($gpu[0]|{renderer,vendor,version}|tojson) frames=\($root.frames) warmup=\($root.warmup) changed_frames=\($root.changed_frames // false)" end),
-      "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\($required|length) missing=\($missing|length) baseline=\($base.baseline_revision)",
+      "NATIVE_WORK_BASELINE revision=\($base.baseline_revision)",
+      # The desktop runner reads this exact summary line.
+      "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\($required|length) missing=\($missing|length)",
       (if $pass then empty else error("native release work acceptance failed") end)
     ' "$1/bench.json"
 }
@@ -394,6 +396,9 @@ if [ "${1:-}" = --self-test-native ]; then
     native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance without timings' >&2; exit 1;
     }
+    required=$(jq '.scenes|length' "$fixture/baseline.json")
+    grep -Fxq "NATIVE_ACCEPT PASS hardware=true required=$required missing=0" "$fixture/control.log" ||
+        { cat "$fixture/control.log" >&2; echo 'FAIL desktop runner summary contract' >&2; exit 1; }
     echo 'NATIVE_ACCEPT_CONTROL PASS no_elapsed_timings'
     jq '.scenes |= map(if .name=="showcase/Desktop-Environment-experience-drag-live@1x"
       then .native_retained[0].production_damage_rect=[1,1,2,3] |
