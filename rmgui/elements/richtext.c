@@ -663,8 +663,34 @@ typedef struct {
     rmgui_richtext_markdown_t *out;
     size_t bytes, spans, paragraphs;
     rmgui_richtext_span_t last;
+    const rmgui_richtext_markdown_map_t *map;
+    size_t runs, source_end;
     int write;
 } md_sink_t;
+
+static void md_map_visible(md_sink_t *s,size_t end)
+{
+    size_t n=end-s->source_end;
+    if(!n)return;
+    if(s->write)s->map->runs[s->runs]=(rmgui_richtext_markdown_run_t){
+        s->source_end,n,s->bytes-n,n};
+    s->runs++;
+}
+
+/* Between skipped ranges, every emitted byte is copied verbatim. */
+static void md_map_skip(md_sink_t *s,size_t start,size_t n)
+{
+    if(!s->map)return;
+    if(start==s->source_end&&s->runs){
+        if(s->write)s->map->runs[s->runs-1].source_length+=n;
+    }else{
+        md_map_visible(s,start);
+        if(s->write)s->map->runs[s->runs]=(rmgui_richtext_markdown_run_t){
+            start,n,s->bytes,0};
+        s->runs++;
+    }
+    s->source_end=start+n;
+}
 static int md_emit(md_sink_t *s,const char *text,size_t n,unsigned flags,int px,int link,const char *target,size_t target_n)
 {
     int same;
@@ -694,7 +720,12 @@ static int md_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,i
     size_t p=a;
     while(p<end){
         size_t close=end,open=0,after=0;unsigned flags=0;
-        if(s[p]=='\\'&&p+1<end){size_t q=step(s,end,p+1);if(md_emit(sink,s+p+1,q-p-1,0,px,0,NULL,0))return -1;p=q;continue;}
+        if(s[p]=='\\'&&p+1<end){
+            size_t q=step(s,end,p+1);
+            md_map_skip(sink,p,1);
+            if(md_emit(sink,s+p+1,q-p-1,0,px,0,NULL,0))return -1;
+            p=q;continue;
+        }
         if(s[p]=='`'){open=1;flags=RMGUI_RICHTEXT_MONO;}
         else if(s[p]=='*'){open=p+1<end&&s[p+1]=='*'?2:1;flags=open==2?RMGUI_RICHTEXT_BOLD:RMGUI_RICHTEXT_ITALIC;}
         if(open && (p+open>=end || s[p+open]==' ' || s[p+open]=='\t'))open=0;
@@ -704,7 +735,9 @@ static int md_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,i
                 close=md_find(s,close+open,end,s+p,open);
         }
         if(open&&close<end&&close>p+open){
+            md_map_skip(sink,p,open);
             if(md_emit(sink,s+p+open,close-p-open,flags,px,0,NULL,0))return -1;
+            md_map_skip(sink,close,open);
             p=close+open;continue;
         }
         if(s[p]=='['){
@@ -714,7 +747,9 @@ static int md_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,i
             if(close>p+1&&close<end&&after>close+2&&after<end){
                 if(*links==INT_MAX)return -1;
                 ++*links;
+                md_map_skip(sink,p,1);
                 if(md_emit(sink,s+p+1,close-p-1,RMGUI_RICHTEXT_UNDERLINE,px,*links,s+close+2,after-close-2))return -1;
+                md_map_skip(sink,close,after-close+1);
                 p=after+1;continue;
             }
         }
@@ -732,6 +767,7 @@ static int md_parse(const char *s,size_t n,int base,md_sink_t *sink)
         if(level&&content<end&&s[content]==' '){content++;if(base>INT_MAX-(int)(7-level)*2)return -1;px=base+(int)(7-level)*2;}
         else content=p;
         if(content==p&&end-p>=2&&(s[p]=='-'||s[p]=='*')&&s[p+1]==' '){bullet=1;content=p+2;}
+        if(content!=p)md_map_skip(sink,p,content-p);
         if(md_content(sink,s,content,end,px,&links))return -1;
         if(end<n&&md_emit(sink,"\n",1,0,px,0,NULL,0))return -1;
         if(sink->paragraphs==SIZE_MAX)return -1;
@@ -740,17 +776,25 @@ static int md_parse(const char *s,size_t n,int base,md_sink_t *sink)
         if(end==n)break;
         p=end+1;
     }while(p<=n);
+    if(sink->map)md_map_visible(sink,n);
     return 0;
 }
-int rmgui_richtext_markdown(const char *s,size_t n,int base,rmgui_richtext_markdown_t *out)
+int rmgui_richtext_markdown_mapped(const char *s,size_t n,int base,
+    rmgui_richtext_markdown_t *out,rmgui_richtext_markdown_map_t *map)
 {
-    md_sink_t dry={0},live={0};
+    md_sink_t dry={.map=map},live={.out=out,.map=map,.write=1};
     if(!s||!out||base<1||!utf8(s,n)||md_parse(s,n,base,&dry))return -1;
     if(dry.bytes>=out->text_capacity||dry.spans>out->span_capacity||dry.paragraphs>out->paragraph_capacity||
        !out->text||(dry.spans&&!out->spans)||(dry.paragraphs&&!out->paragraphs))return -1;
-    live.out=out;live.write=1;
+    if(map&&(dry.runs>map->capacity||(dry.runs&&!map->runs)))return -1;
     if(md_parse(s,n,base,&live))return -1;
     out->text[live.bytes]=0;
     out->document=(rmgui_richtext_document_t){out->text,live.bytes,out->spans,live.spans,out->paragraphs,live.paragraphs};
+    if(map)map->count=live.runs;
     return 0;
+}
+
+int rmgui_richtext_markdown(const char *s,size_t n,int base,rmgui_richtext_markdown_t *out)
+{
+    return rmgui_richtext_markdown_mapped(s,n,base,out,NULL);
 }

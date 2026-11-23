@@ -128,4 +128,24 @@ typedef struct {
 } rmgui_richtext_markdown_t;
 int rmgui_richtext_markdown(const char *source, size_t length, int base_px,
     rmgui_richtext_markdown_t *out);
+
+/** One half-open source range and its corresponding display range, in UTF-8
+ * bytes. Visible runs are verbatim (equal lengths); hidden runs have zero
+ * display length and their display_start is the boundary where they were removed. */
+typedef struct {
+    size_t source_start, source_length;
+    size_t display_start, display_length;
+} rmgui_richtext_markdown_run_t;
+
+typedef struct {
+    rmgui_richtext_markdown_run_t *runs;
+    size_t capacity, count;
+} rmgui_richtext_markdown_map_t;
+
+/** Like rmgui_richtext_markdown, with an optional map of ordered, coalesced
+ * runs covering the entire source. Set runs and capacity; count is written
+ * on success. NULL runs is valid for an empty map; NULL map skips mapping.
+ * All buffers must be disjoint. On failure, neither output is modified. */
+int rmgui_richtext_markdown_mapped(const char *source, size_t length, int base_px,
+    rmgui_richtext_markdown_t *out, rmgui_richtext_markdown_map_t *map);
 #endif

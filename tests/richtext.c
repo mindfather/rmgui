@@ -42,6 +42,54 @@ static void parser(void)
     CHECK(!rmgui_richtext_markdown("`**raw**` [x](1) [y](two) \\é",strlen("`**raw**` [x](1) [y](two) \\é"),16,&m));CHECK(!strcmp(text,"**raw** x y é"));CHECK(spans[0].flags==RMGUI_RICHTEXT_MONO);
     {int links=0;for(size_t i=0;i<m.document.span_count;i++)if(spans[i].link_id)CHECK(spans[i].link_id==++links);CHECK(links==2);}
 }
+static void parser_map(void)
+{
+    const char src[]="# **bold**\n- *it*`raw`[a](https://host/b)b \\é [bad](\n";
+    const struct {const char *bytes;int hidden;} expected[]={
+        {"# **",1},{"bold",0},{"**",1},{"\n",0},{"- *",1},{"it",0},
+        {"*`",1},{"raw",0},{"`[",1},{"a",0},{"](https://host/b)",1},
+        {"b ",0},{"\\",1},{"é [bad](\n",0},
+    };
+    char text[128];
+    rmgui_richtext_span_t spans[16];
+    rmgui_richtext_paragraph_t paras[8];
+    rmgui_richtext_markdown_run_t runs[sizeof expected/sizeof *expected];
+    rmgui_richtext_markdown_t m={
+        .text=text,.text_capacity=sizeof text,.spans=spans,.span_capacity=16,
+        .paragraphs=paras,.paragraph_capacity=8};
+    rmgui_richtext_markdown_map_t map={.runs=runs,.capacity=sizeof runs/sizeof *runs};
+    CHECK(!rmgui_richtext_markdown_mapped(src,sizeof src-1,16,&m,&map));
+    CHECK(map.count==sizeof runs/sizeof *runs);
+    CHECK(!strcmp(text,"bold\nitrawab é [bad](\n"));
+    size_t source=0,display=0;
+    for(size_t i=0;i<map.count;i++){
+        size_t n=strlen(expected[i].bytes);
+        CHECK(runs[i].source_start==source&&runs[i].source_length==n);
+        CHECK(!memcmp(src+source,expected[i].bytes,n));
+        CHECK(runs[i].display_start==display);
+        CHECK(runs[i].display_length==(expected[i].hidden?0:n));
+        if(!expected[i].hidden)CHECK(!memcmp(text+display,src+source,n));
+        source+=n;display+=runs[i].display_length;
+    }
+    CHECK(source==sizeof src-1&&display==m.document.length);
+
+    rmgui_richtext_markdown_run_t before[sizeof runs/sizeof *runs];
+    memcpy(before,runs,sizeof runs);
+    map.capacity=1;
+    CHECK(rmgui_richtext_markdown_mapped("[x](y)",6,16,&m,&map)==-1);
+    CHECK(map.count==sizeof runs/sizeof *runs&&!memcmp(runs,before,sizeof runs));
+    CHECK(m.document.length==display&&!strcmp(text,"bold\nitrawab é [bad](\n"));
+    CHECK(m.document.span_count>0&&spans[0].flags==RMGUI_RICHTEXT_BOLD);
+    CHECK(paras[0].end==5);
+
+    CHECK(!rmgui_richtext_markdown_mapped("# ",2,16,&m,&map));
+    CHECK(!m.document.length&&map.count==1);
+    CHECK(!runs[0].source_start&&runs[0].source_length==2);
+    CHECK(!runs[0].display_start&&!runs[0].display_length);
+    map=(rmgui_richtext_markdown_map_t){.count=99};
+    CHECK(!rmgui_richtext_markdown_mapped("",0,16,&m,&map));
+    CHECK(!m.document.length&&!map.count);
+}
 static void styling(void)
 {
     rmgui_style_ext_resolved_property_t props[]={
@@ -134,7 +182,7 @@ int main(int argc,char **argv)
 {
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
-    parser();styling();layout_input();painting();
+    parser();parser_map();styling();layout_input();painting();
     if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;

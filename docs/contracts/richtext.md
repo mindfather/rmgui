@@ -107,3 +107,25 @@ nest or cross newlines. Link IDs are one-based encounter order,
 targets borrow source bytes. Headings use base_px + (7-level)*2.
 All input/output buffers must be disjoint. Preflight before writing makes
 capacity/invalid UTF-8/size failures transactional. No hidden size limits.
+
+## `rmgui_richtext_markdown_mapped`
+
+Pass a caller-owned `rmgui_richtext_markdown_map_t` with `runs` and `capacity`
+to collect source-to-display ranges while parsing. Pass `NULL` for the same
+behavior as `rmgui_richtext_markdown`. Success sets `count`; failure leaves the
+document, map, and all buffers unchanged. A capacity of `length` runs always
+suffices: each run contains at least one source byte. Empty input needs no runs.
+
+Runs cover the source in order, with no gaps or overlap. Adjacent ranges of the
+same kind are coalesced even if their styles differ. Visible ranges copy bytes
+verbatim: for a source byte `p` inside a visible run, its display byte is
+`display_start + (p - source_start)`. Hidden ranges have `display_length == 0`;
+their `display_start` is the insertion boundary, not a displayed byte.
+Escapes hide the backslash, links hide the brackets, parentheses and destination,
+and formatting, heading and list markers are hidden when recognized. Literal
+unmatched syntax keeps its original bytes. The generated list bullet is a
+layout decoration, not a display byte.
+
+To highlight a source range, intersect it with the visible runs and project
+only those intersections. In `[a](https://host/b)b`, the `b` inside the
+destination is hidden and the final `b` maps to byte 1 of `ab`.

@@ -46,7 +46,7 @@ grep -Eq 'HOT hotspot=widgets-state .*link=1 clipboard=[1-9][0-9]* rc=0' "$out/x
 show x-widgets-scroll --size 1280x800 --page "$widgets_page" \
     --pointer widgets-scroll --wheel 10 --click widgets-editor --key ctrl+a \
     --text '# Scrolled help' --receipt || fail 'scrolled markup editor refused'
-grep -q 'HOT hotspot=widgets-state .*help=13 ' "$out/x-widgets-scroll.txt" || fail 'wheel scrolling did not expose the live markup editor'
+grep -q 'HOT hotspot=widgets-state .*help=13 map=2 ' "$out/x-widgets-scroll.txt" || fail 'scrolled editor did not map the hidden heading marker and visible text'
 show x-widgets-toasts --size 1600x2200 --page "$widgets_page" \
     --click widgets-button:0 --click widgets-button:1 --click widgets-button:2 --click widgets-button:3 \
     --advance 200 --pointer widgets-toast:0 --advance 4000 --receipt \
@@ -78,7 +78,7 @@ for widgets_symbol in \
     rmgui_toast_init rmgui_toast_enqueue rmgui_toast_dismiss rmgui_toast_arrange rmgui_toast_step rmgui_toast_rect \
     rmgui_toast_input rmgui_toast_paint rmgui_toast_paint_to rmgui_toast_style_register rmgui_a11y_from_toast \
     rmgui_richtext_style rmgui_richtext_layout rmgui_richtext_init rmgui_richtext_hit rmgui_richtext_select rmgui_richtext_copy \
-    rmgui_richtext_input rmgui_richtext_paint rmgui_richtext_paint_to rmgui_richtext_markdown \
+    rmgui_richtext_input rmgui_richtext_paint rmgui_richtext_paint_to rmgui_richtext_markdown rmgui_richtext_markdown_mapped \
     rmgui_a11y_from_richtext rmgui_richtext_a11y_action; do
     grep -q "^rmgui-showcase: EXHIBIT name=$widgets_symbol pages=" "$out/widgets-all.txt" || fail "not visibly demonstrated: $widgets_symbol"
 done
