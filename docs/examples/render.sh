@@ -15,7 +15,12 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 for guide in layout rendering styling; do
-    awk '/^```c$/ { if (found++) exit 1; reading = 1; next }
+    awk -v guide="$guide" '
+         /^## / { section = $0 }
+         /^```c$/ && (guide != "rendering" ||
+             section == "## Rounded geometry and shadows") {
+             if (found++) exit 1; reading = 1; next
+         }
          reading && /^```$/ { reading = 0; next }
          reading { print }
          END { if (found != 1 || reading) exit 1 }' \
@@ -42,10 +47,12 @@ awk -v dir="$tmp" '
     cd "$tmp"
     fonts=$root/assets/fonts
     ./gallery "$fonts/NotoSans-Regular.ttf" "$fonts/NotoSans-Bold.ttf" \
-        "$fonts/NotoSans-Italic.ttf" "$fonts/NotoSansMono-Regular.ttf"
+        "$fonts/NotoSans-Italic.ttf" "$fonts/NotoSansMono-Regular.ttf" \
+        "$root/docs/examples/specimens/hamlet.md"
     for name in button slider chart rich-text dock-layout rounded-face palette; do
         case $name in
             button|slider|rounded-face|palette) size=420x104 ;;
+            rich-text) size=420x236 ;;
             *) size=420x156 ;;
         esac
         magick -size "$size" -depth 8 "rgba:$name.rgba" -strip "$out/$name.png"

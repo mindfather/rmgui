@@ -5,8 +5,10 @@
 const rmgui_rect_t specimen_button_box = {126, 30, 168, 44};
 const rmgui_rect_t specimen_slider_box = {40, 39, 340, 26};
 const rmgui_rect_t specimen_chart_box = {28, 12, 364, 132};
-const rmgui_rect_t specimen_rich_box = {32, 18, 356, 120};
-const rmgui_rect_t specimen_rich_viewport = {32, 18, 356 - RMGUI_SCROLL_BAR_WIDTH, 120};
+const rmgui_rect_t specimen_rich_box = {24, 14, 372, SPECIMEN_ARTICLE - 28};
+const rmgui_rect_t specimen_rich_viewport = {
+    24, 14, 372 - RMGUI_SCROLL_BAR_WIDTH, SPECIMEN_ARTICLE - 28,
+};
 const rmgui_chart_view_t specimen_chart_view = {.v0 = 0, .v1 = 100, .t1 = 6000};
 
 int specimen_widgets_init(specimen_widgets_t *widgets)
@@ -41,6 +43,7 @@ static int draw_chart(rmgui_fb_t *fb, rmgui_rect_t box, rmgui_rect_t clip,
 }
 
 static int draw_rich_text(rmgui_fb_t *fb, rmgui_rect_t box, rmgui_rect_t clip,
+    const char *markdown, size_t markdown_len,
     rmgui_richtext_markdown_t *parsed, const rmgui_richtext_fonts_t *fonts,
     const rmgui_richtext_style_t *style, rmgui_richtext_layout_t *layout,
     rmgui_richtext_t *rich)
@@ -71,12 +74,13 @@ static int paint_article(rmgui_fb_t *fb, rmgui_rect_t clip,
         .italic = &fonts[SPECIMEN_ITALIC], .mono = &fonts[SPECIMEN_MONO],
     };
     const rmgui_richtext_style_t style = {
-        .font_px = 17, .line_gap = 6,
+        .font_px = 15, .line_gap = 5,
         .text = {236, 239, 244, 255}, .link = {136, 192, 208, 255},
         .selection = {67, 89, 121, 255},
     };
     int first = !article->view.layout;
-    if (draw_rich_text(fb, specimen_rich_viewport, clip, &article->parsed,
+    if (draw_rich_text(fb, specimen_rich_viewport, clip,
+                       article->markdown, article->markdown_len, &article->parsed,
                        &faces, &style, &article->layout, &article->view))
         return -1;
     if (first) {
@@ -104,8 +108,8 @@ int specimen_paint(enum specimen_id id, rmgui_fb_t *fb,
     if ((unsigned)id >= SPECIMEN_COUNT)
         return -1;
     fb->width = SPECIMEN_WIDTH;
-    fb->height = id == SPECIMEN_BUTTON || id == SPECIMEN_SLIDER
-        ? SPECIMEN_SMALL : SPECIMEN_LARGE;
+    fb->height = id == SPECIMEN_RICH_TEXT ? SPECIMEN_ARTICLE :
+        id == SPECIMEN_CHART ? SPECIMEN_LARGE : SPECIMEN_SMALL;
     const rmgui_rect_t clip = {0, 0, fb->width, fb->height};
     rmgui_fb_clear(fb, (rmgui_color_t){29, 36, 49, 255});
 

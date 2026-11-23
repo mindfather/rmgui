@@ -1,8 +1,8 @@
 # Four small RMGui examples
 
 The host supplies an RGBA8 `fb`, device-pixel `box` and `clip`, and the
-inputs listed below. The snippets target v0.12.0; the images were captured
-with v0.11.2.
+inputs listed below. The snippets target v0.13.0. The rich-text image was
+captured with v0.13.0; the other images were captured with v0.11.2.
 [Set up the library](getting-started.md).
 
 ## Button
@@ -82,23 +82,15 @@ rmgui_chart_axis_paint(fb, box, clip, view, chart_style, font, 13);
 
 ## Rich text
 
-![A scrollable article with headings, inline styles and an underlined link](images/rich-text.png)
+![Hamlet’s opening lines in a scrollable text view](images/rich-text.png)
+
+The host supplies `markdown` and `markdown_len`, the bytes and length of a
+loaded UTF-8 document. The demo reads `hamlet.md` (the “To be, or not to be”
+soliloquy from *Hamlet*, Act III, Scene I) as a separate asset.
 
 ```c
-static const char markdown[] = "# Field notes\n"
-    "A **field guide** to the *signal*.\n"
-    "- Read the [release notes](notes).\n"
-    "## In the workshop\n"
-    "The host supplies `layout` and chooses the viewport. A narrow view "
-    "wraps the same text without changing the source.\n"
-    "- **Measure** the document before painting it.\n"
-    "- *Clip* to the visible page, not the framebuffer.\n"
-    "- Move the `scroll_y` offset to reveal more.\n"
-    "## Last stop\n"
-    "The whole article stays selectable as you scroll.";
-
 if (!rich->layout) {
-    if (rmgui_richtext_markdown(markdown, sizeof markdown - 1, 17, parsed))
+    if (rmgui_richtext_markdown(markdown, markdown_len, style->font_px, parsed))
         return -1;
     if (rmgui_richtext_layout(NULL, &parsed->document, fonts, style,
                               box.w, layout))
@@ -111,6 +103,7 @@ rmgui_richtext_paint(fb, rich, box, clip, NULL, NULL);
 
 | Host supplies | What it stores |
 | --- | --- |
+| `markdown`, `markdown_len` | Loaded UTF-8 bytes and their count, excluding any trailing NUL. |
 | `rich` | Zero-initialize once; retain it across paints and input. |
 | `parsed` | Separate output text, span, and paragraph buffers. Link targets borrow `markdown`. |
 | `fonts`, `style` | Real font variants and paint metrics. Missing variants use regular. |

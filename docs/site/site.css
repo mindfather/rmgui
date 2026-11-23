@@ -69,8 +69,7 @@ h2 {
   font-size: .875rem;
 }
 
-.c-source,
-.c-canvas-view {
+.c-source {
   max-height: 25rem;
   overflow: auto;
 }
@@ -82,10 +81,12 @@ h2 {
 }
 
 .c-source code {
-  white-space: normal;
+  white-space: pre;
 }
 
 .c-canvas-view {
+  position: relative;
+  overflow: hidden;
   background: #1d2431;
   border: 1px solid var(--border);
   border-radius: .25rem;
@@ -93,20 +94,60 @@ h2 {
 
 .c-canvas-view canvas {
   display: block;
+  width: 100%;
+  max-height: 25rem;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: text;
+  touch-action: pan-y pinch-zoom;
 }
 
-.c-view-toggle {
-  margin: 0 0 .35rem;
+/* The visible bar is rendered by RMGui. Only this hit lane opts out of
+   vertical page panning, so a touch can drag the vertical thumb. */
+.c-vertical-hit {
+  position: absolute;
+  inset: 0 0 0 auto;
+  touch-action: none;
+}
+
+.c-copy-menu {
+  inset: 0 auto auto 0;
+  margin: 0;
+  padding: .2rem;
+  background: var(--page);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+}
+
+.c-copy-menu button {
+  display: block;
+  padding: .3rem .7rem;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
-  font-size: .85rem;
+  cursor: pointer;
+}
+
+.c-copy-menu button:hover,
+.c-copy-menu button:focus-visible {
+  background: var(--code);
+}
+
+/* Leave the original text available to assistive technology. */
+.c-source.c-canvas-source {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 .c-line {
-  display: block;
-  min-width: max-content;
-  min-height: 1lh;
   counter-increment: code-line;
-  white-space: pre;
 }
 
 .c-line::before {

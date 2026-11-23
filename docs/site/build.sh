@@ -37,12 +37,12 @@ if [ "$1" = --preview ]; then
         fi
     done
 else
-    verify "$1" 6d99390e16e96194b4cfdab2d6dd1ff78bfed87a42212cbd6c6cf72fcc73641b
-    verify "$2" ea25deaa8866e45fff0b7c17e46a7133787403d18443ac1fee3ad103ceaea21d
+    verify "$1" 01d12fbc17f88f8ea5708555dd28cd8987b250147affaf295eb477c27201704d
+    verify "$2" f7128cd6e23c51d18c8fcd55fcc54b22575455649028ebfdb93f139fbcb2c293
     tar -xzf "$1" -C "$tmp"
     tar -xzf "$2" -C "$tmp"
-    showcase=$tmp/rmgui-0.12.0-showcase-web-223e7f844cf3
-    wasm_package=$tmp/rmgui-0.12.0-wasm-223e7f844cf3
+    showcase=$tmp/rmgui-0.13.0-showcase-web-9ee82bd855e7
+    wasm_package=$tmp/rmgui-0.13.0-wasm-9ee82bd855e7
 fi
 hud=$root/docs/examples/reward-hud
 fonts=$root/assets/fonts
@@ -59,6 +59,7 @@ cp "$fonts/OFL.txt" "$tmp/reward-hud/licenses/noto-OFL.txt"
 # full standalone HUD font is loaded by the homepage.
 demo_bytes=$(LC_ALL=C wc -c "$root/docs/site/hud-preview.mjs" \
     "$tmp/specimens/"*.mjs "$tmp/specimens/"*.wasm "$tmp/specimens/"*.ttf \
+    "$tmp/specimens/hamlet.md" \
     "$tmp/reward-hud/"*.mjs "$tmp/reward-hud/reward.wasm" |
     awk '$2 == "total" { print $1 }')
 if [ "$demo_bytes" -gt 524288 ]; then

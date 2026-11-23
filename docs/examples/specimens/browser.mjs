@@ -5,14 +5,14 @@ const specimens = new Map([
         keys: [...navigation, 'PageUp', 'PageDown'] }],
     ['chart', { id: 2, faceCount: 1, keyOffset: 8, keys: navigation }],
     ['rich-text', { id: 3, faceCount: 4, keyOffset: 6,
-        keys: ['Enter', null, ...navigation, 'PageUp', 'PageDown'] }],
+        keys: ['Enter', null, ...navigation, 'PageUp', 'PageDown'], article: 'hamlet.md' }],
 ]);
 const faceNames = ['NotoSans-Regular.ttf', 'NotoSans-Bold.ttf',
     'NotoSans-Italic.ttf', 'NotoSansMono-Regular.ttf'];
 const installed = [];
 let library, regular;
 
-async function fetchFont(name) {
+async function fetchAsset(name) {
     const response = await fetch(new URL(name, import.meta.url));
     if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
     return response.arrayBuffer();
@@ -20,12 +20,12 @@ async function fetchFont(name) {
 
 /** Return the shared, lazily fetched regular font bytes for this page. */
 export function regularFont() {
-    return regular ??= fetchFont(faceNames[0]);
+    return regular ??= fetchAsset(faceNames[0]);
 }
 
 function installFont(wasmReady, name, index) {
     return installed[index] ??= Promise.all([
-        wasmReady, index === 0 ? regularFont() : fetchFont(name),
+        wasmReady, index === 0 ? regularFont() : fetchAsset(name),
     ]).then(([wasm, bytes]) => {
         const len = bytes.byteLength;
         if (!len) throw new Error(`${name}: empty font`);
@@ -43,7 +43,7 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
     const kind = canvas.dataset.specimen;
     const button = kind === 'button';
     const caption = canvas.parentElement.querySelector('output, [role="status"]');
-    const notes = canvas.parentElement.querySelector('details');
+    const scene = canvas.parentElement.querySelector('[data-scene]');
     let activations = 0;
     let tracking = null;
     let queued = false;
@@ -59,9 +59,9 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
         }
         if (flags & 2) {
             if (button) caption.textContent = `Activations: ${++activations}`;
-            else if (notes) notes.open = true;
+            else if (scene) scene.click();
         }
-        if (notes && action <= 3) canvas.classList.toggle('link-hover', Boolean(flags & 8));
+        if (scene && action <= 3) canvas.classList.toggle('link-hover', Boolean(flags & 8));
         if ((flags & 1) && !queued) {
             queued = true;
             requestAnimationFrame(() => {
@@ -129,7 +129,7 @@ function bindInput(canvas, wasm, {id, keys, keyOffset}, repaint) {
         if (!(button || event.key === 'Enter') || !event.repeat)
             send(keyOffset + key, 0, 0, event.shiftKey);
     });
-    if (notes) canvas.addEventListener('wheel', event => {
+    if (kind === 'rich-text') canvas.addEventListener('wheel', event => {
         if (!event.deltaY || event.ctrlKey) return;
         const scale = canvas.height / canvas.clientHeight;
         const units = event.deltaMode === 1 ? 30 : event.deltaMode === 2 ? 120 : scale;
@@ -147,80 +147,273 @@ function loadLibrary() {
     return library ??= import('./specimens.mjs').then(({ default: create }) => create());
 }
 
+function bindCodeClipboard(view, wasm, code) {
+    const menu = document.createElement('div');
+    menu.className = 'c-copy-menu';
+    menu.popover = 'auto';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copy text';
+    menu.append(copy);
+    view.append(menu);
+
+    const decoder = new TextDecoder();
+    function text(allIfEmpty) {
+        const ptr = wasm._specimen_web_code_copy(code, allIfEmpty);
+        if (!ptr) return null;
+        const heap = wasm.HEAPU8;
+        return decoder.decode(heap.subarray(ptr, heap.indexOf(0, ptr)));
+    }
+    view.addEventListener('copy', event => {
+        if (!event.clipboardData) return;
+        const selected = text(false);
+        if (selected === null) return;
+        event.clipboardData.setData('text/plain', selected);
+        event.preventDefault();
+    });
+    copy.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(text(true));
+            menu.hidePopover();
+        } catch {
+            copy.textContent = 'Copy unavailable; use Ctrl/Cmd+C';
+        }
+    });
+    function open(x, y) {
+        if (menu.matches(':popover-open')) menu.hidePopover();
+        view.focus({preventScroll: true});
+        copy.textContent = 'Copy text';
+        menu.showPopover();
+        menu.style.left = `${Math.max(0, Math.min(x, document.documentElement.clientWidth - menu.offsetWidth))}px`;
+        menu.style.top = `${Math.max(0, Math.min(y, document.documentElement.clientHeight - menu.offsetHeight))}px`;
+        copy.focus({preventScroll: true});
+    }
+    view.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        if (!menu.contains(event.target)) open(event.clientX, event.clientY);
+    });
+    view.addEventListener('keydown', event => {
+        if (event.target !== view || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')))
+            return;
+        event.preventDefault();
+        const rect = view.getBoundingClientRect();
+        open(rect.left + 12, rect.top + 12);
+    });
+}
+
+function bindCode(view, canvas, verticalBar, wasm, code, repaint) {
+    let tracking = null, frame = 0;
+    function send(action, x = 0, y = 0, mods = 0) {
+        const flags = wasm._specimen_web_code_input(code, action, x, y, mods);
+        if ((flags & 1) && !frame) frame = requestAnimationFrame(() => {
+            frame = 0;
+            repaint();
+        });
+        return flags;
+    }
+    function pointer(action, event) {
+        const box = canvas.getBoundingClientRect();
+        return send(action, Math.floor((event.clientX - box.left) * canvas.width / box.width),
+            Math.floor((event.clientY - box.top) * canvas.height / box.height), Number(event.shiftKey));
+    }
+    view.addEventListener('pointerdown', event => {
+        if (event.target !== canvas && event.target !== verticalBar) return;
+        if (!event.isPrimary || event.button !== 0 || tracking !== null) return;
+        if (!(pointer(1, event) & 4)) return;
+        event.preventDefault();
+        document.getSelection()?.removeAllRanges();
+        view.focus({preventScroll: true});
+        view.setPointerCapture(tracking = event.pointerId);
+    });
+    view.addEventListener('pointermove', event => {
+        if (tracking === event.pointerId ||
+            (tracking === null && (event.target === canvas || event.target === verticalBar)))
+            canvas.style.cursor = pointer(0, event) & 8 ? 'text' : 'default';
+    });
+    view.addEventListener('pointerup', event => {
+        if (tracking !== event.pointerId) return;
+        tracking = null;
+        pointer(2, event);
+    });
+    for (const type of ['lostpointercapture', 'pointercancel']) {
+        view.addEventListener(type, event => {
+            if (tracking !== event.pointerId) return;
+            tracking = null;
+            send(3);
+        });
+    }
+    view.addEventListener('pointerleave', () => {
+        if (tracking === null) send(3);
+    });
+    view.addEventListener('wheel', event => {
+        if (event.ctrlKey || event.metaKey) return;
+        const box = canvas.getBoundingClientRect();
+        let {deltaX: x, deltaY: y} = event;
+        if (event.shiftKey && !x) [x, y] = [y, 0];
+        const unitX = event.deltaMode === 1 ? 22 : event.deltaMode === 2 ? box.width : 1;
+        const unitY = event.deltaMode === 1 ? 22 : event.deltaMode === 2 ? box.height : 1;
+        const pixels = (delta, unit, scale) => Math.max(-4096, Math.min(4096,
+            Math.round(delta * unit * scale)));
+        if (send(16, pixels(x, unitX, canvas.width / box.width),
+            pixels(y, unitY, canvas.height / box.height)) & 2) event.preventDefault();
+    }, {passive: false});
+    view.addEventListener('focus', () => send(4));
+    view.addEventListener('blur', () => {
+        if (tracking !== null && view.hasPointerCapture(tracking))
+            view.releasePointerCapture(tracking);
+        tracking = null;
+        send(5);
+    });
+    view.addEventListener('keydown', event => {
+        if (event.target !== view || event.altKey || event.isComposing) return;
+        const shortcut = event.ctrlKey || event.metaKey;
+        const mods = Number(event.shiftKey) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 8 : 0);
+        if (shortcut && event.key.toLowerCase() === 'a') {
+            event.preventDefault();
+            send(17, 0, 0, mods);
+            return;
+        }
+        const key = codeNavigation.indexOf(event.key);
+        if (key >= 0 && send(8 + key, 0, 0, mods) & 2) event.preventDefault();
+    });
+}
+
+const codeNavigation = [...navigation, 'PageUp', 'PageDown'];
+
+function codeSurface(view, canvas, verticalBar, wasm, code, context) {
+    let image, previous, scale, width, limit;
+    function repaint() {
+        if (!width) return;
+        const {height} = canvas;
+        const ptr = wasm._specimen_web_code_paint(code);
+        if (!ptr) throw new Error('Could not paint the code canvas');
+        const buffer = wasm.HEAPU8.buffer;
+        if (!image || image.data.buffer !== buffer || previous !== ptr) {
+            image = new ImageData(new Uint8ClampedArray(buffer, ptr, width * height * 4), width, height);
+            previous = ptr;
+        }
+        context.putImageData(image, 0, 0);
+    }
+    function measure() {
+        const ratio = devicePixelRatio;
+        const nextScale = Math.max(1, Math.min(1600, Math.round(ratio * 100)));
+        const nextWidth = Math.round(canvas.getBoundingClientRect().width * ratio);
+        const nextLimit = Math.round(parseFloat(getComputedStyle(canvas).maxHeight) * ratio);
+        if (!nextWidth || (nextWidth === width && nextScale === scale && nextLimit === limit)) return;
+        const height = wasm._specimen_web_code_size(code, nextWidth, nextLimit, nextScale);
+        if (!height) throw new Error('Could not lay out the code canvas');
+        [width, limit, scale] = [nextWidth, nextLimit, nextScale];
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.height = `${height / ratio}px`;
+        verticalBar.style.width = `${wasm._specimen_web_code_vertical_bar(code) / ratio}px`;
+        image = null;
+        repaint();
+    }
+    measure();
+    function watchResolution() {
+        matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+            measure();
+            watchResolution();
+        }, {once: true});
+    }
+    watchResolution();
+    window.addEventListener('resize', measure);
+    new ResizeObserver(measure).observe(view);
+    return repaint;
+}
+
 async function paintCode(source) {
+    if (!HTMLElement.prototype.showPopover || !navigator.clipboard) return;
     const ready = loadLibrary();
     const [wasm] = await Promise.all([ready, installFont(ready, faceNames[3], 3)]);
+    const selection = document.getSelection();
+    if (document.activeElement === source ||
+        (selection?.rangeCount && selection.getRangeAt(0).intersectsNode(source))) return;
     const lines = [...source.querySelectorAll('.c-line')];
-    const view = document.createElement('div');
-    view.className = 'c-canvas-view';
-    view.tabIndex = 0;
-    view.setAttribute('role', 'region');
-    view.setAttribute('aria-label', 'Rendered C code. Choose Selectable source for text.');
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
-    const rowHeight = 22;
-    const columns = Math.max(...lines.map(line => line.textContent.length));
-    const width = canvas.width = 50 + 10 * columns;
-    canvas.height = rowHeight * lines.length;
+    canvas.draggable = false;
     const context = canvas.getContext('2d', {alpha: false});
     if (!context) return;
     const encoder = new TextEncoder();
-    const scratch = wasm._malloc(Math.max(4, columns * 3));
-    if (!scratch) return;
-    const ink = {'c-keyword': 1, 'c-symbol': 2, 'c-literal': 3, 'c-comment': 4};
+    const content = source.querySelector('code').textContent;
+    const bytes = encoder.encode(content);
+    const ascii = bytes.length === content.length;
+    const text = wasm._malloc(bytes.length);
+    const inks = wasm._malloc(bytes.length);
+    let code = 0, view, mounted = false;
     try {
-        const ptr = wasm._specimen_web_code_row(width);
-        if (!ptr) return;
-        const image = new ImageData(new Uint8ClampedArray(wasm.HEAPU8.buffer, ptr,
-            width * rowHeight * 4), width, rowHeight);
-        function span(text, x, color) {
-            const bytes = encoder.encode(text);
-            wasm.HEAPU8.set(bytes, scratch);
-            return wasm._specimen_web_code_span(scratch, bytes.length, x, color);
-        }
+        if (!text || !inks) return;
+        wasm.HEAPU8.set(bytes, text);
+        const ink = {'c-keyword': 1, 'c-symbol': 2, 'c-literal': 3, 'c-comment': 4};
+        let offset = inks;
         lines.forEach((line, i) => {
-            if (i) wasm._specimen_web_code_row(width);
-            span(String(i + 1).padStart(2, ' '), 10, 4);
-            let x = 38;
-            for (const node of line.childNodes)
-                x = span(node.textContent, x, ink[node.className] ?? 0);
-            context.putImageData(image, 0, i * rowHeight);
+            if (i) wasm.HEAPU8[offset++] = 0;
+            for (const node of line.childNodes) {
+                const token = node.textContent;
+                const length = ascii ? token.length : encoder.encode(token).length;
+                wasm.HEAPU8.fill(ink[node.className] ?? 0, offset, offset + length);
+                offset += length;
+            }
         });
+        if (offset !== inks + bytes.length) return;
+        code = wasm._specimen_web_code_create(text, inks, bytes.length);
+        if (!code) return;
+        view = document.createElement('div');
+        view.className = 'c-canvas-view';
+        view.tabIndex = 0;
+        view.setAttribute('role', 'region');
+        view.setAttribute('aria-label', 'C source');
+        view.setAttribute('aria-describedby', 'source-controls');
+        const verticalBar = document.createElement('div');
+        verticalBar.className = 'c-vertical-hit';
+        verticalBar.setAttribute('aria-hidden', 'true');
+        view.append(canvas, verticalBar);
+        source.before(view);
+        const repaint = codeSurface(view, canvas, verticalBar, wasm, code, context);
+        bindCodeClipboard(view, wasm, code);
+        bindCode(view, canvas, verticalBar, wasm, code, repaint);
+        source.classList.add('c-canvas-source');
+        source.removeAttribute('tabindex');
+        view.append(source);
+        mounted = true;
     } finally {
-        wasm._free(scratch);
+        wasm._free(inks);
+        if (!mounted) {
+            view?.remove();
+            wasm._free(code);
+            wasm._free(text);
+        }
     }
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'c-view-toggle';
-    toggle.textContent = 'Selectable source';
-    const showSource = visible => {
-        source.hidden = !visible;
-        view.hidden = visible;
-        toggle.setAttribute('aria-pressed', visible);
-    };
-    toggle.addEventListener('click', () => showSource(source.hidden));
-    view.append(canvas);
-    source.before(toggle, view);
-    const selected = document.getSelection();
-    showSource(document.activeElement === source || source.contains(selected?.anchorNode));
 }
 
 async function paint(canvas) {
     const spec = specimens.get(canvas.dataset.specimen);
-    const { id, faceCount } = spec;
+    const { id, faceCount, article } = spec;
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw new Error('Canvas 2D is unavailable');
     const ready = loadLibrary();
-    const [wasm] = await Promise.all([ready, ...faceNames.slice(0, faceCount)
+    const markdown = article && fetchAsset(article);
+    const [wasm, bytes] = await Promise.all([ready, markdown, ...faceNames.slice(0, faceCount)
         .map((name, index) => installFont(ready, name, index))]);
+    if (bytes) {
+        const ptr = bytes.byteLength && wasm._malloc(bytes.byteLength);
+        if (!ptr) throw new Error(`${article}: empty asset or allocation failed`);
+        wasm.HEAPU8.set(new Uint8Array(bytes), ptr);
+        if (wasm._specimen_web_article(ptr, bytes.byteLength) !== 0) {
+            wasm._free(ptr);
+            throw new Error(`${article}: could not initialize the article`);
+        }
+    }
     const { width, height } = canvas;
     let image;
     function repaint() {
         const ptr = wasm._specimen_web_paint(id, width, height);
         if (!ptr) throw new Error(`Could not paint ${canvas.dataset.specimen}`);
-        // Both canvas sizes use the same scratch buffer and a fixed Wasm heap.
-        image ??= new ImageData(new Uint8ClampedArray(wasm.HEAPU8.buffer, ptr,
-            width * height * 4), width, height);
+        const buffer = wasm.HEAPU8.buffer;
+        if (!image || image.data.buffer !== buffer)
+            image = new ImageData(new Uint8ClampedArray(buffer, ptr, width * height * 4), width, height);
         context.putImageData(image, 0, 0);
     }
     repaint();

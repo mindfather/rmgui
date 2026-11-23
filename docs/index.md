@@ -1,6 +1,6 @@
 # RMGui documentation
 
-[Latest public release: v0.12.0 (ABI 12)](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0)
+[Latest public release: v0.13.0 (ABI 13)](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.13.0)
 
 RMGui is a C11 UI library for an application that already owns its window
 and event loop. Start with one control in a rectangle you supply; add

@@ -39,7 +39,7 @@ static int draw_rounded(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t rect,
 
 #include "styling.inc"
 
-static int load_font(rmgui_font_t *font, unsigned char **bytes, const char *path)
+static int load_file(const char *path, unsigned char **bytes, size_t *length)
 {
     FILE *file = fopen(path, "rb");
     if (file == NULL)
@@ -50,7 +50,8 @@ static int load_font(rmgui_font_t *font, unsigned char **bytes, const char *path
         *bytes = malloc((size_t)size);
         if (*bytes != NULL &&
             fread(*bytes, 1, (size_t)size, file) == (size_t)size)
-            result = rmgui_font_init(font, *bytes, (size_t)size);
+            result = 0;
+        *length = (size_t)size;
     }
     if (fclose(file) != 0)
         return -1;
@@ -206,9 +207,10 @@ static int capture_readme(rmgui_font_t fonts[SPECIMEN_FACE_COUNT],
     return 0;
 }
 
-static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
+static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT],
+                   const char *markdown, size_t markdown_len)
 {
-    static uint8_t pixels[SPECIMEN_WIDTH * SPECIMEN_LARGE * 4];
+    static uint8_t pixels[SPECIMEN_WIDTH * SPECIMEN_ARTICLE * 4];
     rmgui_fb_t fb = {.pixels = pixels};
     const rmgui_color_t background = {29, 36, 49, 255};
     const char *const names[SPECIMEN_COUNT] = {
@@ -219,6 +221,8 @@ static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
     specimen_widgets_t widgets;
     if (specimen_theme_init(&theme) != 0 || specimen_widgets_init(&widgets) != 0)
         return -1;
+    widgets.article.markdown = markdown;
+    widgets.article.markdown_len = markdown_len;
     widgets.button.states = RMGUI_STYLE_STATE_HOVER;
     for (enum specimen_id id = SPECIMEN_BUTTON; id < SPECIMEN_COUNT; ++id)
         if (specimen_paint(id, &fb, &theme, fonts, &widgets) != 0 ||
@@ -226,6 +230,7 @@ static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
             return -1;
 
     rmgui_rect_t clip = {0, 0, SPECIMEN_WIDTH, SPECIMEN_LARGE};
+    fb.height = SPECIMEN_LARGE;
     rmgui_fb_clear(&fb, background);
     if (draw_dock(&fb, (rmgui_rect_t){14, 12, 392, 132}) != 0 ||
         save(&fb, "dock-layout.rgba") != 0)
@@ -256,23 +261,31 @@ static int capture(rmgui_font_t fonts[SPECIMEN_FACE_COUNT])
 
 int main(int argc, char **argv)
 {
-    if (argc != SPECIMEN_FACE_COUNT + 1) {
-        fputs("Usage: gallery REGULAR_TTF BOLD_TTF ITALIC_TTF MONO_TTF\n", stderr);
+    if (argc != SPECIMEN_FACE_COUNT + 2) {
+        fputs("Usage: gallery REGULAR_TTF BOLD_TTF ITALIC_TTF MONO_TTF ARTICLE.md\n", stderr);
         return 1;
     }
     rmgui_font_t fonts[SPECIMEN_FACE_COUNT] = {0};
     unsigned char *font_bytes[SPECIMEN_FACE_COUNT] = {0};
+    unsigned char *article = NULL;
+    size_t length;
     int status = 1;
     for (int i = 0; i < SPECIMEN_FACE_COUNT; ++i) {
-        if (load_font(&fonts[i], &font_bytes[i], argv[i + 1]) != 0) {
+        if (load_file(argv[i + 1], &font_bytes[i], &length) != 0 ||
+            rmgui_font_init(&fonts[i], font_bytes[i], length) != 0) {
             fprintf(stderr, "Could not load %s\n", argv[i + 1]);
             goto done;
         }
     }
-    status = capture(fonts) != 0;
+    if (load_file(argv[SPECIMEN_FACE_COUNT + 1], &article, &length) != 0) {
+        fprintf(stderr, "Could not load %s\n", argv[SPECIMEN_FACE_COUNT + 1]);
+        goto done;
+    }
+    status = capture(fonts, (const char *)article, length) != 0;
     if (status)
         fputs("Could not render the example gallery\n", stderr);
 done:
+    free(article);
     for (int i = 0; i < SPECIMEN_FACE_COUNT; ++i) {
         rmgui_font_fini(&fonts[i]);
         free(font_bytes[i]);

@@ -25,17 +25,20 @@ enum specimen_face {
     SPECIMEN_FACE_COUNT,
 };
 
-enum { SPECIMEN_WIDTH = 420, SPECIMEN_SMALL = 104, SPECIMEN_LARGE = 156 };
+enum { SPECIMEN_WIDTH = 420, SPECIMEN_SMALL = 104, SPECIMEN_LARGE = 156,
+       SPECIMEN_ARTICLE = 236 };
 
 typedef struct {
     rmgui_richtext_t view;
     rmgui_richtext_layout_t layout;
     rmgui_richtext_markdown_t parsed;
     rmgui_scroll_t scroll;
-    char text[768];
+    const char *markdown;
+    size_t markdown_len;
+    char text[2048];
     rmgui_richtext_span_t spans[48];
-    rmgui_richtext_paragraph_t paragraphs[20];
-    rmgui_richtext_line_t lines[32];
+    rmgui_richtext_paragraph_t paragraphs[48];
+    rmgui_richtext_line_t lines[80];
 } specimen_article_t;
 
 typedef struct {
@@ -57,8 +60,9 @@ int specimen_widgets_init(specimen_widgets_t *widgets);
 int specimen_theme_init(rmgui_style_snapshot_t *theme);
 
 /* Set framebuffer dimensions and paint into its caller-owned RGBA8 storage.
- * Storage must hold SPECIMEN_WIDTH * SPECIMEN_LARGE * 4 bytes. Slider needs no
- * face, Button and Chart need regular, and Rich text needs all four faces.
+ * Storage must hold SPECIMEN_WIDTH * SPECIMEN_ARTICLE * 4 bytes. Slider needs
+ * no face, Button and Chart need regular, and Rich text needs all four faces
+ * and a borrowed Markdown document that outlives the specimen.
  * Returns 0 on success, -1 if the specimen or its setup is invalid. */
 int specimen_paint(enum specimen_id id, rmgui_fb_t *fb,
     const rmgui_style_snapshot_t *theme, rmgui_font_t fonts[SPECIMEN_FACE_COUNT],

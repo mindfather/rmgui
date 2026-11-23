@@ -4,16 +4,16 @@ The project site is static. Assemble a release copy with `sh`, `awk`, `make`,
 Doxygen, Python 3 with FontTools (`python3-fonttools` on Debian and Ubuntu), `tar`,
 `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
 Download these two archives from
-[the v0.12.0 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.12.0):
+[the v0.13.0 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.13.0):
 
-- `rmgui-0.12.0-showcase-web-223e7f844cf3.tar.gz`, for the full showcase.
-- `rmgui-0.12.0-wasm-223e7f844cf3.tar.gz`, for the specimens and Reward HUD.
+- `rmgui-0.13.0-showcase-web-9ee82bd855e7.tar.gz`, for the full showcase.
+- `rmgui-0.13.0-wasm-9ee82bd855e7.tar.gz`, for the specimens and Reward HUD.
 
 From the repository root, with the two archives in the current directory:
 
 ```sh
-sh docs/site/build.sh rmgui-0.12.0-showcase-web-223e7f844cf3.tar.gz \
-  rmgui-0.12.0-wasm-223e7f844cf3.tar.gz /tmp/rmgui-site
+sh docs/site/build.sh rmgui-0.13.0-showcase-web-9ee82bd855e7.tar.gz \
+  rmgui-0.13.0-wasm-9ee82bd855e7.tar.gz /tmp/rmgui-site
 ```
 
 The destination must not exist. The script generates the API reference from
@@ -81,10 +81,16 @@ The homepage displays and compiles the same C snippets as
 [Four small RMGui examples](../guides/first-examples.md). The four specimens
 and numbered, highlighted source views share one Wasm module and subsetted
 fonts. The browser loads them and the Reward HUD only as they enter the
-viewport. Use **Selectable source** to switch a code canvas to native text
-for selection and copying. The chart inspects samples; rich text has a
-draggable scrollbar, text selection and a link. The demos repaint on
-input or while HUD motion is active, never at rest.
+viewport. The code canvas rasterizes text at the browser's device-pixel ratio,
+with RMGui scrollbars for overflow and a fixed line-number gutter.
+Drag or use Shift with the arrow keys to select. **Copy text** in the context
+menu copies the selection, or the whole snippet when there is no selection.
+Ctrl+C and Command+C copy just the selection. Copies omit line numbers.
+Browsers that cannot run the canvas demo retain selectable HTML.
+The chart inspects samples. The rich-text specimen loads `hamlet.md` on demand
+and demonstrates text selection, a draggable scrollbar, and a link. Its snippet
+receives the loaded UTF-8 document as a pointer and byte count.
+The demos repaint on input, resize, or HUD motion, never at rest.
 The build caps the combined demo payload at 512 KiB uncompressed.
 The standalone HUD uses the same browser host and adds repaint counters.
 
