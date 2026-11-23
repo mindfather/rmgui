@@ -1534,6 +1534,7 @@ check-native-backends: check-native-d3d11 check-native-metal
 # CPU raster + upload versus native GPU on the EGL surfaceless GLES3 device.
 
 $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
+                     tests/gpu_bench_cpu_work.h \
                      $(N_RECORD_SHOWCASE_OBJS) \
                      tests/native_bench_trace.c tests/native_bench_trace.h \
                      tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
@@ -1549,6 +1550,7 @@ $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
 	    $(RECORD_WRAP) $(N_LINK) -lEGL -lGLESv2 -o $@
 
 $(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/target_record_painters.c \
+        tests/gpu_bench_cpu_work.h \
         $(N_RECORD_SHOWCASE_OBJS) tests/native_bench_trace.c tests/native_bench_trace.h \
         tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
         tests/gpu_showcase_mesh.c rmgui/mesh/mesh_paint.c \

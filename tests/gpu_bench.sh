@@ -47,8 +47,8 @@
 # No changed source commands, render errors or accepted corruption fail closed.
 # .native.overdraw_control records that result; original check/timings/counters
 # remain the unmodified scene. NATIVE_OVERDRAW_NATIVE_CONTROL logs scene/D/metric.
-# Page absolute targets are optimization goals; release uses same-run ratios,
-# draw ceilings and the dense-text absolute limit. Printed target is independent.
+# Release acceptance scores retired instructions and renderer work against the
+# frozen desktop baseline. Elapsed CPU/GPU times are diagnostics only.
 # Counter arrays: flushes=blend,texture,program,pass_barrier,capacity;
 # gpu_bytes/peak_gpu_bytes=atlas,image,mask,root,blur,layer,mesh,geometry;
 # commands follows native opcode order. Missing class tags block class timers.
@@ -56,6 +56,8 @@
 # for UI draws/uploads/readbacks. cpu_fallbacks_observed includes cold/warmup/
 # measured/verification frames; earlier violations cannot hide behind a clean last frame.
 # Native draws are UI-only. Mesh/orb draws are separate and never subtracted.
+# steady_max also records instances, triangles, buffer uploads, copied pixels,
+# blur working pixels/taps, dependency pass area, and clipped quad coverage.
 # Output directory: $TESTLAB_OUT, else build/gpu-bench/out. Files: gpu.json
 # (renderer/vendor/version of the timed context), bench.json, bench.log.
 # TestLab also enables gpu-batches.jsonl: up to three separate diagnostic samples
@@ -88,6 +90,8 @@
 #     native {mode NATIVE, status, prepare_verdict, record, prepare, consume,
 #       end_to_end (record+prepare+consume+commit+glFinish), gpu, phase_ms,
 #       counters_first_frame, counters_steady, check, ...}
+#     .cpu_raster.cpu_instructions and .native.cpu_instructions:
+#       {n,median,p95,max} userspace submission-thread instructions, or null.
 #     damage[] {case full_repaint|caret_blink|scroll, applicable, reason,
 #       damage_px_median, damage_fraction_median, cpu{total,
 #       step_state_layout_paint, gpu, upload_check}}}
@@ -116,6 +120,8 @@
 # Native storage is fixed at creation, including 131072 instances.
 # Pool preflight failures retain their native capacity diagnostic.
 set -eu
+script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
+work_baseline=$script_dir/gpu_bench_work_baseline.json
 native_evidence()
 {
     jq -e '
@@ -164,7 +170,7 @@ native_evidence()
         $root.census.opcode_names[.native.prepare_verdict.opcode]==.refused_op and
         .stream.ops[.refused_op]>0 and .native.check==null and
         .cpu_raster.upload_check.status=="PASS" and
-        .cpu_raster.total.n==$root.frames and .cpu_raster.raster.n==$root.frames) and
+        .cpu_raster.samples==$root.frames) and
       all(.scenes[] | select(.native.check != null);
         .native.output_fingerprint as $f |
         $f.algorithm=="fnv1a64" and ($f.value|test("^[0-9a-f]{16}$")) and
@@ -194,7 +200,7 @@ native_evidence()
             .changed_pixels>0 and .negative.detected and .negative.differing_pixels>0 and
             (.partial_fnv1a64|test("^[0-9a-f]{16}$")) and
             .partial_fnv1a64==.full_fnv1a64 and .cpu_check.status=="PASS" and
-            .counters.damage_pixels==.damage_pixels and .end_to_end.n>0 and
+            .counters.damage_pixels==.damage_pixels and .samples>0 and
             .counters.cpu_fallbacks==0)) and
         all(1,2; . as $scale |
           any($root.scenes[]; .name=="showcase/Desktop-Environment-experience-rest@\($scale)x" and
@@ -219,78 +225,92 @@ native_accept()
         echo 'NATIVE_ACCEPT FAIL missing bench.json/gpu.json' >&2; return 1;
     }
     native_evidence "$1" || return 1
-    jq -r --slurpfile gpu "$1/gpu.json" '
-      def budgets: {
-        BUTTON:[1.2,3.5,8], DROPDOWN:[1.2,3.5,8], SLIDER:[1.2,3.5,8],
-        CHOICE:[1.2,3.5,8], TEXT_FIELD:[1.3,3.7,8], TAB:[1.3,3.7,8],
-        WINDOW:[1.8,5.0,16], CONTEXT_MENU:[1.3,3.8,10], CHARTS:[2.0,5.5,20],
-        DOCKING:[1.8,5.5,12], IMAGES:[2.0,6.0,24], SCROLL:[1.7,5.0,12],
-        OVERLAY:[1.2,3.5,8], PROGRESS:[1.5,4.0,12], SKINS:[2.0,6.0,24],
-        KERNEL:[1.6,4.5,12], DRAW:[3.0,8.0,24], TEXT:[1.5,4.0,10],
-        LAYOUT:[1.7,5.0,20], MOTION:[1.8,5.0,16], EFFECTS:[1.6,4.5,16],
-        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], "Desktop-Environment":[3.0,9.0,24],
-        "Desktop-Environment-hover":[3.0,9.0,24]};
-      def ratio(a;b): if (a|type)=="number" and (b|type)=="number" and b>0 then a/b else null end;
+    jq -r --slurpfile gpu "$1/gpu.json" --slurpfile baseline "$2" '
+      def draw_ceilings: {
+        BUTTON:8, DROPDOWN:8, SLIDER:8, CHOICE:8, TEXT_FIELD:8, TAB:8,
+        WINDOW:16, CONTEXT_MENU:10, CHARTS:20, DOCKING:12, IMAGES:24, SCROLL:12,
+        OVERLAY:8, PROGRESS:12, SKINS:24, KERNEL:12, DRAW:24, TEXT:10, LAYOUT:20,
+        MOTION:16, EFFECTS:16, BACKDROPS:24, ABOUT:10, "Desktop-Environment":24,
+        "Desktop-Environment-hover":24};
       def verdict: if . then "PASS" else "FAIL" end;
-      def timing($n):
-        type=="object" and .n==$n and
-        all(.median_ms,.p95_ms,.min_ms,.max_ms,.mean_ms; type=="number" and .>=0);
-      def taskbar_mesh($frames;$hover):
+      def count: type=="number" and .>=0 and floor==.;
+      def instructions($frames;$base):
+        .n==$frames and (.p95|count) and (.max|count) and
+        (.median|type=="number" and .>0) and .median<=.p95 and .p95<=.max and
+        ($base.median|type=="number" and .>0) and ($base.p95|count and .>0) and
+        .median<=($base.median*1.05|ceil) and .p95<=($base.p95*1.05|ceil);
+      def budgeted_gpu_work:
+        "instances","triangles","buffer_upload_bytes","copied_pixels",
+        "quad_bbox_pixels","dependency_pass_pixels","blur_working_pixels","blur_taps","ui_draws";
+      # Tiny content changes (e.g. a version digit) move glyph bbox edges.
+      # Allow at most one 8x8 device-pixel tile, only on this coverage metric.
+      def gpu_ceiling($metric):
+        if $metric=="quad_bbox_pixels" then . + ([64, (./1000|floor)]|min) else . end;
+      def taskbar_mesh($hover):
         .native.mesh as $m |
         ($m.insertions==5 and $m.cpu_rasterizations==0 and $m.check=="PASS" and
-         ($m|has("gpu_ms")) and $m.gpu_ms==null and $m.gpu_timing=="included_in_frame_total" and
-         ($m.cpu_prepare_ms|timing($frames)) and ($m.draw_submit_ms|timing($frames)) and
          ($m.first_frame.mesh_draws|type)=="number" and $m.first_frame.mesh_draws>=6 and
          $m.first_frame.conversions==5 and $m.first_frame.uploads==5 and
          $m.uploads==0 and
          (if $hover then
             $m.mesh_draws==2 and $m.conversions==1 and $m.retained_hits==4
           else $m.mesh_draws==0 and $m.conversions==0 and $m.retained_hits==5 end));
-      . as $root |
+      . as $root | $baseline[0] as $base |
       ($root.hardware_evidence == true and
         (($gpu[0].renderer // "") | test("\\S") and
          (test("llvmpipe|softpipe|swrast|software|swiftshader|^(angle|webkit|webgl)";"i")|not))) as $hardware |
+      ($base.schema=="rmgui-native-work/1" and
+       ($base.baseline_revision|type=="string" and test("^[a-f0-9]{40}$")) and
+       ($root.cpu_work.model|type=="string" and length>0) and
+       ($root.cpu_work.cpu|count) and $root.cpu_work==$base.cpu_work and
+       ($gpu[0]|{renderer,vendor,version})==$base.gpu and
+       $root.frames==$base.frames and $root.warmup==$base.warmup and
+       ($root.changed_frames!=true)) as $comparable |
       [ .scenes[] |
         . as $s | (.name | sub("^showcase/";"") | sub("@[12]x$";"")) as $page |
-        (budgets[$page] // null) as $budget |
         (.name | startswith("synthetic/dense-text-translucent-windows@")) as $dense |
         (($page|startswith("Desktop-Environment")) and
          ($page|startswith("Desktop-Environment-lion-")|not)) as $taskbar |
-        (if $budget then $budget[.dpr-1] elif $dense then (if .dpr==1 then 8 else 18 end) else null end) as $target |
-        (if $budget then $budget[2] elif $dense then 32 else null end) as $ceiling |
-        ratio(.native.end_to_end.median_ms;.cpu_raster.total.median_ms) as $median |
-        ratio(.native.end_to_end.p95_ms;.cpu_raster.total.p95_ms) as $p95 |
-        (.native.counters_steady // {}) as $c |
-        .native.steady_max as $max |
-        $max.ui_draws as $ui_draws |
-        ($hardware and .native.mode=="NATIVE" and .native.status=="PASS" and .native.prepare_verdict.result=="OK" and
-         .native.check.status=="PASS" and .native.end_to_end.n==$root.frames and
-         .native.gpu.n==$root.frames and $median!=null and $p95!=null and
-         $median<=0.5 and $p95<=0.75 and
-         $c.cpu_fallbacks==0 and $c.readbacks==0 and
-         $c.glyph_upload_bytes==0 and $c.image_upload_bytes==0 and
-         .native.cpu_fallbacks_observed==0 and $max.readbacks==0 and
-         $max.glyph_upload_bytes==0 and $max.image_upload_bytes==0 and
-         $ui_draws!=null and $ui_draws>=0 and $ui_draws>=($c.draws//0) and
-         ($ceiling==null or $ui_draws<=$ceiling) and
-         ($dense==false or .native.end_to_end.median_ms<=$target) and
-         ($taskbar==false or taskbar_mesh($root.frames;$page=="Desktop-Environment-hover"))) as $pass |
-        {name,dpr,required:(.kind=="showcase" or $dense),cpu_profile_only:(.kind=="cpu_profile_only"),pass:$pass,
-         median_ratio:$median,p95_ratio:$p95,ui_draws:$ui_draws,draw_ceiling:$ceiling,
-         mesh_draws:.native.mesh.mesh_draws,mesh_conversions:.native.mesh.conversions,
-         mesh_uploads:.native.mesh.uploads,target_ms:$target,
-         target_pass:($target==null or (.native.end_to_end.median_ms!=null and .native.end_to_end.median_ms<=$target)),
-         status:.native.status}
+        (if $dense then 32 else draw_ceilings[$page] end) as $ceiling |
+        $base.scenes[.name] as $limit |
+        .native.counters_steady as $c | .native.steady_max as $max |
+        {name, native:.native.cpu_instructions, raster:.cpu_raster.cpu_instructions,
+         draws:$max.ui_draws, ceiling:$ceiling,
+         required:(.kind=="showcase" or $dense), cpu_profile_only:(.kind=="cpu_profile_only"),
+         violations:[
+           if $limit.extent==[.width,.height,.dpr] then empty else "scene_budget" end,
+           if .status=="PASS" and .native.mode=="NATIVE" and .native.status=="PASS" and
+              .native.prepare_verdict.result=="OK" and .native.check.status=="PASS" and
+              .cpu_raster.upload_check.status=="PASS" then empty else "render" end,
+           if (.native.cpu_instructions|instructions($root.frames;$limit.native))
+              then empty else "native_instructions" end,
+           if (.cpu_raster.cpu_instructions|instructions($root.frames;$limit.raster))
+              then empty else "raster_instructions" end,
+           if $c.cpu_fallbacks==0 and .native.cpu_fallbacks_observed==0 and
+              $c.readbacks==0 and $max.readbacks==0 and
+              $c.glyph_upload_bytes==0 and $max.glyph_upload_bytes==0 and
+              $c.image_upload_bytes==0 and $max.image_upload_bytes==0
+              then empty else "fallback_readback_or_static_upload" end,
+           if ($c.draws|count) and ($max.ui_draws|count) and $max.ui_draws>=$c.draws and
+              ($ceiling==null or $max.ui_draws<=$ceiling)
+              then empty else "draw_ceiling" end,
+           (budgeted_gpu_work as $k | $limit.gpu[$k] as $reference |
+             if ($max[$k]|count) and ($reference|count) and $max[$k]<=($reference|gpu_ceiling($k))
+                then empty else "gpu_work:\($k)=\($max[$k])/\($reference)" end),
+           if $taskbar and (taskbar_mesh($page=="Desktop-Environment-hover")|not)
+              then "taskbar_mesh" else empty end]}
       ] as $rows |
-      $root.census.expected_scenes as $expected |
-      ($expected - [$rows[].name]) as $missing |
-      ($hardware and ($missing|length)==0 and
-       ([$rows[]|select(.required)]|length)>0 and
-       all($rows[]|select(.required);.pass)) as $pass |
-      ($rows[] | "NATIVE_ACCEPT \(if .cpu_profile_only then "CPU_PROFILE_ONLY" else (.pass|verdict) end) scene=\(.name) dpr=\(.dpr) native=\(.status) median_ratio=\(.median_ratio) p95_ratio=\(.p95_ratio) ui_draws=\(.ui_draws)/\(.draw_ceiling) mesh_draws=\(.mesh_draws) target_ms=\(.target_ms) target=\(.target_pass|verdict)"),
+      [$rows[]|select(.required)] as $required |
+      (($base.scenes|keys)-[$required[].name]) as $missing |
+      ($hardware and $comparable and ($missing|length)==0 and ($required|length)>0 and
+       all($required[]; .violations==[])) as $pass |
+      ($rows[] | if .cpu_profile_only then "NATIVE_ACCEPT CPU_PROFILE_ONLY scene=\(.name)"
+        elif .required then "NATIVE_ACCEPT \((.violations==[] and $hardware and $comparable)|verdict) scene=\(.name) instructions_native=\(.native.median)/\(.native.p95) instructions_raster=\(.raster.median)/\(.raster.p95) ui_draws=\(.draws)/\(.ceiling) violations=\(.violations|join(","))"
+        else empty end),
       ($missing[] | "NATIVE_ACCEPT FAIL missing_scene=\(.)"),
-      "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\([$rows[]|select(.required)]|length) missing=\($missing|length)",
-      (if $pass then empty else error("native release acceptance failed") end)
+      (if $comparable then empty else "NATIVE_ACCEPT FAIL counter profile mismatch: cpu=\($root.cpu_work|tojson) gpu=\($gpu[0]|{renderer,vendor,version}|tojson) frames=\($root.frames) warmup=\($root.warmup) changed_frames=\($root.changed_frames // false)" end),
+      "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\($required|length) missing=\($missing|length) baseline=\($base.baseline_revision)",
+      (if $pass then empty else error("native release work acceptance failed") end)
     ' "$1/bench.json"
 }
 if [ "${1:-}" = --self-test-native ]; then
@@ -299,7 +319,7 @@ if [ "${1:-}" = --self-test-native ]; then
     trap 'rm -rf "$fixture"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' HUP TERM
-    jq 'def timing: {n:30,median_ms:0.01,p95_ms:0.02,min_ms:0.001,max_ms:0.03,mean_ms:0.01};
+    jq 'def work: {n:30,median:100,p95:110,max:120};
       def retained($case;$provenance): {
         case:$case,applicable:true,status:"PASS",damage_provenance:$provenance,
         production_damage_rect:(if $provenance=="synthetic-api-only" then [0,0,.width,.height] else [0,0,1,1] end),
@@ -308,7 +328,7 @@ if [ "${1:-}" = --self-test-native ]; then
         damage_pixels:1,differing_pixels:0,outside_damage_differing_pixels:0,outside_damage_changed_pixels:0,
         changed_pixels:1,negative:{detected:true,differing_pixels:1},
         partial_fnv1a64:"0000000000000000",full_fnv1a64:"0000000000000000",
-        cpu_check:{status:"PASS"},counters:{damage_pixels:1,cpu_fallbacks:0},end_to_end:{n:30}};
+        cpu_check:{status:"PASS"},counters:{damage_pixels:1,cpu_fallbacks:0},samples:30};
       def primary($case;$width;$height):
         retained($case;"showcase-native-presenter-plus-native-mesh-union") |
         .production_native=true | .mesh_excluded_from_api_damage_collection=false |
@@ -322,7 +342,9 @@ if [ "${1:-}" = --self-test-native ]; then
             damage_rect:[0,0,$width,$height],differing_pixels:0,outside_damage_differing_pixels:0,
             outside_damage_changed_pixels:0,changed_pixels:1,
             partial_fnv1a64:"0000000000000000",full_fnv1a64:"0000000000000000"}));
-      .hardware_evidence=true | .changed_frames=false | .scenes |= map(
+      .hardware_evidence=true | .changed_frames=false | .frames=30 | .warmup=5 |
+      .cpu_work={event:"perf-userspace-retired-instructions",compiler:"cc",model:"fixture",cpu:0,owned_source_fast_path:true} |
+      .scenes |= map(
       ((.name|startswith("showcase/Desktop-Environment")) and
        (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
       (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
@@ -341,32 +363,43 @@ if [ "${1:-}" = --self-test-native ]; then
         elif (.name|test("^showcase/Desktop-Environment@[12]x$"))
         then [primary("animated-hover";.width;.height)]
         else [] end) |
-      .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
-      .cpu_raster.raster=timing |
+      .status=(if .kind=="cpu_profile_only" then "REFUSED" else "PASS" end) |
+      .cpu_raster={samples:30,cpu_instructions:work,upload_check:{status:"PASS"}} |
       if .kind=="cpu_profile_only" then . else
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
-        output_fingerprint:$fingerprint,check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
-        gpu:{n:30},counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
+        output_fingerprint:$fingerprint,check:{status:"PASS"},cpu_instructions:work,
+        counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
           readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0},cpu_fallbacks_observed:0,
         mesh:{insertions:(if $taskbar then 5 else 0 end),mesh_draws:(if $hover then 2 else 0 end),
           conversions:(if $hover then 1 else 0 end),uploads:0,
           retained_hits:(if $hover then 4 elif $taskbar then 5 else 0 end),cpu_rasterizations:0,
-          gpu_ms:null,gpu_timing:"included_in_frame_total",cpu_prepare_ms:timing,draw_submit_ms:timing,
           check:(if $taskbar then "PASS" else null end),
           first_frame:{mesh_draws:(if $taskbar then 6 else 0 end),
             conversions:(if $taskbar then 5 else 0 end),uploads:(if $taskbar then 5 else 0 end)}},
-        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0}} end) | .frames=30' \
+        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0,
+          instances:2,triangles:0,buffer_upload_bytes:96,copied_pixels:0,
+          quad_bbox_pixels:100000,dependency_pass_pixels:0,blur_working_pixels:0,blur_taps:0}} end)' \
       "$2/bench.json" > "$fixture/good.json"
     printf '%s\n' '{"renderer":"native acceptance contract fixture"}' > "$fixture/gpu.json"
-    cp "$fixture/good.json" "$fixture/bench.json"
-    native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
-        cat "$fixture/control.log" >&2; echo 'FAIL native acceptance positive fixture' >&2; exit 1;
+    jq --slurpfile gpu "$fixture/gpu.json" '
+      {schema:"rmgui-native-work/1",baseline_revision:"0000000000000000000000000000000000000000",
+       cpu_work,gpu:($gpu[0]|{renderer,vendor,version}),frames,warmup,
+       scenes:(.scenes | map(select(.kind=="showcase" or
+         (.name|startswith("synthetic/dense-text-translucent-windows@"))) |
+         {key:.name,value:{extent:[.width,.height,.dpr],native:.native.cpu_instructions,
+           raster:.cpu_raster.cpu_instructions,gpu:.native.steady_max}}) | from_entries)}
+    ' "$fixture/good.json" > "$fixture/baseline.json"
+    jq '(.scenes[]|select(.name=="showcase/ABOUT@1x")).native.steady_max.quad_bbox_pixels+=64' \
+      "$fixture/good.json" > "$fixture/bench.json"
+    native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1 || {
+        cat "$fixture/control.log" >&2; echo 'FAIL native acceptance without timings' >&2; exit 1;
     }
+    echo 'NATIVE_ACCEPT_CONTROL PASS no_elapsed_timings'
     jq '.scenes |= map(if .name=="showcase/Desktop-Environment-experience-drag-live@1x"
       then .native_retained[0].production_damage_rect=[1,1,2,3] |
         .native_retained[0].production_damage_pixels=6 else . end)' \
       "$fixture/good.json" > "$fixture/bench.json"
-    native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
+    native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance partial production probe fixture' >&2; exit 1;
     }
     echo 'NATIVE_ACCEPT_CONTROL PASS bounded_partial_production_probe'
@@ -374,11 +407,26 @@ if [ "${1:-}" = --self-test-native ]; then
       if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
       then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)' \
       "$fixture/good.json" > "$fixture/bench.json"
-    native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
+    native_evidence "$fixture" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance changed-frame positive fixture' >&2; exit 1;
     }
     echo 'NATIVE_ACCEPT_CONTROL PASS changed_frames_without_retained'
-    for control in refused refused_page capacity_page missing_page median p95 draws dense glyph software missing missing_glass timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first evidence_cpu_profile_pass evidence_cpu_profile_error evidence_cpu_profile_missing evidence_cpu_profile_reason evidence_cpu_profile_pixels evidence_missing_fill evidence_failed_fill evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary evidence_missing_animated evidence_static_animated evidence_bad_production_probe evidence_missing_production_probe evidence_production_probe_area evidence_changed_missing_fill evidence_changed_draws; do
+    if native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1; then
+        echo 'FAIL native acceptance accepted changed-frame diagnostics' >&2; exit 1
+    fi
+    echo 'NATIVE_ACCEPT_CONTROL PASS rejected=changed_frame_workload'
+    for control in refused refused_page capacity_page missing_page median p95 raster_instructions \
+        counter_samples counter_profile draws dense_gpu_work glyph software missing missing_glass \
+        fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh \
+        mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_first \
+        evidence_cpu_profile_pass evidence_cpu_profile_error evidence_cpu_profile_missing \
+        evidence_cpu_profile_reason evidence_cpu_profile_pixels evidence_missing_fill evidence_failed_fill \
+        evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region \
+        evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained \
+        evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary \
+        evidence_missing_animated evidence_static_animated evidence_bad_production_probe \
+        evidence_missing_production_probe evidence_production_probe_area evidence_changed_missing_fill \
+        evidence_changed_draws; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="evidence_cpu_profile_pass" or $control=="evidence_cpu_profile_error" then
@@ -395,15 +443,18 @@ if [ "${1:-}" = --self-test-native ]; then
               .native.status=(if $control=="refused_page" then "REFUSED" else "CAPACITY" end) else . end)
           elif $control=="missing_page" then
             .census.showcase_pages[-1] as $page | .scenes |= map(select(.name!=$page))
-          elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
-          elif $control=="p95" then .scenes |= map(.native.end_to_end.p95_ms=76)
+          elif $control=="median" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.cpu_instructions.median=106 else . end)
+          elif $control=="p95" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.cpu_instructions.p95=117 else . end)
+          elif $control=="raster_instructions" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .cpu_raster.cpu_instructions.p95=117 else . end)
+          elif $control=="counter_samples" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.cpu_instructions.n=29 else . end)
+          elif $control=="counter_profile" then .cpu_work.model="different CPU"
           elif $control=="draws" then .scenes |= map(.native.counters_steady.draws=100)
-          elif $control=="dense" then .scenes |= map(if (.name|startswith("synthetic/")) then .native.end_to_end.median_ms=19 else . end)
+          elif $control=="dense_gpu_work" then .scenes |= map(if .name=="synthetic/dense-text-translucent-windows@2x"
+            then .native.steady_max.quad_bbox_pixels+=65 else . end)
           elif $control=="glyph" then .scenes |= map(.native.counters_steady.glyph_upload_bytes=1)
           elif $control=="software" then .hardware_evidence=false
           elif $control=="missing" then .scenes |= map(select(.name!="showcase/BUTTON@1x"))
           elif $control=="missing_glass" then .scenes |= map(select(.name!="showcase/Desktop-Environment-experience-settings@2x"))
-          elif $control=="timer" then .scenes |= map(.native.gpu=null)
           elif $control=="fallback" then .scenes |= map(.native.counters_steady.cpu_fallbacks=1)
           elif $control=="pixels" then .scenes |= map(.native.check.status="FAIL")
           elif $control=="earlier_draw" then .scenes |= map(.native.steady_max.ui_draws=100)
@@ -416,9 +467,6 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="mesh_fallback" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.cpu_rasterizations=1 else . end)
           elif $control=="mesh_upload" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.uploads=1 else . end)
           elif $control=="mesh_check" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.check=null else . end)
-          elif $control=="mesh_prepare" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.cpu_prepare_ms.n=0 else . end)
-          elif $control=="mesh_submit" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.draw_submit_ms.n=0 else . end)
-          elif $control=="mesh_timing" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.gpu_timing="excluded" else . end)
           elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.first_frame.conversions=0 else . end)
           elif $control=="evidence_missing_fill" then .scenes |= map(select(.name!="synthetic/fill-solid@1x"))
           elif $control=="evidence_failed_fill" then .scenes |= map(if .name=="synthetic/fill-solid@1x" then .status="FAIL" else . end)
@@ -460,7 +508,7 @@ if [ "${1:-}" = --self-test-native ]; then
             then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)
           elif $control=="evidence_changed_draws" then .changed_frames=true | .scenes |= map(.native_retained=[])
           else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
-        if native_accept "$fixture" > "$fixture/control.log" 2>&1; then
+        if native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1; then
             echo "FAIL native acceptance accepted $control" >&2; exit 1
         fi
         case $control in evidence_*)
@@ -476,7 +524,7 @@ if [ "${1:-}" = --self-test-native ]; then
 fi
 if [ "${1:-}" = --native-accept ]; then
     [ "$#" -eq 2 ] || { echo 'usage: gpu_bench.sh --native-accept OUTDIR' >&2; exit 2; }
-    native_accept "$2"
+    native_accept "$2" "$work_baseline"
     exit
 fi
 [ "$#" -eq 1 ] || { echo 'usage: gpu_bench.sh BINARY' >&2; exit 2; }
@@ -531,5 +579,5 @@ sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
 sh tests/gpu_bench_contract.sh $allow --self-test "$out" "$out/bench.log"
 sh tests/gpu_bench.sh --self-test-native "$out"
 [ "$status" -eq 0 ] || echo "FAIL benchmark exit $status (see FAIL/ERROR scenes above)" >&2
-if [ "${RMGUI_BENCH_NATIVE_ACCEPT:-0}" = 1 ]; then native_accept "$out" || status=1; fi
+if [ "${RMGUI_BENCH_NATIVE_ACCEPT:-0}" = 1 ]; then native_accept "$out" "$work_baseline" || status=1; fi
 exit "$status"

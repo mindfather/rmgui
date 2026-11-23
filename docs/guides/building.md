@@ -35,10 +35,39 @@ for the standalone website.
 | `make check-gpu-sokol` / `check-gpu-sokol-gles3` / `check-gpu-sokol-webgl2` | the GPU compositor as a headless sokol host: exact fixtures, error codes, pass/state handoff, retained UI pages within 1 LSB of the CPU composite (WebGL2 needs chromium and emcc) |
 | `make check-gpu-sokol-native` | both shader variants with real sokol implementations: strict C11 compositor objects, D3D11 linked PE images (not executed), Metal compile-only (needs MinGW and osxcross) |
 | `make check-gpu-showcase` / `check-gpu-web` | both browser renderers' API and host-feature wiring, all-page differential pixels and receipts, Desktop Environment occlusion, idle pacing and WebGL2 fallback (SwiftShader WebGL2; needs chromium and emcc) |
-| `make check-gpu-bench` | EGL surfaceless CPU raster/upload and native GPU timings, counters, fingerprints and CPU parity checks for 102 scenes; the final seven `guibench/` scenes cover 400/4000 fractional opacity layers, 24/96 shadowed gradient cards, 24 overlapping shadowed text layers, four 4096-sample line series and 200 prepared image cells at 1280x800, 1x. Animation children use the square-cornered, corner-AA-free form because native rounded coverage and CPU binary rounded corners differ; positions, opacity and fractional offsets are unchanged. Layer/shadow scenes enable bounded native surface retention. Software GL requires `RMGUI_BENCH_ALLOW_SOFTWARE=1` and is not hardware performance evidence. |
+| `make check-gpu-bench` | EGL surfaceless native and CPU raster/upload output checks, retained-frame parity, retired CPU instructions, renderer work, and diagnostic timings. The seven `guibench/` scenes exercise large layer, shadow, chart, and prepared-image workloads. Software GL requires `RMGUI_BENCH_ALLOW_SOFTWARE=1` and is not hardware performance evidence. |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
 `check-showcase` by construction, except the `rmgui_gpu_*` and `rmgui_native_*`
 symbols: optional GPU modules have their own GPU/native gates. A header drifting from the
 staged set fails `check-native`.
+
+## Native release performance
+
+Run `repodev-testlab submit rmgui-desktop-native-accept REV` for the exact
+committed revision, or run `RMGUI_OWNED_SOURCE_FAST_PATH=1
+RMGUI_BENCH_NATIVE_ACCEPT=1 make check-gpu-bench` on the calibrated desktop.
+Rescore the resulting evidence with `sh tests/gpu_bench.sh --native-accept OUTDIR`.
+The Intel TestLab replay remains useful for correctness and profiling, but
+cannot substitute for the desktop work profile.
+
+The gate covers every showcase scene at 1× and 2× plus both dense-text
+scenes. `tests/gpu_bench_work_baseline.json` freezes a released comparator
+on one CPU/core, compiler, driver, and 30-frame / 5-warmup configuration.
+For each scene and each rendering path, the median and p95 userspace retired
+instructions may exceed the reference by at most 5%. The benchmark pins its
+submission thread and counts from frame update through submission, excluding
+blocking GPU completion, readback verification, kernel work and driver helper
+threads. Missing or multiplexed samples fail; wall time, GPU timer readings,
+and CPU frequency do not set the budget.
+
+Native renderer work may not exceed the reference peak for draw count,
+instances, triangles, buffer uploads, copy and blur counters, or dependency-pass
+pixel area. Clipped quad coverage has a 0.1% allowance capped at 64 device
+pixels for minor content changes such as version text. Overlap counts per draw;
+coverage measures submitted work, not hardware shader invocations. It cannot
+detect a more expensive shader that submits the same work. Pixel, retention,
+mesh, fallback, readback, and static-upload checks still apply. When recalibrating
+after a platform or scene change, measure a released comparator with the same
+instrumentation; do not derive the ceilings from the candidate under test.
