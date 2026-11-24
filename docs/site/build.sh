@@ -37,12 +37,23 @@ if [ "$1" = --preview ]; then
         fi
     done
 else
-    verify "$1" 01d12fbc17f88f8ea5708555dd28cd8987b250147affaf295eb477c27201704d
-    verify "$2" f7128cd6e23c51d18c8fcd55fcc54b22575455649028ebfdb93f139fbcb2c293
+    # The pinned release is release.env and release.sums; tools/pin-release.sh updates both.
+    . "$root/docs/site/release.env"
+    web_name=rmgui-$RMGUI_RELEASE_VERSION-showcase-web-$RMGUI_RELEASE_SHORT
+    wasm_name=rmgui-$RMGUI_RELEASE_VERSION-wasm-$RMGUI_RELEASE_SHORT
+    for name in "$web_name" "$wasm_name"; do
+        if ! awk -v f="$name.tar.gz" '$2 == f { found = 1 } END { exit !found }' \
+            "$root/docs/site/release.sums"; then
+            printf 'release.sums has no %s.tar.gz\n' "$name" >&2
+            exit 1
+        fi
+    done
+    verify "$1" "$(awk -v f="$web_name.tar.gz" '$2 == f { print $1 }' "$root/docs/site/release.sums")"
+    verify "$2" "$(awk -v f="$wasm_name.tar.gz" '$2 == f { print $1 }' "$root/docs/site/release.sums")"
     tar -xzf "$1" -C "$tmp"
     tar -xzf "$2" -C "$tmp"
-    showcase=$tmp/rmgui-0.13.0-showcase-web-9ee82bd855e7
-    wasm_package=$tmp/rmgui-0.13.0-wasm-9ee82bd855e7
+    showcase=$tmp/$web_name
+    wasm_package=$tmp/$wasm_name
 fi
 hud=$root/docs/examples/reward-hud
 fonts=$root/assets/fonts

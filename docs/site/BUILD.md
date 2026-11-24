@@ -4,16 +4,16 @@ The project site is static. Assemble a release copy with `sh`, `awk`, `make`,
 Doxygen, Python 3 with FontTools (`python3-fonttools` on Debian and Ubuntu), `tar`,
 `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
 Download these two archives from
-[the v0.13.0 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.13.0):
+[the v0.14.0 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.14.0):
 
-- `rmgui-0.13.0-showcase-web-9ee82bd855e7.tar.gz`, for the full showcase.
-- `rmgui-0.13.0-wasm-9ee82bd855e7.tar.gz`, for the specimens and Reward HUD.
+- `rmgui-0.14.0-showcase-web-f25dab8da9e4.tar.gz`, for the full showcase.
+- `rmgui-0.14.0-wasm-f25dab8da9e4.tar.gz`, for the specimens and Reward HUD.
 
 From the repository root, with the two archives in the current directory:
 
 ```sh
-sh docs/site/build.sh rmgui-0.13.0-showcase-web-9ee82bd855e7.tar.gz \
-  rmgui-0.13.0-wasm-9ee82bd855e7.tar.gz /tmp/rmgui-site
+sh docs/site/build.sh rmgui-0.14.0-showcase-web-f25dab8da9e4.tar.gz \
+  rmgui-0.14.0-wasm-f25dab8da9e4.tar.gz /tmp/rmgui-site
 ```
 
 The destination must not exist. The script generates the API reference from
@@ -124,8 +124,12 @@ The Reward HUD clip uses its own trace, not the showcase. See
 `docs/examples/reward-hud/README.md` (also in the site download) to build
 the example, regenerate the clip or reproduce an individual frame.
 
-For a new release, update the guide and contract content, Wasm and showcase
-archive pins, download links and demo page numbers against the new tag.
+After every release, pin the docs and the site to it so they follow the latest
+published version: run `sh tools/pin-release.sh vX.Y.Z` (it downloads the
+release's `SHA256SUMS`, rewrites the README, guides and site pages, and
+replaces `docs/site/release.env` and `docs/site/release.sums`), then update
+content and demo page numbers. `make docs` runs `tools/check-release-pins.sh`
+and fails when any pin disagrees with `release.env`.
 Do not commit Doxygen HTML, extracted packages or assembled site files.
 
 ## Build the typed-controls mixer

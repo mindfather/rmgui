@@ -1,7 +1,7 @@
 # Four small RMGui examples
 
 The host supplies an RGBA8 `fb`, device-pixel `box` and `clip`, and the
-inputs listed below. The snippets target v0.13.0. The rich-text image was
+inputs listed below. The snippets target v0.14.0. The rich-text image was
 captured with v0.13.0; the other images were captured with v0.11.2.
 [Set up the library](getting-started.md).
 
