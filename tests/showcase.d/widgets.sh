@@ -78,7 +78,7 @@ for widgets_symbol in \
     rmgui_toast_init rmgui_toast_enqueue rmgui_toast_dismiss rmgui_toast_arrange rmgui_toast_step rmgui_toast_rect \
     rmgui_toast_input rmgui_toast_paint rmgui_toast_paint_to rmgui_toast_style_register rmgui_a11y_from_toast \
     rmgui_richtext_style rmgui_richtext_layout rmgui_richtext_init rmgui_richtext_hit rmgui_richtext_select rmgui_richtext_copy \
-    rmgui_richtext_input rmgui_richtext_paint rmgui_richtext_paint_to rmgui_richtext_markdown rmgui_richtext_markdown_mapped \
+    rmgui_richtext_input rmgui_richtext_paint rmgui_richtext_paint_to rmgui_richtext_markdown rmgui_richtext_markdown_mapped rmgui_richtext_markdown_mapped_ex \
     rmgui_a11y_from_richtext rmgui_richtext_a11y_action; do
     grep -q "^rmgui-showcase: EXHIBIT name=$widgets_symbol pages=" "$out/widgets-all.txt" || fail "not visibly demonstrated: $widgets_symbol"
 done

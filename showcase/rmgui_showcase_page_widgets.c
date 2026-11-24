@@ -30,7 +30,10 @@ static const named_t vocabulary[]={
     NAMED(RMGUI_RICHTEXT_BOLD),NAMED(RMGUI_RICHTEXT_ITALIC),NAMED(RMGUI_RICHTEXT_MONO),
     NAMED(RMGUI_RICHTEXT_UNDERLINE),NAMED(RMGUI_RICHTEXT_STRIKE),NAMED(RMGUI_RICHTEXT_COLOR),
     NAMED(RMGUI_RICHTEXT_BACKGROUND),NAMED(RMGUI_RICHTEXT_LEFT),NAMED(RMGUI_RICHTEXT_CENTER),
-    NAMED(RMGUI_RICHTEXT_RIGHT),NAMED(RMGUI_RICHTEXT_COPY)
+    NAMED(RMGUI_RICHTEXT_RIGHT),NAMED(RMGUI_RICHTEXT_COPY),
+    NAMED(RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS),NAMED(RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES),
+    NAMED(RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS),NAMED(RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT),
+    NAMED(RMGUI_RICHTEXT_MARKDOWN_FLAGS)
 };
 static struct {
     rmgui_combo_view_t combo;
@@ -56,7 +59,7 @@ static struct {
     rmgui_richtext_paragraph_t paragraphs[128];
     rmgui_richtext_line_t lines[256];
     rmgui_richtext_markdown_t markdown;
-    size_t markdown_runs;
+    size_t markdown_runs, compat_runs;
     rmgui_richtext_layout_t rich_layout;
     rmgui_font_t bold, italic, mono;
     rmgui_layer_t preview;
@@ -80,6 +83,10 @@ static struct {
     unsigned font_generation, rich_mode, toast_keyboard, sample_requested;
 } widgets;
 static rmgui_richtext_markdown_run_t markdown_runs[sizeof widgets.source-1];
+static char compat_text[sizeof widgets.plain*3];
+static rmgui_richtext_span_t compat_spans[256];
+static rmgui_richtext_paragraph_t compat_paragraphs[128];
+static rmgui_richtext_markdown_run_t compat_map[sizeof widgets.source-1];
 
 static int clipboard_set(void *user, const char *text, size_t bytes)
 {
@@ -193,6 +200,15 @@ static int parse(void)
         widgets.markdown_runs=map.count;
     } else if (SHOW(rmgui_richtext_markdown)(widgets.editor.text,widgets.editor.length,
                                             body_px(),&widgets.markdown)!=0) return -1;
+    {
+        const rmgui_richtext_markdown_options_t compat={RMGUI_RICHTEXT_MARKDOWN_FLAGS,3};
+        rmgui_richtext_markdown_t out={.text=compat_text,.text_capacity=sizeof compat_text,
+            .spans=compat_spans,.span_capacity=sizeof compat_spans/sizeof *compat_spans,
+            .paragraphs=compat_paragraphs,.paragraph_capacity=sizeof compat_paragraphs/sizeof *compat_paragraphs};
+        rmgui_richtext_markdown_map_t map={.runs=compat_map,.capacity=sizeof compat_map/sizeof *compat_map};
+        widgets.compat_runs=SHOW(rmgui_richtext_markdown_mapped_ex)(widgets.editor.text,widgets.editor.length,
+            body_px(),&compat,&out,&map)==0?map.count:0;
+    }
     for (size_t i=0;i<widgets.markdown.document.span_count;++i) {
         rmgui_richtext_span_t *span=widgets.spans+i;
         if (span->length==3 && !memcmp(widgets.plain+span->start,"\xef\xbf\xbc",3)) {
@@ -698,10 +714,10 @@ static int hotspots(void)
         rich_layout(content(node_rect(widgets.nodes[HELP])).w)!=0) return -1;
     const rmgui_combo_t *combo=&widgets.combo.state;
     rmgui_color_t rgba=widgets.colour.state.rgba;
-    (void)snprintf(state,sizeof state,"matches=%zu selected=%zu date=%d range=%d colour=#%02x%02x%02x%02x queue=%zu link=%d clipboard=%zu rc=%d help=%zu map=%zu draft=%.64s",
+    (void)snprintf(state,sizeof state,"matches=%zu selected=%zu date=%d range=%d colour=#%02x%02x%02x%02x queue=%zu link=%d clipboard=%zu rc=%d help=%zu map=%zu compat=%zu draft=%.64s",
         combo->match_count,combo->selected,widgets.date.focus,widgets.date.pending,rgba.r,rgba.g,rgba.b,rgba.a,
         widgets.toast.count,widgets.last_link,widgets.clipboard_length,widgets.rc,widgets.markdown.document.length,
-        widgets.markdown_runs,combo->field.text);
+        widgets.markdown_runs,widgets.compat_runs,combo->field.text);
     if (push_hotspot("widgets-state",state,g.page,node_rect(widgets.nodes[COMBO]))!=0) return -1;
     for (int i=0;i<6;++i) {
         rmgui_rect_t rect=node_rect(widgets.nodes[i]);
