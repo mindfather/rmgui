@@ -226,6 +226,43 @@ Native layer shadows and glows support only uniform corner radii.
 Asymmetric radii are explicitly refused through the native renderer's
 existing fallback contract; CPU rendering fully supports them.
 
+One native frame, in the order the contract requires (sizes and error handling
+are the host's):
+
+```c
+/* Once, outside any pass, after sg_setup. Every capacity must be positive:
+   storage.{instances,resources,upload_bytes,atlas_width,atlas_height,glyphs,
+   resource_width,resource_height} and vertices, indices, parameters, runs,
+   passes, dependencies. Pools and the rest default to zero. */
+rmgui_native_desc_t desc = { /* capacities */ };
+rmgui_native_t *native = NULL;
+if (rmgui_native_create(&native, &desc) != RMGUI_NATIVE_OK) { /* refused */ }
+
+/* Each frame: record with the usual painters, then seal. */
+rmgui_draw_stream_t stream = { /* caller-owned command, payload, resource storage */ };
+rmgui_target_t target = rmgui_target_record(&stream, width, height);
+/* ... paint into &target ... */
+if (rmgui_target_finish(&stream) != RMGUI_TARGET_OK) { /* inspect stream.status */ }
+
+/* Outside any pass: validates everything, then uploads and renders offscreen
+   work itself. transparent_initial permits a stream that never reads the
+   destination to omit the initial image. */
+rmgui_native_prepare_desc_t frame = {
+    .width = width, .height = height, .transparent_initial = 1 };
+if (rmgui_native_prepare(native, &stream, &frame) != RMGUI_NATIVE_OK) {
+    /* rmgui_native_status(native) names the opcode and the exhausted capacity */
+}
+
+/* Inside the host's RGBA8, single-sample, no-depth pass: draws only. */
+sg_begin_pass(&host_pass);
+rmgui_native_result_t drawn = rmgui_native_consume(native);
+sg_end_pass();
+sg_commit();   /* before the next prepare */
+
+/* Before sg_shutdown, outside any pass. */
+rmgui_native_release(native);
+```
+
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
 `rmgui_fb_t`; the backend uploads dirty rectangles of that framebuffer into a

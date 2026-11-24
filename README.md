@@ -3,7 +3,7 @@
 Retained UI for games and interactive media, in C11. Build layouts that
 stay put, animate the parts that should move, and keep your own game loop.
 
-[Download v0.14.0](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.14.0)
+[Download v0.14.1](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.14.1)
 · [Quick start](docs/guides/getting-started.md)
 · [Examples](docs/guides/first-examples.md)
 · [Documentation](docs/index.md)
