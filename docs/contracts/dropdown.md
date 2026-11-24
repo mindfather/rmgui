@@ -83,7 +83,12 @@ Paints the closed row into `rect`: its face, `label` in `font` cut with
 and an antialiased downward chevron centered in that slot. The chevron
 scales with the available slot, uses `rs->chevron`, and is clipped to the
 slot and caller clip. The built-in Lion face centers the chevron in its
-authored trailing well, at the same size unless the well is narrower. Label
+authored trailing well, at the same size unless the well is narrower, and
+draws it in the ink that reads best on that well's art: the scheme's text or
+background role chosen by contrast against the well, as a label is chosen
+against the face, with `rs->chevron` kept when it already reads at least as
+well, or when the ink is invisible. Faces without a well use `rs->chevron`.
+Label
 ink cannot enter either the reserved slot or the well. No pixel outside the
 intersection of `rect` and `clip` is written. NULL `fb` or `rs` paints nothing;
 a NULL label paints as empty and a NULL font paints no label.

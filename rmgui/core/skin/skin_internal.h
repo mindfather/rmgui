@@ -25,6 +25,11 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states);
 
+/* The chevron ink over the bound dropdown face's trailing well: the label-ink
+ * choice applied to the well's own art, with resolved `chevron` as the
+ * fallback and for invisible ink. Faces without a well keep `chevron`. */
+rmgui_color_t rmgui__skin_dropdown_well_ink(const rmgui_style_resolved_t *rs);
+
 /* Return an opaque nine-patch center in dst, or empty when opacity cannot
  * be guaranteed. Transparent borders are excluded. */
 rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,

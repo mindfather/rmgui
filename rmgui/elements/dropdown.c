@@ -548,7 +548,8 @@ void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                 content.w, rmgui_rect_intersect(bound, content),
                 rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_DROPDOWN,
                                       RMGUI_SKIN_PART_FACE, rs->states));
-    paint_chevron(fb, slot, width, bound, rs->chevron);
+    paint_chevron(fb, slot, width, bound,
+                  well > 0 ? rmgui__skin_dropdown_well_ink(rs) : rs->chevron);
 }
 
 void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,

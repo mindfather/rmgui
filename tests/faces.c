@@ -23,6 +23,7 @@
 #include "rmgui/font.h"
 #include "rmgui/skin_builtin.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1479,6 +1480,64 @@ static void check_lion_dropdown_well(rmgui_fb_t *fb, uint8_t *before)
     }
 }
 
+static double dropdown_luminance(const uint8_t *p)
+{
+    double sum = 0, weight[3] = {0.2126, 0.7152, 0.0722};
+    for (int i = 0; i < 3; ++i) {
+        double v = p[i] / 255.0;
+        sum += weight[i] * (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+/* The closed chevron is ink on the skin's own well: every built-in scheme paired
+ * with Lion keeps it at least 3:1 against that well, at the tiers and scales a
+ * display uses, instead of inheriting the accent the well is tinted from. */
+static void check_lion_dropdown_chevron_contrast(rmgui_fb_t *fb, uint8_t *before)
+{
+    const struct { int tier, scale; } cases[] = {{100, 100}, {100, 125}, {125, 125}, {150, 150}};
+    for (int scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+        rmgui_style_snapshot_t theme = *rmgui_style_builtin();
+        EXPECT(rmgui_style_scheme_apply(&theme, (rmgui_style_scheme_t)scheme) == 0,
+               "apply scheme %d", scheme);
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            rmgui_skin_builtin_t *lion = rmgui_skin_builtin_create_scaled(
+                "lion", &theme, cases[i].tier, NULL, 0);
+            rmgui_style_resolved_t rs;
+            rmgui_rect_t row = {15, 10, 124, 38};
+            if (!lion || rmgui_style_resolve_with_skins(&theme, rmgui_skin_builtin_binding(lion),
+                    RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, 14,
+                    cases[i].scale, &rs) != 0) {
+                EXPECT(0, "Lion dropdown resolve for scheme %d at %d%%", scheme, cases[i].scale);
+                rmgui_skin_builtin_destroy(lion);
+                continue;
+            }
+            rmgui_color_t chevron = rs.chevron;
+            rs.chevron.a = 0;
+            blank(fb);
+            rmgui_dropdown_paint(fb, NULL, &rs, row, row, NULL);
+            snapshot(fb, before);
+            rs.chevron = chevron;
+            blank(fb);
+            rmgui_dropdown_paint(fb, NULL, &rs, row, row, NULL);
+            double best = 1;
+            for (int y = row.y; y < row.y + row.h; ++y)
+                for (int x = row.x; x < row.x + row.w; ++x) {
+                    const uint8_t *after = dropdown_pixel(fb, x, y);
+                    const uint8_t *under = before + (after - fb->pixels);
+                    if (memcmp(after, under, RMGUI_FB_BYTES_PER_PIXEL) == 0)
+                        continue;
+                    double a = dropdown_luminance(after), b = dropdown_luminance(under);
+                    double c = (a > b ? a + 0.05 : b + 0.05) / (a > b ? b + 0.05 : a + 0.05);
+                    if (c > best) best = c;
+                }
+            EXPECT(best >= 3.0, "Lion dropdown chevron, scheme %s at %d%%: contrast %.2f < 3",
+                   rmgui_style_scheme_name((rmgui_style_scheme_t)scheme), cases[i].scale, best);
+            rmgui_skin_builtin_destroy(lion);
+        }
+    }
+}
+
 static void check_dropdown_label(rmgui_fb_t *fb, uint8_t *before)
 {
     rmgui_style_resolved_t rs;
@@ -1723,6 +1782,7 @@ int main(int argc, char **argv)
     check_dropdown_outside_press();
     check_dropdown_chevron(&fb, before);
     check_lion_dropdown_well(&fb, before);
+    check_lion_dropdown_chevron_contrast(&fb, before);
     check_dropdown_label(&fb, before);
     check_tab_home_end();
     check_tab_disabled_mid_press();

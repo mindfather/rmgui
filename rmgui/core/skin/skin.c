@@ -1317,9 +1317,9 @@ static rmgui_color_t surface_ink(const rmgui_style_resolved_t *rs,
     return ink_contrast(ink, face) > ink_contrast(rs->text, face) ? ink : rs->text;
 }
 
-rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
+static rmgui_color_t skin_ink(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
-    rmgui_style_states_t states)
+    rmgui_style_states_t states, int well)
 {
     const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
@@ -1333,7 +1333,7 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     int index = 0;
     const rmgui_recipe_t *recipe = rmgui__recipe_find(rs->recipes,
         (unsigned)target, (unsigned)part, states);
-    if (recipe != NULL) {
+    if (!well && recipe != NULL) {
         rmgui_style_resolved_t selected = *rs;
         selected.states = states;
         return rmgui__recipe_ink(recipe, &selected);
@@ -1347,9 +1347,17 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     if (skin->mode == RMGUI_SKIN_NINE_PATCH) {
         if (skin->skip_center || skin->left + skin->right >= source.w ||
             skin->top + skin->bottom >= source.h) return rs->text;
-        source.x += skin->left; source.y += skin->top;
-        source.w -= skin->left + skin->right;
+        source.y += skin->top;
         source.h -= skin->top + skin->bottom;
+        if (well) {
+            source.x += source.w - skin->right;
+            source.w = skin->right;
+        } else {
+            source.x += skin->left;
+            source.w -= skin->left + skin->right;
+        }
+    } else if (well) {
+        return rs->text;
     }
     surface.fill = source;
     memset(&key, 0, sizeof key);
@@ -1385,6 +1393,25 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
         cache->inks[index].age = cache->clock;
     }
     return color;
+}
+
+rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part,
+    rmgui_style_states_t states)
+{
+    return skin_ink(rs, target, part, states, 0);
+}
+
+rmgui_color_t rmgui__skin_dropdown_well_ink(const rmgui_style_resolved_t *rs)
+{
+    rmgui_style_resolved_t view = *rs;
+    rmgui_color_t ink;
+    view.text = rs->chevron;
+    ink = skin_ink(&view, RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE,
+                   rs->states, 1);
+    if (ink.r != rs->chevron.r || ink.g != rs->chevron.g || ink.b != rs->chevron.b)
+        ink.a = rs->chevron.a;
+    return ink;
 }
 
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
