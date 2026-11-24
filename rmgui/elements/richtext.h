@@ -148,4 +148,19 @@ typedef struct {
  * All buffers must be disjoint. On failure, neither output is modified. */
 int rmgui_richtext_markdown_mapped(const char *source, size_t length, int base_px,
     rmgui_richtext_markdown_t *out, rmgui_richtext_markdown_map_t *map);
+
+#define RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS 1u
+#define RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES 2u
+#define RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS 4u
+#define RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT 8u
+#define RMGUI_RICHTEXT_MARKDOWN_FLAGS 15u
+
+typedef struct {
+    unsigned flags;
+    int max_heading;
+} rmgui_richtext_markdown_options_t;
+
+int rmgui_richtext_markdown_mapped_ex(const char *source, size_t length, int base_px,
+    const rmgui_richtext_markdown_options_t *options,
+    rmgui_richtext_markdown_t *out, rmgui_richtext_markdown_map_t *map);
 #endif

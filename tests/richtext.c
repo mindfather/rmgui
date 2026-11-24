@@ -178,11 +178,132 @@ static void painting(void)
         s.scroll_y=26;hooks=0;rmgui_richtext_paint(&fb,&s,(rmgui_rect_t){0,0,100,24},(rmgui_rect_t){0,0,100,24},inline_paint,&hooks);CHECK(hooks==1);hash(pixels,sizeof pixels);
     }
 }
+static char xt[512];static rmgui_richtext_span_t xs[64];static rmgui_richtext_paragraph_t xp[32];static rmgui_richtext_markdown_run_t xr[256];
+static rmgui_richtext_markdown_t xm;static rmgui_richtext_markdown_map_t xmap;
+static int mdx(const char *src,const rmgui_richtext_markdown_options_t *o)
+{
+    xm=(rmgui_richtext_markdown_t){.text=xt,.text_capacity=sizeof xt,.spans=xs,.span_capacity=64,.paragraphs=xp,.paragraph_capacity=32};
+    xmap=(rmgui_richtext_markdown_map_t){.runs=xr,.capacity=256};
+    return rmgui_richtext_markdown_mapped_ex(src,strlen(src),16,o,&xm,&xmap);
+}
+/* Runs cover the source in order; visible runs are verbatim at their display_start;
+ * hidden runs add no display bytes; display bytes never overlap or run backwards. */
+static void map_invariants(const char *src)
+{
+    size_t source=0,display=0;
+    for(size_t i=0;i<xmap.count;i++){
+        CHECK(xr[i].source_start==source&&xr[i].display_start>=display);
+        if(xr[i].display_length){
+            CHECK(xr[i].display_length==xr[i].source_length);
+            CHECK(!memcmp(xt+xr[i].display_start,src+source,xr[i].source_length));
+        }
+        source+=xr[i].source_length;display=xr[i].display_start+xr[i].display_length;
+    }
+    CHECK(source==strlen(src)&&display<=xm.document.length);
+}
+/* Display byte of visible source byte p, or SIZE_MAX when hidden. */
+static size_t project(size_t p)
+{
+    for(size_t i=0;i<xmap.count;i++)
+        if(p>=xr[i].source_start&&p<xr[i].source_start+xr[i].source_length)
+            return xr[i].display_length?xr[i].display_start+(p-xr[i].source_start):SIZE_MAX;
+    return SIZE_MAX;
+}
+static size_t links_of(const char **target,size_t *length,unsigned *flags)
+{
+    size_t n=0;
+    for(size_t i=0;i<xm.document.span_count;i++)if(xs[i].link_id){
+        if(!n){*target=xs[i].link_target;*length=xs[i].link_length;*flags=xs[i].flags;}
+        n++;
+    }
+    return n;
+}
+static void parser_options(void)
+{
+    const rmgui_richtext_markdown_options_t all={RMGUI_RICHTEXT_MARKDOWN_FLAGS,3};
+    const rmgui_richtext_markdown_options_t strict={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS,0};
+    const rmgui_richtext_markdown_options_t labels={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS|RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES,0};
+    const char fixture[]="# **\xc3\x89** *\xc3\xa9* `\xf0\x9f\x98\x80` [**Go**](https://invalid/a(b))\n## second\n### third\n- item\n* next";
+    const char *target=NULL;size_t length=0,at;unsigned flags=0;
+
+    CHECK(!mdx(fixture,&all));map_invariants(fixture);
+    CHECK(!strcmp(xt,"\xc3\x89 \xc3\xa9 \xf0\x9f\x98\x80 Go\nsecond\nthird\n\xe2\x80\xa2 item\n\xe2\x80\xa2 next"));
+    CHECK(xm.document.paragraph_count==5&&xs[0].font_px==28);
+    for(size_t i=0;i<5;i++)CHECK(!xp[i].bullet);
+    CHECK(links_of(&target,&length,&flags)==1&&length==20&&!memcmp(target,"https://invalid/a(b)",20));
+    CHECK(flags==(RMGUI_RICHTEXT_BOLD|RMGUI_RICHTEXT_UNDERLINE));
+    at=(size_t)(strstr(fixture,"- item")-fixture)+2;
+    CHECK(project(at)!=SIZE_MAX&&!strncmp(xt+project(at),"item",4)&&project(at)==(size_t)(strstr(xt,"item")-xt));
+    at=(size_t)(strstr(fixture,"* next")-fixture)+2;
+    CHECK(project(at)==(size_t)(strstr(xt,"next")-xt));
+    at=(size_t)(strstr(fixture,"invalid")-fixture);
+    CHECK(project(at)==SIZE_MAX);
+
+    CHECK(!mdx("[x](a b)",&strict)&&!strcmp(xt,"[x](a b)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x](a b)",NULL)&&!strcmp(xt,"x")&&links_of(&target,&length,&flags)==1&&length==3);
+    CHECK(!mdx("[x](a(b))",&strict)&&!strcmp(xt,"x")&&links_of(&target,&length,&flags)==1&&length==4&&!memcmp(target,"a(b)",4));
+    CHECK(!mdx("[x](a(b))",NULL)&&!strcmp(xt,"x)")&&links_of(&target,&length,&flags)==1&&length==3);
+    CHECK(!mdx("[x](a\\)b)",&strict)&&!strcmp(xt,"x")&&links_of(&target,&length,&flags)==1&&length==4&&!memcmp(target,"a\\)b",4));
+    CHECK(!mdx("[x](a(b)",&strict)&&!strcmp(xt,"[x](a(b)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x]()",&strict)&&!strcmp(xt,"[x]()")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[](x)",&strict)&&!strcmp(xt,"[](x)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x](a\\ b)",&strict)&&!strcmp(xt,"[x](a b)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x](a\tb)",&strict)&&!strcmp(xt,"[x](a\tb)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x](a\rb)",&strict)&&!strcmp(xt,"[x](a\rb)")&&!links_of(&target,&length,&flags));
+    CHECK(!mdx("[x](a)[y](b)",&strict)&&!strcmp(xt,"xy")&&links_of(&target,&length,&flags)==2);
+
+    CHECK(!mdx("\xc3\xa9 [**@mE#1**](@Me#1)",&strict)&&!strcmp(xt,"\xc3\xa9 **@mE#1**"));
+    CHECK(project(6)==5);map_invariants("\xc3\xa9 [**@mE#1**](@Me#1)");
+    CHECK(!mdx("\xc3\xa9 [**@mE#1**](@Me#1)",&labels)&&!strcmp(xt,"\xc3\xa9 @mE#1"));
+    CHECK(project(6)==3&&project(10)==7&&project(11)==SIZE_MAX);map_invariants("\xc3\xa9 [**@mE#1**](@Me#1)");
+    CHECK(links_of(&target,&length,&flags)==1&&length==5&&!memcmp(target,"@Me#1",5)&&flags==(RMGUI_RICHTEXT_BOLD|RMGUI_RICHTEXT_UNDERLINE));
+    CHECK(!mdx("[a *b* \\[c](u)[[d](v)",&labels)&&!strcmp(xt,"a b [c[d"));
+    {size_t n=0;for(size_t i=0;i<xm.document.span_count;i++)if(xs[i].link_id)n++;CHECK(n>=2);}
+    CHECK(!mdx("[**x](y)",&labels)&&!strcmp(xt,"**x")&&links_of(&target,&length,&flags)==1&&flags==RMGUI_RICHTEXT_UNDERLINE);
+
+    CHECK(!mdx("#### x",&all)&&!strcmp(xt,"#### x")&&xs[0].font_px==16);
+    CHECK(!mdx("### x",&all)&&!strcmp(xt,"x")&&xs[0].font_px==24);
+    CHECK(!mdx("#### x",NULL)&&!strcmp(xt,"x")&&xs[0].font_px==22);
+    CHECK(!mdx("# ",&all)&&!strcmp(xt,"# "));
+    CHECK(!mdx("# ",NULL)&&!xm.document.length);
+    CHECK(!mdx("#x",&all)&&!strcmp(xt,"#x"));
+
+    CHECK(!mdx("- a\n* b\n-c\n- ",&(rmgui_richtext_markdown_options_t){RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS,0}));
+    CHECK(!strcmp(xt,"\xe2\x80\xa2 a\n\xe2\x80\xa2 b\n-c\n\xe2\x80\xa2 "));
+    CHECK(project(2)==4&&project(6)==(size_t)(strstr(xt,"b")-xt)&&project(12)==SIZE_MAX);
+    map_invariants("- a\n* b\n-c\n- ");
+    for(size_t i=0;i<xm.document.paragraph_count;i++)CHECK(!xp[i].bullet);
+    CHECK(!mdx("- a",NULL)&&!strcmp(xt,"a")&&xp[0].bullet);
+
+    {
+        const char sample[]="# **h** *i* `m` [a](b c)\n- x\n[d](e(f))";
+        char text[256],base_text[256];rmgui_richtext_span_t s[32],base_spans[32];rmgui_richtext_paragraph_t p[8],base_paras[8];
+        rmgui_richtext_markdown_run_t runs[64],base_runs[64];
+        rmgui_richtext_markdown_t m={.text=text,.text_capacity=sizeof text,.spans=s,.span_capacity=32,.paragraphs=p,.paragraph_capacity=8};
+        rmgui_richtext_markdown_t bm={.text=base_text,.text_capacity=sizeof base_text,.spans=base_spans,.span_capacity=32,.paragraphs=base_paras,.paragraph_capacity=8};
+        rmgui_richtext_markdown_map_t map={runs,64,0},bmap={base_runs,64,0};
+        const rmgui_richtext_markdown_options_t zero={0,0};
+        CHECK(!rmgui_richtext_markdown_mapped(sample,strlen(sample),16,&bm,&bmap));
+        CHECK(!rmgui_richtext_markdown_mapped_ex(sample,strlen(sample),16,&zero,&m,&map));
+        CHECK(m.document.length==bm.document.length&&!strcmp(text,base_text));
+        CHECK(m.document.span_count==bm.document.span_count&&!memcmp(s,base_spans,m.document.span_count*sizeof *s));
+        CHECK(m.document.paragraph_count==bm.document.paragraph_count&&!memcmp(p,base_paras,m.document.paragraph_count*sizeof *p));
+        CHECK(map.count==bmap.count&&!memcmp(runs,base_runs,map.count*sizeof *runs));
+    }
+
+    {
+        rmgui_richtext_markdown_options_t bad[3]={{16u,0},{0,7},{0,-1}};
+        for(size_t i=0;i<3;i++){CHECK(mdx("# a",&bad[i])==-1);}
+        CHECK(mdx("# a",&(rmgui_richtext_markdown_options_t){0,1})==0);
+        xm.text_capacity=3;xmap.capacity=256;
+        CHECK(rmgui_richtext_markdown_mapped_ex("- ab",4,16,&(rmgui_richtext_markdown_options_t){RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS,0},&xm,&xmap)==-1);
+    }
+}
 int main(int argc,char **argv)
 {
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
-    parser();parser_map();styling();layout_input();painting();
+    parser();parser_map();parser_options();styling();layout_input();painting();
     if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;

@@ -129,3 +129,69 @@ layout decoration, not a display byte.
 To highlight a source range, intersect it with the visible runs and project
 only those intersections. In `[a](https://host/b)b`, the `b` inside the
 destination is hidden and the final `b` maps to byte 1 of `ab`.
+
+## `rmgui_richtext_markdown_options_t`
+
+Opt-in grammar for `rmgui_richtext_markdown_mapped_ex`. A zero value, or a NULL
+pointer, is exactly the default grammar of `rmgui_richtext_markdown_mapped`;
+nothing here changes that default. `flags` holds only the
+`RMGUI_RICHTEXT_MARKDOWN_*` bits below; any other bit refuses. The flags are
+independent and may be combined.
+
+## `rmgui_richtext_markdown_options_t.max_heading`
+
+The deepest heading level, 1 to 6; zero means 6. A line whose `#` run is longer
+than this, or whose `#` run is not followed by one ASCII space, is ordinary
+text and keeps its `#` bytes. A value outside 0 to 6 refuses.
+
+## `RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS`
+
+Strict link candidates. The label and the destination must each be nonempty.
+The destination ends at the first `)` that balances the opening `(`: a `(`
+inside it opens a level, a backslash-escaped parenthesis does not count, and
+the escaped byte stays in the target. Any byte of ASCII 32 or below in the
+destination, escaped or not, rejects the candidate, and a carriage return ends
+the candidate before it can close. A rejected candidate is literal text: the
+`[` is kept as an ordinary byte and scanning continues after it, so nothing of
+the label syntax is hidden. The link target is the borrowed source bytes
+between the opening and balancing parentheses.
+
+## `RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES`
+
+Emphasis, bold, mono and backslash escapes are recognized inside a valid link
+label, with the same delimiter rules as elsewhere, confined to the label. Each
+styled piece carries the link id and target of its link and keeps its style
+flags together with RMGUI_RICHTEXT_UNDERLINE. A `[` inside a label is
+literal: links never nest. Delimiters and escapes are hidden runs in the map.
+Without this flag the label is emitted verbatim as one underlined span.
+
+## `RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS`
+
+A line that starts with `- ` or `* ` emits the four bytes U+2022 followed by
+one ASCII space into the display text, with no paragraph bullet decoration
+(`bullet` stays zero and no indent column is reserved), so layout, search,
+selection and copy all see the same bytes. The two source marker bytes are a
+hidden run; the four generated display bytes belong to no run and sit between
+that hidden run's `display_start` and the `display_start` of the next run, so
+every later visible run maps by its own `display_start`.
+
+## `RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT`
+
+A heading needs text after its marker and ASCII space: `#` or `# ` alone on
+a line stays literal. Without the flag such a line hides its marker.
+
+## `RMGUI_RICHTEXT_MARKDOWN_FLAGS`
+
+All defined `RMGUI_RICHTEXT_MARKDOWN_*` flag bits.
+
+## `rmgui_richtext_markdown_mapped_ex`
+
+Like `rmgui_richtext_markdown_mapped`, parsed with `options` (NULL is the
+default grammar). All inputs, outputs and the refusal contract are those of
+`rmgui_richtext_markdown_mapped`, and invalid options refuse before any output
+is written. Escapes, UTF-8 validation, the nonempty and no-leading-or-trailing
+space delimiter rules, one-based link ids and the source map invariants (runs
+cover the source in order, with no gaps or overlap; visible runs are verbatim;
+hidden runs have zero display length) are unchanged. Hidden delimiters and
+destinations never reach the display text, so selection and copy cannot expose
+them.
