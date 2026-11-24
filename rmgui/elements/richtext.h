@@ -153,7 +153,9 @@ int rmgui_richtext_markdown_mapped(const char *source, size_t length, int base_p
 #define RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES 2u
 #define RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS 4u
 #define RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT 8u
-#define RMGUI_RICHTEXT_MARKDOWN_FLAGS 15u
+#define RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE 16u
+#define RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT 32u
+#define RMGUI_RICHTEXT_MARKDOWN_FLAGS 63u
 
 typedef struct {
     unsigned flags;

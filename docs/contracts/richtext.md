@@ -177,8 +177,63 @@ every later visible run maps by its own `display_start`.
 
 ## `RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT`
 
-A heading needs text after its marker and ASCII space: `#` or `# ` alone on
-a line stays literal. Without the flag such a line hides its marker.
+A heading needs at least one byte after its marker and ASCII space: `#` alone
+or `# ` alone on a line stays literal. Without the flag such a line hides its
+marker.
+
+## `RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT`
+
+A heading marker or a bullet marker (`- ` or `* `) needs at least one byte after
+its ASCII space that is not a carriage return or line feed. `- `, `* ` before
+a line feed, `# ` and `# ` before a carriage return stay literal, while `-  `
+(one more space) is a bullet whose text is one space. It applies to layout and
+literal bullets and to headings, with or without HEADING_TEXT. A heading's size
+applies up to the first carriage return on its line; the rest of the line,
+carriage return included, is parsed as ordinary text at the base size.
+
+## `RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE`
+
+The inline grammar of the Automugen Chat message module, replacing the default
+inline rules; STRICT_LINKS and LABEL_STYLES then have no further effect. Block
+rules (headings, bullets) are unchanged and come from the other flags. Inline
+scans work within one line and never cross a carriage return; a link label is
+its own scope.
+
+- Escapes. A backslash escapes exactly these nine ASCII bytes and nothing else:
+  `*`, `` ` ``, `[`, `]`, `\`, `#`, `-`, `(` and `)`. Before any other byte,
+  including a space, an underscore or a non-ASCII byte, it is an ordinary byte.
+- Code. A backtick run of exactly one byte that has another single-byte
+  backtick run later on the line delimits code: the content is opaque (no
+  escapes, emphasis or links) and carries RMGUI_RICHTEXT_MONO. A run of two or
+  more backticks, or a single backtick with no partner, is literal, and runs
+  are never split.
+- Emphasis. A run of one to three stars is bold (two), italic (one) or both
+  (three); a run of four or more is literal. A run first closes open frames from
+  the innermost while the run covers each frame, but only when the byte before
+  it is neither absent nor of ASCII 32 or below. Any leftover opens a frame when
+  the next byte exists, is above ASCII 32 and the leftover shares no style bit
+  with an open frame; otherwise the leftover stars are literal. A frame that
+  nothing closes on the line (or in its label) is literal: its stars stay in the
+  display text and its content is unstyled, while pieces closed inside it keep
+  their styles. Frames nest, so `***é***`, `**a *b***` and `**`x`**` carry the
+  union of their styles. Punctuation has no special effect.
+- Links. A `[` outside a label looks for the first unescaped `]` on the line
+  that is not inside a code fence. With none, the `[` is an ordinary byte. If
+  the next byte is not `(`, the bytes from `[` through that `]` are emitted
+  verbatim, with no styling and nothing hidden, and parsing resumes after them.
+  Otherwise the destination is scanned to the `)` that balances the `(`; only
+  the nine escapable bytes can be escaped, a byte of ASCII 32 or below makes the
+  candidate invalid but the scan goes on, and a carriage return, line feed or
+  the end of the text ends the scan before that byte. A nonempty label with a
+  valid nonempty destination is a link; the target is the borrowed source bytes
+  between the parentheses. Every other candidate is emitted verbatim from `[` to
+  where the scan stopped, just past the `)` or before the byte that ended it.
+  Inside a label an unescaped `[` is ordinary text, and the label's emphasis,
+  code and escapes are scoped to the label. Link pieces keep their style flags
+  and RMGUI_RICHTEXT_UNDERLINE, carry the link id and target, and take the
+  styles of the frames around the link.
+
+Delimiters, escapes and link syntax are hidden runs in the map.
 
 ## `RMGUI_RICHTEXT_MARKDOWN_FLAGS`
 

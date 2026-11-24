@@ -180,6 +180,7 @@ static void painting(void)
 }
 static char xt[512];static rmgui_richtext_span_t xs[64];static rmgui_richtext_paragraph_t xp[32];static rmgui_richtext_markdown_run_t xr[256];
 static rmgui_richtext_markdown_t xm;static rmgui_richtext_markdown_map_t xmap;
+#include "richtext_chat_vectors.h"
 static int mdx(const char *src,const rmgui_richtext_markdown_options_t *o)
 {
     xm=(rmgui_richtext_markdown_t){.text=xt,.text_capacity=sizeof xt,.spans=xs,.span_capacity=64,.paragraphs=xp,.paragraph_capacity=32};
@@ -218,9 +219,44 @@ static size_t links_of(const char **target,size_t *length,unsigned *flags)
     }
     return n;
 }
+/* Per display byte: bold 1, italic 2, code 4, link 8, heading levels 1-3 as 16/32/64.
+ * A line feed carries its line's size here and has no style in the client's output. */
+static unsigned chat_flags_at(size_t byte)
+{
+    if(xt[byte]=='\n')return 0;
+    for(size_t i=0;i<xm.document.span_count;i++)
+        if(byte>=xs[i].start&&byte<xs[i].start+xs[i].length){
+            unsigned f=0;
+            f|=xs[i].flags&RMGUI_RICHTEXT_BOLD?1u:0u;
+            f|=xs[i].flags&RMGUI_RICHTEXT_ITALIC?2u:0u;
+            f|=xs[i].flags&RMGUI_RICHTEXT_MONO?4u:0u;
+            f|=xs[i].link_id?8u:0u;
+            f|=xs[i].font_px==28?16u:xs[i].font_px==26?32u:xs[i].font_px==24?64u:0u;
+            return f;
+        }
+    return 0;
+}
+/* The client's differential vectors for its Chat grammar, byte for byte. */
+static void chat_differential(void)
+{
+    const rmgui_richtext_markdown_options_t chat={RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE|RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS|RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT|RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT,3};
+    for(size_t v=0;v<sizeof chat_vectors/sizeof *chat_vectors;v++){
+        const chat_vector_t *c=&chat_vectors[v];
+        unsigned want[256]={0};size_t length;
+        int ok=!mdx(c->input,&chat)&&!strcmp(xt,c->display);
+        if(!ok){fprintf(stderr,"chat vector \"%s\": display %s\n",c->name,mdx(c->input,&chat)?"refused":xt);}
+        CHECK(ok);
+        length=xm.document.length;CHECK(length<sizeof want/sizeof *want);
+        for(int i=0;i<c->span_count;i++)
+            for(unsigned b=c->spans[i][0];b<c->spans[i][1];b++)want[b]=c->spans[i][2];
+        for(size_t b=0;b<length;b++)
+            if(chat_flags_at(b)!=want[b]){fprintf(stderr,"chat vector \"%s\": byte %zu flags %u, want %u\n",c->name,b,chat_flags_at(b),want[b]);CHECK(0);}
+        map_invariants(c->input);
+    }
+}
 static void parser_options(void)
 {
-    const rmgui_richtext_markdown_options_t all={RMGUI_RICHTEXT_MARKDOWN_FLAGS,3};
+    const rmgui_richtext_markdown_options_t all={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS|RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES|RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS|RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT,3};
     const rmgui_richtext_markdown_options_t strict={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS,0};
     const rmgui_richtext_markdown_options_t labels={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS|RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES,0};
     const char fixture[]="# **\xc3\x89** *\xc3\xa9* `\xf0\x9f\x98\x80` [**Go**](https://invalid/a(b))\n## second\n### third\n- item\n* next";
@@ -251,6 +287,19 @@ static void parser_options(void)
     CHECK(!mdx("[x](a\tb)",&strict)&&!strcmp(xt,"[x](a\tb)")&&!links_of(&target,&length,&flags));
     CHECK(!mdx("[x](a\rb)",&strict)&&!strcmp(xt,"[x](a\rb)")&&!links_of(&target,&length,&flags));
     CHECK(!mdx("[x](a)[y](b)",&strict)&&!strcmp(xt,"xy")&&links_of(&target,&length,&flags)==2);
+    {
+        const rmgui_richtext_markdown_options_t marker={RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT|RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS|RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT,0};
+        const rmgui_richtext_markdown_options_t marker_only={RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT,0};
+        /* A marker needs one byte after its space that is not CR or LF. */
+        CHECK(!mdx("- \n* \r\n-  x\n- y\n# \n#\r\n# \rz",&marker)&&
+              !strcmp(xt,"- \n* \r\n\xe2\x80\xa2  x\n\xe2\x80\xa2 y\n# \n#\r\n# \rz"));
+        CHECK(!mdx("-  ",&marker)&&!strcmp(xt,"\xe2\x80\xa2  "));
+        CHECK(!mdx("- ",&marker_only)&&!strcmp(xt,"- ")&&!xp[0].bullet);
+        CHECK(!mdx("- x",&marker_only)&&!strcmp(xt,"x")&&xp[0].bullet);
+        CHECK(!mdx("# \rz",&marker_only)&&!strcmp(xt,"# \rz"));
+        CHECK(!mdx("# z",&marker_only)&&!strcmp(xt,"z"));
+        CHECK(!mdx("- ",NULL)&&!xm.document.length&&xp[0].bullet);
+    }
 
     CHECK(!mdx("\xc3\xa9 [**@mE#1**](@Me#1)",&strict)&&!strcmp(xt,"\xc3\xa9 **@mE#1**"));
     CHECK(project(6)==5);map_invariants("\xc3\xa9 [**@mE#1**](@Me#1)");
@@ -292,7 +341,7 @@ static void parser_options(void)
     }
 
     {
-        rmgui_richtext_markdown_options_t bad[3]={{16u,0},{0,7},{0,-1}};
+        rmgui_richtext_markdown_options_t bad[3]={{64u,0},{0,7},{0,-1}};
         for(size_t i=0;i<3;i++){CHECK(mdx("# a",&bad[i])==-1);}
         CHECK(mdx("# a",&(rmgui_richtext_markdown_options_t){0,1})==0);
         xm.text_capacity=3;xmap.capacity=256;
@@ -303,7 +352,7 @@ int main(int argc,char **argv)
 {
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
-    parser();parser_map();parser_options();styling();layout_input();painting();
+    parser();parser_map();parser_options();chat_differential();styling();layout_input();painting();
     if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;
