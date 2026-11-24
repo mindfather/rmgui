@@ -225,8 +225,13 @@ static void edit_key(char *text, size_t *caret, size_t *anchor,
 
 static void edit_intent_tests(void)
 {
+    static const unsigned offsets_ms[]={
+        0,20,40,80,120,160,180,200,220,240,260,280,300,320,360,380,400,
+        500,540,640,760,800,840
+    };
+    gui_fixture_point pointer=gui_fixture_common_data()->idle_pointer;
     char text[256]="note 0123";
-    size_t caret=0,anchor=0,phases=0;
+    size_t caret=0,anchor=0,phases=0,moves=0,primary=0;
     int shift=0;
     for (size_t i=0;i<230;++i) {
         gui_fixture_event e;
@@ -235,6 +240,28 @@ static void edit_intent_tests(void)
             GUI_FIXTURE_OK || gui_fixture_action_count(GUI_FIXTURE_CONTROLS,
                 GUI_FIXTURE_CONTROLS_EDIT,i,&actions)!=GUI_FIXTURE_OK) {
             assertion(0,"edit intent expands"); return;
+        }
+        size_t step=i%23;
+        assertion(e.offset_ns==(1000*(i/23)+offsets_ms[step])*UINT64_C(1000000),
+            "edit event deadlines are unchanged");
+        if (step<3) {
+            gui_fixture_event_kind kind=step==0?GUI_FIXTURE_MOVE:
+                (step==1?GUI_FIXTURE_PRESS:GUI_FIXTURE_RELEASE);
+            assertion(e.kind==kind && e.input.pointer.held_left==(step==2),
+                "edit cycle starts with an unheld move and paired button transitions");
+            assertion(e.role==GUI_FIXTURE_ROUTING_ONLY && e.primary_ordinal==SIZE_MAX,
+                "edit pointer triplet remains routing-only");
+            if (!step) {
+                assertion(e.input.pointer.x!=pointer.x || e.input.pointer.y!=pointer.y,
+                    "every edit cycle-start move changes the current pointer position");
+                pointer=(gui_fixture_point){e.input.pointer.x,e.input.pointer.y};
+                ++moves;
+            } else assertion(e.input.pointer.x==pointer.x && e.input.pointer.y==pointer.y,
+                "edit press and release use the cycle-start move position");
+        } else {
+            assertion(e.kind==GUI_FIXTURE_KEYTAP && e.role==GUI_FIXTURE_PRIMARY &&
+                e.primary_ordinal==primary,"edit key population and primary ordinals are unchanged");
+            ++primary;
         }
         for (size_t j=0;j<actions;++j) {
             gui_fixture_action a;
@@ -255,6 +282,7 @@ static void edit_intent_tests(void)
             ++phases;
         }
     }
+    assertion(moves==10 && primary==200,"ten edit cycles retain every move and primary keytap");
     assertion(phases==50 && strcmp(text,"note 0123")==0 && caret==9 && anchor==9,
         "ten cycles restore text through actual key intent, no reset setter");
 }

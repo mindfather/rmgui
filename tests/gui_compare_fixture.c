@@ -212,7 +212,7 @@ static void controls_edit_event(size_t index, gui_fixture_event *e)
     if (j<3) {
         gui_fixture_event_kind kind=j==0?GUI_FIXTURE_MOVE:
             (j==1?GUI_FIXTURE_PRESS:GUI_FIXTURE_RELEASE);
-        pointer_event(e,kind,base+20*(unsigned)j,240,210,j==2);
+        pointer_event(e,kind,base+20*(unsigned)j,240+(int)(index/23%2),210,j==2);
     } else {
         size_t k=j-3;
         key_event(e,base+keys[k].ms,keys[k].key,keys[k].shift);

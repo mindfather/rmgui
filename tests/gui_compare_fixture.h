@@ -169,7 +169,9 @@ gui_fixture_status gui_fixture_epoch_counts(gui_fixture_scene scene,
     gui_fixture_epoch epoch, size_t *total, size_t *primary);
 
 /* O(1) immutable finite-index expansion; out-of-range returns RANGE, not a
- * placeholder. No input execution, painting or expected post-state is supplied. */
+ * placeholder. Each controls edit cycle starts with a move to (240+j%2,210),
+ * where j is the zero-based cycle; its press/release use the same point.
+ * No input execution, painting or expected post-state is supplied. */
 gui_fixture_status gui_fixture_event_at(gui_fixture_scene scene,
     gui_fixture_epoch epoch, size_t index, gui_fixture_event *out);
 
