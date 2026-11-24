@@ -11,13 +11,19 @@ targets need osxcross's `aarch64-apple-darwin27-*` wrappers on PATH).
 `make compile-commands` writes `compile_commands.json` for clangd, with
 the staged `build/native/include` the tests and showcase include.
 Use clangd definitions and references to trace implementations and callers.
-Keep public obligations in the [API contracts](../contracts/index.md), not in
-implementation prose. Group three or more related source files into a
+Keep public obligations in `docs/contracts/<header>.md`, not in
+implementation prose or the installed headers, which stay signature-only.
+Group three or more related source files into a
 feature directory. Source directories do not change the module dependency
 graph or the installed `<rmgui/*.h>` include paths.
 
-Use `mkdir -p build && make docs` to render the guides, public contracts and
-declarations to `build/docs/html/` with Doxygen. Use [site assembly](../site/BUILD.md)
+Use `mkdir -p build && make docs` to render the guides and declarations to
+`build/docs/html/` with Doxygen. Doxygen merges each ``## `name` `` section of
+`docs/contracts/<header>.md` into that declaration through
+`docs/site/contract_filter.py`, so a type, function or constant carries its
+contract on its own reference page. `make docs` fails when a section names
+nothing in its header; ``## `Type.member` `` extends the type's page, and text
+before the first section documents the header file. Use [site assembly](../site/BUILD.md)
 for the standalone website.
 
 ## Development checks

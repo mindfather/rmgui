@@ -1,10 +1,10 @@
 # Public API contracts
 
-Use this index to pick a public header by task. Each link opens a
-contract page or, where there is no separate page, the header reference.
+Use this index to pick a public header by task. Each link opens the header's
+reference page, where its contract text sits on the type, function or
+constant it describes, with units, lifetimes, capacities and failure rules.
 Use Doxygen’s **Files** to find any public declaration and
-**Data Structures** to inspect types and fields. Those indexes are the
-full reference, including units, lifetimes, capacities and failure rules.
+**Data Structures** to inspect types and fields.
 For integration order, go back to the [first frame guide](../index.md).
 
 ## Set up the host and route input
