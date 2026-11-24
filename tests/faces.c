@@ -1538,6 +1538,54 @@ static void check_lion_dropdown_chevron_contrast(rmgui_fb_t *fb, uint8_t *before
     }
 }
 
+/* The Remix selected tab opens at the bottom: its side borders run straight to
+ * the seam and the bottom row between them is clear, so whatever the strip's
+ * shelf gap leaves beneath shows through; unselected tabs keep a closed edge.
+ * Every built-in scheme, at the tiers a display uses. */
+static void check_remix_selected_tab_seam(rmgui_fb_t *fb)
+{
+    const int scales[] = {100, 125, 150, 200};
+    for (int scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+        rmgui_style_snapshot_t theme = *rmgui_style_builtin();
+        EXPECT(rmgui_style_scheme_apply(&theme, (rmgui_style_scheme_t)scheme) == 0,
+               "apply scheme %d", scheme);
+        for (size_t i = 0; i < sizeof scales / sizeof scales[0]; ++i) {
+            rmgui_skin_builtin_t *remix = rmgui_skin_builtin_create_scaled(
+                "remix", &theme, scales[i], NULL, 0);
+            rmgui_style_resolved_t closed, open;
+            if (!remix ||
+                rmgui_style_resolve_with_skins(&theme, rmgui_skin_builtin_binding(remix),
+                    RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, 14, scales[i], &closed) != 0 ||
+                rmgui_style_resolve_with_skins(&theme, rmgui_skin_builtin_binding(remix),
+                    RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, 14, scales[i], &open) != 0) {
+                EXPECT(0, "Remix tab resolve for scheme %d at %d%%", scheme, scales[i]);
+                rmgui_skin_builtin_destroy(remix);
+                continue;
+            }
+            rmgui_rect_t tab = {10, 2, 100, 28 * scales[i] / 100};
+            int bottom = tab.y + tab.h - 1, middle = tab.x + tab.w / 2;
+            const uint8_t *seam, *side;
+            blank(fb);
+            rmgui_tab_paint(fb, NULL, &open, tab, tab, NULL);
+            seam = dropdown_pixel(fb, middle, bottom);
+            side = dropdown_pixel(fb, tab.x, bottom);
+            EXPECT(seam[0] == 0 && seam[1] == 0 && seam[2] == 0,
+                   "Remix selected tab, scheme %d at %d%%: bottom row interior is painted",
+                   scheme, scales[i]);
+            EXPECT(side[0] || side[1] || side[2],
+                   "Remix selected tab, scheme %d at %d%%: side border stops short of the seam",
+                   scheme, scales[i]);
+            blank(fb);
+            rmgui_tab_paint(fb, NULL, &closed, tab, tab, NULL);
+            seam = dropdown_pixel(fb, middle, bottom);
+            EXPECT(seam[0] || seam[1] || seam[2],
+                   "Remix unselected tab, scheme %d at %d%%: bottom edge is open",
+                   scheme, scales[i]);
+            rmgui_skin_builtin_destroy(remix);
+        }
+    }
+}
+
 static void check_dropdown_label(rmgui_fb_t *fb, uint8_t *before)
 {
     rmgui_style_resolved_t rs;
@@ -1783,6 +1831,7 @@ int main(int argc, char **argv)
     check_dropdown_chevron(&fb, before);
     check_lion_dropdown_well(&fb, before);
     check_lion_dropdown_chevron_contrast(&fb, before);
+    check_remix_selected_tab_seam(&fb);
     check_dropdown_label(&fb, before);
     check_tab_home_end();
     check_tab_disabled_mid_press();

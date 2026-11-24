@@ -103,9 +103,12 @@ vertical insets). rs NULL returns {0, 0}; a NULL label measures as empty.
 
 Paints one tab into `rect`: background, border_width edges in rs-&gt;border on three
 sides (four unless rs-&gt;states has SELECTED), and `label` in `font` at the
-padding origin. No pixel outside the intersection of rect and clip is
-written. fb or rs NULL paints nothing; a NULL label paints as empty and a
-NULL font paints no label.
+padding origin. A selected tab is open at the bottom in a bound skin too: the
+built-in Remix selected tab has square bottom corners, side borders that run
+to the seam, and a cleared bottom edge between them, so the strip's shelf gap
+and the content below show through instead of an accent rule. No pixel
+outside the intersection of rect and clip is written. fb or rs NULL paints
+nothing; a NULL label paints as empty and a NULL font paints no label.
 
 ## `rmgui_tab_paint_shelf`
 

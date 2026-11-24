@@ -109,6 +109,12 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
             palette.base = palette.background;
         }
         accented = 0;
+        /* A selected tab opens onto the content beneath it: square bottom corners
+         * keep the side borders straight to the seam, and the bottom border rows
+         * between them are cleared below, so the strip shelf gap and the pane
+         * show through instead of an accent rule crossing the seam. */
+        if (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS))
+            spec.rounded_corners = SK_MATERIAL_CORNER_TL | SK_MATERIAL_CORNER_TR;
     }
     if (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_INDICATOR ||
         e->part == RMGUI_SKIN_PART_RADIO_INDICATOR) {
@@ -126,6 +132,10 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     } else {
         result = rmgui__skin_glass(fb, r, &palette, &spec);
     }
+    if (result == 0 && e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS))
+        for (y = r.h - spec.border_px; y < r.h; ++y)
+            for (x = spec.border_px; x < r.w - spec.border_px; ++x)
+                sk_put(fb, r.x + x, r.y + y, (rmgui_color_t){0, 0, 0, 0});
     if (result == 0 && e->part == RMGUI_SKIN_PART_STRIPES)
         for (y = 0; y < r.h; ++y)
             for (x = 0; x < r.w; ++x) {
