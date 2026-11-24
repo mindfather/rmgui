@@ -1105,6 +1105,10 @@ docs:
 	@command -v doxygen >/dev/null 2>&1 || { \
 	    echo "docs: doxygen is not installed" >&2; \
 	    exit 1; }
+	@command -v python3 >/dev/null 2>&1 || { \
+	    echo "docs: python3 is not installed" >&2; \
+	    exit 1; }
+	@python3 docs/site/contract_filter.py --check $(RMGUI_PUBLIC_HEADERS)
 	@mkdir -p "$(DOCS_OUT)"
 	@{ cat Doxyfile; printf '\nOUTPUT_DIRECTORY = "%s"\nWARN_AS_ERROR = YES\n' "$(DOCS_OUT)"; } | \
 	    RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \

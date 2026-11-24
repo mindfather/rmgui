@@ -1,17 +1,19 @@
 # `make docs` supplies the installed header set and library version.
-# Headers and guides supply public contracts.
+# Headers carry their declarations; docs/site/contract_filter.py attaches the
+# docs/contracts/<header>.md sections to them, so each type, function and
+# constant is documented on its own reference page.
 
 DOXYFILE_ENCODING      = UTF-8
 PROJECT_NAME           = RMGui
 PROJECT_NUMBER         = $(RMGUI_VERSION_STRING)
 PROJECT_BRIEF          = "C11 retained-mode UI library: layout kernel, style schema, widget painters, fonts, software framebuffer"
 
-INPUT                  = $(RMGUI_PUBLIC_HEADERS) docs/index.md docs/guides docs/contracts docs/site/BUILD.md
+INPUT                  = $(RMGUI_PUBLIC_HEADERS) docs/index.md docs/guides docs/contracts/index.md docs/site/BUILD.md
 USE_MDFILE_AS_MAINPAGE = docs/index.md
 # Doxygen 1.9.8 escapes inline markup in generated section titles. Use
 # ordinary HTML headings below the Markdown page title so code spans render.
 TOC_INCLUDE_HEADINGS   = 1
-FILTER_PATTERNS        = "*.md=awk -f docs/site/doxygen-links.awk"
+FILTER_PATTERNS        = "*.md=python3 docs/site/contract_filter.py" "*.h=python3 docs/site/contract_filter.py"
 RECURSIVE              = NO
 FULL_PATH_NAMES        = NO
 IMAGE_PATH             = docs/guides/images
@@ -19,6 +21,7 @@ IMAGE_PATH             = docs/guides/images
 OPTIMIZE_OUTPUT_FOR_C  = YES
 TYPEDEF_HIDES_STRUCT   = YES
 VERBATIM_HEADERS       = NO
+JAVADOC_AUTOBRIEF      = YES
 EXTRACT_ALL            = YES
 EXTRACT_STATIC         = YES
 SORT_MEMBER_DOCS       = NO
