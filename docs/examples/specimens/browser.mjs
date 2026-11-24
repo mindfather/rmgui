@@ -150,7 +150,7 @@ function loadLibrary() {
 function bindCodeClipboard(view, wasm, code) {
     const menu = document.createElement('div');
     menu.className = 'c-copy-menu';
-    menu.popover = 'auto';
+    menu.hidden = true;
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.textContent = 'Copy text';
@@ -171,19 +171,56 @@ function bindCodeClipboard(view, wasm, code) {
         event.clipboardData.setData('text/plain', selected);
         event.preventDefault();
     });
-    copy.addEventListener('click', async () => {
+    function close(restoreFocus) {
+        if (menu.hidden) return;
+        menu.hidden = true;
+        if (restoreFocus) view.focus({preventScroll: true});
+    }
+    function copySelectedText(value) {
+        // The copy command needs a DOM selection on hosts without async clipboard.
+        const field = document.createElement('textarea');
+        field.className = 'c-copy-buffer';
+        field.readOnly = true;
+        field.tabIndex = -1;
+        field.value = value;
+        menu.append(field);
+        field.focus({preventScroll: true});
+        field.select();
         try {
-            await navigator.clipboard.writeText(text(true));
-            menu.hidePopover();
-        } catch {
-            copy.textContent = 'Copy unavailable; use Ctrl/Cmd+C';
+            return document.execCommand('copy');
+        } finally {
+            copy.focus({preventScroll: true});
+            field.remove();
         }
+    }
+    copy.addEventListener('click', async () => {
+        const value = text(true);
+        if (value === null) return;
+        if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(value);
+                close(document.activeElement === copy);
+                return;
+            } catch {
+                // Embedded hosts may expose the API but deny the write.
+            }
+        }
+        if (menu.hidden) return;
+        if (copySelectedText(value)) close(true);
+        else copy.textContent = 'Copy unavailable; use Ctrl/Cmd+C';
+    });
+    menu.addEventListener('focusout', event => {
+        if (!menu.contains(event.relatedTarget)) close(false);
+    });
+    menu.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        close(true);
     });
     function open(x, y) {
-        if (menu.matches(':popover-open')) menu.hidePopover();
-        view.focus({preventScroll: true});
+        if (!menu.hidden) return;
         copy.textContent = 'Copy text';
-        menu.showPopover();
+        menu.hidden = false;
         menu.style.left = `${Math.max(0, Math.min(x, document.documentElement.clientWidth - menu.offsetWidth))}px`;
         menu.style.top = `${Math.max(0, Math.min(y, document.documentElement.clientHeight - menu.offsetHeight))}px`;
         copy.focus({preventScroll: true});
@@ -312,24 +349,42 @@ function codeSurface(view, canvas, verticalBar, wasm, code, context) {
     }
     measure();
     function watchResolution() {
-        matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+        matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.('change', () => {
             measure();
             watchResolution();
         }, {once: true});
     }
     watchResolution();
     window.addEventListener('resize', measure);
-    new ResizeObserver(measure).observe(view);
+    if (globalThis.ResizeObserver) new ResizeObserver(measure).observe(view);
     return repaint;
 }
 
+function waitForSourceIdle(source) {
+    function busy() {
+        const selection = document.getSelection();
+        return source.contains(document.activeElement) ||
+            (selection?.rangeCount && !selection.isCollapsed &&
+                selection.getRangeAt(0).intersectsNode(source));
+    }
+    if (!busy()) return;
+    return new Promise(resolve => {
+        function check() {
+            if (busy()) return;
+            source.removeEventListener('focusout', afterFocus);
+            document.removeEventListener('selectionchange', check);
+            resolve();
+        }
+        const afterFocus = () => requestAnimationFrame(check);
+        source.addEventListener('focusout', afterFocus);
+        document.addEventListener('selectionchange', check);
+    });
+}
+
 async function paintCode(source) {
-    if (!HTMLElement.prototype.showPopover || !navigator.clipboard) return;
     const ready = loadLibrary();
     const [wasm] = await Promise.all([ready, installFont(ready, faceNames[3], 3)]);
-    const selection = document.getSelection();
-    if (document.activeElement === source ||
-        (selection?.rangeCount && selection.getRangeAt(0).intersectsNode(source))) return;
+    await waitForSourceIdle(source);
     const lines = [...source.querySelectorAll('.c-line')];
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');

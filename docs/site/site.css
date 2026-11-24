@@ -111,6 +111,8 @@ h2 {
 }
 
 .c-copy-menu {
+  position: fixed;
+  z-index: 2;
   inset: 0 auto auto 0;
   margin: 0;
   padding: .2rem;
@@ -128,6 +130,15 @@ h2 {
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.c-copy-buffer {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .c-copy-menu button:hover,

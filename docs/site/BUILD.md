@@ -86,13 +86,25 @@ with RMGui scrollbars for overflow and a fixed line-number gutter.
 Drag or use Shift with the arrow keys to select. **Copy text** in the context
 menu copies the selection, or the whole snippet when there is no selection.
 Ctrl+C and Command+C copy just the selection. Copies omit line numbers.
-Browsers that cannot run the canvas demo retain selectable HTML.
+The canvas does not require the async Clipboard or Popover APIs. Browsers
+that cannot run Wasm or Canvas retain selectable HTML. If someone starts
+using the HTML source while the canvas loads, the upgrade waits until they
+leave the source and clear the selection.
 The chart inspects samples. The rich-text specimen loads `hamlet.md` on demand
 and demonstrates text selection, a draggable scrollbar, and a link. Its snippet
 receives the loaded UTF-8 document as a pointer and byte count.
 The demos repaint on input, resize, or HUD motion, never at rest.
 The build caps the combined demo payload at 512 KiB uncompressed.
 The standalone HUD uses the same browser host and adds repaint counters.
+
+Exercise the assembled homepage in Chrome with Node 24:
+
+```sh
+node tests/site_codeblock.cjs /tmp/rmgui-site "$CHROMIUM"
+```
+
+The test checks pointer selection and clipboard contents with and without
+the async Clipboard API, including when it denies the write.
 
 ## Refresh example images
 
