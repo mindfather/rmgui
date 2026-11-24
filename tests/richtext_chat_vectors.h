@@ -57,4 +57,11 @@ static const chat_vector_t chat_vectors[]={
     {"requested edge","****x****","****x****",{{0}},0},
     {"requested edge","`x``","`x``",{{0}},0},
     {"requested edge","``x`","``x`",{{0}},0},
+    /* Reductions of the client's 9760-case differential; flags derived from its stated displays. */
+    {"reduced CR resets frames","*x\ry*","*x\ry*",{{0}},0},
+    {"reduced label keeps outer overlap","*[*x*](d)*","*x*",{{0,3,10}},1},
+    {"reduced unclosed tick is opaque","`*x*","`*x*",{{0}},0},
+    {"reduced unclosed tick after text","a `*x* b","a `*x* b",{{0}},0},
+    {"reduced unresolved link is a barrier","*x[*","*x[*",{{0}},0},
+    {"reduced close skips a frame above","*a**a*","a**a",{{0,4,2}},1},
 };

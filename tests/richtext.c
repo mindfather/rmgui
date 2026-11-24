@@ -254,6 +254,93 @@ static void chat_differential(void)
         map_invariants(c->input);
     }
 }
+/* Minimal JSON reading for tests/data/chat_differences.jsonl, whose shape is
+ * {"input":S,"display":S,"spans":[[a,b,f],...],"map":[[a,b,d],...]} per line. */
+static const char *json_str(const char *p,char *out,size_t cap,size_t *len)
+{
+    size_t n=0;
+    CHECK(*p=='"');p++;
+    while(*p!='"'){
+        CHECK(*p&&n+5<cap);
+        if(*p!='\\'){out[n++]=*p++;continue;}
+        p++;
+        if(*p=='u'){
+            unsigned u=(unsigned)strtoul((char[]){p[1],p[2],p[3],p[4],0},NULL,16);
+            p+=5;
+            if(u>=0xd800&&u<0xdc00){
+                unsigned low;CHECK(p[0]=='\\'&&p[1]=='u');
+                low=(unsigned)strtoul((char[]){p[2],p[3],p[4],p[5],0},NULL,16);p+=6;
+                u=0x10000+((u-0xd800)<<10)+(low-0xdc00);
+            }
+            if(u<0x80)out[n++]=(char)u;
+            else if(u<0x800){out[n++]=(char)(0xc0|u>>6);out[n++]=(char)(0x80|(u&63));}
+            else if(u<0x10000){out[n++]=(char)(0xe0|u>>12);out[n++]=(char)(0x80|((u>>6)&63));out[n++]=(char)(0x80|(u&63));}
+            else{out[n++]=(char)(0xf0|u>>18);out[n++]=(char)(0x80|((u>>12)&63));out[n++]=(char)(0x80|((u>>6)&63));out[n++]=(char)(0x80|(u&63));}
+            continue;
+        }
+        switch(*p){
+        case 'n':out[n++]='\n';break;
+        case 'r':out[n++]='\r';break;
+        case 't':out[n++]='\t';break;
+        case 'b':out[n++]='\b';break;
+        case 'f':out[n++]='\f';break;
+        default:CHECK(*p=='"'||*p=='\\'||*p=='/');out[n++]=*p;
+        }
+        p++;
+    }
+    out[n]=0;*len=n;return p+1;
+}
+static const char *json_triples(const char *p,unsigned (*out)[3],size_t cap,size_t *count)
+{
+    size_t n=0;
+    CHECK(*p=='[');p++;
+    while(*p!=']'){
+        char *e;
+        CHECK(*p=='['&&n<cap);p++;
+        for(int k=0;k<3;k++){out[n][k]=(unsigned)strtoul(p,&e,10);p=e;if(k<2){CHECK(*p==',');p++;}}
+        CHECK(*p==']');p++;n++;
+        if(*p==',')p++;
+    }
+    *count=n;return p+1;
+}
+/* The client's 889 differences against 0.14.1, produced by running its Luau module:
+ * display text, per-byte styles and the visible source map, all byte for byte. */
+static void chat_differences(void)
+{
+    const rmgui_richtext_markdown_options_t chat={RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE|RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS|RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT|RMGUI_RICHTEXT_MARKDOWN_MARKER_TEXT,3};
+    static char line[16384];
+    FILE *f=fopen("tests/data/chat_differences.jsonl","rb");
+    size_t cases=0,failures=0;
+    CHECK(f);
+    while(fgets(line,sizeof line,f)){
+        char input[512],display[512];size_t input_n,display_n,span_n,map_n;
+        unsigned spans[64][3],map[64][3],want[512]={0};size_t want_proj[512];
+        const char *p=line;int bad=0;
+        CHECK(!strncmp(p,"{\"input\":",9));p=json_str(p+9,input,sizeof input,&input_n);
+        CHECK(!strncmp(p,",\"display\":",11));p=json_str(p+11,display,sizeof display,&display_n);
+        CHECK(!strncmp(p,",\"spans\":",9));p=json_triples(p+9,spans,64,&span_n);
+        CHECK(!strncmp(p,",\"map\":",7));p=json_triples(p+7,map,64,&map_n);
+        cases++;
+        if(mdx(input,&chat)||strcmp(xt,display))bad=1;
+        else{
+            size_t length=xm.document.length;
+            for(size_t i=0;i<span_n;i++)for(unsigned b=spans[i][0];b<spans[i][1]&&b<512;b++)want[b]=spans[i][2];
+            for(size_t b=0;b<length;b++)if(chat_flags_at(b)!=want[b])bad=2;
+            for(size_t i=0;i<input_n;i++)want_proj[i]=SIZE_MAX;
+            for(size_t i=0;i<map_n;i++)for(unsigned b=map[i][0];b<map[i][1];b++)want_proj[b]=map[i][2]+(b-map[i][0]);
+            for(size_t i=0;i<input_n;i++)if(project(i)!=want_proj[i])bad=3;
+            map_invariants(input);
+        }
+        if(bad){
+            if(++failures<=12)fprintf(stderr,"chat difference %zu (%s): input \"%s\" want display \"%s\"\n",cases,
+                bad==1?"display":bad==2?"styles":"map",input,display);
+        }
+    }
+    fclose(f);
+    CHECK(cases==889);
+    if(failures)fprintf(stderr,"chat differences: %zu of %zu failed\n",failures,cases);
+    CHECK(!failures);
+}
 static void parser_options(void)
 {
     const rmgui_richtext_markdown_options_t all={RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS|RMGUI_RICHTEXT_MARKDOWN_LABEL_STYLES|RMGUI_RICHTEXT_MARKDOWN_LITERAL_BULLETS|RMGUI_RICHTEXT_MARKDOWN_HEADING_TEXT,3};
@@ -352,7 +439,7 @@ int main(int argc,char **argv)
 {
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
-    parser();parser_map();parser_options();chat_differential();styling();layout_input();painting();
+    parser();parser_map();parser_options();chat_differential();chat_differences();styling();layout_input();painting();
     if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;

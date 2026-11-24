@@ -739,14 +739,17 @@ static size_t md_dest(const char *s,size_t a,size_t end)
 }
 
 /* CHAT_INLINE grammar. A scan never crosses a carriage return or the end of the
- * segment (the line, or a link label). Emphasis is a stack of at most two frames
- * (bold = bit 1, italic = bit 2) whose bits never overlap; a frame that nothing
+ * segment (the line, or a link label), and a carriage return drops every open
+ * emphasis frame. Emphasis is a stack of at most two frames (bold = bit 1,
+ * italic = bit 2) whose bits never overlap, with a floor that a '[' without a
+ * closing ']' raises so later runs cannot close frames beneath it; `outer`
+ * carries the open bits of the text around a link label. A frame that nothing
  * closes is literal, found by replaying the same decisions forward. */
 typedef struct {unsigned bits;int id,resolved;} chat_frame_t;
-typedef struct {chat_frame_t f[2];int depth,next_id;} chat_stack_t;
+typedef struct {chat_frame_t f[2];int depth,floor,pending,next_id;unsigned outer;} chat_stack_t;
 typedef struct {unsigned closed,opened,literal;int id,popped[2],npopped;} chat_step_t;
-enum {CHAT_TEXT,CHAT_ESC,CHAT_CODE,CHAT_STARS,CHAT_LINK,CHAT_VERB};
-/* TEXT/ESC/STARS/VERB: len bytes. CODE: content [a,b). LINK: label [a,b), target [c,d). */
+enum {CHAT_TEXT,CHAT_ESC,CHAT_CODE,CHAT_STARS,CHAT_LINK,CHAT_VERB,CHAT_OPEN};
+/* TEXT/ESC/STARS/VERB/OPEN: len bytes. CODE: content [a,b). LINK: label [a,b), target [c,d). */
 typedef struct {int kind;size_t len,a,b,c,d;} chat_tok_t;
 
 static int chat_escapable(char c)
@@ -781,8 +784,13 @@ static size_t chat_label_end(const char *s,size_t p,size_t lim)
     while(i<lim){
         if(s[i]=='\\'&&i+1<lim&&chat_escapable(s[i+1])){i+=2;continue;}
         if(s[i]=='`'){
-            size_t n=chat_run(s,i,lim,'`'),close=n==1?chat_code_close(s,i,lim):SIZE_MAX;
-            i=close!=SIZE_MAX?close+1:i+n;continue;
+            size_t n=chat_run(s,i,lim,'`'),close;
+            if(n==1){
+                close=chat_code_close(s,i,lim);
+                if(close==SIZE_MAX)return SIZE_MAX;
+                i=close+1;
+            }else i+=n;
+            continue;
         }
         if(s[i]==']')return i;
         i++;
@@ -813,9 +821,9 @@ static void chat_next(const char *s,size_t p,size_t end,int in_label,chat_tok_t 
         if(p+1<end&&chat_escapable(s[p+1]))*t=(chat_tok_t){CHAT_ESC,2,0,0,0,0};
         return;
     case '`':{
-        size_t n=chat_run(s,p,end,'`'),close=n==1?chat_code_close(s,p,chat_lim(s,p,end)):SIZE_MAX;
+        size_t lim=chat_lim(s,p,end),n=chat_run(s,p,end,'`'),close=n==1?chat_code_close(s,p,lim):SIZE_MAX;
         if(close!=SIZE_MAX)*t=(chat_tok_t){CHAT_CODE,close+1-p,p+1,close,0,0};
-        else t->len=n;
+        else t->len=n==1?lim-p:n;
         return;}
     case '*':{
         size_t n=chat_run(s,p,end,'*');
@@ -824,7 +832,7 @@ static void chat_next(const char *s,size_t p,size_t end,int in_label,chat_tok_t 
     case '[':
         if(!in_label){
             size_t lim=chat_lim(s,p,end),q=chat_label_end(s,p,lim),stop=0,to;
-            if(q==SIZE_MAX)return;
+            if(q==SIZE_MAX){t->kind=CHAT_OPEN;return;}
             if(q+1>=lim||s[q+1]!='('){*t=(chat_tok_t){CHAT_VERB,q+1-p,0,0,0,0};return;}
             to=chat_dest(s,q+2,lim,&stop);
             if(to!=SIZE_MAX&&q>p+1)*t=(chat_tok_t){CHAT_LINK,stop-p,p+1,q,q+2,to};
@@ -837,21 +845,30 @@ static void chat_next(const char *s,size_t p,size_t end,int in_label,chat_tok_t 
 }
 /* Stars per frame: bold is two, italic one, both three. */
 static unsigned chat_stars(unsigned bits){return bits==3?3u:bits==1?2u:1u;}
-/* A run of n stars first closes frames from the top while each is covered by
- * the run (only when the byte before the run is not a space), then any leftover
- * bits open a frame when the next byte is not a space and no open frame shares
- * a style bit; otherwise the leftover stars are literal. */
+static unsigned chat_open_bits(const chat_stack_t *st)
+{
+    unsigned open=st->outer;int i;
+    for(i=0;i<st->depth;i++)open|=st->f[i].bits;
+    return open;
+}
+/* A run of n stars first closes frames (only when the byte before the run is
+ * not a space): the topmost frame above the floor that the run covers closes
+ * and every frame above it is dropped, repeating for what the run still
+ * covers. Any leftover bits then open a frame when the next byte is not a
+ * space and no open frame, including those outside a link label, shares a
+ * style bit; otherwise the leftover stars are literal. */
 static void chat_step(chat_stack_t *st,unsigned n,int prev_space,int next_space,chat_step_t *r)
 {
-    unsigned rem=n==1?2u:n==2?1u:3u,open=0;int i;
+    unsigned rem=n==1?2u:n==2?1u:3u;
     *r=(chat_step_t){0};
-    if(!prev_space)
-        while(st->depth&&!(st->f[st->depth-1].bits&~rem)){
-            const chat_frame_t *f=&st->f[--st->depth];
-            rem&=~f->bits;r->closed|=f->bits;r->popped[r->npopped++]=f->id;
-        }
-    for(i=0;i<st->depth;i++)open|=st->f[i].bits;
-    if(rem&&!next_space&&!(rem&open)){
+    while(rem&&!prev_space){
+        int k=-1,i;
+        for(i=st->depth-1;i>=st->floor;i--)if(!(st->f[i].bits&~rem)){k=i;break;}
+        if(k<0)break;
+        rem&=~st->f[k].bits;r->closed|=st->f[k].bits;r->popped[r->npopped++]=st->f[k].id;
+        st->depth=k;
+    }
+    if(rem&&!next_space&&!(rem&chat_open_bits(st))){
         st->f[st->depth++]=(chat_frame_t){rem,++st->next_id,0};
         r->opened=rem;r->id=st->next_id;
     }else r->literal=rem;
@@ -861,7 +878,9 @@ static int chat_resolves(const char *s,size_t p,size_t lo,size_t end,int in_labe
 {
     chat_tok_t t;
     while(p<end){
+        if(s[p]=='\r')return 0;
         chat_next(s,p,end,in_label,&t);
+        if(t.kind==CHAT_OPEN&&!st.pending){st.floor=st.depth;st.pending=1;}
         if(t.kind==CHAT_STARS){
             chat_step_t r;int i;
             chat_step(&st,(unsigned)t.len,p==lo||(unsigned char)s[p-1]<=32,
@@ -879,9 +898,10 @@ static unsigned chat_flags(const chat_stack_t *st)
         f|=(st->f[i].bits&1u?RMGUI_RICHTEXT_BOLD:0u)|(st->f[i].bits&2u?RMGUI_RICHTEXT_ITALIC:0u);
     return f;
 }
-static int chat_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,int *links,unsigned base,const md_link_t *lk)
+static int chat_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,int *links,unsigned base,unsigned outer,const md_link_t *lk)
 {
     chat_stack_t st={0};size_t p=a;
+    st.outer=outer;
     while(p<end){
         chat_tok_t t;unsigned fl=base|chat_flags(&st);
         chat_next(s,p,end,lk!=NULL,&t);
@@ -912,10 +932,15 @@ static int chat_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px
             if(*links==INT_MAX)return -1;
             link=(md_link_t){++*links,s+t.c,t.d-t.c};
             md_map_skip(sink,p,1);
-            if(chat_content(sink,s,t.a,t.b,px,links,fl,&link))return -1;
+            if(chat_content(sink,s,t.a,t.b,px,links,fl,chat_open_bits(&st),&link))return -1;
             md_map_skip(sink,t.b,p+t.len-t.b);
             break;}
+        case CHAT_OPEN:
+            if(!st.pending){st.floor=st.depth;st.pending=1;}
+            if(md_put(sink,lk,s+p,1,fl,px))return -1;
+            break;
         default:
+            if(s[p]=='\r'){st.depth=0;st.floor=0;st.pending=0;}
             if(md_put(sink,lk,s+p,t.len,fl,px))return -1;
         }
         p+=t.len;
@@ -929,7 +954,7 @@ static int md_content(md_sink_t *sink,const char *s,size_t a,size_t end,int px,i
 {
     size_t p=a;
     int strict=(sink->flags&RMGUI_RICHTEXT_MARKDOWN_STRICT_LINKS)!=0;
-    if(sink->flags&RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE)return chat_content(sink,s,a,end,px,links,0,lk);
+    if(sink->flags&RMGUI_RICHTEXT_MARKDOWN_CHAT_INLINE)return chat_content(sink,s,a,end,px,links,0,0,lk);
     while(p<end){
         size_t close=end,open=0,after=0;unsigned flags=0;
         if(s[p]=='\\'&&p+1<end){

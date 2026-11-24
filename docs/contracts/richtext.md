@@ -196,27 +196,35 @@ carriage return included, is parsed as ordinary text at the base size.
 The inline grammar of the Automugen Chat message module, replacing the default
 inline rules; STRICT_LINKS and LABEL_STYLES then have no further effect. Block
 rules (headings, bullets) are unchanged and come from the other flags. Inline
-scans work within one line and never cross a carriage return; a link label is
-its own scope.
+scans work within one line. A carriage return ends every scan (code, label,
+destination) and drops all open emphasis frames, which become literal; a link
+label is its own scope for emphasis.
 
 - Escapes. A backslash escapes exactly these nine ASCII bytes and nothing else:
   `*`, `` ` ``, `[`, `]`, `\`, `#`, `-`, `(` and `)`. Before any other byte,
   including a space, an underscore or a non-ASCII byte, it is an ordinary byte.
 - Code. A backtick run of exactly one byte that has another single-byte
   backtick run later on the line delimits code: the content is opaque (no
-  escapes, emphasis or links) and carries RMGUI_RICHTEXT_MONO. A run of two or
-  more backticks, or a single backtick with no partner, is literal, and runs
-  are never split.
+  escapes, emphasis or links) and carries RMGUI_RICHTEXT_MONO. A single
+  backtick with no partner is literal together with everything after it up to
+  the carriage return, line feed or end of text, with no inner markup. A run of
+  two or more backticks is literal, and runs are never split.
 - Emphasis. A run of one to three stars is bold (two), italic (one) or both
-  (three); a run of four or more is literal. A run first closes open frames from
-  the innermost while the run covers each frame, but only when the byte before
-  it is neither absent nor of ASCII 32 or below. Any leftover opens a frame when
-  the next byte exists, is above ASCII 32 and the leftover shares no style bit
-  with an open frame; otherwise the leftover stars are literal. A frame that
-  nothing closes on the line (or in its label) is literal: its stars stay in the
-  display text and its content is unstyled, while pieces closed inside it keep
-  their styles. Frames nest, so `***é***`, `**a *b***` and `**`x`**` carry the
-  union of their styles. Punctuation has no special effect.
+  (three); a run of four or more is literal. Only when the byte before the run
+  is neither absent nor of ASCII 32 or below, a run first closes frames: the
+  topmost open frame above the floor whose style bits the run covers closes, every
+  frame above it is dropped (literal), and this repeats for the bits the run
+  still covers. Any leftover opens a frame when the next byte exists, is above
+  ASCII 32 and the leftover shares no style bit with any open frame, including
+  frames outside the current link label; otherwise the leftover stars are
+  literal. The first `[` that has no closing `]` on the line raises the floor
+  to the frames then open, so later runs cannot close those until a carriage
+  return; later unmatched `[` on the line change nothing.
+  A frame that nothing closes is literal: its stars stay in the display text
+  and its content is unstyled, while pieces closed inside it keep their
+  styles. Frames nest, so `***é***`, `**a *b***` and `**`x`**` carry the
+  union of their styles, and `*a**a*` is `a**a` in italic. Punctuation has no
+  special effect.
 - Links. A `[` outside a label looks for the first unescaped `]` on the line
   that is not inside a code fence. With none, the `[` is an ordinary byte. If
   the next byte is not `(`, the bytes from `[` through that `]` are emitted
