@@ -38,6 +38,11 @@ through `check-wasm-eh` (which includes `check-native`) and `check-showcase`.
 It does not dispatch a packages run or wait for one. If the lookup or
 verification fails, the preview stops before replacing the live container.
 
+BuildLab uses the daemon's default BuildKit builder and loads only the tagged
+runtime image. Build stages stay in the shared build cache instead of
+becoming untagged Docker images. Preview cleanup still protects the active
+image and the previous image used for rollback; it does not prune the cache.
+
 To assemble the site locally from source without deploying it:
 
 ```sh
