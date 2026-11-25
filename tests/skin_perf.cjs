@@ -6,6 +6,7 @@ const zlib = require('node:zlib');
 const {spawn, spawnSync} = require('node:child_process');
 const http = require('node:http');
 const os = require('node:os');
+const {guard, launch, scratch} = require('./chrome_reap.cjs');
 const [mode, location, destination] = process.argv.slice(2);
 const skins = ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'];
 const schemes = ['default','gruvbox-dark','solarized-light','catppuccin-latte'];
@@ -246,8 +247,9 @@ async function wasm() {
   } else fs.writeFileSync(destination, benchmark(m, skins, Array.from({length:24},(_,i)=>i)));
 }
 async function browserInteractions() {
+  guard('skin_perf browser interactions', 600);
   const site=path.resolve(location),chromium=process.env.CHROMIUM||'chromium';
-  const work=fs.mkdtempSync(path.join(os.tmpdir(),'rmgui-interactions-'));
+  const work=scratch(fs.mkdtempSync(path.join(os.tmpdir(),'rmgui-interactions-')));
   const server=http.createServer((request,response)=>{
     const file=path.resolve(site,'.'+new URL(request.url,'http://localhost').pathname);
     if(!file.startsWith(site+path.sep)){response.writeHead(403).end();return;}
@@ -259,7 +261,7 @@ async function browserInteractions() {
     });
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const browser=spawn(chromium,['--headless','--no-sandbox','--disable-dev-shm-usage',
+  const browser=launch(spawn,chromium,['--headless','--no-sandbox','--disable-dev-shm-usage',
     '--no-first-run','--no-default-browser-check','--remote-debugging-pipe',
     '--disable-gpu','--user-data-dir='+work],{stdio:['ignore','ignore','inherit','pipe','pipe']});
   let serial=0,buffer='';

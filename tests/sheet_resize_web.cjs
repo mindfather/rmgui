@@ -4,11 +4,13 @@ const path = require('node:path');
 const http = require('node:http');
 const os = require('node:os');
 const {spawn} = require('node:child_process');
+const {guard, launch, scratch} = require('./chrome_reap.cjs');
 const assert = require('node:assert/strict');
 const [directory, chromium = 'chromium'] = process.argv.slice(2);
 assert(directory, 'usage: sheet_resize_web.cjs built-web-directory [chromium]');
+guard('sheet_resize_web', 300);
 const site = path.resolve(directory);
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'rmgui-sheet-resize-'));
+const profile = scratch(fs.mkdtempSync(path.join(os.tmpdir(), 'rmgui-sheet-resize-')));
 const server = http.createServer((request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
   if (pathname === '/') {
@@ -37,7 +39,7 @@ function send(method, params = {}, sessionId) {
 }
 (async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  browser = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+  browser = launch(spawn, chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
     '--no-first-run', '--no-default-browser-check', '--remote-debugging-pipe',
     '--force-device-scale-factor=1', '--window-size=1920,1080',
     `--user-data-dir=${profile}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});

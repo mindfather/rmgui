@@ -5,6 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
+const {guard, launch} = require('./chrome_reap.cjs');
 const assert = require('node:assert/strict');
 const [site, chromium, header, ...extra] = process.argv.slice(2);
 assert(site && chromium && header && !extra.length,
@@ -104,7 +105,7 @@ class Browser {
     this.downloads=path.join(work,name+'-downloads');fs.mkdirSync(this.downloads);
     this.log = fs.openSync(path.join(work, `${name}-chromium.log`), 'w');
     this.profile = path.join(work, name);
-    this.process = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+    this.process = launch(spawn, chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
       '--no-first-run', '--no-default-browser-check', '--remote-debugging-pipe',
       '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
       '--force-device-scale-factor=1', '--hide-scrollbars', '--window-size=1180,760',
@@ -1529,6 +1530,7 @@ async function reportGate(origin) {
 }
 
 async function main() {
+  guard('gpu_showcase', 3000);
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
     if(pathname==='/favicon.ico'){response.writeHead(204).end();return;}

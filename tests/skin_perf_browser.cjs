@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const {spawn} = require('node:child_process');
+const {guard, launch, scratch} = require('./chrome_reap.cjs');
 const {benchmark} = require('./skin_perf.cjs');
 const [directory, chromium, destination] = process.argv.slice(2);
 if (!directory || !chromium || !destination) {
@@ -11,7 +12,8 @@ if (!directory || !chromium || !destination) {
 }
 const root = path.resolve(directory);
 fs.mkdirSync('/tmp/lion-lag', {recursive:true});
-const work = fs.mkdtempSync('/tmp/lion-lag/browser-');
+const work = scratch(fs.mkdtempSync('/tmp/lion-lag/browser-'));
+guard('skin_perf_browser', 2400);
 const pending = new Map();
 let serial = 0, buffer = '', browser;
 const server = http.createServer((request, response) => {
@@ -35,7 +37,7 @@ function send(method, params = {}, sessionId) {
 }
 async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  browser = spawn(chromium, ['--headless','--no-sandbox','--disable-dev-shm-usage',
+  browser = launch(spawn, chromium, ['--headless','--no-sandbox','--disable-dev-shm-usage',
     '--no-first-run','--no-default-browser-check','--remote-debugging-pipe',
     '--user-data-dir='+work,'about:blank'], {stdio:['ignore','ignore','inherit','pipe','pipe']});
   browser.on('error', error => {for(const p of pending.values())p.reject(error);});
