@@ -22,7 +22,10 @@ for symbol in rmgui_mesh_large_measure rmgui_mesh_large_load \
     rmgui_mesh_sample_clip rmgui_mesh_large_sample_clip \
     rmgui_mesh_large_visible rmgui_mesh_large_badge \
     rmgui_mesh_large_scratch_size rmgui_mesh_large_paint \
-    rmgui_gpu_mesh_large_create rmgui_gpu_mesh_large_draw; do
+    rmgui_gpu_mesh_large_create rmgui_gpu_mesh_large_draw \
+    rmgui_gpu_mesh_raster_query rmgui_gpu_mesh_raster_create \
+    rmgui_gpu_mesh_raster_destroy rmgui_gpu_mesh_raster_prepare \
+    rmgui_gpu_mesh_raster_tile; do
     if ! printf '%s\n' "$defined" | grep -Fx "$symbol" >/dev/null; then
         printf 'symbols: FAIL missing mesh export %s\n' "$symbol" >&2
         exit 1
@@ -73,12 +76,12 @@ fi
 pass_calls=$(printf '%s\n' "$undefined_listing" | awk '
     NF == 1 && /:$/ { member=$1 }
     NF >= 2 && $(NF-1) == "U" && $NF ~ /^sg_(begin_pass|end_pass)$/ {
-        if (member !~ /(^|[\/(])native_frame\.o\)?:$/)
+        if (member !~ /(^|[\/(])(native_frame|gpu_mesh)\.o\)?:$/)
             print $NF " in " member
     }')
 if [ -n "$pass_calls" ]; then
-    printf 'symbols: FAIL offscreen pass import outside renderer scheduler unit %s\n' "$pass_calls" >&2
+    printf 'symbols: FAIL offscreen pass import outside renderer scheduler or mesh raster unit %s\n' "$pass_calls" >&2
     exit 1
 fi
-printf 'symbols: offscreen pass imports restricted to native_frame.o PASS\n'
+printf 'symbols: offscreen pass imports restricted to native_frame.o and gpu_mesh.o PASS\n'
 printf 'symbols: no Sokol definitions or host lifecycle/platform imports PASS\n'

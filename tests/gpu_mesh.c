@@ -684,7 +684,7 @@ static int load_model(rmgui_mesh_model_t *model, const char *name)
     if (!file) { result(path, 0); return 0; }
     int good = fseek(file, 0, SEEK_END) == 0;
     long size = good ? ftell(file) : -1;
-    good = good && size > 0 && size <= UINT32_MAX && fseek(file, 0, SEEK_SET) == 0;
+    good = good && size > 0 && (unsigned long)size <= UINT32_MAX && fseek(file, 0, SEEK_SET) == 0;
     unsigned char *bytes = good ? allocate((size_t)size) : NULL;
     if (good) good = fread(bytes, 1, (size_t)size, file) == (size_t)size;
     if (fclose(file) != 0) good = 0;
@@ -953,7 +953,7 @@ static void globe_cases(void)
     if (!file) { result("globe-open", 0); goto done; }
     int good = fseek(file, 0, SEEK_END) == 0;
     long size = good ? ftell(file) : -1;
-    good = good && size > 0 && size <= UINT32_MAX &&
+    good = good && size > 0 && (unsigned long)size <= UINT32_MAX &&
         fseek(file, 0, SEEK_SET) == 0;
     if (good) {
         bytes = allocate((size_t)size);
@@ -1131,15 +1131,584 @@ done:
     rmgui_mesh_large_release(model); free(instance); free(model);
 }
 
+/* ---- raster-to-texture: byte comparison against rmgui_mesh_large_paint ---- */
+
+typedef struct {
+    int max_diff, interior_max, exterior_max, edge_max, coverage_max;
+    unsigned over_one, interior_pixels, interior_bad, exterior_pixels, exterior_bad;
+    unsigned edge_pixels, edge_differing, coverage_flips, gpu_only, cpu_only;
+    double iou;
+} raster_metrics_t;
+
+static unsigned char *read_file(const char *path, size_t *size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    unsigned char *bytes = NULL;
+    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    if (length > 0 && fseek(file, 0, SEEK_SET) == 0) {
+        bytes = allocate((size_t)length);
+        if (fread(bytes, 1, (size_t)length, file) != (size_t)length) { free(bytes); bytes = NULL; }
+    }
+    fclose(file);
+    *size = (size_t)length;
+    return bytes;
+}
+
+static void raster_readback(const rmgui_gpu_mesh_raster_tile_t *tile, unsigned char *out)
+{
+    GLuint framebuffer = 0;
+    sg_gl_image_info info = sg_gl_query_image_info(tile->image);
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           info.tex[info.active_slot], 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, tile->width, tile->height, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &framebuffer);
+    sg_reset_state_cache();
+}
+
+static int channel_diff(const unsigned char *a, const unsigned char *b)
+{
+    int worst = 0;
+    for (int c = 0; c < 4; ++c) {
+        int d = abs((int)a[c] - (int)b[c]);
+        if (d > worst) worst = d;
+    }
+    return worst;
+}
+
+/* Classes come from the CPU oracle's alpha: a pixel whose 3x3 neighbourhood is
+ * all transparent is exterior, all opaque is interior, everything else is edge.
+ * Interior and exterior must agree; edge differences are measured and split
+ * into coverage flips (one side transparent) and shading differences. */
+static raster_metrics_t raster_measure(const unsigned char *gpu, const unsigned char *cpu,
+                                       int width, int height)
+{
+    raster_metrics_t m = {0};
+    unsigned inter = 0, uni = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const unsigned char *g = gpu + ((size_t)y * width + x) * 4;
+            const unsigned char *c = cpu + ((size_t)y * width + x) * 4;
+            int low = 255, high = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    int nx = x + dx, ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                    int a = cpu[((size_t)ny * width + nx) * 4 + 3];
+                    if (a < low) low = a;
+                    if (a > high) high = a;
+                }
+            int d = channel_diff(g, c);
+            if (d > m.max_diff) m.max_diff = d;
+            if (d > 1) ++m.over_one;
+            if (g[3] && c[3]) ++inter;
+            if (g[3] || c[3]) ++uni;
+            if (high == 0) {
+                ++m.exterior_pixels;
+                if (d) ++m.exterior_bad;
+                if (d > m.exterior_max) m.exterior_max = d;
+            } else if (low == 255) {
+                ++m.interior_pixels;
+                if (d > 1) ++m.interior_bad;
+                if (d > m.interior_max) m.interior_max = d;
+            } else {
+                ++m.edge_pixels;
+                if (d) ++m.edge_differing;
+                if (d > m.edge_max) m.edge_max = d;
+                if (!g[3] != !c[3]) {
+                    ++m.coverage_flips;
+                    if (g[3]) ++m.gpu_only; else ++m.cpu_only;
+                    if (d > m.coverage_max) m.coverage_max = d;
+                }
+            }
+        }
+    m.iou = uni ? (double)inter / (double)uni : 1.0;
+    return m;
+}
+
+/* SwiftShader inside the browser is far slower than llvmpipe: WebGL2 runs a reduced
+ * matrix (gate sizes, threshold sizes, every control and contract case). */
+#ifdef __EMSCRIPTEN__
+#define RASTER_QUICK 1
+#else
+#define RASTER_QUICK 0
+#endif
+
+static FILE *raster_table;
+
+/* Measured, then pinned with margin. Transparent exterior must be exact everywhere.
+ * llvmpipe (GL core, ES 3): pixels differing by more than 1 LSB are at most 2.2% of covered
+ * (interior + edge) pixels across 348 cases, coverage flips at most 0.6% of edge pixels.
+ * Chrome ANGLE on SwiftShader (WebGL2, reduced matrix of 193 cases): at most 23.9% and 2.2%.
+ * The residue is single-sample flips of cel bands, depth order, outline seeds and coverage
+ * within the rasterizer's vertex snapping and interpolation error of a boundary; it grows
+ * with the rasterizer's imprecision, and the outline's interior pass amplifies it. */
+#ifdef __EMSCRIPTEN__
+#define RASTER_OVER_ONE_PERCENT 30
+#define RASTER_FLIP_PERCENT 3
+#define RASTER_MIN_IOU 0.98
+#else
+#define RASTER_OVER_ONE_PERCENT 3
+#define RASTER_FLIP_PERCENT 1
+#define RASTER_MIN_IOU 0.99
+#endif
+static int raster_within_bounds(const raster_metrics_t *m)
+{
+    return m->exterior_bad == 0 &&
+           m->over_one * 100 <= (m->interior_pixels + m->edge_pixels) * RASTER_OVER_ONE_PERCENT +
+                                RASTER_OVER_ONE_PERCENT &&
+           m->coverage_flips * 100 <= m->edge_pixels * RASTER_FLIP_PERCENT + 100 &&
+           m->iou >= RASTER_MIN_IOU &&
+           m->interior_pixels + m->exterior_pixels + m->edge_pixels > 0;
+}
+
+/* One comparison: oracle on a zeroed RGBA8 rect, GPU tile read back. Returns
+ * the metrics; interior and exterior agreement is asserted by the caller. */
+static raster_metrics_t raster_compare(rmgui_gpu_mesh_raster_t *raster,
+                                       const rmgui_mesh_large_model_t *model,
+                                       const rmgui_mesh_large_instance_t *instance,
+                                       const char *name, int width, int height, rmgui_rect_t clip,
+                                       const rmgui_mesh_camera_t *camera,
+                                       const rmgui_mesh_style_t *style, int *rendered)
+{
+    raster_metrics_t none = {0};
+    rmgui_fb_t fb;
+    if (rmgui_fb_alloc(&fb, width, height) != 0) { result("raster-fb", 0); return none; }
+    rmgui_fb_clear(&fb, (rmgui_color_t){0, 0, 0, 0});
+    size_t scratch_size = rmgui_mesh_large_scratch_size(model, width, height, style->supersample);
+    void *scratch = allocate(scratch_size);
+    int oracle = rmgui_mesh_large_paint(&fb, (rmgui_rect_t){0, 0, width, height}, clip, instance,
+                                        camera, style, scratch, scratch_size) == RMGUI_MESH_OK;
+    result("raster-cpu-oracle", oracle);
+    rmgui_gpu_result_t status = rmgui_gpu_mesh_raster_prepare(raster, instance, width, height,
+                                                             clip, camera, style, rendered);
+    unsigned char *gpu = allocate((size_t)width * (size_t)height * 4);
+    rmgui_gpu_mesh_raster_tile_t tile;
+    raster_metrics_t m = none;
+    if (status == RMGUI_GPU_OK && rmgui_gpu_mesh_raster_tile(raster, &tile) == RMGUI_GPU_OK &&
+        tile.width == width && tile.height == height && !tile.v_up) {
+        raster_readback(&tile, gpu);
+        m = raster_measure(gpu, fb.pixels, width, height);
+        if (raster_table)
+            fprintf(raster_table, "%s\t%d\t%d\t%d\t%d\t%u\t%d\t%u\t%u\t%d\t%u\t%u\t%u\t%u\t%u\t%.6f\n",
+                    name, width, height, style->supersample, style->outline_width, m.over_one,
+                    m.interior_max, m.interior_bad, m.exterior_bad, m.edge_max, m.edge_pixels,
+                    m.edge_differing, m.coverage_flips, m.gpu_only, m.cpu_only, m.iou);
+        printf("raster %-28s %3dx%-3d S%d o%d max=%d >1=%u interior(max=%d bad=%u/%u) "
+               "exterior(bad=%u/%u) edge(%u px, differing=%u max=%d flips=%u gpu-only=%u "
+               "cpu-only=%u) iou=%.5f\n", name, width, height, style->supersample,
+               style->outline_width, m.max_diff, m.over_one, m.interior_max, m.interior_bad,
+               m.interior_pixels, m.exterior_bad, m.exterior_pixels, m.edge_pixels,
+               m.edge_differing, m.edge_max, m.coverage_flips, m.gpu_only, m.cpu_only, m.iou);
+        if (m.exterior_bad || !raster_within_bounds(&m) || getenv("GPU_MESH_SAVE_ALL")) {
+            save_bytes(name, ".gpu.rgba", gpu, (size_t)width * (size_t)height * 4);
+            save_bytes(name, ".cpu.rgba", fb.pixels, (size_t)width * (size_t)height * 4);
+        }
+    } else {
+        printf("raster %s prepare/tile status=%d\n", name, (int)status);
+        result("raster-prepare", 0);
+        m.max_diff = 255; m.interior_bad = m.exterior_bad = 1;
+    }
+    free(gpu); free(scratch); rmgui_fb_free(&fb);
+    return m;
+}
+
+/* Matched samples must resolve to identical bytes. */
+static void raster_expect_exact(const char *name, const raster_metrics_t *m)
+{
+    char label[160];
+    (void)snprintf(label, sizeof label, "raster-%s-byte-exact", name);
+    result(label, m->max_diff == 0 && m->interior_pixels + m->exterior_pixels + m->edge_pixels > 0);
+}
+
+/* Real models: sample-level flips from GL vertex snapping and float interpolation
+ * are measured, not hidden. Transparent exterior is exact; interior and
+ * coverage differences are bounded as fractions of their classes. */
+static void raster_expect_bounds(const char *name, const raster_metrics_t *m)
+{
+    char label[160];
+    (void)snprintf(label, sizeof label, "raster-%s-exterior-exact-and-flips-bounded", name);
+    result(label, raster_within_bounds(m));
+}
+
+static unsigned raster_uploads, raster_draws;
+
+static void raster_count_upload(void *user) { (void)user; ++raster_uploads; }
+static void raster_write_buffer(const sg_write_buffer_desc *d, void *u) { (void)d; raster_count_upload(u); }
+static void raster_write_image(const sg_write_image_desc *d, void *u) { (void)d; raster_count_upload(u); }
+static void raster_copy_buffer(const sg_copy_buffer_to_buffer_desc *d, void *u) { (void)d; raster_count_upload(u); }
+static void raster_copy_image(const sg_copy_buffer_to_image_desc *d, void *u) { (void)d; raster_count_upload(u); }
+static void raster_make_buffer(const sg_buffer_desc *d, sg_buffer b, void *u) { (void)d; (void)b; raster_count_upload(u); }
+static void raster_make_image(const sg_image_desc *d, sg_image i, void *u) { (void)d; (void)i; raster_count_upload(u); }
+static void raster_draw_hook(int base, int count, int instances, void *user)
+{
+    (void)base; (void)count; (void)instances; (void)user;
+    ++raster_draws;
+}
+
+typedef struct {
+    const char *file;
+    rmgui_mesh_large_model_t *model;
+    rmgui_mesh_large_instance_t *instance;
+    rmgui_gpu_mesh_t *gpu;
+    rmgui_gpu_mesh_raster_t *raster;
+    unsigned char *bytes;
+} raster_asset_t;
+
+static int raster_asset_open(raster_asset_t *a, const char *file, int max_side, int max_ss,
+                             int max_outline)
+{
+    memset(a, 0, sizeof *a);
+    a->file = file;
+    size_t size = 0;
+    a->bytes = read_file(file, &size);
+    a->model = allocate(TEST_MODEL_BYTES);
+    a->instance = allocate(TEST_INSTANCE_BYTES);
+    if (!a->bytes || rmgui_mesh_large_load(a->model, TEST_MODEL_BYTES, a->bytes, size, NULL) != RMGUI_MESH_OK ||
+        rmgui_mesh_large_instance_init(a->instance, TEST_INSTANCE_BYTES, a->model) != RMGUI_MESH_OK ||
+        rmgui_gpu_mesh_large_create(&a->gpu, &description, a->model) != RMGUI_GPU_OK) return 0;
+    rmgui_gpu_mesh_raster_desc_t desc = {.max_width = max_side, .max_height = max_side,
+        .max_supersample = max_ss, .max_outline_width = max_outline};
+    rmgui_gpu_mesh_raster_caps_t caps;
+    code("raster-query", rmgui_gpu_mesh_raster_query(a->gpu, &desc, &caps), RMGUI_GPU_OK);
+    printf("raster-caps missing=%u max_side=%d bytes=%zu\n", caps.missing, caps.max_side, caps.bytes);
+    code("raster-create", rmgui_gpu_mesh_raster_create(&a->raster, a->gpu, &desc), RMGUI_GPU_OK);
+    return a->raster != NULL;
+}
+
+static void raster_asset_close(raster_asset_t *a)
+{
+    rmgui_gpu_mesh_raster_destroy(a->raster);
+    rmgui_gpu_mesh_destroy(a->gpu);
+    if (a->model) rmgui_mesh_large_release(a->model);
+    free(a->bytes); free(a->instance); free(a->model);
+}
+
+static void raster_contract_cases(raster_asset_t *a, const rmgui_mesh_camera_t *camera)
+{
+    const float duration = a->model->clips[0].duration;
+    rmgui_mesh_style_t style = rmgui_mesh_style_start_orb(1);
+    style.outline_width = 1; style.outline.a = 255; style.supersample = 2;
+    const rmgui_rect_t clip = {0, 0, 64, 64};
+    int rendered = -1;
+    sg_trace_hooks previous = sg_install_trace_hooks(&(sg_trace_hooks){
+        .write_buffer_transient = raster_write_buffer, .write_buffer_unsealed = raster_write_buffer,
+        .write_image_transient = raster_write_image, .write_image_unsealed = raster_write_image,
+        .copy_buffer_to_buffer = raster_copy_buffer, .copy_buffer_to_image = raster_copy_image,
+        .make_buffer = raster_make_buffer, .make_image = raster_make_image,
+        .draw = raster_draw_hook});
+    /* Fresh poses change every frame; none may re-upload geometry, atlas or tiles. */
+    for (int k = 0; k < 6; ++k) {
+        if (rmgui_mesh_large_sample_clip(a->instance, 0, duration * (0.1f + 0.13f * (float)k), 0) != RMGUI_MESH_OK)
+            result("raster-contract-sample", 0);
+        raster_uploads = raster_draws = 0;
+        code("raster-fresh-pose-prepare", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance,
+            64, 64, clip, camera, &style, &rendered), RMGUI_GPU_OK);
+        result("raster-fresh-pose-rendered", rendered == 1);
+        result("raster-fresh-pose-no-upload-or-resource-creation", raster_uploads == 0);
+        result("raster-fresh-pose-eight-draws", raster_draws == 8);
+    }
+    raster_uploads = raster_draws = 0;
+    code("raster-unchanged-prepare", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance,
+        64, 64, clip, camera, &style, &rendered), RMGUI_GPU_OK);
+    result("raster-unchanged-pose-does-no-work", rendered == 0 && raster_draws == 0 && raster_uploads == 0);
+    (void)sg_install_trace_hooks(&previous);
+
+    rmgui_gpu_mesh_raster_tile_t tile;
+    unsigned char before[64 * 64 * 4], after[64 * 64 * 4];
+    code("raster-tile", rmgui_gpu_mesh_raster_tile(a->raster, &tile), RMGUI_GPU_OK);
+    result("raster-tile-size-and-orientation", tile.width == 64 && tile.height == 64 && !tile.v_up);
+    raster_readback(&tile, before);
+    rmgui_mesh_style_t wide = style; wide.outline_width = 5;
+    rmgui_mesh_style_t samples = style; samples.supersample = 8;
+    rmgui_mesh_camera_t bad_camera = *camera; bad_camera.scale = 0;
+    code("raster-refuse-width", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 193, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-refuse-empty", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 0, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-refuse-outline-over-desc", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 64, 64, clip, camera, &wide, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-refuse-supersample-over-desc", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 64, 64, clip, camera, &samples, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-refuse-camera", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 64, 64, clip, &bad_camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-refuse-null", rmgui_gpu_mesh_raster_prepare(a->raster, NULL, 64, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    code("raster-tile-after-refusals", rmgui_gpu_mesh_raster_tile(a->raster, &tile), RMGUI_GPU_OK);
+    raster_readback(&tile, after);
+    result("raster-refusals-preserve-previous-tile", !memcmp(before, after, sizeof before));
+    {
+        target_t t = {0};
+        result("raster-state-target", target_create(&t, 16, NULL));
+        target_begin(&t);
+        code("raster-refuse-inside-pass", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance,
+            64, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_STATE);
+        sg_end_pass(); sg_commit();
+        target_destroy(&t);
+    }
+    rmgui_gpu_mesh_raster_caps_t caps;
+    rmgui_gpu_mesh_raster_t *refused = (rmgui_gpu_mesh_raster_t *)(uintptr_t)0x1;
+    rmgui_gpu_mesh_raster_desc_t desc = {.max_width = 192, .max_height = 192, .max_supersample = 4,
+        .max_outline_width = 4, .memory_limit = 1024};
+    code("raster-query-over-memory", rmgui_gpu_mesh_raster_query(a->gpu, &desc, &caps), RMGUI_GPU_OK);
+    result("raster-query-reports-memory", (caps.missing & RMGUI_GPU_MESH_RASTER_NEEDS_MEMORY) &&
+           caps.bytes > 1024);
+    code("raster-create-over-memory", rmgui_gpu_mesh_raster_create(&refused, a->gpu, &desc), RMGUI_GPU_E_LIMIT);
+    result("raster-create-failure-preserves-output", refused == (rmgui_gpu_mesh_raster_t *)(uintptr_t)0x1);
+    desc.memory_limit = 0; desc.max_width = desc.max_height = 1 << 20;
+    code("raster-query-over-size", rmgui_gpu_mesh_raster_query(a->gpu, &desc, &caps), RMGUI_GPU_OK);
+    result("raster-query-reports-size", caps.missing & RMGUI_GPU_MESH_RASTER_NEEDS_SIZE);
+    code("raster-create-over-size", rmgui_gpu_mesh_raster_create(&refused, a->gpu, &desc), RMGUI_GPU_E_LIMIT);
+    desc.max_width = desc.max_height = 192; desc.max_supersample = 3;
+    code("raster-query-bad-supersample", rmgui_gpu_mesh_raster_query(a->gpu, &desc, &caps), RMGUI_GPU_E_ARGS);
+    desc.max_supersample = 2; desc.max_outline_width = 0;
+    code("raster-second-raster-per-mesh-refused", rmgui_gpu_mesh_raster_create(&refused, a->gpu, &desc), RMGUI_GPU_E_STATE);
+}
+
+static void raster_clip_cases(raster_asset_t *a, const rmgui_mesh_camera_t *camera)
+{
+    static const rmgui_rect_t clips[] = {
+        {0, 0, 72, 72}, {10, 6, 40, 50}, {-8, -8, 30, 30}, {50, 50, 100, 100},
+        {0, 0, 0, 72}, {0, 0, 72, -3}, {71, 71, 1, 1}, {100, 100, 5, 5}
+    };
+    rmgui_mesh_style_t style = rmgui_mesh_style_start_orb(1);
+    style.outline_width = 2; style.outline.a = 255; style.supersample = 2;
+    int rendered = 0;
+    for (size_t c = 0; c < COUNT(clips); ++c) {
+        char name[64];
+        (void)snprintf(name, sizeof name, "start_72_clip%zu", c);
+        if (rmgui_mesh_large_sample_clip(a->instance, 0, a->model->clips[0].duration * 0.3f, 0) != RMGUI_MESH_OK)
+            result("raster-sample-clip", 0);
+        raster_metrics_t m = raster_compare(a->raster, a->model, a->instance, name, 72, 72,
+                                            clips[c], camera, &style, &rendered);
+        raster_expect_bounds(name, &m);
+        if (clips[c].w <= 0 || clips[c].h <= 0 || clips[c].x >= 72 || clips[c].y >= 72)
+            result("raster-empty-clip-is-transparent-black", m.interior_pixels == 0 && m.edge_pixels == 0 &&
+                                                              m.exterior_pixels == 72u * 72u);
+    }
+}
+
+/* The remaining repository assets: the bell's alpha-blended badge digits (textured
+ * blend decals), the bug's blended membrane wings, and the gear. */
+static void raster_asset_cases(const char *file, const char *label, const int *badges, size_t badge_count)
+{
+    raster_asset_t a;
+    if (!raster_asset_open(&a, file, 96, 4, 2)) {
+        result("raster-asset-open", 0); raster_asset_close(&a); return;
+    }
+    const float duration = a.model->clips[0].duration;
+    rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
+    static const int sizes[] = {48, 64, 96};
+    int rendered = 0;
+    for (size_t b = 0; b < badge_count; ++b)
+        for (size_t z = 0; z < (RASTER_QUICK ? 1 : COUNT(sizes)); ++z)
+            for (int ss = 1; ss <= 4; ss *= 2)
+                for (int outline = 0; outline <= 2; outline += 2) {
+                    rmgui_mesh_style_t style = rmgui_mesh_style_default();
+                    style.outline_width = outline; style.supersample = ss; style.outline.a = 255;
+                    if (rmgui_mesh_large_sample_clip(a.instance, 0, duration * 0.3f, 0) != RMGUI_MESH_OK ||
+                        (badges[b] >= 0 && rmgui_mesh_large_badge(a.instance, badges[b]) != RMGUI_MESH_OK))
+                        result("raster-asset-pose", 0);
+                    char name[80];
+                    (void)snprintf(name, sizeof name, "%s_b%d_%d_s%d_o%d", label, badges[b], sizes[z], ss, outline);
+                    raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name, sizes[z],
+                        sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera, &style, &rendered);
+                    raster_expect_bounds(name, &m);
+                }
+    raster_asset_close(&a);
+}
+
+/* The repository's volume asset at the client's gate sizes, orthographic side view. */
+static void raster_volume_cases(void)
+{
+    raster_asset_t a;
+    if (!raster_asset_open(&a, "assets/tycoon/volume.glb", 96, 4, 4)) {
+        result("raster-volume-open", 0); raster_asset_close(&a); return;
+    }
+    rmgui_mesh_camera_t camera = {{-8, 0.05f, 0.36f}, {0, 0.05f, 0.36f}, {0, 1, 0}, 3.05f};
+    static const int sizes[] = {32, 66, 72, 36, 48, 96};
+    int rendered = 0;
+    for (size_t z = 0; z < (RASTER_QUICK ? 3 : COUNT(sizes)); ++z)
+        for (int ss = 1; ss <= 4; ss *= 2)
+            for (int outline = 0; outline <= 2; ++outline) {
+                rmgui_mesh_style_t style = rmgui_mesh_style_default();
+                style.outline_width = outline; style.supersample = ss;
+                char name[64];
+                (void)snprintf(name, sizeof name, "volume_%d_s%d_o%d", sizes[z], ss, outline);
+                raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name, sizes[z],
+                    sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera, &style, &rendered);
+                raster_expect_bounds(name, &m);
+            }
+    raster_asset_close(&a);
+}
+
+/* Analytical control: an untextured flat quad whose edges sit at known sub-pixel
+ * positions away from every sample centre, so GPU and CPU see identical samples
+ * and the resolve, alpha rounding, sRGB quantisation, outline and clip must be
+ * byte-exact. Deliberately wrong inputs must be detected. */
+static void raster_control_cases(int decal)
+{
+    raster_asset_t a;
+    memset(&a, 0, sizeof a);
+    a.model = allocate(TEST_MODEL_BYTES);
+    a.instance = allocate(TEST_INSTANCE_BYTES);
+    rmgui_mesh_large_model_t *model = a.model;
+    model->node_count = model->mesh_count = 1;
+    model->primitive_count = model->material_count = 2;
+    model->vertex_count = 8; model->index_count = 12; model->triangle_count = 4; model->draw_count = 2;
+    model->vertices = allocate(8 * sizeof *model->vertices);
+    model->indices = allocate(12 * sizeof *model->indices);
+    model->atlas.width = model->atlas.height = 2; model->atlas.pixels = allocate(16);
+    for (int texel = 0; texel < 4; ++texel) {
+        static const unsigned char tint[4] = {255, 210, 120, 255};
+        memcpy((unsigned char *)model->atlas.pixels + texel * 4, tint, 4);
+    }
+    model->storage_size = sizeof *model;
+    model->nodes = allocate(sizeof *model->nodes);
+    model->primitives = allocate(2 * sizeof *model->primitives);
+    model->materials = allocate(2 * sizeof *model->materials);
+    model->nodes[0].name = "";
+    model->nodes[0].parent = -1; model->nodes[0].mesh = 0;
+    model->nodes[0].rotation[3] = 1;
+    model->nodes[0].scale[0] = model->nodes[0].scale[1] = model->nodes[0].scale[2] = 1;
+    model->primitives[0] = (rmgui_mesh_primitive_t){0, 4, 0, 6, 0, 0};
+    model->primitives[1] = (rmgui_mesh_primitive_t){4, 4, 6, 6, 1, 0};
+    model->materials[0] = (rmgui_mesh_material_t){{0.7f, 0.35f, 0.2f, 1}, 1, 0, 0};
+    model->materials[1] = (rmgui_mesh_material_t){{0.15f, 0.55f, 0.85f, 0.5f}, 1, 1, decal};
+    static const float xy[8][3] = {
+        {-0.9f, -0.8f, 0}, {0.9f, -0.8f, 0}, {0.9f, 0.85f, 0}, {-0.9f, 0.85f, 0},
+        {-0.3f, -0.2f, 0.5f}, {0.95f, -0.2f, 0.5f}, {0.95f, 0.7f, 0.5f}, {-0.3f, 0.7f, 0.5f}};
+    static const unsigned corners[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    for (unsigned v = 0; v < 8; ++v) {
+        model->vertices[v].normal[2] = 1;
+        for (int axis = 0; axis < 3; ++axis) model->vertices[v].position[axis] = xy[v][axis];
+    }
+    for (unsigned i = 0; i < 12; ++i) model->indices[i] = corners[i];
+    int good = rmgui_mesh_large_instance_init(a.instance, TEST_INSTANCE_BYTES, model) == RMGUI_MESH_OK &&
+               rmgui_gpu_mesh_large_create(&a.gpu, &description, model) == RMGUI_GPU_OK;
+    rmgui_gpu_mesh_raster_desc_t desc = {.max_width = 64, .max_height = 64, .max_supersample = 4,
+        .max_outline_width = 4};
+    result("raster-control-create", good && rmgui_gpu_mesh_raster_create(&a.raster, a.gpu, &desc) == RMGUI_GPU_OK);
+    if (a.raster) {
+        rmgui_mesh_camera_t camera = {{0, 0, 5}, {0, 0, 0}, {0, 1, 0}, 2.8f};
+        rmgui_mesh_style_t style = rmgui_mesh_style_default();
+        for (int band = 0; band < 3; ++band)
+            for (int channel = 0; channel < 3; ++channel) style.bands[band][channel] = 1;
+        style.outline.a = 255;
+        int rendered = 0;
+        static const int sizes[][2] = {{64, 64}, {40, 56}, {33, 48}};
+        for (size_t z = 0; z < COUNT(sizes); ++z)
+            for (int ss = 1; ss <= 4; ss *= 2)
+                for (int outline = 0; outline <= 4; outline = outline ? outline * 2 : 1) {
+                    style.supersample = ss; style.outline_width = outline;
+                    char name[64];
+                    (void)snprintf(name, sizeof name, "%s_%dx%d_s%d_o%d", decal ? "decal" : "control",
+                                   sizes[z][0], sizes[z][1], ss, outline);
+                    raster_metrics_t m = raster_compare(a.raster, model, a.instance, name, sizes[z][0],
+                        sizes[z][1], (rmgui_rect_t){0, 0, sizes[z][0], sizes[z][1]}, &camera, &style, &rendered);
+                    raster_expect_exact(name, &m);
+                }
+        style.supersample = 4; style.outline_width = 2;
+        raster_metrics_t partial = raster_compare(a.raster, model, a.instance, "control_clip", 64, 64,
+            (rmgui_rect_t){9, 5, 41, 37}, &camera, &style, &rendered);
+        raster_expect_exact("control_clip", &partial);
+        /* Controls: the metric must reject deliberately wrong GPU input. */
+        raster_metrics_t good_case = raster_compare(a.raster, model, a.instance, "control_reference", 64, 64,
+            (rmgui_rect_t){0, 0, 64, 64}, &camera, &style, &rendered);
+        rmgui_mesh_camera_t wrong_camera = camera; wrong_camera.scale = 2.8f * 1.02f;
+        rmgui_gpu_mesh_raster_tile_t tile;
+        unsigned char *wrong = allocate(64 * 64 * 4), *right = allocate(64 * 64 * 4);
+        (void)rmgui_gpu_mesh_raster_prepare(a.raster, a.instance, 64, 64, (rmgui_rect_t){0, 0, 64, 64}, &camera, &style, &rendered);
+        (void)rmgui_gpu_mesh_raster_tile(a.raster, &tile); raster_readback(&tile, right);
+        (void)rmgui_gpu_mesh_raster_prepare(a.raster, a.instance, 64, 64, (rmgui_rect_t){0, 0, 64, 64}, &wrong_camera, &style, &rendered);
+        (void)rmgui_gpu_mesh_raster_tile(a.raster, &tile); raster_readback(&tile, wrong);
+        raster_metrics_t scale_control = raster_measure(wrong, right, 64, 64);
+        result("raster-control-wrong-camera-detected", good_case.max_diff == 0 && scale_control.max_diff > 0 &&
+               (scale_control.edge_differing > 0 || scale_control.coverage_flips > 0));
+        rmgui_mesh_style_t wrong_style = style; wrong_style.outline_width = 3;
+        (void)rmgui_gpu_mesh_raster_prepare(a.raster, a.instance, 64, 64, (rmgui_rect_t){0, 0, 64, 64}, &camera, &wrong_style, &rendered);
+        (void)rmgui_gpu_mesh_raster_tile(a.raster, &tile); raster_readback(&tile, wrong);
+        scale_control = raster_measure(wrong, right, 64, 64);
+        result("raster-control-wrong-outline-detected", scale_control.max_diff > 0 && scale_control.coverage_flips > 0);
+        free(wrong); free(right);
+    }
+    rmgui_gpu_mesh_raster_destroy(a.raster);
+    rmgui_gpu_mesh_destroy(a.gpu);
+    free(model->vertices); free(model->indices); free(model->nodes);
+    free(model->primitives); free(model->materials);
+    rmgui_mesh_large_release(model); free(a.instance); free(model);
+}
+
+static void raster_start_cases(void)
+{
+    raster_asset_t a;
+    if (!raster_asset_open(&a, "assets/tycoon/start.glb", 192, 4, 4)) {
+        result("raster-start-open", 0); raster_asset_close(&a); return;
+    }
+    const float duration = a.model->clips[0].duration;
+    rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
+    int rendered = 0;
+    char name[96];
+    static const float phase[] = {0, 0.25f, 0.5f, 0.75f, 7.0f / 60.0f / 4.0f};
+    static const int gate[][2] = {{36, 36}, {72, 72}};
+    for (size_t s = 0; s < COUNT(gate); ++s)
+        for (int orb = 0; orb < (RASTER_QUICK ? 1 : 3); ++orb)
+            for (size_t p = 0; p < COUNT(phase); ++p) {
+                rmgui_mesh_style_t style = rmgui_mesh_style_start_orb(orb);
+                style.outline_width = 0; style.supersample = 4;
+                if (rmgui_mesh_large_sample_clip(a.instance, 0, duration * phase[p], 0) != RMGUI_MESH_OK)
+                    result("raster-sample-clip", 0);
+                (void)snprintf(name, sizeof name, "start_%d_orb%d_pose%zu", gate[s][0], orb, p);
+                raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name,
+                    gate[s][0], gate[s][1], (rmgui_rect_t){0, 0, gate[s][0], gate[s][1]},
+                    &camera, &style, &rendered);
+                raster_expect_bounds(name, &m);
+            }
+    for (int ss = 1; ss <= 4; ss *= 2)
+        for (int outline = 0; outline <= 4; outline = outline ? outline * 2 : 1)
+            for (size_t z = 0; z < (RASTER_QUICK ? 3 : 6); ++z) {
+                static const int sizes[] = {32, 48, 66, 47, 96, 192};
+                rmgui_mesh_style_t style = rmgui_mesh_style_start_orb(1);
+                style.outline_width = outline; style.supersample = ss;
+                style.outline.a = 255;
+                if (rmgui_mesh_large_sample_clip(a.instance, 0, duration * 0.375f, 0) != RMGUI_MESH_OK)
+                    result("raster-sample-clip", 0);
+                (void)snprintf(name, sizeof name, "start_%d_s%d_o%d", sizes[z], ss, outline);
+                raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name,
+                    sizes[z], sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera,
+                    &style, &rendered);
+                raster_expect_bounds(name, &m);
+            }
+    raster_clip_cases(&a, &camera);
+    raster_contract_cases(&a, &camera);
+    raster_asset_close(&a);
+    raster_volume_cases();
+    {
+        static const int bell_badges[] = {0, 7, 42, 99};
+        static const int none[] = {-1};
+        raster_asset_cases("assets/tycoon/bell.glb", "bell", bell_badges, COUNT(bell_badges));
+        raster_asset_cases("assets/tycoon/bug.glb", "bug", none, COUNT(none));
+        raster_asset_cases("assets/tycoon/gear.glb", "gear", none, COUNT(none));
+    }
+    raster_control_cases(0);
+    raster_control_cases(1);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 3 && strcmp(argv[1], "--output") == 0) output_directory = argv[2];
-    else if (argc != 1) { fprintf(stderr, "usage: gpu_mesh [--output EXISTING-DIRECTORY]\n"); return 2; }
+    int raster_only = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--output") && i + 1 < argc) output_directory = argv[++i];
+        else if (!strcmp(argv[i], "--raster-only")) raster_only = 1;
+        else { fprintf(stderr, "usage: gpu_mesh [--raster-only] [--output EXISTING-DIRECTORY]\n"); return 2; }
+    }
     char path[512];
     (void)snprintf(path, sizeof path, "%s/metrics.tsv", output_directory);
     table = fopen(path, "w");
     if (!table) { perror(path); return 1; }
     fprintf(table, "case\tsize\tmax_r\tmax_g\tmax_b\tmax_a\trgba_mae\talpha_iou\tinterior_mae\tinterior_pixels\tinterior_max_r\tinterior_max_g\tinterior_max_b\tinterior_max_a\n");
+    (void)snprintf(path, sizeof path, "%s/raster.tsv", output_directory);
+    raster_table = fopen(path, "w");
+    if (!raster_table) { perror(path); return 1; }
+    fprintf(raster_table, "case\twidth\theight\tsupersample\toutline\tover_1_lsb\tinterior_max\tinterior_bad\texterior_bad\tedge_max\tedge_pixels\tedge_differing\tcoverage_flips\tgpu_only\tcpu_only\talpha_iou\n");
     puts("BOUNDS maxRGBA<=205,200,215,255; size48 MAE<=8.5 IoU>=.90; size64 MAE<=6.3 IoU>=.925; size256 MAE<=2.0 IoU>=.975; selected flat-interior MAE<=.1");
     puts("GPU raw hardware bytes retained separately; parity RGB = encode(decode(hardwareRGB)/alpha)*alpha, matching CPU encoded-over-transparent presentation; alpha unchanged");
 #ifdef RMGUI_GPU_MESH_WRAP_ALLOC
@@ -1151,7 +1720,10 @@ int main(int argc, char **argv)
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_SRGB8A8,
         .depth_format = SG_PIXELFORMAT_DEPTH, .sample_count = 1}, .logger.func = logger});
     if (!sg_isvalid()) { result("sg-setup", 0); context_close(); goto done; }
-    if (sentinel_setup()) { ordering_case(); image_cases(); globe_cases(); large_seam_cases(); }
+    if (sentinel_setup()) {
+        if (raster_only) raster_start_cases();
+        else { ordering_case(); image_cases(); globe_cases(); large_seam_cases(); raster_start_cases(); }
+    }
     else result("sentinel-setup", 0);
     result("host-gl-no-error", glGetError() == GL_NO_ERROR);
     if (sentinel_pipeline.id) sg_destroy_pipeline(sentinel_pipeline);
@@ -1160,7 +1732,7 @@ int main(int argc, char **argv)
     sg_shutdown(); context_close();
     result("sokol-no-error-logs", log_errors == 0);
 done:
-    if (fclose(table) != 0) result("metrics-close", 0);
+    if (fclose(table) != 0 || (raster_table && fclose(raster_table) != 0)) result("metrics-close", 0);
     printf("gpu-mesh: passed=%u failed=%u\n", passes, failures);
     return failures ? 1 : 0;
 }

@@ -315,6 +315,20 @@ The optional ABI 5 radial emerald style remains available independently of
 the globe. `tools/sokol-shaders.sh` regenerates and `--check` verifies
 all compositor, mesh and cloud headers with the same pinned compiler/language set.
 
+`rmgui_gpu_mesh_raster_*` in the same header renders one large pose into a
+retained RGBA8 texture that matches `rmgui_mesh_large_paint` onto transparent
+black (encoded-space premultiplied, y-down rows, `v_up` 0), including
+supersample resolve and the CPU's depth-edge outline. It is for poses that
+change every frame: after creation a pose uploads nothing, only uniforms and
+draws. Call `rmgui_gpu_mesh_raster_query` first; on OpenGL core, ES 3 and
+WebGL2 devices with renderable RGBA32F it reports zero missing capabilities,
+and otherwise names the missing one so the caller can keep its CPU path.
+Draw the returned tile with your own compositor; destination blending, tint and
+obscuration stay with the caller. Matched samples resolve to identical bytes;
+shading samples within GL's fixed-point vertex precision of a boundary can
+flip, so dense models show isolated single-sample differences while flat
+and low-poly models are byte-exact. `make check-gpu-mesh` reports every case.
+
 `gpu/gpu_cloud_orb.h` remains an exported ABI 5 texture-free volume renderer;
 the showcase start button does not use it. Its continuous motion has 2 s
 acceleration and 0.5 s deceleration. Its 128-byte

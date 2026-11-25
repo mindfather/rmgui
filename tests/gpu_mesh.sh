@@ -95,7 +95,7 @@ HTML
     tab=$(printf '\t')
     while IFS="$tab" read -r name encoded; do
         case "$name" in
-            metrics.tsv|*-cpu.raw|*-gpu.raw|*-gpu-hardware.raw)
+            metrics.tsv|raster.tsv|*-cpu.raw|*-gpu.raw|*-gpu-hardware.raw|*.cpu.rgba|*.gpu.rgba)
                 printf '%s' "$encoded" | base64 -d > "$out/$name" ;;
             *) echo "FAIL unexpected browser artifact name: $name" >&2; status=1 ;;
         esac

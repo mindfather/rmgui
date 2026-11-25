@@ -60,6 +60,88 @@ Draw a large pose using per-primitive UV offsets. Same preflight, pixel and
 host-pass contract as mesh_draw; use the shared begin/end/destroy lifecycle.
 No allocation or geometry/atlas upload.
 
+## `rmgui_gpu_mesh_raster_t`
+
+Retained rasteriser that renders one large pose of a mesh into an RGBA8
+texture matching `rmgui_mesh_large_paint` onto transparent black: encoded-space
+premultiplied color, y-down rows (`v_up` is 0, memory row 0 is the picture
+top), samples at (x+.5)/S, orthographic float projection, top-left coverage,
+the same depth rule, cel shading, supersample resolve and outline. The
+rasteriser owns every GPU resource it needs, sized once from its descriptor:
+float color and depth targets, outline surfaces when `max_outline_width > 0`,
+a lookup table, two small pipelines and the output tile. Nothing is allocated,
+created or uploaded per pose, and no per-frame vertex, atlas or tile upload
+happens: a pose is uniforms and draws only. One rasteriser per mesh; it uses
+OpenGL core, OpenGL ES 3 and WebGL2 and reports other backends through
+`rmgui_gpu_mesh_raster_query`.
+
+Parity is defined for sample positions, resolve order and rounding, sRGB
+quantisation, alpha, outline rules (nearest-seed order, 48 px interior
+threshold, size fade), orientation and clipping. It is measured, not bit exact,
+for shading: GL snaps vertices to fixed point and interpolates in hardware, so
+isolated single samples whose coverage, depth order or cel band sits within
+that error of a boundary can flip. Matched samples resolve to identical bytes.
+Opaque, double-sided and alpha-blended materials are supported; the CPU tint,
+global opacity and destination blending are not part of the result.
+
+## `rmgui_gpu_mesh_raster_desc_t`
+
+Capacity: largest output `max_width` x `max_height` pixels, `max_supersample`
+(1, 2 or 4), `max_outline_width` (0 to 4; 0 allocates no outline surfaces and
+refuses outlined styles) and an optional `memory_limit` in bytes (0 means none).
+Capacity is fixed at creation; requests above it are refused, never grown.
+
+## `rmgui_gpu_mesh_raster_caps_t`
+
+Result of `rmgui_gpu_mesh_raster_query`. `missing` is a bit set of
+`RMGUI_GPU_MESH_RASTER_NEEDS_*`: BACKEND (not OpenGL core or ES 3), FLOAT_TARGET
+(no renderable RGBA32F or sampleable R32F), FLOAT_BLEND (the model has blended
+materials and the device cannot blend float targets), DEPTH_TARGET, SIZE
+(`max_side` is the device texture limit) and MEMORY (`bytes` is the estimate and
+exceeds `memory_limit`). Zero means create will succeed on this device. The
+caller keeps its own CPU path for every non-zero case; refusal is decided
+before any frame work.
+
+## `rmgui_gpu_mesh_raster_tile_t`
+
+The last successfully prepared output: an RGBA8 image and texture view, its
+`width`x`height`, and `v_up`, always 0. Pixels outside the prepared rectangle
+and clip are transparent black. The image belongs to the rasteriser and is
+valid until the next prepare or destroy.
+
+## `rmgui_gpu_mesh_raster_query`
+
+Report capability and cost of a descriptor for a mesh without creating
+anything. E_ARGS for a non-large mesh or invalid descriptor, E_STATE without sg.
+
+## `rmgui_gpu_mesh_raster_create`
+
+Create the rasteriser outside a pass. Failure preserves `*out`. E_ARGS invalid,
+E_STATE for sg unavailable, an active pass or a second rasteriser on the mesh,
+E_LIMIT for size or memory (`caps.missing` SIZE or MEMORY), E_BACKEND for any
+other missing capability or resource failure.
+
+## `rmgui_gpu_mesh_raster_destroy`
+
+Release every resource outside all passes and before sg_shutdown; NULL is safe.
+
+## `rmgui_gpu_mesh_raster_prepare`
+
+Render a pose into the tile outside any pass. The rasteriser runs its own
+passes, so the host must reapply its pipeline, bindings, uniforms, viewport and
+scissor afterwards. `clip` is in tile pixels; an empty clip yields a fully
+transparent tile. Validation and pose preflight complete before any GPU work,
+so every refusal (E_ARGS invalid pose, camera, style, size or outline above
+capacity; E_STATE inside a pass or without sg; E_BACKEND invalid resources)
+leaves the previous tile intact. An unchanged pose, camera, style, size and clip
+sets `*rendered` to 0 and does no work; otherwise `*rendered` is 1 and the pass
+sequence is bounded by two draws per opaque primitive per surface plus two
+full-screen passes.
+
+## `rmgui_gpu_mesh_raster_tile`
+
+Return the last prepared tile; E_STATE before the first successful prepare.
+
 ## `rmgui_gpu_mesh_end`
 
 End without ending the host pass, restoring state or committing.
