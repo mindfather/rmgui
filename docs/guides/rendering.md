@@ -324,10 +324,12 @@ draws. Call `rmgui_gpu_mesh_raster_query` first; on OpenGL core, ES 3 and
 WebGL2 devices with renderable RGBA32F it reports zero missing capabilities,
 and otherwise names the missing one so the caller can keep its CPU path.
 Draw the returned tile with your own compositor; destination blending, tint and
-obscuration stay with the caller. Matched samples resolve to identical bytes;
-shading samples within GL's fixed-point vertex precision of a boundary can
-flip, so dense models show isolated single-sample differences while flat
-and low-poly models are byte-exact. `make check-gpu-mesh` reports every case.
+obscuration stay with the caller. The scene pass repeats the CPU's per-sample
+arithmetic instead of using rasteriser interpolation, so the tile is
+byte-identical to the CPU result on llvmpipe (OpenGL core and ES 3) in every
+measured case; other devices can differ at isolated decision-boundary samples
+by their float behaviour, which the consumer should measure on its own
+hardware. `make check-gpu-mesh` reports every case.
 
 `gpu/gpu_cloud_orb.h` remains an exported ABI 5 texture-free volume renderer;
 the showcase start button does not use it. Its continuous motion has 2 s

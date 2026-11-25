@@ -101,7 +101,11 @@ void main() {
     vec3 scaled_normal = world_normal / max(max(abs(world_normal.x), abs(world_normal.y)), abs(world_normal.z));
     vec3 n = normalize(scaled_normal);
     if (!gl_FrontFacing) n = -n;
-    vec2 depth_slope = vec2(dFdx(surface_depth), -dFdy(surface_depth));
+    if (flags.w > 1.5) {
+        frag_color = flags.w < 2.5 ? vec4(n, outline.x) :
+            vec4(surface_depth, dFdx(surface_depth), -dFdy(surface_depth), 1.0);
+        return;
+    }
     vec4 color;
     if (flags.z > 0.5) {
         color = outline;
@@ -137,14 +141,6 @@ void main() {
         }
     }
     if (color.a <= 0.0) discard;
-    if (flags.w > 1.5 && flags.w < 3.5) {
-        frag_color = flags.w < 2.5 ? vec4(n, outline.x) : vec4(surface_depth, depth_slope, 1.0);
-        return;
-    }
-    if (flags.w > 3.5) {
-        frag_color = vec4(color.rgb * color.a, color.a);
-        return;
-    }
     if (flags.w > 0.5) color.rgb = encode_srgb(color.rgb);
     else if (atlas_step.w >= 8.0 && flags.y < 0.5) {
         vec3 encoded_byte = floor(encode_srgb(color.rgb) * 255.0 + 0.5) / 255.0;

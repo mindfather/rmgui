@@ -1240,29 +1240,14 @@ static raster_metrics_t raster_measure(const unsigned char *gpu, const unsigned 
 
 static FILE *raster_table;
 
-/* Measured, then pinned with margin. Transparent exterior must be exact everywhere.
- * llvmpipe (GL core, ES 3): pixels differing by more than 1 LSB are at most 2.2% of covered
- * (interior + edge) pixels across 348 cases, coverage flips at most 0.6% of edge pixels.
- * Chrome ANGLE on SwiftShader (WebGL2, reduced matrix of 193 cases): at most 23.9% and 2.2%.
- * The residue is single-sample flips of cel bands, depth order, outline seeds and coverage
- * within the rasterizer's vertex snapping and interpolation error of a boundary; it grows
- * with the rasterizer's imprecision, and the outline's interior pass amplifies it. */
-#ifdef __EMSCRIPTEN__
-#define RASTER_OVER_ONE_PERCENT 30
-#define RASTER_FLIP_PERCENT 3
-#define RASTER_MIN_IOU 0.98
-#else
-#define RASTER_OVER_ONE_PERCENT 3
-#define RASTER_FLIP_PERCENT 1
-#define RASTER_MIN_IOU 0.99
-#endif
+/* The scene pass evaluates the CPU's projection, edge test, weights, depth, slopes and cel
+ * shading per sample, so the tile must equal the oracle byte for byte. Measured identical in
+ * all 348 native cases (llvmpipe, OpenGL core and ES 3) and all 193 browser cases (Chrome
+ * ANGLE on SwiftShader). The wrong-camera and wrong-outline controls must still fail it. */
 static int raster_within_bounds(const raster_metrics_t *m)
 {
-    return m->exterior_bad == 0 &&
-           m->over_one * 100 <= (m->interior_pixels + m->edge_pixels) * RASTER_OVER_ONE_PERCENT +
-                                RASTER_OVER_ONE_PERCENT &&
-           m->coverage_flips * 100 <= m->edge_pixels * RASTER_FLIP_PERCENT + 100 &&
-           m->iou >= RASTER_MIN_IOU &&
+    return m->max_diff == 0 && m->exterior_bad == 0 && m->coverage_flips == 0 &&
+           m->iou >= 1.0 &&
            m->interior_pixels + m->exterior_pixels + m->edge_pixels > 0;
 }
 
@@ -1317,21 +1302,11 @@ static raster_metrics_t raster_compare(rmgui_gpu_mesh_raster_t *raster,
     return m;
 }
 
-/* Matched samples must resolve to identical bytes. */
+/* The tile must equal the oracle byte for byte; the controls prove the check can fail. */
 static void raster_expect_exact(const char *name, const raster_metrics_t *m)
 {
     char label[160];
     (void)snprintf(label, sizeof label, "raster-%s-byte-exact", name);
-    result(label, m->max_diff == 0 && m->interior_pixels + m->exterior_pixels + m->edge_pixels > 0);
-}
-
-/* Real models: sample-level flips from GL vertex snapping and float interpolation
- * are measured, not hidden. Transparent exterior is exact; interior and
- * coverage differences are bounded as fractions of their classes. */
-static void raster_expect_bounds(const char *name, const raster_metrics_t *m)
-{
-    char label[160];
-    (void)snprintf(label, sizeof label, "raster-%s-exterior-exact-and-flips-bounded", name);
     result(label, raster_within_bounds(m));
 }
 
@@ -1460,7 +1435,9 @@ static void raster_contract_cases(raster_asset_t *a, const rmgui_mesh_camera_t *
     desc.max_width = desc.max_height = 192; desc.max_supersample = 3;
     code("raster-query-bad-supersample", rmgui_gpu_mesh_raster_query(a->gpu, &desc, &caps), RMGUI_GPU_E_ARGS);
     desc.max_supersample = 2; desc.max_outline_width = 0;
-    code("raster-second-raster-per-mesh-refused", rmgui_gpu_mesh_raster_create(&refused, a->gpu, &desc), RMGUI_GPU_E_STATE);
+    rmgui_gpu_mesh_raster_t *second = NULL;
+    code("raster-second-raster-per-mesh", rmgui_gpu_mesh_raster_create(&second, a->gpu, &desc), RMGUI_GPU_OK);
+    rmgui_gpu_mesh_raster_destroy(second);
 }
 
 static void raster_clip_cases(raster_asset_t *a, const rmgui_mesh_camera_t *camera)
@@ -1479,7 +1456,7 @@ static void raster_clip_cases(raster_asset_t *a, const rmgui_mesh_camera_t *came
             result("raster-sample-clip", 0);
         raster_metrics_t m = raster_compare(a->raster, a->model, a->instance, name, 72, 72,
                                             clips[c], camera, &style, &rendered);
-        raster_expect_bounds(name, &m);
+        raster_expect_exact(name, &m);
         if (clips[c].w <= 0 || clips[c].h <= 0 || clips[c].x >= 72 || clips[c].y >= 72)
             result("raster-empty-clip-is-transparent-black", m.interior_pixels == 0 && m.edge_pixels == 0 &&
                                                               m.exterior_pixels == 72u * 72u);
@@ -1511,7 +1488,7 @@ static void raster_asset_cases(const char *file, const char *label, const int *b
                     (void)snprintf(name, sizeof name, "%s_b%d_%d_s%d_o%d", label, badges[b], sizes[z], ss, outline);
                     raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name, sizes[z],
                         sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera, &style, &rendered);
-                    raster_expect_bounds(name, &m);
+                    raster_expect_exact(name, &m);
                 }
     raster_asset_close(&a);
 }
@@ -1535,7 +1512,7 @@ static void raster_volume_cases(void)
                 (void)snprintf(name, sizeof name, "volume_%d_s%d_o%d", sizes[z], ss, outline);
                 raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name, sizes[z],
                     sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera, &style, &rendered);
-                raster_expect_bounds(name, &m);
+                raster_expect_exact(name, &m);
             }
     raster_asset_close(&a);
 }
@@ -1660,7 +1637,7 @@ static void raster_start_cases(void)
                 raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name,
                     gate[s][0], gate[s][1], (rmgui_rect_t){0, 0, gate[s][0], gate[s][1]},
                     &camera, &style, &rendered);
-                raster_expect_bounds(name, &m);
+                raster_expect_exact(name, &m);
             }
     for (int ss = 1; ss <= 4; ss *= 2)
         for (int outline = 0; outline <= 4; outline = outline ? outline * 2 : 1)
@@ -1675,7 +1652,7 @@ static void raster_start_cases(void)
                 raster_metrics_t m = raster_compare(a.raster, a.model, a.instance, name,
                     sizes[z], sizes[z], (rmgui_rect_t){0, 0, sizes[z], sizes[z]}, &camera,
                     &style, &rendered);
-                raster_expect_bounds(name, &m);
+                raster_expect_exact(name, &m);
             }
     raster_clip_cases(&a, &camera);
     raster_contract_cases(&a, &camera);

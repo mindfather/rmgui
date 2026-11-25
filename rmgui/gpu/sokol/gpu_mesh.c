@@ -45,7 +45,7 @@ struct rmgui_gpu_mesh {
     sg_shader shader;
     sg_pipeline pipelines[5];
     sg_pipeline surface_pipelines[2];
-    sg_pipeline raster_pipelines[3][4];
+    rmgui_gpu_mesh_raster_t *raster;
     sg_buffer vertices, indices;
     sg_image atlas;
     sg_view atlas_view;
@@ -54,7 +54,7 @@ struct rmgui_gpu_mesh {
     float (*normals)[9];
     float (*uv_translation)[2];
     mesh_draw_t *draws;
-    int draw_count, active, encode_output, surface_mode, raster_mode;
+    int draw_count, active, encode_output, surface_mode;
 };
 
 static const rmgui_mesh_material_t mesh_white = {{1, 1, 1, 1}, 0, 0, 0};
@@ -201,9 +201,6 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
             if (g->pipelines[i].id) sg_destroy_pipeline(g->pipelines[i]);
         for (int i = 0; i < 2; ++i)
             if (g->surface_pipelines[i].id) sg_destroy_pipeline(g->surface_pipelines[i]);
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 4; ++j)
-                if (g->raster_pipelines[i][j].id) sg_destroy_pipeline(g->raster_pipelines[i][j]);
         if (g->atlas_view.id) sg_destroy_view(g->atlas_view);
         if (g->atlas.id) sg_destroy_image(g->atlas);
         if (g->sampler.id) sg_destroy_sampler(g->sampler);
@@ -241,7 +238,7 @@ int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *g, int mode)
 
 static sg_pipeline mesh_make_pipeline(const rmgui_gpu_mesh_t *g, int i,
                                       sg_pixel_format color, sg_pixel_format depth,
-                                      int samples, int kind)
+                                      int samples)
 {
     sg_pipeline_desc pipeline = {
         .shader = g->shader,
@@ -255,13 +252,13 @@ static sg_pipeline mesh_make_pipeline(const rmgui_gpu_mesh_t *g, int i,
         .face_winding = SG_FACEWINDING_CCW,
         .cull_mode = i == 4 ? SG_CULLMODE_FRONT : (i % 2 ? SG_CULLMODE_NONE : SG_CULLMODE_BACK),
         .depth = {.pixel_format = depth, .compare = SG_COMPAREFUNC_LESS,
-                  .write_enabled = i < 2 || kind == 2},
+                  .write_enabled = i < 2},
         .sample_count = samples,
         .colors[0] = {
             .pixel_format = color,
             .blend = {
-                .enabled = i >= 2 && kind != 2,
-                .src_factor_rgb = kind == 1 ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_SRC_ALPHA,
+                .enabled = i >= 2,
+                .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
                 .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
                 .src_factor_alpha = SG_BLENDFACTOR_ONE,
                 .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
@@ -356,7 +353,7 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
         sg_query_sampler_state(g->sampler) != SG_RESOURCESTATE_VALID) goto fail;
     for (int i = 0; i < 5; ++i) {
         g->pipelines[i] = mesh_make_pipeline(g, i, d->color_format, d->depth_format,
-                                             d->sample_count, 0);
+                                             d->sample_count);
         if (sg_query_pipeline_state(g->pipelines[i]) != SG_RESOURCESTATE_VALID) goto fail;
     }
     *out = g;
@@ -637,6 +634,10 @@ static void mesh_style_params(const rmgui_gpu_mesh_t *g, const rmgui_mesh_style_
         8 * !!g->model->large);
 }
 
+static void raster_submit(rmgui_gpu_mesh_raster_t *r, const mesh_draw_t *draw, int blend,
+                          const rmgui_mesh_primitive_t *primitive,
+                          mesh_vertex_params_t *v, mesh_fragment_params_t *f);
+
 static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
                         const mesh_draw_t *draw, int hull, int width,
                         mesh_vertex_params_t *v, mesh_fragment_params_t *f)
@@ -655,20 +656,22 @@ static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
     f->flags[0] = material->textured ? (g->model->large ? 2.0f : 1.0f) : 0.0f;
     f->flags[1] = (float)!!material->blend;
     f->flags[2] = (float)hull;
-    if (g->raster_mode) {
-        f->flags[3] = g->raster_mode == 1 ? 4.0f : (float)g->raster_mode;
-        if (g->raster_mode > 1)
-            f->outline[0] = (float)(primitive->material + 2) * (material->textured && material->blend ? -1.0f : 1.0f);
-    } else if (g->surface_mode) {
+    if (!g->raster && g->surface_mode) {
         f->flags[3] = (float)(g->surface_mode + 1);
         f->outline[0] = (float)primitive->material + 2.0f;
     }
     const char *name = g->model->nodes[draw->node].name;
     f->atlas_step[2] = material->textured && material->blend &&
         (!strcmp(name, "BadgeDigitOnes") || !strcmp(name, "BadgeDigitTens"));
+    if (g->raster) {
+        v->uv_translation[2] = material->double_sided ? 1.0f : 0.0f;
+        f->outline[0] = (float)(primitive->material + 2) *
+            (material->textured && material->blend ? -1.0f : 1.0f);
+        raster_submit(g->raster, draw, !!material->blend, primitive, v, f);
+        return;
+    }
     int pipeline = hull ? 4 : (!!material->blend * 2 + !!material->double_sided);
-    sg_apply_pipeline(g->raster_mode ? g->raster_pipelines[g->raster_mode - 1][pipeline] :
-                      g->surface_mode ? g->surface_pipelines[pipeline] : g->pipelines[pipeline]);
+    sg_apply_pipeline(g->surface_mode ? g->surface_pipelines[pipeline] : g->pipelines[pipeline]);
     sg_apply_bindings(&(sg_bindings){
         .vertex_buffers[0] = g->vertices, .index_buffer = g->indices,
         .views[0] = g->atlas_view, .samplers[0] = g->sampler
@@ -739,7 +742,7 @@ static void mesh_submit_plan(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instan
     for (int i = 0; i < g->draw_count; ++i)
         if (!mesh_material(g->model, g->draws[i].primitive)->blend)
             mesh_submit(g, instance, &g->draws[i], 0, 0, &plan->v, &plan->f);
-    if (!host_surface && !g->raster_mode && style->outline_width && plan->outline_alpha)
+    if (!host_surface && !g->raster && style->outline_width && plan->outline_alpha)
         for (int i = 0; i < g->draw_count; ++i)
             if (!mesh_material(g->model, g->draws[i].primitive)->blend)
                 mesh_submit(g, instance, &g->draws[i], 1, style->outline_width, &plan->v, &plan->f);
@@ -829,15 +832,16 @@ void rmgui_gpu_mesh_end(rmgui_gpu_mesh_t *g)
 struct rmgui_gpu_mesh_raster {
     rmgui_gpu_mesh_t *mesh;
     rmgui_gpu_mesh_raster_desc_t desc;
-    int outline;
+    int outline, mode;
     sg_image color, depth, normal, slope, seeds, tile, lut;
     sg_view color_attachment, color_texture, depth_attachment;
     sg_view normal_attachment, normal_texture, slope_attachment, slope_texture;
     sg_view seeds_attachment, seeds_texture, tile_attachment, tile_texture, lut_texture;
-    sg_shader seed_shader, resolve_shader;
-    sg_pipeline seed_pipeline, resolve_pipeline;
-    sg_buffer triangle;
+    sg_shader seed_shader, resolve_shader, scene_shader;
+    sg_pipeline seed_pipeline, resolve_pipeline, scene_pipelines[3];
+    sg_buffer triangle, instances;
     sg_sampler sampler;
+    uint32_t *first;
     float (*world)[16], (*uv_offset)[2];
     uint8_t *visible;
     rmgui_mesh_camera_t camera;
@@ -900,6 +904,117 @@ struct rmgui_gpu_mesh_raster {
     "int b=divide_255(encode_byte(linear.b)*a);int o=divide_255(255*a);" \
     "color=vec4(float(r),float(g),float(b),float(o))/255.0;}"
 
+/* Scene pass. One instance per model triangle carries the triangle's three
+ * vertices; the vertex shader reproduces the CPU rasterizer's float projection
+ * and triangle setup, covers the triangle's pixel bounding box, and the
+ * fragment shader repeats the CPU's edge test, weights, depth, slopes and cel
+ * shading per sample, so nothing depends on rasterizer interpolation, vertex
+ * snapping or screen-space derivatives. */
+#define SCENE_VERTEX \
+    "uniform mat4 world;uniform mat4 normal_world;uniform vec4 eye;uniform vec4 camera_right;" \
+    "uniform vec4 camera_up;uniform vec4 camera_forward;uniform vec4 destination;" \
+    "uniform vec4 target;uniform vec4 projection;uniform vec4 uv_translation;" \
+    "in vec3 p0;in vec3 p1;in vec3 p2;in vec3 n0;in vec3 n1;in vec3 n2;" \
+    "in vec2 t0;in vec2 t1;in vec2 t2;" \
+    "flat out vec3 sa;flat out vec3 sb;flat out vec3 sc;" \
+    "flat out vec3 na;flat out vec3 nb;flat out vec3 nc;" \
+    "flat out vec2 ua;flat out vec2 ub;flat out vec2 uc;" \
+    "flat out vec4 info;flat out float depth_scale;" \
+    "float d3(vec3 a,vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}" \
+    "vec3 place(vec3 p){" \
+    "vec3 r=world[0].xyz*p.x+world[1].xyz*p.y+world[2].xyz*p.z+world[3].xyz-eye.xyz;" \
+    "return vec3(destination.z*0.5+d3(r,camera_right.xyz)*projection.x," \
+    "destination.w*0.5-d3(r,camera_up.xyz)*projection.x,d3(r,camera_forward.xyz));}" \
+    "vec3 turn(vec3 n){return normal_world[0].xyz*n.x+normal_world[1].xyz*n.y+" \
+    "normal_world[2].xyz*n.z;}" \
+    "float edge(vec2 a,vec2 b,vec2 p){return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);}" \
+    "void main(){" \
+    "vec3 s0=place(p0),s1=place(p1),s2=place(p2);" \
+    "vec3 m0=turn(n0),m1=turn(n1),m2=turn(n2);" \
+    "vec2 q0=t0+uv_translation.xy,q1=t1+uv_translation.xy,q2=t2+uv_translation.xy;" \
+    "float area=edge(s0.xy,s1.xy,s2.xy);bool back=area>0.0;" \
+    "float state=(area==0.0||(back&&uv_translation.z<0.5))?0.0:(back?2.0:1.0);" \
+    "if(area<0.0){vec3 t=s1;s1=s2;s2=t;t=m1;m1=m2;m2=t;vec2 u=q1;q1=q2;q2=u;area=-area;}" \
+    "vec2 slope=vec2(((s1.z-s0.z)*(s2.y-s0.y)-(s2.z-s0.z)*(s1.y-s0.y))/area," \
+    "((s1.x-s0.x)*(s2.z-s0.z)-(s2.x-s0.x)*(s1.z-s0.z))/area);" \
+    "sa=s0;sb=s1;sc=s2;na=m0;nb=m1;nc=m2;ua=q0;ub=q1;uc=q2;" \
+    "info=vec4(1.0/area,state,slope);depth_scale=projection.y;" \
+    "vec2 lo=min(min(s0.xy,s1.xy),s2.xy),hi=max(max(s0.xy,s1.xy),s2.xy);" \
+    "vec2 limit=destination.zw+4.0;" \
+    "lo=clamp(floor(lo)-1.0,vec2(-4.0),limit);hi=clamp(ceil(hi)+1.0,vec2(-4.0),limit);" \
+    "vec2 c=vec2((gl_VertexID&1)!=0?hi.x:lo.x,(gl_VertexID&2)!=0?hi.y:lo.y);" \
+    "gl_Position=state==0.0?vec4(2.0,2.0,2.0,1.0):" \
+    "vec4(c.x/target.x*2.0-1.0,1.0-c.y/target.y*2.0,0.0,1.0);}"
+
+#define SCENE_FRAGMENT \
+    "uniform sampler2D atlas;uniform sampler2D lut;" \
+    "uniform vec4 light;uniform vec4 forward;uniform vec4 right;uniform vec4 up;" \
+    "uniform vec4 thresholds;uniform vec4 band_shadow;uniform vec4 band_base;" \
+    "uniform vec4 band_highlight;uniform vec4 rim;uniform vec4 material;" \
+    "uniform vec4 outline;uniform vec4 flags;uniform vec4 atlas_step;" \
+    "flat in vec3 sa;flat in vec3 sb;flat in vec3 sc;" \
+    "flat in vec3 na;flat in vec3 nb;flat in vec3 nc;" \
+    "flat in vec2 ua;flat in vec2 ub;flat in vec2 uc;" \
+    "flat in vec4 info;flat in float depth_scale;out vec4 frag_color;" \
+    "float edge(vec2 a,vec2 b,vec2 p){return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);}" \
+    "bool top_left(vec2 a,vec2 b){float dy=b.y-a.y;return dy<0.0||(dy==0.0&&b.x>a.x);}" \
+    "float table(int row,int i){return texelFetch(lut,ivec2(i,row),0).r;}" \
+    "int wrap(int a,int size,bool repeat){return repeat?(a%size+size)%size:clamp(a,0,size-1);}" \
+    "vec4 texel(ivec2 q,ivec2 size,int modes){" \
+    "q=ivec2(wrap(q.x,size.x,(modes&1)!=0),wrap(q.y,size.y,(modes&2)!=0));" \
+    "ivec4 b=ivec4(floor(texelFetch(atlas,q,0)*255.0+0.5));" \
+    "return vec4(table(1,b.x),table(1,b.y),table(1,b.z),table(2,b.w));}" \
+    "vec4 sample_atlas(vec2 c){ivec2 size=textureSize(atlas,0);int modes=int(atlas_step.w);" \
+    "c.x=(modes&1)!=0?c.x-floor(c.x):clamp(c.x,0.0,1.0);" \
+    "c.y=(modes&2)!=0?c.y-floor(c.y):clamp(c.y,0.0,1.0);" \
+    "vec2 pixel=c*vec2(size);if((modes&4)==0)return texel(ivec2(pixel),size,modes);" \
+    "pixel-=vec2(0.5);ivec2 base=ivec2(floor(pixel));vec2 f=pixel-vec2(base);" \
+    "vec4 top=texel(base,size,modes)*(1.0-f.x)+texel(base+ivec2(1,0),size,modes)*f.x;" \
+    "vec4 bottom=texel(base+ivec2(0,1),size,modes)*(1.0-f.x)+" \
+    "texel(base+ivec2(1,1),size,modes)*f.x;" \
+    "return top*(1.0-f.y)+bottom*f.y;}" \
+    "void main(){if(info.y<0.5)discard;" \
+    "vec2 p=vec2(gl_FragCoord.x,light.w-gl_FragCoord.y);" \
+    "float e0=edge(sb.xy,sc.xy,p),e1=edge(sc.xy,sa.xy,p),e2=edge(sa.xy,sb.xy,p);" \
+    "if(e0<0.0||(e0==0.0&&!top_left(sb.xy,sc.xy)))discard;" \
+    "if(e1<0.0||(e1==0.0&&!top_left(sc.xy,sa.xy)))discard;" \
+    "if(e2<0.0||(e2==0.0&&!top_left(sa.xy,sb.xy)))discard;" \
+    "float w0=e0*info.x,w1=e1*info.x,w2=e2*info.x;" \
+    "float depth=sa.z*w0+sb.z*w1+sc.z*w2;if(!(depth>0.0))discard;" \
+    "vec3 n=na*w0+nb*w1+nc*w2;" \
+    "float big=max(abs(n.x),max(abs(n.y),abs(n.z)));if(!(big>0.0))discard;" \
+    "n/=big;n/=sqrt(n.x*n.x+n.y*n.y+n.z*n.z);if(info.y>1.5)n=-n;" \
+    "vec4 color;" \
+    "if(thresholds.w>0.5){" \
+    "float x=n.x*right.x+n.y*right.y+n.z*right.z,y=n.x*up.x+n.y*up.y+n.z*up.z;" \
+    "float dx=x+0.22,dy=y-0.26,r2=dx*dx+dy*dy;" \
+    "vec3 band=r2<0.28?band_highlight.rgb:(r2<0.82?band_base.rgb:band_shadow.rgb);" \
+    "dx=(x+0.34)/0.15;dy=(y-0.40)/0.20;float spot=dx*dx+dy*dy;" \
+    "dx=(x+0.06)/0.065;dy=(y-0.60)/0.075;" \
+    "bool white=spot<=1.0||dx*dx+dy*dy<=1.0;float hi=thresholds.w>1.5?1.0:0.78;" \
+    "color=vec4(white?vec3(hi):band,1.0);" \
+    "}else{" \
+    "vec2 uv=ua*w0+ub*w1+uc*w2;vec4 tx=vec4(1.0);" \
+    "if(flags.x>0.5)tx=sample_atlas(uv);" \
+    "if(atlas_step.z>0.5){float a=tx.a;" \
+    "a=max(a,sample_atlas(uv+vec2(-2.0*atlas_step.x,0.0)).a);" \
+    "a=max(a,sample_atlas(uv+vec2(2.0*atlas_step.x,0.0)).a);" \
+    "a=max(a,sample_atlas(uv+vec2(0.0,-2.0*atlas_step.y)).a);" \
+    "a=max(a,sample_atlas(uv+vec2(0.0,2.0*atlas_step.y)).a);" \
+    "color=vec4(1.0,1.0,1.0,a);" \
+    "}else{" \
+    "float il=n.x*light.x+n.y*light.y+n.z*light.z;" \
+    "vec3 band=il<thresholds.x?band_shadow.rgb:(il<thresholds.y?band_base.rgb:band_highlight.rgb);" \
+    "vec3 lin=clamp(material.rgb*tx.rgb*band,0.0,1.0);" \
+    "float facing=abs(n.x*forward.x+n.y*forward.y+n.z*forward.z);" \
+    "if(thresholds.z>0.0&&1.0-facing>=thresholds.z)lin=clamp(lin+rim.rgb,0.0,1.0);" \
+    "color=vec4(lin,flags.y>0.5?material.a*tx.a:1.0);}}" \
+    "if(color.a<=0.0)discard;" \
+    "gl_FragDepth=depth*depth_scale;" \
+    "if(flags.w<1.5)frag_color=vec4(color.rgb*color.a,color.a);" \
+    "else if(flags.w<2.5)frag_color=vec4(n,outline.x);" \
+    "else frag_color=vec4(depth,info.z,info.w,1.0);}"
+
 static sg_shader raster_shader(const char *fragment_gl, const char *fragment_es,
                                int views, const char *const *names, int resolve)
 {
@@ -926,6 +1041,135 @@ static sg_shader raster_shader(const char *fragment_gl, const char *fragment_es,
             .glsl_name = names[i]};
     }
     return sg_make_shader(&d);
+}
+
+static sg_shader raster_scene_shader(void)
+{
+    static const char vertex_gl[] = "#version 330\n" SCENE_VERTEX;
+    static const char vertex_es[] = "#version 300 es\nprecision highp float;precision highp int;\n"
+        SCENE_VERTEX;
+    static const char fragment_gl[] = "#version 330\n" SCENE_FRAGMENT;
+    static const char fragment_es[] = "#version 300 es\nprecision highp float;precision highp int;"
+        "precision highp sampler2D;\n" SCENE_FRAGMENT;
+    static const char *const attributes[9] = {"p0", "p1", "p2", "n0", "n1", "n2", "t0", "t1", "t2"};
+    int es = sg_query_backend() == SG_BACKEND_GLES3;
+    sg_shader_desc d = {
+        .vertex_func.source = es ? vertex_es : vertex_gl,
+        .fragment_func.source = es ? fragment_es : fragment_gl,
+        .uniform_blocks[0] = {.stage = SG_SHADERSTAGE_VERTEX, .size = sizeof(mesh_vertex_params_t),
+            .glsl_uniforms = {
+                {.glsl_name = "world", .type = SG_UNIFORMTYPE_MAT4},
+                {.glsl_name = "normal_world", .type = SG_UNIFORMTYPE_MAT4},
+                {.glsl_name = "eye", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "camera_right", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "camera_up", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "camera_forward", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "destination", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "target", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "projection", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "uv_translation", .type = SG_UNIFORMTYPE_FLOAT4}}},
+        .uniform_blocks[1] = {.stage = SG_SHADERSTAGE_FRAGMENT, .size = sizeof(mesh_fragment_params_t),
+            .glsl_uniforms = {
+                {.glsl_name = "light", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "forward", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "right", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "up", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "thresholds", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "band_shadow", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "band_base", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "band_highlight", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "rim", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "material", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "outline", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "flags", .type = SG_UNIFORMTYPE_FLOAT4},
+                {.glsl_name = "atlas_step", .type = SG_UNIFORMTYPE_FLOAT4}}},
+        .views[0].texture = {.stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_2D,
+            .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
+        .views[1].texture = {.stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_2D,
+            .sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT},
+        .samplers[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING},
+        .samplers[1] = {.stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_NONFILTERING},
+        .texture_sampler_pairs[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 0,
+            .sampler_slot = 0, .glsl_name = "atlas"},
+        .texture_sampler_pairs[1] = {.stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 1,
+            .sampler_slot = 1, .glsl_name = "lut"}
+    };
+    for (int i = 0; i < 9; ++i) {
+        d.attrs[i].base_type = SG_SHADERATTRBASETYPE_FLOAT;
+        d.attrs[i].glsl_name = attributes[i];
+    }
+    return sg_make_shader(&d);
+}
+
+/* 0 opaque colour, 1 blended colour (premultiplied, depth tested only),
+ * 2 surface (depth written for every drawn primitive). */
+static sg_pipeline raster_scene_pipeline(const rmgui_gpu_mesh_raster_t *r, int variant)
+{
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = r->scene_shader,
+        .layout.buffers[0] = {.stride = 96, .step_func = SG_VERTEXSTEP_PER_INSTANCE},
+        .layout.attrs = {
+            {.offset = 0, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 12, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 24, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 36, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 48, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 60, .format = SG_VERTEXFORMAT_FLOAT3},
+            {.offset = 72, .format = SG_VERTEXFORMAT_FLOAT2},
+            {.offset = 80, .format = SG_VERTEXFORMAT_FLOAT2},
+            {.offset = 88, .format = SG_VERTEXFORMAT_FLOAT2}
+        },
+        .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
+        .cull_mode = SG_CULLMODE_NONE,
+        .depth = {.pixel_format = SG_PIXELFORMAT_DEPTH, .compare = SG_COMPAREFUNC_LESS,
+                  .write_enabled = variant != 1},
+        .sample_count = 1,
+        .colors[0] = {
+            .pixel_format = SG_PIXELFORMAT_RGBA32F,
+            .blend = {
+                .enabled = variant == 1,
+                .src_factor_rgb = SG_BLENDFACTOR_ONE,
+                .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+                .src_factor_alpha = SG_BLENDFACTOR_ONE,
+                .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+            }
+        },
+        .label = "rmgui-gpu-mesh-raster-scene"
+    });
+}
+
+/* Per triangle, in primitive order: three positions, three normals, three
+ * texture coordinates (96 bytes). */
+static int raster_instances(rmgui_gpu_mesh_raster_t *r)
+{
+    const rmgui_mesh_render_model_t *m = r->mesh->model;
+    uint64_t triangles = m->triangle_count;
+    if (triangles > SIZE_MAX / 96) return 0;
+    r->first = calloc((size_t)m->primitive_count + 1, sizeof *r->first);
+    float *data = malloc(triangles ? (size_t)triangles * 96 : 96);
+    if (!r->first || !data) { free(data); return 0; }
+    memset(data, 0, triangles ? (size_t)triangles * 96 : 96);
+    uint64_t t = 0;
+    for (uint32_t p = 0; p < m->primitive_count; ++p) {
+        const rmgui_mesh_primitive_t *primitive = &m->primitives[p];
+        r->first[p] = (uint32_t)t;
+        for (uint32_t i = 0; i + 2 < primitive->index_count; i += 3, ++t) {
+            if (t >= triangles) { free(data); return 0; }
+            float *record = data + t * 24;
+            for (uint32_t k = 0; k < 3; ++k) {
+                const rmgui_mesh_vertex_t *v = &m->vertices[
+                    rmgui_mesh_render_index(m, primitive->first_index + i + k)];
+                memcpy(record + 3 * k, v->position, sizeof v->position);
+                memcpy(record + 9 + 3 * k, v->normal, sizeof v->normal);
+                memcpy(record + 18 + 2 * k, v->uv, sizeof v->uv);
+            }
+        }
+    }
+    r->instances = sg_make_buffer(&(sg_buffer_desc){
+        .data = {data, triangles ? (size_t)triangles * 96 : 96},
+        .label = "rmgui-gpu-mesh-raster-triangles"});
+    free(data);
+    return 1;
 }
 
 static float raster_encode_byte(float linear)
@@ -990,7 +1234,7 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_query(const rmgui_gpu_mesh_t *g,
     if ((int64_t)d->max_width * d->max_supersample > out->max_side ||
         (int64_t)d->max_height * d->max_supersample > out->max_side)
         out->missing |= RMGUI_GPU_MESH_RASTER_NEEDS_SIZE;
-    out->bytes = raster_bytes(d);
+    out->bytes = raster_bytes(d) + (size_t)g->model->triangle_count * 96;
     if (d->memory_limit && out->bytes > d->memory_limit)
         out->missing |= RMGUI_GPU_MESH_RASTER_NEEDS_MEMORY;
     return RMGUI_GPU_OK;
@@ -1027,17 +1271,14 @@ static void raster_release(rmgui_gpu_mesh_raster_t *r)
         if (r->resolve_pipeline.id) sg_destroy_pipeline(r->resolve_pipeline);
         if (r->seed_shader.id) sg_destroy_shader(r->seed_shader);
         if (r->resolve_shader.id) sg_destroy_shader(r->resolve_shader);
+        for (int i = 0; i < 3; ++i)
+            if (r->scene_pipelines[i].id) sg_destroy_pipeline(r->scene_pipelines[i]);
+        if (r->scene_shader.id) sg_destroy_shader(r->scene_shader);
         if (r->triangle.id) sg_destroy_buffer(r->triangle);
+        if (r->instances.id) sg_destroy_buffer(r->instances);
         if (r->sampler.id) sg_destroy_sampler(r->sampler);
-        if (r->mesh)
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 4; ++j)
-                    if (r->mesh->raster_pipelines[i][j].id) {
-                        sg_destroy_pipeline(r->mesh->raster_pipelines[i][j]);
-                        r->mesh->raster_pipelines[i][j] = (sg_pipeline){0};
-                    }
     }
-    free(r->world); free(r->uv_offset); free(r->visible);
+    free(r->first); free(r->world); free(r->uv_offset); free(r->visible);
     free(r);
 }
 
@@ -1059,9 +1300,6 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_create(rmgui_gpu_mesh_raster_t **out,
     if (caps.missing & (RMGUI_GPU_MESH_RASTER_NEEDS_SIZE | RMGUI_GPU_MESH_RASTER_NEEDS_MEMORY))
         return RMGUI_GPU_E_LIMIT;
     if (caps.missing) return RMGUI_GPU_E_BACKEND;
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 4; ++j)
-            if (g->raster_pipelines[i][j].id) return RMGUI_GPU_E_STATE;
     rmgui_gpu_mesh_raster_t *r = calloc(1, sizeof *r);
     if (!r) return RMGUI_GPU_E_BACKEND;
     r->mesh = g; r->desc = *d; r->outline = d->max_outline_width > 0;
@@ -1083,10 +1321,14 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_create(rmgui_gpu_mesh_raster_t **out,
                        SG_PIXELFORMAT_RGBA32F, 0) ||
          !raster_image(&r->seeds, &r->seeds_attachment, &r->seeds_texture, ws, hs,
                        SG_PIXELFORMAT_RGBA8, 0))) goto fail;
-    float thresholds[256];
-    raster_thresholds(thresholds);
-    r->lut = sg_make_image(&(sg_image_desc){.width = 256, .height = 1,
-        .pixel_format = SG_PIXELFORMAT_R32F, .data.mip_levels[0] = SG_RANGE(thresholds)});
+    float tables[3][256];
+    raster_thresholds(tables[0]);
+    for (int i = 0; i < 256; ++i) {
+        tables[1][i] = mesh_decode((uint8_t)i);
+        tables[2][i] = (float)i / 255.0f;
+    }
+    r->lut = sg_make_image(&(sg_image_desc){.width = 256, .height = 3,
+        .pixel_format = SG_PIXELFORMAT_R32F, .data.mip_levels[0] = SG_RANGE(tables)});
     r->lut_texture = sg_make_view(&(sg_view_desc){.texture.image = r->lut});
     static const float vertices[] = {-1, -1, 3, -1, -1, 3};
     r->triangle = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(vertices)});
@@ -1115,13 +1357,14 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_create(rmgui_gpu_mesh_raster_t **out,
         sg_query_shader_state(r->resolve_shader) != SG_RESOURCESTATE_VALID ||
         sg_query_pipeline_state(r->seed_pipeline) != SG_RESOURCESTATE_VALID ||
         sg_query_pipeline_state(r->resolve_pipeline) != SG_RESOURCESTATE_VALID) goto fail;
-    for (int mode = 0; mode < 3; ++mode)
-        for (int i = 0; i < 4; ++i) {
-            g->raster_pipelines[mode][i] = mesh_make_pipeline(g, i, SG_PIXELFORMAT_RGBA32F,
-                SG_PIXELFORMAT_DEPTH, 1, mode == 0 ? 1 : 2);
-            if (sg_query_pipeline_state(g->raster_pipelines[mode][i]) != SG_RESOURCESTATE_VALID)
-                goto fail;
-        }
+    r->scene_shader = raster_scene_shader();
+    if (!raster_instances(r) ||
+        sg_query_buffer_state(r->instances) != SG_RESOURCESTATE_VALID ||
+        sg_query_shader_state(r->scene_shader) != SG_RESOURCESTATE_VALID) goto fail;
+    for (int i = 0; i < 3; ++i) {
+        r->scene_pipelines[i] = raster_scene_pipeline(r, i);
+        if (sg_query_pipeline_state(r->scene_pipelines[i]) != SG_RESOURCESTATE_VALID) goto fail;
+    }
     *out = r;
     return RMGUI_GPU_OK;
 fail:
@@ -1138,9 +1381,31 @@ static int raster_resources_valid(const rmgui_gpu_mesh_raster_t *r)
         (sg_query_image_state(r->normal) != SG_RESOURCESTATE_VALID ||
          sg_query_image_state(r->slope) != SG_RESOURCESTATE_VALID ||
          sg_query_image_state(r->seeds) != SG_RESOURCESTATE_VALID)) return 0;
+    for (int i = 0; i < 3; ++i)
+        if (sg_query_pipeline_state(r->scene_pipelines[i]) != SG_RESOURCESTATE_VALID) return 0;
     return sg_query_pipeline_state(r->seed_pipeline) == SG_RESOURCESTATE_VALID &&
            sg_query_pipeline_state(r->resolve_pipeline) == SG_RESOURCESTATE_VALID &&
-           sg_query_buffer_state(r->triangle) == SG_RESOURCESTATE_VALID && mesh_resources_valid(r->mesh);
+           sg_query_buffer_state(r->triangle) == SG_RESOURCESTATE_VALID &&
+           sg_query_buffer_state(r->instances) == SG_RESOURCESTATE_VALID &&
+           mesh_resources_valid(r->mesh);
+}
+
+static void raster_submit(rmgui_gpu_mesh_raster_t *r, const mesh_draw_t *draw, int blend,
+                          const rmgui_mesh_primitive_t *primitive,
+                          mesh_vertex_params_t *v, mesh_fragment_params_t *f)
+{
+    rmgui_gpu_mesh_t *g = r->mesh;
+    f->flags[3] = (float)r->mode;
+    sg_apply_pipeline(r->scene_pipelines[r->mode == 1 ? !!blend : 2]);
+    sg_apply_bindings(&(sg_bindings){
+        .vertex_buffers[0] = r->instances,
+        .vertex_buffer_offsets[0] = (int)(r->first[draw->primitive] * 96u),
+        .views[0] = g->atlas_view, .views[1] = r->lut_texture,
+        .samplers[0] = g->sampler, .samplers[1] = r->sampler
+    });
+    sg_apply_uniforms(0, &(sg_range){v, sizeof *v});
+    sg_apply_uniforms(1, &(sg_range){f, sizeof *f});
+    sg_draw(0, 4, (int)(primitive->index_count / 3));
 }
 
 static int raster_unchanged(const rmgui_gpu_mesh_raster_t *r,
@@ -1171,9 +1436,10 @@ static void raster_pass(rmgui_gpu_mesh_raster_t *r, int mode, int ws, int hs,
             .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
     sg_apply_viewport(0, 0, ws, hs, false);
     sg_apply_scissor_rect(0, 0, ws, hs, false);
-    g->raster_mode = mode;
+    g->raster = r;
+    r->mode = mode;
     mesh_submit_plan(g, pose, style, plan);
-    g->raster_mode = 0;
+    g->raster = NULL;
     sg_end_pass();
 }
 
@@ -1220,6 +1486,7 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_prepare(rmgui_gpu_mesh_raster_t *r,
     rmgui_gpu_result_t planned = mesh_plan(g, &pose, (rmgui_rect_t){0, 0, ws, hs}, width, height,
                                            camera, style, &plan);
     if (planned != RMGUI_GPU_OK) return planned;
+    plan.f.light[3] = (float)hs;
     int outline = style->outline_width > 0 && plan.outline_alpha > 0;
     if (outline && (!r->outline || style->outline_width > r->desc.max_outline_width))
         return RMGUI_GPU_E_ARGS;

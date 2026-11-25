@@ -69,20 +69,27 @@ top), samples at (x+.5)/S, orthographic float projection, top-left coverage,
 the same depth rule, cel shading, supersample resolve and outline. The
 rasteriser owns every GPU resource it needs, sized once from its descriptor:
 float color and depth targets, outline surfaces when `max_outline_width > 0`,
-a lookup table, two small pipelines and the output tile. Nothing is allocated,
-created or uploaded per pose, and no per-frame vertex, atlas or tile upload
-happens: a pose is uniforms and draws only. One rasteriser per mesh; it uses
-OpenGL core, OpenGL ES 3 and WebGL2 and reports other backends through
+a lookup table, one 96-byte-per-triangle vertex record buffer built at creation,
+the pipelines and the output tile. Nothing is allocated, created or uploaded per
+pose, and no per-frame vertex, atlas or tile upload happens: a pose is uniforms
+and draws only. Several rasterisers may share a mesh. It uses OpenGL core,
+OpenGL ES 3 and WebGL2 and reports other backends through
 `rmgui_gpu_mesh_raster_query`.
 
-Parity is defined for sample positions, resolve order and rounding, sRGB
-quantisation, alpha, outline rules (nearest-seed order, 48 px interior
-threshold, size fade), orientation and clipping. It is measured, not bit exact,
-for shading: GL snaps vertices to fixed point and interpolates in hardware, so
-isolated single samples whose coverage, depth order or cel band sits within
-that error of a boundary can flip. Matched samples resolve to identical bytes.
-Opaque, double-sided and alpha-blended materials are supported; the CPU tint,
-global opacity and destination blending are not part of the result.
+The scene pass does not use rasteriser interpolation: each triangle is drawn
+as its pixel bounding box and the shaders repeat the CPU's float projection,
+edge test with top-left rule, barycentric weights, depth, per-triangle depth
+slopes, normal and UV interpolation, cel/rim/orb shading and atlas sampling
+(sRGB decode and alpha from CPU-built tables) per sample. Resolve order, alpha
+rounding, sRGB quantisation, outline rules (nearest-seed order, 48 px interior
+threshold, size fade), orientation and clipping match the CPU as well. On
+llvmpipe through OpenGL core and ES 3 the result is byte-identical to the CPU
+in every measured case (see `make check-gpu-mesh`). Other implementations
+differ only by their float behaviour (fused multiply-add, reciprocal and
+square-root accuracy), which can flip an isolated sample that sits at a
+decision boundary within a few ulp; the consumer measures that on its own
+device. Opaque, double-sided and alpha-blended materials are supported; the CPU
+tint, global opacity and destination blending are not part of the result.
 
 ## `rmgui_gpu_mesh_raster_desc_t`
 
@@ -117,9 +124,9 @@ anything. E_ARGS for a non-large mesh or invalid descriptor, E_STATE without sg.
 ## `rmgui_gpu_mesh_raster_create`
 
 Create the rasteriser outside a pass. Failure preserves `*out`. E_ARGS invalid,
-E_STATE for sg unavailable, an active pass or a second rasteriser on the mesh,
-E_LIMIT for size or memory (`caps.missing` SIZE or MEMORY), E_BACKEND for any
-other missing capability or resource failure.
+E_STATE for sg unavailable or an active pass, E_LIMIT for size or memory
+(`caps.missing` SIZE or MEMORY), E_BACKEND for any other missing capability or
+resource failure.
 
 ## `rmgui_gpu_mesh_raster_destroy`
 
