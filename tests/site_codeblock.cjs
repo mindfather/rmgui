@@ -36,32 +36,19 @@ async function until(label, check) {
   }
   assert.fail(label);
 }
-// Chrome runs in its own process group so every exit path, including an
-// uncaught error, a signal or the wall-clock bound, reaps the whole tree.
-let browserGroup, scratchProfile;
-function reap() {
-  if (browserGroup) try { process.kill(-browserGroup, 'SIGKILL'); } catch {}
-  browserGroup = undefined;
-  if (scratchProfile) require('node:fs').rmSync(scratchProfile, {recursive: true, force: true});
-  scratchProfile = undefined;
-}
-process.on('exit', reap);
-for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => process.exit(code));
-process.on('uncaughtException', error => { console.error(error); process.exit(1); });
-setTimeout(() => { console.error('site-codeblock: exceeded 150 s'); process.exit(1); }, 150000).unref();
+const {guard, launch, scratch, reap} = require('./chrome_reap.cjs');
+guard('site-codeblock', 150);
 
 (async () => {
-  const profile = await mkdtemp(join(tmpdir(), 'rmgui-site-code-'));
-  scratchProfile = profile;
+  const profile = scratch(await mkdtemp(join(tmpdir(), 'rmgui-site-code-')));
   let browser, socket, releaseFont;
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const origin = `http://127.0.0.1:${server.address().port}`;
-    browser = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+    browser = launch(spawn, chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
       '--disable-gpu', '--no-first-run', '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`, 'about:blank'], {stdio: 'ignore', detached: true});
-    browserGroup = browser.pid;
+      `--user-data-dir=${profile}`, 'about:blank'], {stdio: 'ignore'});
     const port = (await until('Chrome did not start', () =>
       readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => null))).split('\n')[0];
     const [page] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();

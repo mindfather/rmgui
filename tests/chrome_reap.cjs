@@ -38,4 +38,4 @@ function launch(spawn, command, args, options) {
   return child;
 }
 
-module.exports = {guard, launch, scratch};
+module.exports = {guard, launch, scratch, reap};
