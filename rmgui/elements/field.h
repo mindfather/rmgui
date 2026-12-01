@@ -70,7 +70,8 @@ typedef struct {
     const rmgui_field_actions_t *actions;
     uint32_t capacity, length, caret, anchor, view_row;
     int nav_x;
-    uint8_t view_explicit, capture, states, revision;
+    uint8_t view_explicit, capture, states;
+    uint64_t revision;
     uint8_t multiline, action, nav_set;
     const rmgui_host_t *host;
     rmgui_field_history_t *history;
@@ -104,7 +105,8 @@ typedef struct {
     int wrap_w, caret_x, caret_y, sel_x0, sel_x1;
     uint16_t rows, first, visible, base, count, tail;
     uint16_t caret_row;
-    uint8_t revision, valid, view_explicit, caret_in_view, has_bar;
+    uint64_t revision;
+    uint8_t valid, view_explicit, caret_in_view, has_bar;
     uint8_t has_actions;
     rmgui_text_shaped_t shaped, shaped_aux;
     const rmgui_text_options_t *text_options, *auxiliary_text_options;
@@ -196,7 +198,9 @@ typedef struct {
     rmgui_field_glyph_t glyph[RMGUI_FIELD_GLYPHS_CAP];
     const char *text;
     uint32_t length;
-    uint8_t count, revision, caret_after_ghost;
+    uint8_t count;
+    uint64_t revision;
+    uint8_t caret_after_ghost;
 } rmgui_field_glyphs_t;
 
 rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgui_field_t *self,

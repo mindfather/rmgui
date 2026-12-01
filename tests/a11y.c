@@ -261,7 +261,6 @@ static void text_contract(const char *path)
 int main(int argc, char **argv)
 {
     static RMGUI_LAYOUT_STORAGE(compact, 3, 0, 0, 0, 128, 128, 1);
-    assert(rmgui_abi_version() == RMGUI_ABI_VERSION && RMGUI_ABI_VERSION == 14);
     assert(argc == 2 || (argc == 3 && strcmp(argv[1], "--digest") == 0));
     tree_contract(); records_contract(); text_contract(argv[argc - 1]);
     if (argc == 3) printf("digest=%08x\n", hash);

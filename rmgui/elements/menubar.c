@@ -87,7 +87,9 @@ rmgui_input_result_t rmgui_menubar_input(rmgui_menubar_t *s,
     rmgui_input_result_t r = {0};
     if (!s || !in || !s->count) return r;
     if (s->states & RMGUI_STYLE_STATE_DISABLED) {
-        s->open = SIZE_MAX; return r;
+        r.repaint = s->open != SIZE_MAX;
+        s->open = SIZE_MAX;
+        return r;
     }
     if (in->kind == RMGUI_INPUT_KIND_KEY) {
         rmgui_input_key_t key = in->u.key.key;

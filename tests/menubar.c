@@ -37,6 +37,13 @@ static void menubar_contract(void)
     assert(rmgui_menubar_input(&s, &style, popup, &in).kind == RMGUI_INPUT_RESULT_CANCEL);
     assert(rmgui_menubar_open(&s, 2) == -1);
     scalar(r.value); scalar(s.focus); scalar(rects[2].x);
+    assert(rmgui_menubar_open(&s, 1) == 0);
+    s.states |= RMGUI_STYLE_STATE_DISABLED;
+    in = key(RMGUI_INPUT_KEY_ENTER);
+    r = rmgui_menubar_input(&s, &style, popup, &in);
+    assert(r.repaint && !r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE && s.open == SIZE_MAX);
+    r = rmgui_menubar_input(&s, &style, popup, &in);
+    assert(!r.repaint && !r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE && s.open == SIZE_MAX);
 }
 int main(int argc, char **argv)
 {

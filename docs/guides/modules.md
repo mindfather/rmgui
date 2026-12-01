@@ -43,11 +43,15 @@ Using less costs nothing to configure:
   asserts it). The `windows-x86_64` profile omits `-fdata-sections`: GCC for
   mingw-w64 would otherwise store every zero-initialised static as zeros in
   the PE image.
-- A source consumer may build a subset: `make native
-  RMGUI_SELECT="base text render"` compiles and installs exactly those
-  modules, and the selection must be closed under the declared
-  dependencies. `rmgui.h` takes each include when the header is installed,
-  so it works for any selection.
+- `make native-core` builds `build/native-core/` with geometry, paths, drawing, text,
+  style, skin, scrolling, layout and focus, without stock widgets. A host can
+  supply any repeating tile to `rmgui_backdrop_tile`. Use premultiplied RGBA
+  for translucent pixels. Zellige and hatch are presets in the optional `pattern` module.
+- Add a stock widget to the foundation by selecting its module and dependencies:
+  `make native N=build/with-button RMGUI_SELECT='$(RMGUI_CORE) button'`.
+  For less than the foundation, select individual modules, e.g.
+  `make native N=build/text-only RMGUI_SELECT='base text'`. Give each selection
+  its own output directory. Plain `make native` still builds the full package.
 - No module changes the layout of a type another module declares, and no
   macro selects a struct member: every selection is the same ABI, so a
   program built against the full package links against any archive holding
@@ -62,7 +66,7 @@ tests, `modules.d/tests/<name>.mk`).
 
 Use a shared `rmgui_ui_t` for one batch of draws. It borrows the destination,
 damage clip, theme, font, scale and optional skins. The element header declares
-its typed draw API; include `ui.h` for the base button, choice and slider views,
+its typed draw API; include `ui.h` for the optional button, choice and slider views,
 or `rmgui.h` for all installed modules.
 
 ```c

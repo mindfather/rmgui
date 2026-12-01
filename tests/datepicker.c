@@ -189,14 +189,23 @@ static void interactions(void) {
 static void accessibility(void) {
     rmgui_datepicker_t s; rmgui_datepicker_config_t c=config(); rmgui_a11y_record_t rec,before;
     rmgui_input_result_t r={0},old;
+    static rmgui_datepicker_layout_t l;
     CHECK(!rmgui_datepicker_init(&s,&c));
     CHECK(!rmgui_a11y_from_datepicker(&s,RMGUI_DATEPICKER_GRID,"Calendar",&rec) && rec.role==RMGUI_A11Y_ROLE_GRID);
     CHECK(!rmgui_datepicker_a11y_action(&s,RMGUI_DATEPICKER_GRID,0,ref_serial((rmgui_date_t){2024,2,29}),&r) && r.kind==RMGUI_INPUT_RESULT_CHANGE);
     static rmgui_datepicker_cell_t cells[42]; CHECK(!rmgui_datepicker_cells(&s,cells,42));
     int idx=0; while(!cells[idx].selected) ++idx;
     CHECK(!rmgui_a11y_from_datepicker(&s,(size_t)idx,"Leap day",&rec) && rec.role==RMGUI_A11Y_ROLE_CELL && (rec.states&RMGUI_A11Y_STATE_SELECTED));
+    CHECK(!rmgui_datepicker_a11y_action(&s,45,3,0,&r));
+    CHECK(!rmgui_a11y_from_datepicker(&s,45,NULL,&rec) && (rec.states&RMGUI_A11Y_STATE_FOCUSED));
     CHECK(!rmgui_datepicker_a11y_action(&s,(size_t)idx,3,0,&r));
     CHECK(!rmgui_a11y_from_datepicker(&s,(size_t)idx,NULL,&rec) && (rec.states&RMGUI_A11Y_STATE_FOCUSED));
+    CHECK(!rmgui_a11y_from_datepicker(&s,45,NULL,&rec) && !(rec.states&RMGUI_A11Y_STATE_FOCUSED));
+    CHECK(!rmgui_datepicker_layout(&s,(rmgui_rect_t){2,3,351,297},&l));
+    r=key(&s,&l,RMGUI_INPUT_KEY_UP,0); CHECK(r.consumed && r.repaint);
+    CHECK(idx>=7 && !rmgui_a11y_from_datepicker(&s,(size_t)(idx-7),NULL,&rec) &&
+          (rec.states&RMGUI_A11Y_STATE_FOCUSED) && rec.value==ref_serial((rmgui_date_t){2024,2,22}));
+    CHECK(!rmgui_a11y_from_datepicker(&s,45,NULL,&rec) && rec.value==0);
     CHECK(!rmgui_datepicker_a11y_action(&s,RMGUI_DATEPICKER_GRID,1,0,&r) && s.month==3);
     CHECK(!rmgui_datepicker_a11y_action(&s,45,-1,0,&r) && s.seconds==23*3600);
     old=r;

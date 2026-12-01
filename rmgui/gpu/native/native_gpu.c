@@ -426,17 +426,16 @@ static rmgui_native_result_t finish_status(rmgui_native_t *g, rmgui_native_resul
     return result;
 }
 
-static size_t resource_matches(const rmgui_draw_stream_t *s,
+static int has_resource(const rmgui_draw_stream_t *s,
     rmgui_resource_kind_t kind, const void *source)
 {
-    size_t count=0;
     for (size_t i=0;i<s->resource_count;++i) {
         const rmgui_draw_resource_t *r=&s->resources[i];
-        if (r->kind==kind && r->borrowed==source) ++count;
-        if (r->kind==RMGUI_RESOURCE_SUBSTREAM)
-            count+=resource_matches(r->borrowed,kind,source);
+        if (r->kind==kind && r->borrowed==source) return 1;
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM && has_resource(r->borrowed,kind,source))
+            return 1;
     }
-    return count;
+    return 0;
 }
 
 static int sampled_image_valid(sg_image handle, sg_view sampled_view,
@@ -465,7 +464,7 @@ static rmgui_native_result_t validate_bindings(const rmgui_native_t *g)
             !sampled_image_valid(e->binding.image,e->binding.view,e->binding.width,
                 e->binding.height,e->representation==RMGUI_NATIVE_R8 ?
                 SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8) ||
-            !resource_matches(g->stream,RMGUI_RESOURCE_PINNED_RGBA,e->binding.source))
+            !has_resource(g->stream,RMGUI_RESOURCE_PINNED_RGBA,e->binding.source))
             return RMGUI_NATIVE_INVALID;
         for (size_t j=0;j<i;++j)
             if (f->external_resources[j].binding.source==e->binding.source)
@@ -473,7 +472,7 @@ static rmgui_native_result_t validate_bindings(const rmgui_native_t *g)
     }
     for (size_t i=0;i<f->gpu_only_capture_count;++i) {
         const rmgui_fb_t *output=f->gpu_only_captures[i];
-        if (!output || !resource_matches(g->stream,RMGUI_RESOURCE_CAPTURE_RGBA,output))
+        if (!output || !has_resource(g->stream,RMGUI_RESOURCE_CAPTURE_RGBA,output))
             return RMGUI_NATIVE_INVALID;
     }
     if (f->initial.id || f->initial_view.id) {

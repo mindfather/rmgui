@@ -8,16 +8,16 @@
 #   2. a base-only probe linked against the FULL archive carries no symbol
 #      of any other module and no ckdl.
 #
-# usage: module_subsets.sh <make> <cc> <cflags> <nm> <font> <full-package-dir>
+# usage: module_subsets.sh <make> <cc> <nm> <font> <full-package-dir>
 set -eu
 
-[ "$#" -eq 6 ] || { echo "usage: module_subsets.sh <make> <cc> <cflags> <nm> <font> <full-dir>" >&2; exit 2; }
+[ "$#" -eq 5 ] || { echo "usage: module_subsets.sh <make> <cc> <nm> <font> <full-dir>" >&2; exit 2; }
 make=$1
 cc=$2
-cflags=$3
-nm=$4
-font=$5
-full=$6
+nm=$3
+font=$4
+full=$5
+cflags=$(sed -n 's/^compile_flags=//p' "$full/rmgui.target")
 
 work=$full/subsets
 mkdir -p "$work"
@@ -51,7 +51,21 @@ subset base 'base' base
 subset text 'base text' text
 subset style 'base text style' style
 subset style_json 'base text style style_json' style_json
-subset layout 'base motion text render style recipe skin ui layout button' layout
+subset layout '$(RMGUI_CORE) button' layout
+
+core=$full-core
+grep -qx 'native_gpu=0' "$core/rmgui.target"
+for header in rmgui/elements/*.h; do
+    if [ -f "$core/include/rmgui/${header##*/}" ]; then
+        echo "module_subsets: FAIL widget header ${header##*/} in core" >&2
+        exit 1
+    fi
+done
+# shellcheck disable=SC2086
+$cc $cflags -I "$core/include" tests/modules/core.c "$core/librmgui.a" "$core/libckdl.a" -lm \
+    -o "$work/probe-core"
+"$work/probe-core"
+echo "module_subsets: PASS a custom control uses layout and tiled paint without stock widgets"
 
 # A program that calls only base functions, linked against the full archive.
 # shellcheck disable=SC2086

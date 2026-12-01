@@ -788,6 +788,41 @@ static void check_wrapped(void)
            "an insertion in a wrapped row animates other rows", detail);
 }
 
+/* A field and its outstanding glyph record can outlive the old 8-bit stamp.
+ * Rebinding the same storage must also advance the full revision. */
+static void check_revision_invalidation(void)
+{
+    static const char *const updates[] = {"ab\nce", "ab\ncd"};
+
+    for (unsigned rebind = 0; rebind < 2; ++rebind) {
+        const char *detail = rebind ? "255 adoptions and a rebind" : "256 adoptions";
+
+        rig_init(&g_rig, "a\nbc", WRAPPED, 3);
+        type(&g_rig, "d");
+        for (unsigned i = 0; i < 256u - rebind; ++i)
+            expect(rmgui_field_adopt(&g_rig.field, updates[i % 2], 5) == 0,
+                   "the field refused a same-length replacement", detail);
+        if (rebind)
+            expect(rmgui_field_bind(&g_rig.field, g_rig.text, TEXT_CAP) == 0,
+                   "the field refused to rebind its storage", detail);
+
+        rig_init(&g_twin, updates[!rebind], WRAPPED, 3);
+        paint_static(&g_twin, &g_a, RMGUI_FIELD_CARET_HIDDEN);
+        paint_static(&g_rig, &g_b, RMGUI_FIELD_CARET_HIDDEN);
+        expect(g_rig.layout.rows == 2 && g_rig.layout.row[0].end == 2 &&
+                   g_rig.layout.row[1].start == 3 && same(&g_a, &g_b),
+               "retained layout does not match a fresh layout with the moved newline", detail);
+        paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
+        expect(same(&g_a, &g_b), "an obsolete glyph record still animates replaced text", detail);
+
+        type(&g_rig, "W");
+        paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
+        expect(same(&g_a, &g_b), "a new insertion does not animate after many adoptions", detail);
+        paint_static(&g_rig, &g_b, RMGUI_FIELD_CARET_HIDDEN);
+        expect(!same(&g_a, &g_b), "the new insertion did not change the committed text", detail);
+    }
+}
+
 /* NULL arguments refuse: an all-zero result, the field unchanged. Catches a
  * recording input that edits without its record. */
 static void check_refusals(void)
@@ -1333,6 +1368,7 @@ int main(int argc, char **argv)
     check_line_break_ghost();
     check_split();
     check_wrapped();
+    check_revision_invalidation();
     check_refusals();
     check_label_rest();
     check_label_colors();

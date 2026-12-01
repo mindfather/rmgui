@@ -41,7 +41,7 @@
 # (and, with -ffunction-sections and the target's size_link_flags, only the
 # functions). A source consumer may also build a subset:
 #
-#     make native RMGUI_SELECT="base text render"
+#     make native N=build/text-only RMGUI_SELECT="base text"
 #
 # builds an archive and installs headers for exactly those modules; the
 # selection must be closed under the declared dependencies. No module changes
@@ -61,6 +61,8 @@
 RMGUI_MODULES =
 
 RMGUI_ELEMENT_DEPS = base text render style skin ui
+# Widget-free foundation for a host that supplies its own controls.
+RMGUI_CORE = base motion text render path style recipe skin ui layout
 export RMGUI_NATIVE_GPU ?= 1
 ifneq ($(RMGUI_NATIVE_GPU),0)
 ifneq ($(RMGUI_NATIVE_GPU),1)
@@ -80,6 +82,9 @@ endif
 RMGUI_OPEN = $(sort $(filter-out $(RMGUI_SELECT),$(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_DEPS))))
 ifneq ($(RMGUI_OPEN),)
 $(error RMGUI_SELECT is not closed: add $(RMGUI_OPEN))
+endif
+ifeq ($(filter gpu_native,$(RMGUI_SELECT)),)
+override RMGUI_NATIVE_GPU := 0
 endif
 
 RMGUI_SRCS = $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_SRCS))

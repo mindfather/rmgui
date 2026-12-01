@@ -135,7 +135,7 @@ static int adjust(rmgui_spinbox_t *s, int direction, int64_t amount, uint64_t co
     uint64_t step=(uint64_t)amount;
     uint64_t needed=distance/step+(distance%step!=0);
     int64_t value;
-    uint8_t revision=s->field.revision;
+    uint64_t revision=s->field.revision;
     int64_t before=s->value;
     if (count >= needed) value=direction>0 ? s->config.maximum : s->config.minimum;
     else {
@@ -187,7 +187,7 @@ rmgui_input_result_t rmgui_spinbox_input(rmgui_spinbox_t *s,
     rmgui_input_result_t result={0};
     rmgui_spinbox_geometry_t g;
     int64_t before;
-    uint8_t revision;
+    uint64_t revision;
     int direction=0, page=0, enabled, handled=0;
     if (!state_valid(s) || !layout || !in || rmgui_spinbox_geometry(rect,ext,&g)!=0) return result;
     before=s->value; revision=s->field.revision;

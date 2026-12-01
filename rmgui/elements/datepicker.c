@@ -714,8 +714,8 @@ int rmgui_datepicker_a11y_action(rmgui_datepicker_t *s,size_t item,
         if(item==RMGUI_DATEPICKER_GRID) s->time_part=0;
         else if(item<42) {
             if(record.states&RMGUI_A11Y_STATE_DISABLED) { changed(&r,-1,0); *out=r; return 0; }
-            if(s->zoom==RMGUI_DATEPICKER_MONTH) s->focus=cell_day(s,item);
-            else return 1;
+            if(s->zoom!=RMGUI_DATEPICKER_MONTH) return 1;
+            s->focus=(int)record.value; s->time_part=0;
         } else if(item>=45) s->time_part=(unsigned char)((item-45)/2+1);
         else return 1;
         s->states|=RMGUI_STYLE_STATE_FOCUSED; r.consumed=r.repaint=1; *out=r; return 0;

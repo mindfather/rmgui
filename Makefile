@@ -1,6 +1,7 @@
 # Makefile — the RMGui static library for six targets, and its checks.
 #
 #   make native         build/native/   with cc and ar
+#   make native-core    build/native-core/ with layout and paint, no stock widgets
 #   make wasm           build/wasm/     with emcc and emar; setjmp/longjmp
 #                                       lowered through JS invoke_* stubs
 #   make wasm-eh        build/wasm-eh/  with emcc and emar and
@@ -288,6 +289,10 @@ all: native
 
 native: $(N)/librmgui.a $(N)/libckdl.a $(N_HEADERS) $(N)/rmgui.target
 
+.PHONY: native-core
+native-core:
+	$(MAKE) native N='$(N)-core' RMGUI_SELECT='$(RMGUI_CORE)'
+
 wasm: $(W)/librmgui.a $(W)/libckdl.a $(W_HEADERS) $(W)/rmgui.target
 
 wasm-eh: $(E)/librmgui.a $(E)/libckdl.a $(E_HEADERS) $(E)/rmgui.target
@@ -381,6 +386,8 @@ $(1)/include/rmgui/$(notdir $(2)): $(2)
 endef
 $(foreach prefix,$(N) $(W) $(E) $(X) $(M) $(S),$(foreach header,$(RMGUI_PUBLIC_HEADERS),$(eval $(call rmgui_install_headers,$(prefix),$(header)))))
 
+# Installed consumers see only staged headers, never source-tree include paths.
+$(addsuffix /rmgui.target,$(N) $(W) $(E) $(X) $(M) $(S)): private RMGUI_INCLUDE_FLAGS :=
 
 $(N)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(N) native '$(NATIVE_CC)' '$(RMGUI_CFLAGS)'
@@ -753,11 +760,11 @@ check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 print-modules:
 	@$(foreach m,$(RMGUI_SELECT),printf '%s|%s|%s|%s\n' '$(m)' '$(strip $(RMGUI_MOD_$(m)_DEPS))' '$(strip $(RMGUI_MOD_$(m)_EXTERNAL))' '$(strip $(RMGUI_MOD_$(m)_SRCS))';)
 
-check-modules: native $(RMGUI_TEST_FONT)
+check-modules: native native-core $(RMGUI_TEST_FONT)
 	$(MAKE) -s --no-print-directory print-modules > $(N)/modules.table
 
 	sh tests/modules.sh '$(NATIVE_NM)' $(N)/obj $(N)/modules.table
-	sh tests/module_subsets.sh '$(MAKE)' '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' '$(NATIVE_NM)' \
+	sh tests/module_subsets.sh '$(MAKE)' '$(NATIVE_CC)' '$(NATIVE_NM)' \
 	    $(RMGUI_TEST_FONT) $(N)
 .PHONY: print-include-flags
 print-include-flags:
