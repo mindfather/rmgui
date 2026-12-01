@@ -101,6 +101,17 @@ rmgui_font_metrics_t, not a font; fills its bounded pair cache.
 rmgui_text_prefix_fn with the output and failure contract of
 rmgui_font_measure_prefix, filling the mutable metrics context's cache.
 
+## `rmgui_font_provider_t`
+
+Callback table for a host-supplied font rasterizer (for example, browser
+Canvas 2D or a native OS text stack) used with `rmgui_font_init_provider`.
+`ascent` (positive) and `descent` (negative) define the face's vertical font
+units with `ascent > descent`. `advance`, `glyph_box`, and `render` are
+required; `kern` is optional (`NULL` disables kerning). `glyph_box` and
+`render` receive the Unicode codepoint (`U+0020..U+FFFF`) and target
+`pixel_height`, writing an 8-bit coverage bitmap into `out` with row stride
+`stride`.
+
 ## `rmgui_font_init`
 
 Installs the face in `ttf[0, length)` into `font`, with an empty glyph
@@ -115,6 +126,18 @@ released by rmgui_font_fini): initializing over a live face leaks its
 glyph cache. Returns 0, or -1 with `font` unchanged for a NULL `font` or
 `ttf`, a `length` of 0 or above 16 MiB, or bytes whose header stb_truetype
 cannot parse (a best-effort check, not validation).
+
+## `rmgui_font_init_provider`
+
+Installs an external font provider into `font`, with an empty glyph cache.
+`provider` and `user` are borrowed and must remain valid until
+`rmgui_font_fini`. `font` must not hold a live face (initializing over one
+leaks its glyph cache). Codepoints in `U+0020..U+FFFF` map directly to
+provider glyph queries; supplementary codepoints require host image
+callbacks or fallback faces. Pass a distinct `user` pointer per face when
+sharing a static `provider` table so `rmgui_font_metrics_t` distinguishes
+faces. Returns 0, or -1 with `font` unchanged if `font`, `provider`, or any
+required callback is NULL, or if `provider->ascent <= provider->descent`.
 
 ## `rmgui_font_fini`
 

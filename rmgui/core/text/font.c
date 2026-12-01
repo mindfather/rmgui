@@ -15,13 +15,23 @@
 
 float rmgui__font_face_scale(const rmgui_font_face_t *face, float pixel_height)
 {
-    return stbtt_ScaleForPixelHeight(&face->font, pixel_height);
+    if (face->is_provider) {
+        int span = face->ascent - face->descent;
+        return span > 0 ? pixel_height / (float)span : 0.0f;
+    }
+    return stbtt_ScaleForPixelHeight(&face->backend.font, pixel_height);
 }
 
 int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
                           int next_glyph)
 {
-    return stbtt_GetGlyphKernAdvance(&face->font, glyph, next_glyph);
+    if (face->is_provider) {
+        if (face->backend.ext.ops->kern == NULL)
+            return 0;
+        return face->backend.ext.ops->kern(face->backend.ext.user,
+                                           (uint32_t)glyph, (uint32_t)next_glyph);
+    }
+    return stbtt_GetGlyphKernAdvance(&face->backend.font, glyph, next_glyph);
 }
 
 static int scaled_box(int left, int bottom, int right, int top, float scale,
@@ -44,8 +54,14 @@ int rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
                                float scale, int *x0, int *y0, int *x1,
                                int *y1)
 {
+    if (face->is_provider) {
+        int px = rmgui__font_round_float((float)(face->ascent - face->descent) * scale);
+        if (px < 1) px = 1;
+        return face->backend.ext.ops->glyph_box(face->backend.ext.user,
+                                                (uint32_t)glyph, px, x0, y0, x1, y1);
+    }
     int left, bottom, right, top;
-    if (!stbtt_GetGlyphBox(&face->font, glyph, &left, &bottom, &right, &top)) {
+    if (!stbtt_GetGlyphBox(&face->backend.font, glyph, &left, &bottom, &right, &top)) {
         *x0 = *y0 = *x1 = *y1 = 0;
         return 1;
     }
@@ -68,10 +84,17 @@ int rmgui__font_face_render(const rmgui_font_face_t *face,
                             unsigned char *out, int width, int height,
                             int stride, float scale, int glyph)
 {
+    if (face->is_provider) {
+        int px = rmgui__font_round_float((float)(face->ascent - face->descent) * scale);
+        if (px < 1) px = 1;
+        return face->backend.ext.ops->render(face->backend.ext.user,
+                                             (uint32_t)glyph, px,
+                                             out, width, height, stride);
+    }
     int x0, y0, x1, y1;
     if (!rmgui__font_face_glyph_box(face, glyph, scale, &x0, &y0, &x1, &y1))
         return 0;
-    stbtt_MakeGlyphBitmap(&face->font, out, width, height, stride, scale,
+    stbtt_MakeGlyphBitmap(&face->backend.font, out, width, height, stride, scale,
                           scale, glyph);
     return 1;
 }
@@ -103,21 +126,31 @@ static int16_t glyph_advance(const stbtt_fontinfo *font, int glyph)
 unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
                                 unsigned codepoint)
 {
-    int glyph = stbtt_FindGlyphIndex(&face->font, (int)codepoint);
+    if (face->is_provider) {
+        if (codepoint < 0x20u || codepoint > 0xFFFFu)
+            return RMGUI_FONT_SLOT_OTHER;
+        return RMGUI_FONT_GLYPH_TOKEN + codepoint;
+    }
+    int glyph = stbtt_FindGlyphIndex(&face->backend.font, (int)codepoint);
     return glyph ? RMGUI_FONT_GLYPH_TOKEN + (unsigned)glyph :
                    RMGUI_FONT_SLOT_OTHER;
 }
 
 int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token)
 {
-    return glyph_advance(&face->font, (int)(token - RMGUI_FONT_GLYPH_TOKEN));
+    if (face->is_provider) {
+        uint32_t cp = (uint32_t)(token - RMGUI_FONT_GLYPH_TOKEN);
+        int adv = face->backend.ext.ops->advance(face->backend.ext.user, cp);
+        return adv > 0 ? adv : (int)face->tofu_advance;
+    }
+    return glyph_advance(&face->backend.font, (int)(token - RMGUI_FONT_GLYPH_TOKEN));
 }
 
 static void face_include_glyph(rmgui_font_face_t *face, int glyph)
 {
     int x0, y0, x1, y1;
     if (glyph == 0 ||
-        !stbtt_GetGlyphBox(&face->font, glyph, &x0, &y0, &x1, &y1))
+        !stbtt_GetGlyphBox(&face->backend.font, glyph, &x0, &y0, &x1, &y1))
         return;
     if (face->box_x1 < face->box_x0) {
         face->box_x0 = x0, face->box_y0 = y0;
@@ -135,7 +168,7 @@ static void face_include_glyph(rmgui_font_face_t *face, int glyph)
  * union of the drawn glyphs' boxes. */
 static void face_resolve_slots(rmgui_font_face_t *face)
 {
-    const stbtt_fontinfo *font = &face->font;
+    const stbtt_fontinfo *font = &face->backend.font;
     int replacement = stbtt_FindGlyphIndex(font, (int)RMGUI_FONT_REPLACEMENT);
     face->tofu_advance =
         glyph_advance(font, stbtt_FindGlyphIndex(font, (int)'?'));
@@ -195,7 +228,7 @@ static void face_mark_kerning(rmgui_font_face_t *face)
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOTS; ++slot) {
         rmgui_font_slot_t *entry = &face->slots[slot];
         entry->kerns = entry->glyph != 0 &&
-                       glyph_may_kern(&face->font, entry->glyph);
+                       glyph_may_kern(&face->backend.font, entry->glyph);
     }
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
         if (!face->slots[slot].kerns)
@@ -222,10 +255,63 @@ int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
         return -1;
     memset(font, 0, sizeof *font);
     rmgui_font_face_t *face = (rmgui_font_face_t *)(void *)font->bytes;
-    face->font = info;
-    stbtt_GetFontVMetrics(&face->font, &face->ascent, &face->descent, NULL);
+    face->backend.font = info;
+    face->is_provider = 0;
+    stbtt_GetFontVMetrics(&face->backend.font, &face->ascent, &face->descent, NULL);
     face_resolve_slots(face);
     face_mark_kerning(face);
+    return 0;
+}
+
+int rmgui_font_init_provider(rmgui_font_t *font,
+                             const rmgui_font_provider_t *provider,
+                             void *user)
+{
+    if (font == NULL || provider == NULL || provider->advance == NULL ||
+        provider->glyph_box == NULL || provider->render == NULL ||
+        provider->ascent <= provider->descent)
+        return -1;
+    memset(font, 0, sizeof *font);
+    rmgui_font_face_t *face = (rmgui_font_face_t *)(void *)font->bytes;
+    face->backend.ext.ops = provider;
+    face->backend.ext.user = user;
+    face->is_provider = 1;
+    face->ascent = provider->ascent;
+    face->descent = provider->descent;
+    int span = face->ascent - face->descent;
+    int qadv = provider->advance(user, (uint32_t)'?');
+    if (qadv <= 0) qadv = span / 2;
+    if (qadv > INT16_MAX) qadv = INT16_MAX;
+    face->tofu_advance = (int16_t)qadv;
+    face->box_x0 = -(span / 4);
+    face->box_x1 = (span * 3) / 2;
+    face->box_y0 = face->descent - (span / 5);
+    face->box_y1 = face->ascent + (span / 5);
+    for (unsigned slot = 0; slot < RMGUI_FONT_SLOTS; ++slot) {
+        rmgui_font_slot_t *entry = &face->slots[slot];
+        if (slot == RMGUI_FONT_SLOT_OTHER) {
+            entry->glyph = 0;
+            entry->advance = face->tofu_advance;
+            entry->kerns = 0;
+            continue;
+        }
+        unsigned cp = slot_codepoint(slot);
+        int adv = provider->advance(user, cp);
+        if (adv <= 0) adv = qadv;
+        if (adv > INT16_MAX) adv = INT16_MAX;
+        entry->glyph = (uint16_t)cp;
+        entry->advance = (int16_t)adv;
+        entry->kerns = provider->kern != NULL ? 1u : 0u;
+    }
+    if (provider->kern != NULL) {
+        for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
+            for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next) {
+                if (provider->kern(user, face->slots[slot].glyph,
+                                   face->slots[next].glyph) != 0)
+                    face->ascii_pairs[slot][next >> 5] |= 1u << (next & 31u);
+            }
+        }
+    }
     return 0;
 }
 
@@ -252,7 +338,11 @@ int rmgui_font_covers(const rmgui_font_t *font, uint32_t cp, int font_px)
         (cp >= 0xfe00u && cp <= 0xfe0fu) || (cp >= 0xe0100u && cp <= 0xe01efu) ||
         (cp >= 0x202au && cp <= 0x202eu) || (cp >= 0x2066u && cp <= 0x2069u)) return 1;
     if (cp > 127 && state->image && state->image(state->image_user, cp, font_px)) return 1;
-    return stbtt_FindGlyphIndex(&state->face.font, (int)cp) != 0;
+    if (state->face.is_provider) {
+        return cp >= 0x20u && cp <= 0xFFFFu &&
+               state->face.backend.ext.ops->advance(state->face.backend.ext.user, cp) > 0;
+    }
+    return stbtt_FindGlyphIndex(&state->face.backend.font, (int)cp) != 0;
 }
 
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)

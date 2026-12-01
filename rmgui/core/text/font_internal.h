@@ -42,13 +42,20 @@ typedef struct {
     uint8_t kerns;    /* 0 only if every pair starting with this slot kerns by 0 */
 } rmgui_font_slot_t;
 
-/* The installed face. Invariant: font.data != NULL iff a face is installed,
- * and then every other field is initialized; a zero-filled face holds
- * none. */
+/* The installed face. Invariant: rmgui__font_has_face(face) iff a face is
+ * installed, and then every other field is initialized; a zero-filled face
+ * holds none. */
 typedef struct {
-    stbtt_fontinfo font;
+    union {
+        stbtt_fontinfo font;
+        struct {
+            const rmgui_font_provider_t *ops;
+            void *user;
+        } ext;
+    } backend;
     int ascent, descent;       /* hhea, font units */
     int16_t tofu_advance;      /* advance of '?', font units */
+    uint8_t is_provider;       /* 0 = stbtt TTF face, 1 = external provider */
     /* Union of the drawn glyphs' boxes, font units; empty when
      * box_x1 < box_x0 (no drawn glyph has an outline). */
     int box_x0, box_y0, box_x1, box_y1;
@@ -68,7 +75,23 @@ static inline const rmgui_font_face_t *rmgui__font_face(const rmgui_font_t *font
 /* 1 when `face` holds an installed face. */
 static inline int rmgui__font_has_face(const rmgui_font_face_t *face)
 {
-    return face->font.data != NULL;
+    return face->is_provider ? (face->backend.ext.ops != NULL)
+                             : (face->backend.font.data != NULL);
+}
+
+static inline const unsigned char *rmgui__font_face_id(const rmgui_font_face_t *face)
+{
+    if (!face->is_provider)
+        return face->backend.font.data;
+    return face->backend.ext.user != NULL
+               ? (const unsigned char *)face->backend.ext.user
+               : (const unsigned char *)face->backend.ext.ops;
+}
+
+static inline uint32_t rmgui__font_glyph_limit(const rmgui_font_face_t *face)
+{
+    return face->is_provider ? 0x10000u
+                             : (uint32_t)face->backend.font.numGlyphs;
 }
 
 /* --- face access (font.c): stb_truetype semantics, glyph indices. --- */
@@ -107,15 +130,16 @@ unsigned rmgui__font_metrics_token(rmgui_font_metrics_t *metrics,
 static inline void rmgui__font_metrics_bind(rmgui_font_metrics_t *metrics,
     const rmgui_font_t *font, const rmgui_font_face_t *face, int font_px)
 {
+    const unsigned char *fid = rmgui__font_face_id(face);
     if (metrics && (metrics->cached_font != font ||
-                    metrics->face_data != face->font.data ||
+                    metrics->face_data != fid ||
                     metrics->font_px != font_px)) {
         for (unsigned i = 0; i < RMGUI_FONT_METRICS_PAIRS; ++i)
             metrics->pairs[i].valid = 0;
         for (unsigned i = 0; i < RMGUI_FONT_METRICS_TOKENS; ++i)
             metrics->tokens[i].codepoint = 0;
         metrics->cached_font = font;
-        metrics->face_data = face->font.data;
+        metrics->face_data = fid;
         metrics->font_px = font_px;
     }
 }

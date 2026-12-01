@@ -36,8 +36,22 @@ int rmgui_font_metrics_measure_prefix(const void *metrics, const char *text,
     size_t length, size_t start, size_t end, int font_px, void *cursor,
     int *out_w, int *out_h);
 
+typedef struct {
+    int ascent;     /* ascender above baseline, positive font units */
+    int descent;    /* descender below baseline, negative font units */
+    int (*advance)(void *user, uint32_t codepoint);
+    int (*kern)(void *user, uint32_t left_cp, uint32_t right_cp);
+    int (*glyph_box)(void *user, uint32_t codepoint, int pixel_height,
+                     int *x0, int *y0, int *x1, int *y1);
+    int (*render)(void *user, uint32_t codepoint, int pixel_height,
+                  unsigned char *out, int width, int height, int stride);
+} rmgui_font_provider_t;
+
 int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
                     size_t length);
+int rmgui_font_init_provider(rmgui_font_t *font,
+                             const rmgui_font_provider_t *provider,
+                             void *user);
 void rmgui_font_fini(rmgui_font_t *font);
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font);
 

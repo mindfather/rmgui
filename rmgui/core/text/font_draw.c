@@ -1064,7 +1064,7 @@ int rmgui__font_prepare_glyph(rmgui_font_t *font, rmgui_target_t *target,
 {
     if (!font || !target || px < 1) return -1;
     font_state_t *state = (font_state_t *)(void *)font->bytes;
-    if (!rmgui__font_has_face(&state->face) || index >= (uint32_t)state->face.font.numGlyphs) return -1;
+    if (!rmgui__font_has_face(&state->face) || index >= rmgui__font_glyph_limit(&state->face)) return -1;
     if (target->kind != RMGUI_TARGET_CPU &&
         rmgui_font_prepare_to(font, target, "", 0, px) != 0) return -1;
     if (target->kind != RMGUI_TARGET_CPU &&
@@ -1090,7 +1090,7 @@ int rmgui__font_glyph_ready(rmgui_font_t *font, const rmgui_target_t *target,
 {
     if (!font || !target || px < 1 || glyph > UINT16_MAX) return 0;
     font_state_t *state = (font_state_t *)(void *)font->bytes;
-    if (!rmgui__font_has_face(&state->face) || glyph >= (uint32_t)state->face.font.numGlyphs) return 0;
+    if (!rmgui__font_has_face(&state->face) || glyph >= rmgui__font_glyph_limit(&state->face)) return 0;
     if (target->kind != RMGUI_TARGET_CPU)
         return recorded_glyph(state, target, (uint16_t)glyph, px) != UINT32_MAX;
     return state->cache.glyphs != NULL &&
@@ -1121,7 +1121,7 @@ void rmgui__font_draw_glyph(rmgui_font_t *font, rmgui_target_t *target,
 {
     if (!font || !target || px < 1 || !color.a || clip.w <= 0 || clip.h <= 0) return;
     font_state_t *state = (font_state_t *)(void *)font->bytes;
-    if (!rmgui__font_has_face(&state->face) || index >= (uint32_t)state->face.font.numGlyphs) {
+    if (!rmgui__font_has_face(&state->face) || index >= rmgui__font_glyph_limit(&state->face)) {
         rmgui_target_refuse(target, "invalid shaped glyph"); return;
     }
     clip_t window = {clip.x > 0 ? clip.x : 0, clip.y > 0 ? clip.y : 0,

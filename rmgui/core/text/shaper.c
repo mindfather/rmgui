@@ -114,7 +114,7 @@ int rmgui_shaper_shape(const rmgui_shaper_t *shaper,
     if (fn(user, run, scratch, scratch_capacity, &actual) != 0 || actual != n) return -1;
     for (size_t i = 0; i < n; ++i) {
         const rmgui_shaped_glyph_t *g = &scratch[i];
-        if (g->glyph >= (uint32_t)rmgui__font_face(run->font)->font.numGlyphs ||
+        if (g->glyph >= rmgui__font_glyph_limit(rmgui__font_face(run->font)) ||
             g->codepoint > 0x10ffffu || (g->codepoint >= 0xd800u && g->codepoint <= 0xdfffu) ||
             g->advance_x < 0 || g->advance_y < 0 || g->cluster >= g->end ||
             !boundary(run, g->cluster, &cluster_cursor) || !boundary(run, g->end, &end_cursor) ||
