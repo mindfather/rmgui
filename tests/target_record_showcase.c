@@ -16,7 +16,7 @@ static const struct { const char *page, *view; } TOPICS[] = {
     {"BUTTON", "SHAPES"}, {"BUTTON", "IMAGE"}, {"BUTTON", "RELIEF"},
     {"DRAW", "GRADIENTS"}, {"DRAW", "STROKES"}, {"DRAW", "SKIN FILLS"},
     {"DRAW", "PATHS"},
-    {"TEXT", "DOCUMENT"}, {"EFFECTS", "RELIEF"}, {"EFFECTS", "TARGET"},
+    {"TEXT", "DOCUMENT"}, {"TEXT", "FACES"}, {"EFFECTS", "RELIEF"}, {"EFFECTS", "TARGET"},
     {"BACKDROPS", "TEXTURES"}
 };
 

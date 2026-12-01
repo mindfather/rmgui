@@ -1,8 +1,9 @@
 /*
- * rmgui_showcase_page_text.c — TEXT's METRICS and DOCUMENT views. METRICS
- * shows a second font instance, measurement, fitting, prefix widths, the
- * two line breakers, paragraph painter, text roles and animated label.
- * Part of the showcase host; see rmgui_showcase_internal.h.
+ * rmgui_showcase_page_text.c — TEXT's METRICS, DOCUMENT and FACES views.
+ * METRICS shows a second font instance, measurement, fitting, prefix widths,
+ * the two line breakers, paragraph painter, text roles and animated label.
+ * FACES shows a face whose glyphs a host rasterizer supplies through a
+ * provider table. Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * Every number on the page is the return value of the library call its
  * caption names, taken at build time (readouts) or at paint time (the
@@ -10,7 +11,8 @@
  * font B, an instance of the serif class's regular variant, a second font
  * that measures differently from the sheet's; it lives while this page does:
  * initialized when the page is built (again when the serif class is assigned
- * another font) and finalized when it is left.
+ * another font) and finalized when it is left. Font P, the provider face,
+ * lives while the FACES view does.
  */
 #include "rmgui_showcase_topics.h"
 
@@ -35,6 +37,7 @@ enum {
      * (#8). */
     CELL_VIEWPORT,
     CELL_IMAGES,
+    CELL_PROVIDER,
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
 };
@@ -75,6 +78,10 @@ static int font_b_live;
 static int font_b_result;
 static unsigned font_b_generation;
 static unsigned font_b_inits, font_b_finis;
+/* Font P: the grid face below, installed by rmgui_font_init_provider. */
+static rmgui_font_t *font_p;
+static int font_p_live;
+static int font_p_result;
 
 /* Build-time measurements the canvases draw. */
 static int size_w[SAMPLE_SIZES], size_lh[SAMPLE_SIZES];
@@ -422,6 +429,179 @@ static int build_images(int column, rmgui_layout_node_t *node)
     return readout((int)p, 1, "colour images for codepoints; advances are the glyphs'");
 }
 
+/* ---- font P: a host rasterizer behind rmgui_font_init_provider
+ *
+ * The glyphs are 5x7 grids of square cells, GRID_UNITS font units a side,
+ * standing on the baseline; lowercase letters take the capitals' grids.
+ * Codepoints without a grid have no advance, so the font reports them
+ * uncovered. Each pixel's coverage is the share of its 4x4 samples inside a
+ * lit cell, at any pixel height the library asks for. */
+
+#define GRID_UNITS 100
+#define GRID_COLS 5
+#define GRID_ROWS 7
+#define GRID_ADVANCE 600
+#define GRID_ASCENT 700
+#define GRID_DESCENT (-100)
+#define PROVIDER_LINES 2
+
+static const int PROVIDER_PX[PROVIDER_LINES] = {16, 32};
+static const char *const PROVIDER_TEXT[PROVIDER_LINES] = {
+    "Host face: 5x7 cells, 0-9!", "RMGUI 5X7"};
+
+/* Rows top to bottom; bit 4 is the left column. */
+static const unsigned char GRID[('Z' - ' ') + 1][GRID_ROWS] = {
+    ['!' - ' '] = {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
+    ['(' - ' '] = {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02},
+    [')' - ' '] = {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08},
+    [',' - ' '] = {0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08},
+    ['-' - ' '] = {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},
+    ['.' - ' '] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C},
+    ['/' - ' '] = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x00},
+    ['0' - ' '] = {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
+    ['1' - ' '] = {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    ['2' - ' '] = {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+    ['3' - ' '] = {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},
+    ['4' - ' '] = {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
+    ['5' - ' '] = {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+    ['6' - ' '] = {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},
+    ['7' - ' '] = {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+    ['8' - ' '] = {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+    ['9' - ' '] = {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
+    [':' - ' '] = {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00},
+    ['A' - ' '] = {0x0E, 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11},
+    ['B' - ' '] = {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
+    ['C' - ' '] = {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
+    ['D' - ' '] = {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},
+    ['E' - ' '] = {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
+    ['F' - ' '] = {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
+    ['G' - ' '] = {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
+    ['H' - ' '] = {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+    ['I' - ' '] = {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    ['J' - ' '] = {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C},
+    ['K' - ' '] = {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
+    ['L' - ' '] = {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
+    ['M' - ' '] = {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
+    ['N' - ' '] = {0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11},
+    ['O' - ' '] = {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    ['P' - ' '] = {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
+    ['Q' - ' '] = {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
+    ['R' - ' '] = {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
+    ['S' - ' '] = {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
+    ['T' - ' '] = {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
+    ['U' - ' '] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    ['V' - ' '] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
+    ['W' - ' '] = {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A},
+    ['X' - ' '] = {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
+    ['Y' - ' '] = {0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04},
+    ['Z' - ' '] = {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
+};
+
+/* The grid of `cp` (all clear for the space), or NULL when it has none. */
+static const unsigned char *grid_of(uint32_t cp)
+{
+    const unsigned char *rows;
+    int r;
+
+    if (cp >= 'a' && cp <= 'z')
+        cp -= 'a' - 'A';
+    if (cp < ' ' || cp > 'Z')
+        return NULL;
+    rows = GRID[cp - ' '];
+    for (r = 0; r < GRID_ROWS; ++r)
+        if (rows[r] != 0)
+            return rows;
+    return cp == ' ' ? rows : NULL;
+}
+
+static int grid_advance(void *user, uint32_t cp)
+{
+    (void)user;
+    return grid_of(cp) != NULL ? GRID_ADVANCE : 0;
+}
+
+/* A cell's side at `pixel_height`, in 1/16 px. */
+static int grid_side16(int pixel_height)
+{
+    return pixel_height * GRID_UNITS * 16 / (GRID_ASCENT - GRID_DESCENT);
+}
+
+static int grid_box(void *user, uint32_t cp, int pixel_height,
+                    int *x0, int *y0, int *x1, int *y1)
+{
+    int side = grid_side16(pixel_height);
+    (void)user;
+    *x0 = *y0 = *x1 = *y1 = 0;
+    if (cp != ' ' && grid_of(cp) != NULL) {
+        *x1 = (GRID_COLS * side + 15) / 16;
+        *y0 = -((GRID_ROWS * side + 15) / 16);
+    }
+    return 1;
+}
+
+static int grid_render(void *user, uint32_t cp, int pixel_height,
+                       unsigned char *out, int width, int height, int stride)
+{
+    const unsigned char *rows = grid_of(cp);
+    int side = grid_side16(pixel_height), x0, top, x1, bottom, x, y, sx, sy;
+
+    if (rows == NULL)
+        return 1;
+    (void)grid_box(user, cp, pixel_height, &x0, &top, &x1, &bottom);
+    for (y = 0; y < height; ++y)
+        for (x = 0; x < width; ++x) {
+            int hits = 0;
+            for (sy = 0; sy < 4; ++sy)
+                for (sx = 0; sx < 4; ++sx) {
+                    /* The sample's height above the baseline, 1/16 px. */
+                    int above = -((top + y) * 16 + sy * 4 + 2);
+                    int row = GRID_ROWS - 1 - above / side;
+                    int col = ((x0 + x) * 16 + sx * 4 + 2) / side;
+                    hits += row >= 0 && col < GRID_COLS &&
+                            (rows[row] >> (GRID_COLS - 1 - col) & 1u);
+                }
+            out[y * stride + x] = (unsigned char)(hits * 255 / 16);
+        }
+    return 1;
+}
+
+static const rmgui_font_provider_t GRID_FACE = {
+    GRID_ASCENT, GRID_DESCENT, grid_advance, NULL, grid_box, grid_render};
+
+static int build_provider(int column, rmgui_layout_node_t *node)
+{
+    size_t p = 0;
+    int i, height = 2 * dpx(CANVAS_PAD);
+
+    if (panel(column, 24, "rmgui_font_init_provider (host 5x7 rasterizer)",
+              &p, node) != 0)
+        return -1;
+    if (!font_p_live) {
+        if (font_p == NULL && (font_p = calloc(1, sizeof *font_p)) == NULL) {
+            note_diagnostic("the TEXT page's font P could not be allocated");
+            return -1;
+        }
+        font_p_result = SHOW(rmgui_font_init_provider)(font_p, &GRID_FACE, NULL);
+        font_p_live = font_p_result == 0;
+    }
+    if (!font_p_live)
+        return readout((int)p, 1, "init_provider refused (%d)", font_p_result);
+    for (i = 0; i < PROVIDER_LINES; ++i)
+        height += rmgui_font_line_height(dpx(PROVIDER_PX[i]));
+    if (add_canvas((int)p, CELL_PROVIDER, height, node) != 0)
+        return -1;
+    return readout((int)p, 1, "init = %d; line 1 measures %d px",
+                   font_p_result,
+                   rmgui_font_measure(font_p, PROVIDER_TEXT[0],
+                                      strlen(PROVIDER_TEXT[0]),
+                                      dpx(PROVIDER_PX[0]))) != 0 ||
+                   readout((int)p, 1, "covers q %d, \xc3\xa9 %d (no grid)",
+                           rmgui_font_covers(font_p, 'q', body_px()),
+                           rmgui_font_covers(font_p, 0xE9u, body_px())) != 0
+               ? -1
+               : 0;
+}
+
 static int build_text_roles(int column, rmgui_layout_node_t *node,
                             rmgui_style_resolved_t *rs)
 {
@@ -764,6 +944,17 @@ static void paint_images(rmgui_target_t *target, int prepare, rmgui_rect_t clip,
            g.style.colors.text_muted);
 }
 
+static void paint_provider(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
+{
+    int i;
+    for (i = 0; i < PROVIDER_LINES; ++i) {
+        int px = dpx(PROVIDER_PX[i]);
+        showcase_rmgui_font_draw(font_p, target, prepare, clip, x, y, PROVIDER_TEXT[i],
+                                 strlen(PROVIDER_TEXT[i]), px, g.style.colors.text);
+        y += rmgui_font_line_height(px);
+    }
+}
+
 static void paint_flow(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     int i, h = rmgui_font_line_height(body_px());
@@ -938,9 +1129,50 @@ static const page_hooks_t METRICS_TOPIC = {
     build_text, paint_text, event_text, hotspots_text, leave_text,
     advance_text, NULL, NULL};
 
-enum { TEXT_METRICS, TEXT_DOCUMENT, TEXT_VIEW_COUNT };
+/* ------------------------------------------------------------ FACES view */
+
+static int build_faces(int parent)
+{
+    rmgui_layout_node_t node;
+    size_t column = 0;
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, 4, dpx(ROW_GAP), 0,
+                &column, &node) != 0)
+        return -1;
+    return build_provider((int)column, &node);
+}
+
+static void paint_faces(rmgui_target_t *target, int prepare, size_t index,
+                        const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
+
+    (void)index;
+    if (cell != CELL_PROVIDER)
+        return;
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1)
+        showcase_rmgui_draw_rect(target, prepare, clip, g.style.colors.border);
+    if (font_p_live)
+        paint_provider(target, prepare, clip, node->rect.x + dpx(CANVAS_PAD),
+                       node->rect.y + dpx(CANVAS_PAD));
+}
+
+static void leave_faces(void)
+{
+    if (font_p_live)
+        rmgui_font_fini(font_p);
+    font_p_live = 0;
+    free(font_p);
+    font_p = NULL;
+}
+
+static const page_hooks_t FACES_TOPIC = {
+    build_faces, paint_faces, NULL, NULL, leave_faces, NULL, NULL, NULL};
+
+enum { TEXT_METRICS, TEXT_DOCUMENT, TEXT_FACES, TEXT_VIEW_COUNT };
 static const char *const TEXT_VIEW_LABELS[TEXT_VIEW_COUNT] = {
-    "METRICS", "DOCUMENT"};
+    "METRICS", "DOCUMENT", "FACES"};
 static topic_views_t text_views = {
     .labels = TEXT_VIEW_LABELS, .count = TEXT_VIEW_COUNT, .tag = TAG_TEXT_VIEWS};
 
@@ -949,6 +1181,8 @@ static const page_hooks_t *text_topic(void)
     switch (text_views.selected) {
     case TEXT_DOCUMENT:
         return &DOCUMENT_TOPIC;
+    case TEXT_FACES:
+        return &FACES_TOPIC;
     default:
         return &METRICS_TOPIC;
     }

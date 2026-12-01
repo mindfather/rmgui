@@ -279,7 +279,7 @@ elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
 [ "$elements" = 15 ] && [ "$library" = 21 ] ||
     fail "expected 15 ELEMENTS and 21 LIBRARY pages"
-selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of DRAW):4 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
+selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of DRAW):4 $(page_of TEXT):1 $(page_of TEXT):2 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
         for (i = 3; i <= NF; ++i) { split($i, kv, "="); v[kv[1]] = kv[2] }
@@ -342,6 +342,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
         "$(page_of DRAW):3") expected_view='SKIN FILLS' ;;
         "$(page_of DRAW):4") expected_view=PATHS ;;
         "$(page_of TEXT):1") expected_view=DOCUMENT ;;
+        "$(page_of TEXT):2") expected_view=FACES ;;
         "$(page_of EFFECTS):1") expected_view=RELIEF ;;
         "$(page_of EFFECTS):2") expected_view=TARGET ;;
         "$(page_of BACKDROPS):1") expected_view=TEXTURES ;;
@@ -537,7 +538,7 @@ for label in BUTTON DRAW TEXT EFFECTS BACKDROPS; do
     case $label in
     BUTTON) views='STYLE SHAPES IMAGE RELIEF' ;;
     DRAW) views='BASICS GRADIENTS STROKES SKIN_FILLS PATHS' ;;
-    TEXT) views='METRICS DOCUMENT' ;;
+    TEXT) views='METRICS DOCUMENT FACES' ;;
     EFFECTS) views='PARTICLES RELIEF TARGET' ;;
     BACKDROPS) views='SCENES TEXTURES' ;;
     esac
