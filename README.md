@@ -14,9 +14,9 @@ event loop, and memory.
 
 ---
 
-![Reward HUD: loadout cards shake on refusal, pop with confetti bursts on equip, retarget a spring-driven charge meter, and swap between Orbital glass and Relay hardware styles.](docs/examples/reward-hud/reward.gif)
+![RMGui Desktop Environment: live 60 fps showcase cycling through pixel-retro with spinning inline 3D taskbar meshes, translucent Aero glass (experience), and classic Finder/Track Info (lion) skins.](docs/guides/images/hero-desktop.webp)
 
-*Standalone C11 [Reward HUD example](docs/examples/reward-hud/README.md) — retained layout, spring-retargetable motion tracks, particle bursts, and hot-swappable paint recipes with zero layout shift.*
+*60 fps capture from `rmgui-showcase` — draggable floating windows, rotating 3D meshes composited inline with 2D controls, and live skin hot-swapping (`pixel-retro` → `experience` → `lion`) in pure C11.*
 
 ---
 
@@ -49,11 +49,13 @@ and heavyweight frameworks that hijack your main loop. RMGui takes a middle path
 
 ## Elements & Visuals
 
-| Controls & Meters | Charts & Markdown Rich Text |
+| Real-Time Charts & Telemetry | Docking & Workspaces |
 | :---: | :---: |
-| ![Mixer strip: drag the gain slider to drive the meter and reset to 25%.](docs/guides/images/mixer.gif) | ![Telemetry view: formatted Markdown heading and note above a scrolling area chart.](docs/guides/images/telemetry.gif) |
-| **Docking & Panels** | **Rounded Surfaces & Styling** |
-| ![Docking layout with split panes and title bars.](docs/guides/images/dock-layout.png) | ![Rounded face geometry with antialiased borders and shadows.](docs/guides/images/rounded-face.png) |
+| ![Live 60 fps streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.](docs/guides/images/charts-live.webp) | ![Interactive 60 fps docking layout with file tree, tabbed editor/console, and draggable floating inspector.](docs/guides/images/docking-live.webp) |
+| **Non-Rectangular Hit Masks** | **Particle Effects** |
+| ![60 fps interactive rounded, ellipse, hexagon, and concave star buttons with live pixel-accurate hit-test matrices.](docs/guides/images/shapes-live.webp) | ![60 fps confetti, fireworks, sparks, and shockwave particle bursts with static-slot physics.](docs/guides/images/particles-live.webp) |
+| **Procedural Backdrops & Shaped Tiles** | **Pickers, Calendar & Markdown Rich Text** |
+| ![Zellige and hatch procedural patterns clipped through rounded, hexagonal, and concave-star masks.](docs/guides/images/backdrops-gallery.png) | ![Searchable combo box, ISO calendar date picker, HSVA color picker with swatches, and selectable Markdown rich text.](docs/guides/images/widgets-gallery.png) |
 
 ### Included Element Set
 
