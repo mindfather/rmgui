@@ -49,31 +49,23 @@ A public symbol added without a showcase demonstration fails
 symbols: optional GPU modules have their own GPU/native gates. A header drifting from the
 staged set fails `check-native`.
 
-## Native release performance
+## Native GPU benchmark
 
-Run `repodev-testlab submit rmgui-desktop-native-accept REV` for the exact
-committed revision, or run `RMGUI_OWNED_SOURCE_FAST_PATH=1
-RMGUI_BENCH_NATIVE_ACCEPT=1 make check-gpu-bench` on the calibrated desktop.
-Rescore the resulting evidence with `sh tests/gpu_bench.sh --native-accept OUTDIR`.
-The Intel TestLab replay remains useful for correctness and profiling, but
-cannot substitute for the desktop work profile.
+Run `RMGUI_OWNED_SOURCE_FAST_PATH=1 RMGUI_BENCH_NATIVE_ACCEPT=1 make check-gpu-bench`
+on a hardware GLES/GL desktop, and rescore saved outputs with
+`sh tests/gpu_bench.sh --native-accept OUTDIR`.
 
-The gate covers every showcase scene at 1× and 2× plus both dense-text
-scenes. `tests/gpu_bench_work_baseline.json` freezes a released comparator
-on one CPU/core, compiler, driver, and 30-frame / 5-warmup configuration.
-For each scene and each rendering path, the median and p95 userspace retired
-instructions may exceed the reference by at most 5%. The benchmark pins its
-submission thread and counts from frame update through submission, excluding
-blocking GPU completion, readback verification, kernel work and driver helper
-threads. Missing or multiplexed samples fail; wall time, GPU timer readings,
-and CPU frequency do not set the budget.
+The benchmark covers every showcase scene at 1× and 2× plus both dense-text
+scenes. `tests/gpu_bench_work_baseline.json` records reference budgets on a
+fixed CPU, compiler, driver, and 30-frame / 5-warmup configuration. For each
+scene and rendering path, median and p95 userspace retired instructions are
+checked against a 5% ceiling. The harness pins its submission thread and
+counts from frame update through submission, excluding blocking GPU completion,
+readback verification, kernel work, and driver helper threads.
 
-Native renderer work may not exceed the reference peak for draw count,
-instances, triangles, buffer uploads, copy and blur counters, or dependency-pass
-pixel area. Clipped quad coverage has a 0.1% allowance capped at 64 device
-pixels for minor content changes such as version text. Overlap counts per draw;
-coverage measures submitted work, not hardware shader invocations. It cannot
-detect a more expensive shader that submits the same work. Pixel, retention,
-mesh, fallback, readback, and static-upload checks still apply. When recalibrating
-after a platform or scene change, measure a released comparator with the same
-instrumentation; do not derive the ceilings from the candidate under test.
+Native renderer work is also bounded against the reference peak for draw count,
+instances, triangles, buffer uploads, copy and blur counters, and dependency-pass
+pixel area (with a 0.1% / 64-pixel allowance on clipped quad coverage for minor
+text changes). When recalibrating after a platform or scene change, measure a
+released baseline with the same instrumentation rather than deriving ceilings
+from the candidate under test.

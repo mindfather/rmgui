@@ -1,31 +1,26 @@
 # Showcase guide
 
-* `build/native/rmgui-showcase --page N --receipt` — the showcase's CLI
-  host is a queryable behavior oracle, one page per run: the receipt
-  lists every page as a `PAGE` index line and reports page N in detail
-  (its specimen's geometry, state set and painted samples, the live
-  element's state, text flow and hotspots). `--exhibits` names every
-  public identifier the run demonstrated. `make showcase-native` builds
-  it; its faces are linked in, so it runs from any directory.
-* `make showcase-web` — the same showcase as a static page
-  (`build/showcase-web/`). `index.html` presents the CPU-painted sheet with
-  Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
-  The GPU host records the UI into bounded draw streams and rasterizes them
-  through `gpu/native_gpu.h`, including text through a persistent R8 glyph atlas.
-  Desktop Environment's five meshes, including the textured Earth globe, render into GPU textures composited
-  at their recorded insertion positions. Both pages expose all pages and Settings.
-  Startup failure or context loss visibly selects the Canvas 2D fallback;
-  recording/rendering failures remain visible without silently changing renderer.
-  Diagnostic alerts remain visible and announced but do not intercept pointer
-  input, so Settings and renderer recovery controls stay reachable.
-  Native storage is fixed between viewport/source-extent changes. Resizing or
-  selecting a larger source atlas recreates that storage; first-use glyph/font,
-  skin and model caches retain their existing bounded allocation contracts.
-  Normal native preparation and consumption allocate nothing. Test-only
-  inspection builds command-class coverage receipts; production skips that work.
-  The browser gate captures insertion underlays from the independent CPU host,
-  not from CPU painting inside the GPU host. Mesh colour/interior/silhouette,
-  badge/window occlusion and bounded globe insertion checks remain enforced.
+The showcase demonstrates RMGui's controls, layout engine, styling, skins,
+motion tracks, effects, and inline 3D meshes through three hosts built on the
+same core (`showcase/`):
+
+* **Headless CLI (`make showcase-native`):** `build/native/rmgui-showcase --page N --receipt`
+  runs one page without opening a window. `--receipt` prints the page index and
+  structured state/geometry output for page N; `--exhibits` lists every public
+  symbol demonstrated in the run. Fonts are embedded, so it runs from any
+  directory.
+* **WebAssembly (`make showcase-web`):** Builds a static site under
+  `build/showcase-web/`. `index.html` presents the CPU software rasterizer via
+  Canvas 2D; `gpu.html` runs the same core through WebGL2 using recorded draw
+  streams, `gpu/native_gpu.h`, a persistent R8 glyph atlas, and GPU-composited
+  3D meshes (including the textured Earth globe in Desktop Environment). Both
+  pages expose all topics and Settings. If WebGL2 initialization fails or the
+  context is lost, `gpu.html` visibly falls back to Canvas 2D; runtime
+  rendering errors surface as non-blocking alerts so Settings and recovery
+  controls stay reachable. Native GPU buffers are fixed-size between viewport
+  or atlas resizes, avoiding per-frame allocations during normal rendering.
+* **Desktop windows:** `make showcase-x11` (Linux/X11), `make showcase-win32`
+  (Windows), and `make showcase-macos-arm64-window` (macOS Cocoa).
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
@@ -118,12 +113,8 @@ above the band, and remains above overlapping windows; its circular hit area
 includes the protrusion. Other icons begin to its right. Taskbar icons raise,
 minimize or restore their windows; the globe reopens closed windows.
 Click the count inside Notifications to dismiss one; the −/+ controls adjust
-its 0–99 count.
-The desktop reuses each icon's sampled pose while its animation time is
-unchanged. Scene preparation still captures glyphs for each recorded frame;
-reusing a pose does not reuse or rasterize the native scene.
-The two u16 compatibility specimens reuse their rasterized bitmaps until
-the notification count or device-pixel size changes.
+its 0–99 count. Static poses and icon bitmaps are cached while animation time
+and DPI scale remain unchanged.
 
 Settings > INTERFACE pairs Colour scheme with Skin (`none`, `bevel-classic`,
 `flat-hairline`, `pixel-retro`, `experience`, `lion`); the scripted host also

@@ -2,7 +2,7 @@
 
 ## 1. Choose a package
 
-Download from [v0.14.4](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.14.4).
+Download from [v0.14.4](https://github.com/mindfather/rmgui/releases/tag/v0.14.4).
 Check the archive against `SHA256SUMS`, then unpack it.
 
 | Target | Library archive |

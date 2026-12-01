@@ -27,7 +27,7 @@ new_version=${tag#v}
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . docs/site/release.env
-base=${RMGUI_FORGE:-https://git.youssefamahmoud.com/mindfather/rmgui}
+base=${RMGUI_FORGE:-https://github.com/mindfather/rmgui}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

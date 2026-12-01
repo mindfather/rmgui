@@ -1,0 +1,4 @@
+# Keep GitHub language statistics and PR diffs focused on hand-written C11 code.
+rmgui/gpu/**/*_glsl*.h linguist-generated=true
+vendor/** linguist-vendored=true
+docs/site/release.sums linguist-generated=true

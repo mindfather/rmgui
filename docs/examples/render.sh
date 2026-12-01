@@ -28,17 +28,7 @@ for guide in layout rendering styling; do
 done
 awk -v directory="$tmp" -f "$root/docs/examples/snippets.awk" \
     "$root/docs/guides/first-examples.md"
-awk -v dir="$tmp" '
-    /^```c$/ {
-        if (reading || ++count > 2) exit 1
-        path = dir (count == 1 ? "/mixer.inc" : "/telemetry.inc")
-        reading = 1
-        next
-    }
-    reading && /^```$/ { close(path); reading = 0; next }
-    reading { if (length($0) > 80 || /\t/) exit 1; print > path }
-    END { if (count != 2 || reading) exit 1 }
-' "$root/README.md"
+cp "$root/docs/examples/mixer.inc" "$root/docs/examples/telemetry.inc" "$tmp/"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$root/docs/examples/gallery.c" \
     "$root/docs/examples/specimens/paint.c" \

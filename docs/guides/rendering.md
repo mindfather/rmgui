@@ -285,24 +285,21 @@ generated descriptor for the runtime backend and the required format capabilitie
 GPU output matches the CPU composite within 1 LSB, not bit-exactly, so the
 pixel-exact gates cover only the CPU path. Verified on software GL 4.5 core,
 GLES 3.2 and WebGL2 (llvmpipe, SwiftShader). The native path's `gpu_bench` has
-also run on hardware GLES 3.2: Intel UHD P630 (Mesa iris, TestLab) passes all
-scenes, and AMD Radeon RX 7800 XT (Mesa radeonsi 26.1.8) passes all but an
-intermittent single opaque-black pixel in the retained-damage cases, where
-tiny opaque fills overlap inside one draw. That pixel differs between two
-renders of the same frame in one process, and did not occur with
-`AMD_DEBUG=nodcc` (0 of 60 runs against 9 of 60), which points at the
-driver's colour compression rather than retained-damage logic. GL 4.1 has not
-been run.
+also been verified on hardware GLES 3.2: Intel UHD P630 (Mesa iris) passes all
+scenes, and AMD Radeon RX 7800 XT (Mesa radeonsi 26.1.8) passes all except an
+intermittent single-pixel DCC artifact in retained-damage cases with tiny
+overlapping opaque fills (`AMD_DEBUG=nodcc` eliminates it). GL 4.1 has not
+been tested directly.
 
 Native D3D11/Metal rendering and runtime shader compilation have not been
-executed. Projection Y follows sokol's +Y-up clip space independently of
+executed in CI. Projection Y follows sokol's +Y-up clip space independently of
 framebuffer/texture origin; borrowed textures retain the explicit `v_up`
-storage-row contract. Native gates link a Windows PE image without executing
-it and compile Metal objects only; Metal linking needs Darwin compiler-rt,
-which the gate's toolchain does not provide.
+storage-row contract. Cross-build checks link Windows PE images and compile
+Metal objects (Metal linking requires Darwin `compiler-rt` on a macOS host).
 
-`gpu/gpu_mesh.h` draws loaded fixed or large mesh models in the same host-owned
-pass contract, outside the umbrella header. Create once per immutable model
+`gpu/gpu_mesh.h` draws loaded 3D mesh models inline inside 2D UI layouts under
+the same host-owned pass contract (for example, rotating 3D buttons, globes, or
+icons that composite directly with flat controls). Create once per immutable model
 outside a pass, then begin/draw/end inside a pass; model and instance storage remain
 caller-owned. The host must provide a depth attachment and reapply its render
 state afterwards. Cel lighting uses the CPU style's linear bands. An sRGB

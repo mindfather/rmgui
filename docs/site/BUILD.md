@@ -4,7 +4,7 @@ The project site is static. Assemble a release copy with `sh`, `awk`, `make`,
 Doxygen, Python 3 with FontTools (`python3-fonttools` on Debian and Ubuntu), `tar`,
 `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
 Download these two archives from
-[the v0.14.4 release](https://git.youssefamahmoud.com/mindfather/rmgui/releases/tag/v0.14.4):
+[the v0.14.4 release](https://github.com/mindfather/rmgui/releases/tag/v0.14.4):
 
 - `rmgui-0.14.4-showcase-web-febeb3f319b7.tar.gz`, for the full showcase.
 - `rmgui-0.14.4-wasm-febeb3f319b7.tar.gz`, for the specimens and Reward HUD.
@@ -24,26 +24,8 @@ Use a private Emscripten cache (`EM_CACHE`) when building on a shared machine.
 
 ## Preview from source
 
-BuildLab archives the dispatch commit and looks up successful `packages.yml`
-packages dispatches on that exact SHA in the public Forgejo API. Branch pushes
-do not run package builds; stable packages come from the tag workflow. The
-preview job checks the run and artifact IDs, the source commit and Git tree,
-the producer's gate stamp, and the manifest over every showcase file,
-including the GPU path.
-It records the producer and digests in the preview receipt and compares the
-showcase files in the image with that manifest. No job token is needed.
-
-If no current qualifying artifact exists, the preview builds from source
-through `check-wasm-eh` (which includes `check-native`) and `check-showcase`.
-It does not dispatch a packages run or wait for one. If the lookup or
-verification fails, the preview stops before replacing the live container.
-
-BuildLab uses the daemon's default BuildKit builder and loads only the tagged
-runtime image. Build stages stay in the shared build cache instead of
-becoming untagged Docker images. Preview cleanup still protects the active
-image and the previous image used for rollback; it does not prune the cache.
-
-To assemble the site locally from source without deploying it:
+To assemble and serve the site locally from source without downloading release
+archives:
 
 ```sh
 make wasm showcase-web
@@ -120,10 +102,11 @@ the same snippet source, unpack the native archive and run:
 sh docs/examples/render.sh /path/to/extracted-native-package /tmp/rmgui-captures
 ```
 
-The command compiles the exact README and guide snippets against the released
-archive, using the bundled Noto fonts. Review the two README GIFs and seven
-guide PNGs before replacing them in `docs/guides/images/`. For `meters.png`,
-follow [Getting started](../guides/getting-started.md).
+The command compiles the guide snippets and `docs/examples/*.inc` samples
+against the released archive, using the bundled Noto fonts. Review the two
+gallery clips and seven guide PNGs before replacing them in
+`docs/guides/images/`. For `meters.png`, follow
+[Getting started](../guides/getting-started.md).
 
 The Reward HUD clip uses its own trace, not the showcase. See
 `docs/examples/reward-hud/README.md` (also in the site download) to build

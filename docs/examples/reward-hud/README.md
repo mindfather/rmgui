@@ -4,9 +4,9 @@ A standalone C11 loadout screen for RMGui v0.11.2. The released library owns
 layout, button input, tracks, particles and drawing. The host supplies the
 font, RGBA framebuffer, clock, input events and repaint schedule.
 
-[Download the v0.11.2 Linux native archive](https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-native-b23c290a0694.tar.gz)
+[Download the v0.11.2 Linux native archive](https://github.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-native-b23c290a0694.tar.gz)
 and unpack it. Pass its extracted directory as `PACKAGE`. Set `FONT` to
-[Noto Sans Regular](https://git.youssefamahmoud.com/mindfather/rmgui/raw/tag/v0.11.2/assets/fonts/NotoSans-Regular.ttf)
+[Noto Sans Regular](https://github.com/mindfather/rmgui/raw/v0.11.2/assets/fonts/NotoSans-Regular.ttf)
 or the repository copy at `assets/fonts/NotoSans-Regular.ttf`. Run these
 commands from this directory.
 
@@ -41,7 +41,7 @@ counts only its Canvas writes; these numbers don't measure GPU/compositor
 work or frame time.
 
 To build just the browser program, use Emscripten 6.0.9 and pass the
-unpacked [v0.11.2 Wasm archive](https://git.youssefamahmoud.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-b23c290a0694.tar.gz):
+unpacked [v0.11.2 Wasm archive](https://github.com/mindfather/rmgui/releases/download/v0.11.2/rmgui-0.11.2-wasm-b23c290a0694.tar.gz):
 
 ```sh
 sh build-web.sh "$WASM_PACKAGE" /tmp/reward-hud-web
