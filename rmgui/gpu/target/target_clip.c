@@ -18,7 +18,7 @@ static void replace(rmgui_fb_t *dst, rmgui_rect_t rect, rmgui_rect_t clip,
                        color);
 }
 
-void rmgui__draw_hsv_plane(rmgui_fb_t *dst,rmgui_rect_t rect,rmgui_rect_t clip,
+static void draw_hsv_plane(rmgui_fb_t *dst,rmgui_rect_t rect,rmgui_rect_t clip,
     unsigned hue)
 {
     if (!dst || !dst->pixels) return;
@@ -37,6 +37,28 @@ void rmgui__draw_hsv_plane(rmgui_fb_t *dst,rmgui_rect_t rect,rmgui_rect_t clip,
             rmgui_color_t color=rmgui__hsv_color(sector,rise,(unsigned)(pos/extent),value,255);
             memcpy(pixel,&color,4);
         }
+    }
+}
+
+void rmgui__draw_hsv_plane_to(rmgui_target_t *t,rmgui_rect_t rect,
+    rmgui_rect_t clip,unsigned hue)
+{
+    if (t == NULL) return;
+    if (t->kind == RMGUI_TARGET_CPU) {
+        draw_hsv_plane(t->destination.cpu,rect,clip,hue);
+        return;
+    }
+    int x0,x1,y0,y1;
+    if (!rmgui__clip_span(rect.x,(int64_t)rect.x+rect.w,clip.x,clip.w,t->width,&x0,&x1) ||
+        !rmgui__clip_span(rect.y,(int64_t)rect.y+rect.h,clip.y,clip.h,t->height,&y0,&y1))
+        return;
+    rmgui_draw_command_t *cmd=rmgui_target_command(t,RMGUI_CMD_RECT);
+    if (cmd != NULL) {
+        const rmgui_target_basic_args_t args={.values={(int)hue}};
+        cmd->rect=rect;
+        cmd->clip=(rmgui_rect_t){x0,y0,x1-x0,y1-y0};
+        cmd->flags=RMGUI__RECT_HSV;
+        memcpy(cmd->data,&args,sizeof args);
     }
 }
 
@@ -86,7 +108,7 @@ int rmgui__target_clip_replay(const rmgui_draw_stream_t *stream,
         break;
     case RMGUI_CMD_RECT:
         if (command->flags==RMGUI__RECT_HSV) {
-            rmgui__draw_hsv_plane(dst,rect,clip,(unsigned)basic.values[0]);
+            draw_hsv_plane(dst,rect,clip,(unsigned)basic.values[0]);
             break;
         }
         rmgui__draw_fill_clip(dst, clip, rect.x, rect.y,

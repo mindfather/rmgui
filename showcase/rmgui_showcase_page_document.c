@@ -730,7 +730,7 @@ static const char *const LISTING[] = {
     "\t/* storage is owned alongside the retained kernel */",
     "\tif (rmgui_layout_init(&kernel, &storage.storage) != 0)",
     "\t\treturn -1;",
-    "\trmgui_layout_set_text_measure(&kernel, rmgui_font_measure_layout, &font);",
+    "\trmgui_layout_set_font(&kernel, &font);",
     "",
     "\tcolumn.id = 1u;",
     "\tcolumn.kind = RMGUI_LAYOUT_NODE_KIND_VBOX;",

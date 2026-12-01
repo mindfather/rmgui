@@ -105,6 +105,7 @@ typedef struct {
     uint16_t rows, first, visible, base, count, tail;
     uint16_t caret_row;
     uint8_t revision, valid, view_explicit, caret_in_view, has_bar;
+    uint8_t has_actions;
     rmgui_text_shaped_t shaped, shaped_aux;
     const rmgui_text_options_t *text_options, *auxiliary_text_options;
     rmgui_text_affinity_t affinity;
@@ -130,6 +131,8 @@ int rmgui_field_command(rmgui_field_t *self, rmgui_field_command_t command);
 
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
+
+void rmgui_field_layout_invalidate(rmgui_field_layout_t *layout);
 
 rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
                                  const rmgui_field_metrics_t *metrics,

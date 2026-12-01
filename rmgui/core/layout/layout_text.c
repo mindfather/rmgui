@@ -8,7 +8,7 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                const char *text, int max_w, int *out_w, int *out_h)
 {
     int w = 0, h = 0;
-    const void *ud = e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
+    const void *ud = rmgui__layout_text_userdata(k, e);
     if (k->measure_text(ud, text, e->font_px, max_w, &w, &h) != 0 ||
         w < 0 || h < 0)
         return -1;
@@ -50,8 +50,7 @@ int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t
             --bytes;
         if (k->measure_prefix) {
             rmgui_text_prefix_cursor_t cursor = {0};
-            const void *ud = e->text_measure_userdata ?
-                e->text_measure_userdata : k->measure_text_ud;
+            const void *ud = rmgui__layout_text_userdata(k, e);
             if (k->measure_prefix(ud, text, len, 0, bytes, e->font_px,
                     cursor.bytes, &w, &h) != 0 || w < 0 || h < 0)
                 return -1;
@@ -90,7 +89,7 @@ static int measure_retained(rmgui_layout_t *k, rmgui_layout_entry_t *e,
         return 0;
     }
     const char *text = e->text ? e->text : "";
-    const void *ud = e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
+    const void *ud = rmgui__layout_text_userdata(k, e);
     size_t length = strlen(text), count = 0;
     size_t index = (size_t)(e - k->nodes);
     const rmgui_layout_snapshot_t *published = &k->snapshots[k->front];

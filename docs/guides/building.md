@@ -5,7 +5,7 @@
 `make native wasm wasm-eh native-san windows-x86_64 macos-arm64
 showcase-native showcase-web showcase-windows showcase-x11 showcase-win32
 showcase-macos-arm64 showcase-macos-arm64-window`
-— one GNU make, one checkout, pinned toolchains in CI (`showcase-x11` also
+— GNU make 4.3 or later, one checkout, pinned toolchains in CI (`showcase-x11` also
 needs libX11's headers and pkg-config; `macos-arm64` and both macOS showcase
 targets need osxcross's `aarch64-apple-darwin27-*` wrappers on PATH).
 `make compile-commands` writes `compile_commands.json` for clangd, with

@@ -737,7 +737,7 @@ static void place_actions(const rmgui_field_actions_t *actions, int filled,
 {
     int64_t left = box.x, right = (int64_t)box.x + box.w;
     int gap = action_gap(m);
-    unsigned i, count = actions != NULL ? actions->count : 0;
+    unsigned i, count = actions->count;
 
     memset(rect, 0, RMGUI_FIELD_ACTION_MAX * sizeof rect[0]);
     for (i = 0; i < count; ++i) {
@@ -757,6 +757,18 @@ static void place_actions(const rmgui_field_actions_t *actions, int filled,
     *column = box;
     column->x = (int)left;
     column->w = right > left ? (int)(right - left) : 0;
+}
+
+static void cache_actions(rmgui_field_layout_t *layout, const rmgui_field_actions_t *actions,
+                          const rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX])
+{
+    if (actions != NULL) {
+        memcpy(layout->action, rect, sizeof layout->action);
+        layout->has_actions = 1;
+    } else if (layout->has_actions) {
+        memset(layout->action, 0, sizeof layout->action);
+        layout->has_actions = 0;
+    }
 }
 
 static field_flow_t flow_of(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
@@ -1246,17 +1258,29 @@ static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     layout->valid = 1;
 }
 
+void rmgui_field_layout_invalidate(rmgui_field_layout_t *layout)
+{
+    if (layout != NULL) layout->valid = 0;
+}
+
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t box, rmgui_field_layout_t *layout)
 {
     rmgui_field_layout_t next;
-    rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX], content;
+    rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX], content = box;
+    const rmgui_field_actions_t *actions;
     int current, rewrap;
 
     if (self == NULL || metrics == NULL || layout == NULL || self->text == NULL ||
-        !metrics_valid(metrics) || !actions_valid(self->actions))
+        !metrics_valid(metrics))
         return -1;
-    place_actions(self->actions, self->length > 0, metrics, box, rect, &content);
+    actions = self->actions;
+    if (actions != NULL) {
+        if (!actions_valid(actions)) return -1;
+        place_actions(actions, self->length > 0, metrics, box, rect, &content);
+    } else if (content.w < 0) {
+        content.w = 0;
+    }
     current = layout_current(layout, self);
     rewrap = !current || !metrics_equal(&layout->metrics, metrics) ||
              content.w != layout->content.w || content.h != layout->content.h;
@@ -1276,14 +1300,14 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
         self->view_explicit == layout->view_explicit &&
         (!self->view_explicit || self->view_row == layout->view_row)) {
         layout->box = box;
-        memcpy(layout->action, rect, sizeof rect);
+        cache_actions(layout, actions, rect);
         return 0;
     }
     next = *layout;
     next.metrics = *metrics;
     next.box = box;
     next.content = content;
-    memcpy(next.action, rect, sizeof rect);
+    cache_actions(&next, actions, rect);
     if (!current) {
         next.first = 0;
         if (mask_prepare(&next, self) != 0) return -1;
@@ -1436,6 +1460,7 @@ static void layout_after_edit(rmgui_field_layout_t *layout, const rmgui_field_t 
         }
         place_actions(self->actions, self->length > 0, &layout->metrics, layout->box,
                       layout->action, &content);
+        layout->has_actions = 1;
     }
     if (content.x == layout->content.x && content.w == layout->content.w) {
         status = rewrap_edit(layout, self, edit);

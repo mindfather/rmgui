@@ -33,9 +33,8 @@ Carrier. Every library function that measures or draws text receives its
 font explicitly: painters take `rmgui_font_t *` as the parameter after the
 framebuffer, measure functions take `const rmgui_font_t *` first. State
 that measures between calls borrows a pointer that must outlive it: the
-layout kernel through its default text-measure userdata
-(rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) or a
-node's text_measure_userdata override, and the field through
+layout kernel through rmgui_layout_set_font or a node's
+text_measure_userdata override, and the field through
 rmgui_field_metrics_t.font.
 
 Sizes (`font_px`) are integer pixel heights; coordinates and widths are
@@ -83,7 +82,8 @@ borrowed font remains read-only during measurement. Initialize before use
 and again after reinstalling its face (including reinstalling different
 bytes at the same address). Switching font pointers or pixel sizes
 automatically empties both caches. A font change must also invalidate any
-layout that borrows this context through rmgui_layout_set_text_measure.
+layout that borrows this context: reinstall it with
+rmgui_layout_set_font_metrics or rmgui_layout_set_text_binding.
 Members other than `font` are private. No allocation is performed.
 
 ## `rmgui_font_metrics_init`

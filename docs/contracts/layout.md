@@ -159,12 +159,15 @@ Borrowed NUL-terminated text, read until replaced or reset.
 
 ## `rmgui_layout_node_t.text_measure_userdata`
 
-Optional userdata for every text measurement, including wrapped text,
-ellipsis and scratch prefixes. NULL selects the kernel's userdata.
-Borrowed: keep its storage alive until replaced or the node is reset,
-and until snapshots measured with it are no longer consumed. Except
-for provider-owned caches it must stay immutable. Changing the pointer
-invalidates this node and ancestor measurements.
+Optional override for both measurement and exact-prefix callbacks,
+including wrapping, ellipsis and scratch prefixes. NULL selects the
+binding's default userdata. With rmgui_layout_set_font_metrics the
+override must be a mutable rmgui_font_metrics_t and also supplies this
+node's paint cache. Other bindings use their explicitly supplied cache
+independently of the override. Borrowed until replaced or reset; keep
+any cache alive until snapshots using it are no longer consumed.
+Except for provider-owned caches the userdata must stay immutable.
+Changing the pointer invalidates this node and ancestor measurements.
 
 ## `rmgui_layout_node_t.text_lines`
 
@@ -262,9 +265,11 @@ clipping/preferred node size.
 
 ## `rmgui_layout_snapshot_node_t.text_metrics`
 
-Optional single-owner shaping cache borrowed from the built-in font
-metrics measure provider. Paragraph painting mutates this cache; it
-must remain alive through painting every snapshot that borrows it.
+Optional single-owner shaping cache supplied by the text binding, or
+selected by rmgui_layout_set_font_metrics from the effective userdata.
+Paragraph painting mutates the cache. A published node keeps its cache
+pointer even if the binding changes or a subsequent arrangement fails;
+keep the cache alive through painting every snapshot that borrows it.
 
 ## `rmgui_layout_snapshot_node_t.text_bytes`
 
@@ -318,7 +323,9 @@ Work uses one slot per active measurement/arrangement frame, two slots
 per child in each active box, column_count + child_count per active grid,
 and three slots per active paint-order frame. Exhaustion refuses a pass
 without replacing the published snapshot; declaration depth must fit work.
-Text scratch must fit the longest fallback prefix plus its terminator.
+Text scratch must fit the longest remaining paragraph for fallback line
+breaking, or the longest text to be fitted with fallback ellipsis, plus
+the terminator.
 Damage capacity must be at least one; overflow publishes its union in
 damage[0] and sets damage_collapsed. No kernel operation allocates.
 
@@ -347,31 +354,64 @@ Sets geometry scale (1..400 percent); -1 for invalid input, unchanged.
 Invalidates cached measurements/arrangement when scale changes; the
 published snapshot remains valid until the next arrangement.
 
+## `rmgui_layout_text_binding_t`
+
+Four values installed together: `measure`, optional `prefix`, default
+`userdata`, and optional `metrics` for paragraph painting. The two
+callbacks get the same effective userdata. They must agree on widths
+and line heights. `measure` returns 0 with a non-negative size, `max_w`
+0 meaning unconstrained and `max_w` &gt; 0 the width to wrap at; any other
+return fails the arrangement. A NULL `measure` disables intrinsic text
+measurement and prefix/cache use. A NULL `prefix` selects the scratch
+fallback for retained paragraphs and ellipsis. An explicit `metrics`
+cache applies independently of callback identity and node userdata.
+
+## `rmgui_layout_set_text_binding`
+
+Copies the binding values, borrowing its userdata and metrics cache.
+NULL binding clears all four values; NULL `k` is ignored. Invalidates
+cached measurements and arrangements once without editing the published
+snapshot. Userdata is borrowed until replaced; metrics additionally
+outlive every snapshot that uses them. Reinstall the binding if its
+provider's measurements change without changing the userdata pointer.
+
+## `rmgui_layout_set_font`
+
+Installs the built-in font's measurement and exact prefix callbacks,
+with `font` as the default userdata and no paint cache. A node may
+override the default with another `rmgui_font_t`. This replaces passing
+rmgui_font_measure_layout and a font to rmgui_layout_set_text_measure.
+
+## `rmgui_layout_set_font_metrics`
+
+Installs the built-in metrics measurement and exact prefix callbacks.
+Both callbacks and snapshot painting use `metrics`, or the node's
+explicit mutable metrics override. This replaces passing
+rmgui_font_metrics_measure_layout and a cache to
+rmgui_layout_set_text_measure. The same invalidation and borrowing
+rules as rmgui_layout_set_text_binding apply to both font setters.
+
 ## `rmgui_layout_set_text_measure`
 
-Installs the text-measure callback TEXT, BUTTON and SELECTABLE nodes are
-measured with (NULL: text contributes no intrinsic size) and invalidates
-every cached measurement. The callback returns 0 with a non-negative
-size, max_w 0 meaning unconstrained and max_w &gt; 0 the width to wrap at;
-any other return fails the arrangement. `ud` is the default userdata for
-nodes whose text_measure_userdata is NULL, borrowed until the callback is
-replaced. For the built-in font, use rmgui_font_measure_layout with the
-rmgui_font_t the host paints with.
-NULL `k` is ignored.
+Installs a measure-only binding with default userdata `ud`, clearing
+any prior prefix and cache. This works for any conforming callback,
+including a built-in one, without selecting companion operations.
+Retained wrapping and ellipsis use the scratch fallback. Use the font
+setters for the built-in prefix/cache behavior or install them
+explicitly with rmgui_layout_set_text_binding.
 
 ## `rmgui_layout_set_text_prefix`
 
-Installs the exact-prefix provider used for retained paragraph breaks.
-It must match the installed measure callback and userdata. NULL uses the
-allocation-free fallback. Setting the measure callback selects the
-built-in font prefix provider automatically for either font callback,
-otherwise clears it. Invalidates all text measurements; NULL k ignored.
+Replaces only the prefix provider, keeping the active measure callback,
+userdata and paint cache. The prefix provider must match the measure
+callback and effective userdata. NULL restores the scratch fallback.
+Invalidates measurements and arrangements; NULL `k` is ignored.
 
 ## `rmgui_layout_reset`
 
-Drops every node, grid and overlay declaration and the focus. Scale and
-scroll states survive; scroll states remain keyed by their state key, and
-a key not redeclared after reset may be evicted when the table is full.
+Drops every node, grid and overlay declaration and the focus. Scale, text
+binding and scroll states survive. Scroll states remain keyed by their
+state key; a key not redeclared after reset may be evicted when the table is full.
 The published snapshot stays readable until the next arrangement.
 NULL is ignored.
 

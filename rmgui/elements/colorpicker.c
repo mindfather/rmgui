@@ -451,19 +451,7 @@ static int picker_paint(rmgui_target_t *t, const rmgui_style_ext_resolved_t *rs,
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,t->width,t->height});
     clip=rmgui_rect_intersect(rect,clip);
     fill(t,rect,clip,s.colors[0]);
-    if (t->kind==RMGUI_TARGET_CPU) {
-        rmgui__draw_hsv_plane(t->destination.cpu,g.sv,clip,p->hsva.h);
-    } else {
-        v=rmgui_rect_intersect(g.sv,clip);
-        if (v.w>0 && v.h>0) {
-            rmgui_draw_command_t *cmd=rmgui_target_command(t,RMGUI_CMD_RECT);
-            if (cmd) {
-                const rmgui_target_basic_args_t args={.values={p->hsva.h}};
-                cmd->rect=g.sv; cmd->clip=v; cmd->flags=RMGUI__RECT_HSV;
-                memcpy(cmd->data,&args,sizeof args);
-            }
-        }
-    }
+    rmgui__draw_hsv_plane_to(t,g.sv,clip,p->hsva.h);
     hsv=p->hsva; hsv.a=255;
     v=rmgui_rect_intersect(g.hue,clip); hsv.s=hsv.v=1000;
     for (y=v.y; (int64_t)y<(int64_t)v.y+v.h; ++y) {

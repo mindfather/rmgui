@@ -43,6 +43,13 @@ case $target in
         ;;
     *) fail "unknown target '$target'" ;;
 esac
+if [ "$target" = showcase-web ]; then
+    for file in index.html gpu.html rmgui.js \
+        rmgui-showcase.js rmgui-showcase.wasm rmgui-gpu.js rmgui-gpu.wasm; do
+        printf '%s\n' "$members" | grep -Fx "$stem/$file" >/dev/null ||
+            fail "web archive missing $file"
+    done
+fi
 if [ "$target" = showcase-src ]; then
     for file in build.sh tools/bin2c.c web/index.html web/gpu.html web/rmgui.js \
         showcase/rmgui_host_cli.c showcase/rmgui_showcase.h \

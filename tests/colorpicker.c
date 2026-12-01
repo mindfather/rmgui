@@ -307,6 +307,22 @@ static void painters(void)
     rmgui_colorpicker_fields_paint(&a,&font,&field_style,&picker,rects,clips[0],RMGUI_FIELD_CARET_SHOWN);
     rmgui_colorpicker_fields_paint(&b,&font,&field_style,&picker,rects,clips[0],RMGUI_FIELD_CARET_HIDDEN);
     assert(memcmp(a.pixels,b.pixels,320*180*4)!=0);
+
+    /* Recording a crop must sample it at the same offsets as a full paint. */
+    rmgui_colorpicker_geometry_t g;
+    assert(rmgui_colorpicker_geometry(&resolved,box,&g)==0);
+    rmgui_rect_t crop={g.sv.x+g.sv.w/4,g.sv.y+g.sv.h/4,g.sv.w/8,g.sv.h/8};
+    rmgui_target_t cropped=record();
+    rmgui_colorpicker_paint(&a,&resolved,box,clips[0],&picker);
+    rmgui_fb_clear(&b,(rmgui_color_t){0,0,0,0});
+    rmgui_colorpicker_paint_to(&cropped,&resolved,box,crop,&picker);
+    assert(rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+    assert(rmgui_target_submit(&stream,&b,NULL,0)==RMGUI_TARGET_OK);
+    for(int y=crop.y;y<crop.y+crop.h;++y) {
+        size_t at=4*((size_t)y*320+(size_t)crop.x);
+        assert(memcmp(a.pixels+at,b.pixels+at,4*(size_t)crop.w)==0);
+    }
+
     rmgui_target_t target=record();stream.command_capacity=1;
     rmgui_fb_clear(&b,(rmgui_color_t){1,2,3,4});
     rmgui_colorpicker_paint_to(&target,&resolved,box,clips[0],&picker);

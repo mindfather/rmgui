@@ -72,6 +72,39 @@ static const named_t DRAW_VALUES[] = {
     NAMED(RMGUI_COMPOSITE_IMAGE), NAMED(RMGUI_COMPOSITE_SUBSTREAM)
 };
 
+static int layout_binding_probe(rmgui_font_metrics_t *metrics)
+{
+    static RMGUI_LAYOUT_STORAGE(storage, 1, 0, 0, 0, 16, 0, 2);
+    rmgui_layout_t layout;
+    rmgui_layout_node_t text = {
+        .id = 1, .kind = RMGUI_LAYOUT_NODE_KIND_TEXT, .font_px = 12,
+        .overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS, .text = "A long line of text"};
+    const rmgui_rect_t box = {0, 0, 32, 16};
+    size_t root;
+    if (rmgui_layout_init(&layout, &storage.storage) != 0 ||
+        rmgui_layout_add_root(&layout, &text, &root) != 0)
+        return 0;
+    /* With no scratch, a measure-only provider cannot fit an ellipsis
+     * prefix. Explicitly attaching a matching prefix provider enables it. */
+    SHOW(rmgui_layout_set_text_measure)(&layout, rmgui_font_metrics_measure_layout, metrics);
+    int refused = rmgui_layout_arrange(&layout, root, box) == -1;
+    SHOW(rmgui_layout_set_text_prefix)(&layout, rmgui_font_metrics_measure_prefix);
+    if (rmgui_layout_arrange(&layout, root, box) != 0)
+        return 0;
+    const rmgui_layout_snapshot_node_t *node = rmgui_layout_snapshot_node(&layout, root);
+    if (!node->text_ellipsis || node->text_metrics)
+        return 0;
+    /* Install the callbacks and paint cache together for the same box. */
+    SHOW(rmgui_layout_set_text_binding)(&layout, &(rmgui_layout_text_binding_t){
+        .measure = rmgui_font_metrics_measure_layout,
+        .prefix = rmgui_font_metrics_measure_prefix, .userdata = metrics, .metrics = metrics
+    });
+    if (rmgui_layout_arrange(&layout, root, box) != 0)
+        return 0;
+    node = rmgui_layout_snapshot_node(&layout, root);
+    return refused && node->text_ellipsis && node->text_metrics == metrics;
+}
+
 /* The shaping cache, prepared snapshots and retained-mask layer path each
  * agree exactly with the call they refine. */
 static int metrics_prepare_probe(void)
@@ -110,6 +143,7 @@ static int metrics_prepare_probe(void)
         SHOW(rmgui_font_metrics_measure_prefix)(&metrics, "Ag", 2, 0, 2, 12,
         &cursor, &prefix_width, &prefix_height) == 0 &&
         width == prefix_width && height == prefix_height;
+    equal &= layout_binding_probe(&metrics);
     equal &= SHOW(rmgui_image_prepare)(&prepared, &ink, whole, 4, 4, 1,
         prepared_px, sizeof prepared_px) == 0 && prepared.width == 4;
     rmgui_target_t parent = rmgui_target_cpu(&layered), plain_parent = rmgui_target_cpu(&plain);

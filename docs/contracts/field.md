@@ -110,8 +110,10 @@ buffers hold byte spans. NULL/zero storage refuses that feature.
 ## `rmgui_field_t.text_options`
 
 Explicit opt-in; NULL preserves the legacy measure/input/paint path.
-Options and their workspace belong to this instance and stay immutable
-until the next layout; after changing options, clear layout.valid.
+Options and their workspace belong to this instance. After changing them
+in place, call rmgui_field_layout_invalidate before laying out again.
+Do not use shaped results from a previous layout after changing its workspace.
+The same rule applies to auxiliary text options.
 bind preserves these pointers/capacities and resets affinity.
 auxiliary_text_options owns an independent workspace for a nonempty hint
 or IME preedit; it is required only while either is displayed.
@@ -215,10 +217,10 @@ Attached history and host records are borrowed; never allocated internally.
 ## `rmgui_field_layout`
 
 Bring `layout` up to date with `self`, `metrics` and the field's content box
-(its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_TEXT_FIELD). When
-nothing changed it returns without measuring; a caret or view change
-re-measures one caret span; content-width, metrics or external text changes
-re-wrap the text.
+(its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_TEXT_FIELD).
+When nothing changed, a field without actions returns without measuring.
+A caret or view change reuses wrapped rows; content-width, metrics or
+external text changes re-wrap the text.
 Actions: each existing action is a button one line_height high at the top
 of the content box, its label's width plus half a line height wide; LEAD
 buttons line up from the box's left edge, TRAIL buttons end at its right
@@ -237,6 +239,14 @@ selection storage must fit its complete visual union. Refusal leaves the
 output layout struct unchanged. Shaping may invalidate borrowed workspace
 on entry, including on refusal: check the return value and do not use a
 previously borrowed shaped result after a refused shaping attempt.
+
+## `rmgui_field_layout_invalidate`
+
+Discard the retained layout so the next rmgui_field_layout recomputes it,
+including wrapped rows and shaped runs. Use this when a borrowed font or
+shaping options change in place without changing address. This does not
+change the field or its caller-owned storage and configuration. Re-layout
+before using the layout for measurement, input or drawing. NULL is a no-op.
 
 ## `rmgui_field_measure`
 

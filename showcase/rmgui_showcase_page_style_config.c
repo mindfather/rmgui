@@ -229,7 +229,7 @@ static void paint_editor(rmgui_target_t *target, int prepare, size_t index,
     rmgui_field_layout_t *layout = &config.layouts[cell];
     size_t font_id = g.class_font[g.interface_class];
     if (config.font_generation != g.font_generation || config.font_id != font_id) {
-        for (int i = 0; i < 2; ++i) config.layouts[i].valid = 0;
+        for (int i = 0; i < 2; ++i) rmgui_field_layout_invalidate(&config.layouts[i]);
         config.font_generation = g.font_generation;
         config.font_id = font_id;
     }

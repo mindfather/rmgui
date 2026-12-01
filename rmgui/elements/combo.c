@@ -91,6 +91,27 @@ const char *rmgui_combo_suggestion(const rmgui_combo_t *s)
     if (strlen(text) <= s->field.length || memcmp(text, s->field.text, s->field.length)) return NULL;
     return text + s->field.length;
 }
+static int popup_valid(const rmgui_combo_t *s, rmgui_rect_t popup)
+{
+    return popup.w > 0 && popup.h > 0 && s->visible_rows <= (size_t)popup.h;
+}
+static size_t popup_rows(const rmgui_combo_t *s)
+{
+    if (s->first >= s->match_count) return 0;
+    size_t remaining = s->match_count - s->first;
+    return remaining < s->visible_rows ? remaining : s->visible_rows;
+}
+static int popup_edge(int height, size_t rows, size_t edge)
+{
+    return (int)((int64_t)edge * height / (int64_t)rows);
+}
+/* Keep exclusive rectangle ends representable without changing the row split. */
+static rmgui_rect_t popup_extent(rmgui_rect_t popup)
+{
+    if (popup.x > INT_MAX - popup.w) popup.w = INT_MAX - popup.x;
+    if (popup.y > INT_MAX - popup.h) popup.h = INT_MAX - popup.y;
+    return popup;
+}
 static int contains(rmgui_rect_t r, int x, int y)
 {
     return r.w > 0 && r.h > 0 && x >= r.x && y >= r.y &&
@@ -115,7 +136,7 @@ rmgui_input_result_t rmgui_combo_input(rmgui_combo_t *s, rmgui_field_layout_t *l
 {
     rmgui_input_result_t r = {0};
     if (!ready(s) || !layout || !in || row.w <= 0 || row.h <= 0 ||
-        popup.h <= 0 || popup.w <= 0 || s->visible_rows > (size_t)popup.h) return r;
+        !popup_valid(s, popup)) return r;
     if (!(s->field.states & RMGUI_STYLE_STATE_DISABLED)) {
         if (in->kind == RMGUI_INPUT_KIND_KEY &&
             (s->field.states & RMGUI_STYLE_STATE_FOCUSED)) {
@@ -140,9 +161,13 @@ rmgui_input_result_t rmgui_combo_input(rmgui_combo_t *s, rmgui_field_layout_t *l
         }
         if (s->open && (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS ||
                          in->kind == RMGUI_INPUT_KIND_POINTER_MOVE) &&
-            contains(popup, in->u.pointer.x, in->u.pointer.y)) {
-            size_t index = s->first + (size_t)(in->u.pointer.y - popup.y) * s->visible_rows / (size_t)popup.h;
-            if (index < s->match_count) {
+            contains(popup_extent(popup), in->u.pointer.x, in->u.pointer.y)) {
+            int y = in->u.pointer.y - popup.y;
+            size_t n = (size_t)((int64_t)y * (int64_t)s->visible_rows / popup.h);
+            /* The estimate can be one row early at a floor-rounded edge. */
+            n += y >= popup_edge(popup.h, s->visible_rows, n + 1);
+            if (n < popup_rows(s)) {
+                size_t index = s->first + n;
                 s->active = index;
                 if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)
                     return commit_result(s, s->matches[index]);
@@ -177,14 +202,19 @@ void rmgui_combo_paint_to(rmgui_target_t *target, rmgui_font_t *font,
         rmgui_paint_text_to(target, font, row, clip, x, row.y + field->padding_y + 1,
             suffix, strlen(suffix), field->font_px, color);
     }
-    if (!s->open || popup.h <= 0 || s->visible_rows > (size_t)popup.h) return;
-    for (size_t n = 0; n < s->visible_rows && s->first + n < s->match_count; ++n) {
+    if (!s->open || !popup_valid(s, popup)) return;
+    rmgui_rect_t extent = popup_extent(popup);
+    if (extent.w == 0) return;
+    size_t count = popup_rows(s);
+    int y0 = 0;
+    for (size_t n = 0; n < count && y0 < extent.h; ++n) {
         size_t i = s->first + n;
-        int y0 = (int)((int64_t)n * popup.h / (int64_t)s->visible_rows);
-        int y1 = (int)((int64_t)(n + 1) * popup.h / (int64_t)s->visible_rows);
-        rmgui_rect_t r = {popup.x, popup.y + y0, popup.w, y1 - y0};
+        int y1 = popup_edge(popup.h, s->visible_rows, n + 1);
+        if (y1 > extent.h) y1 = extent.h;
+        rmgui_rect_t r = {popup.x, popup.y + y0, extent.w, y1 - y0};
         rmgui_list_row_paint_to(target, font, i == s->active ? active : normal,
             r, clip, s->entries[s->matches[i]]);
+        y0 = y1;
     }
 }
 void rmgui_combo_paint(rmgui_fb_t *fb, rmgui_font_t *font,
@@ -214,7 +244,9 @@ int rmgui_combo_prepare(const rmgui_ui_t *ui, const rmgui_combo_view_t *view,
     const char *suffix = rmgui_combo_suggestion(s);
     if (suffix && rmgui__ui_prepare_text(ui, suffix, strlen(suffix), view->field_style->font_px))
         return -1;
-    for (size_t i = s->first, n = 0; i < s->match_count && n < s->visible_rows; ++i, ++n) {
+    size_t count = popup_rows(s);
+    for (size_t n = 0; n < count; ++n) {
+        size_t i = s->first + n;
         const rmgui_style_resolved_t *style = i == s->active ? view->active_style : view->row_style;
         const char *label = s->entries[s->matches[i]];
         if (rmgui__ui_prepare_text(ui, label, strlen(label), style->font_px)) return -1;

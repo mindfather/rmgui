@@ -246,6 +246,13 @@ int rmgui__layout_grid_rows(rmgui_layout_t *k, size_t idx, const int *widths,
 int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
                                int *out_w, int *out_h);
 
+/* Both callbacks use the same node override, or the binding's default. */
+static inline const void *rmgui__layout_text_userdata(const rmgui_layout_t *k,
+                                                     const rmgui_layout_entry_t *e)
+{
+    return e->text_measure_userdata ? e->text_measure_userdata : k->measure_text_ud;
+}
+
 /* One text-callback measurement; -1 on callback failure or a negative size. */
 int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                const char *text, int max_w, int *out_w, int *out_h);

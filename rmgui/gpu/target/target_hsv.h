@@ -29,6 +29,9 @@ static inline rmgui_color_t rmgui__hsv_color(unsigned sector, unsigned rise,
     }
 }
 
-void rmgui__draw_hsv_plane(rmgui_fb_t *, rmgui_rect_t, rmgui_rect_t, unsigned);
+/* Draw the opaque SV plane for hue in [0, 3600). Rect is the original
+ * square (side >= 2); clipping does not change its sampling coordinates. */
+void rmgui__draw_hsv_plane_to(rmgui_target_t *, rmgui_rect_t rect,
+    rmgui_rect_t clip, unsigned hue);
 
 #endif

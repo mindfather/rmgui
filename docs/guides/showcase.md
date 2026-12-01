@@ -9,9 +9,9 @@ same core (`showcase/`):
   structured state/geometry output for page N; `--exhibits` lists every public
   symbol demonstrated in the run. Fonts are embedded, so it runs from any
   directory.
-* **WebAssembly (`make showcase-web`):** Builds a static site under
-  `build/showcase-web/`. `index.html` presents the CPU software rasterizer via
-  Canvas 2D; `gpu.html` runs the same core through WebGL2 using recorded draw
+* **WebAssembly (`make showcase-web`):** The `showcase-web` archive and
+  `build/showcase-web/` both contain the CPU and GPU pages. `index.html`
+  presents the CPU software rasterizer via Canvas 2D; `gpu.html` runs the same core through WebGL2 using recorded draw
   streams, `gpu/native_gpu.h`, a persistent R8 glyph atlas, and GPU-composited
   3D meshes (including the textured Earth globe in Desktop Environment). Both
   pages expose all topics and Settings. If WebGL2 initialization fails or the

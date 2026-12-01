@@ -10,8 +10,16 @@
 #include "scroll.h"
 #include "text.h"
 #include "a11y_types.h"
+#include "font.h"
 
-struct rmgui_font_metrics;
+/* Measurement and prefix callbacks use the same effective userdata. The
+ * optional painting cache is independent of that userdata. */
+typedef struct {
+    rmgui_text_measure_fn measure;
+    rmgui_text_prefix_fn prefix;
+    const void *userdata;
+    rmgui_font_metrics_t *metrics;
+} rmgui_layout_text_binding_t;
 
 #define RMGUI_LAYOUT_OVERLAY_GAP 4
 
@@ -219,7 +227,11 @@ typedef struct rmgui_layout {
     uint32_t *id_index;
     uint32_t *changed;
     size_t changed_count;
-    unsigned full_sync, order_dirty;
+    /* Reuse the two private sync-flag words without moving public data. */
+    union {
+        unsigned _text_cache_slot[2];
+        rmgui_font_metrics_t *text_metrics;
+    };
     rmgui_layout_grid_t *grids;
     size_t grid_count, grid_capacity;
     rmgui_scroll_t *scrolls;
@@ -233,7 +245,11 @@ typedef struct rmgui_layout {
     rmgui_text_measure_fn measure_text;
     rmgui_text_prefix_fn measure_prefix;
     const void *measure_text_ud;
-    unsigned front;
+    /* The snapshot selector's former word also holds the private flags. */
+    unsigned front : 1;
+    unsigned full_sync : 1;
+    unsigned order_dirty : 1;
+    unsigned text_metrics_from_userdata : 1;
     rmgui_layout_snapshot_t snapshots[2];
     char *text_scratch;
     size_t text_scratch_capacity;
@@ -247,6 +263,12 @@ typedef struct rmgui_layout {
 
 int rmgui_layout_init(rmgui_layout_t *k, const rmgui_layout_storage_t *storage);
 int rmgui_layout_set_scale(rmgui_layout_t *k, int scale_percent);
+void rmgui_layout_set_text_binding(rmgui_layout_t *k,
+                                   const rmgui_layout_text_binding_t *binding);
+void rmgui_layout_set_font(rmgui_layout_t *k, const rmgui_font_t *font);
+void rmgui_layout_set_font_metrics(rmgui_layout_t *k, rmgui_font_metrics_t *metrics);
+/* Component setters: measure installs a measure-only binding; prefix only
+ * replaces the active prefix provider. Use the font setters for both. */
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
                                    const void *ud);
 void rmgui_layout_set_text_prefix(rmgui_layout_t *k, rmgui_text_prefix_fn prefix);

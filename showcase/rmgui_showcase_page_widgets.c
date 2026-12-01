@@ -50,7 +50,6 @@ static struct {
     rmgui_colorpicker_fields_t colour_fields;
     char colour_bytes[8][16];
     rmgui_rect_t colour_rects[8];
-    rmgui_rect_t colour_bounds;
     rmgui_color_t recent[12];
     rmgui_toast_t toast;
     rmgui_toast_item_t notifications[16];
@@ -252,8 +251,10 @@ static int refresh_fonts(void)
     widgets.font_live=3; widgets.font_generation=g.font_generation;
     widgets.font_class=g.interface_class;
     widgets.rich_width=0;
-    widgets.combo_layout.valid=widgets.editor_layout.valid=0;
-    for (int i=0;i<8;++i) widgets.colour_fields.layout[i].valid=0;
+    SHOW(rmgui_field_layout_invalidate)(&widgets.combo_layout);
+    rmgui_field_layout_invalidate(&widgets.editor_layout);
+    for (int i=0;i<RMGUI_COLORPICKER_FIELD_COUNT;++i)
+        rmgui_field_layout_invalidate(&widgets.colour_fields.layout[i]);
     return 0;
 }
 static int enter(void)
@@ -363,39 +364,23 @@ static rmgui_rect_t toast_area(rmgui_rect_t r)
 { r=content(r); r.y+=dpx(72); r.h=dpx(130); return r; }
 static rmgui_field_metrics_t metrics(void)
 { return (rmgui_field_metrics_t){&g.font,body_px(),dpx(22),1,g.scale_percent,1,&g.style}; }
-/* These fields have no layout actions, mask, or shaping storage. */
-static int field_view_current(const rmgui_field_t *field,const rmgui_field_layout_t *layout)
-{
-    return layout->valid && layout->text==field->text && layout->revision==field->revision &&
-        layout->length==field->length && layout->caret==field->caret && layout->anchor==field->anchor &&
-        layout->view_explicit==field->view_explicit &&
-        (!field->view_explicit || layout->view_row==field->view_row);
-}
 static int field_layout(rmgui_field_t *field,rmgui_field_layout_t *layout,rmgui_rect_t r)
 {
     rmgui_paint_inset_t inset={widgets.field_style.padding_x+1,widgets.field_style.padding_y+1};
     rmgui_rect_t box=rmgui_paint_content_box(r,inset);
-    if (layout->metrics.scale_percent==g.scale_percent && memcmp(&layout->box,&box,sizeof box)==0 &&
-        field_view_current(field,layout)) return 0;
     rmgui_field_metrics_t m=metrics();
     return rmgui_field_layout(field,&m,box,layout);
 }
 static int colour_layout(rmgui_rect_t r)
 {
-    if (widgets.colour_fields.layout[0].metrics.scale_percent==g.scale_percent &&
-        memcmp(&widgets.colour_bounds,&r,sizeof r)==0) {
-        int i=0;
-        while (i<8 && field_view_current(&widgets.colour_fields.field[i],&widgets.colour_fields.layout[i])) ++i;
-        if (i==8) return 0;
-    }
-    widgets.colour_bounds=(rmgui_rect_t){0};
     rmgui_field_metrics_t m=metrics(); rmgui_rect_t box=content(r);
-    int width=box.w/4;
-    for (int i=0;i<8;++i) widgets.colour_rects[i]=(rmgui_rect_t){box.x+(i%4)*width,
-        box.y+dpx(226+(i/4)*35),width-dpx(3),dpx(30)};
-    if (SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour.state,&m,widgets.colour.field_style,widgets.colour_rects)!=0) return -1;
-    widgets.colour_bounds=r;
-    return 0;
+    int width=box.w/4, w=width-dpx(3), h=dpx(30);
+    for (int row=0;row<2;++row) {
+        int y=box.y+dpx(226+row*35);
+        for (int col=0;col<4;++col)
+            widgets.colour_rects[row*4+col]=(rmgui_rect_t){box.x+col*width,y,w,h};
+    }
+    return SHOW(rmgui_colorpicker_fields_layout)(&widgets.colour.state,&m,widgets.colour.field_style,widgets.colour_rects);
 }
 static rmgui_rect_t colour_area(rmgui_rect_t r)
 { r=content(r); r.h=dpx(178); r.w=r.w*2/3; return r; }

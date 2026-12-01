@@ -68,18 +68,21 @@ workspace content, including previously returned shaped results.
 The SHAPING showcase generates its RTL box font in caller storage and
 demonstrates fallback, mirroring and a host `fi` ligature adapter.
 
-Paragraph layouts using `rmgui_font_metrics_measure_layout` publish their
-caller-owned `rmgui_font_metrics_t` cache in the snapshot. Paragraph painting
-shares its 1024 exact pair advances and 256 codepoint-to-glyph tokens with
-measurement instead of repeating font-table walks; retained line breaks still
-avoid paint-time wrapping. `rmgui_font_draw_with_metrics` and its `_to` form
+Use `rmgui_layout_set_font(&kernel, &font)` for the built-in font, or
+`rmgui_layout_set_font_metrics(&kernel, &metrics)` to share a caller-owned
+cache between measurement and painting. Custom providers install their
+measure callback, optional prefix callback, default userdata and optional
+paint cache together with `rmgui_layout_set_text_binding`. Paragraph
+painting shares the cache's 1024 exact pair advances and 256
+codepoint-to-glyph tokens with measurement instead of repeating font-table
+walks; retained line breaks still avoid paint-time wrapping.
+`rmgui_font_draw_with_metrics` and its `_to` form
 opt standalone runs into the same cache. Pair lookups probe at most 16 slots
 before eviction; tokens are direct mapped. Eviction recomputes exact values,
 never changes output or allocates. The context is single-owner through
 measurement and painting, must outlive snapshots using it, and must be
 reinitialized after reinstalling a font. Font/size changes invalidate cached
-values automatically. Layout and metrics structs grow; rebuild consumers
-with matching headers.
+values automatically. Build consumers with matching headers.
 
 ## Accessibility data
 

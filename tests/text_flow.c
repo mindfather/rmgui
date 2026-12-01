@@ -101,7 +101,7 @@ static void flow_contract(void)
     rmgui_layout_node_t node = {0}, got;
     assert(rmgui_layout_init(&layout, &storage.storage) == 0);
     rmgui_font_metrics_init(&metrics, &font);
-    rmgui_layout_set_text_measure(&layout, rmgui_font_metrics_measure_layout, &metrics);
+    rmgui_layout_set_font_metrics(&layout, &metrics);
     node.id = 1;
     node.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
     node.text = text;
@@ -158,16 +158,85 @@ static void flow_contract(void)
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 60, 512}) == 0);
     snapshot = rmgui_layout_snapshot_node(&layout, index);
     int expected_w = snapshot->text_w, expected_h = snapshot->text_h;
-    rmgui_layout_set_text_prefix(&layout, NULL);
+    rmgui_layout_set_text_binding(&layout, &(rmgui_layout_text_binding_t){
+        .measure = rmgui_font_metrics_measure_layout, .userdata = &metrics, .metrics = &metrics});
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 60, 512}) == 0);
     snapshot = rmgui_layout_snapshot_node(&layout, index);
     assert(snapshot->text_w == expected_w && snapshot->text_h == expected_h);
-    rmgui_layout_set_text_prefix(&layout, rmgui_font_metrics_measure_prefix);
+    assert(snapshot->text_metrics == &metrics);
+    rmgui_layout_set_font_metrics(&layout, &metrics);
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 60, 512}) == 0);
     snapshot = rmgui_layout_snapshot_node(&layout, index);
     assert(snapshot->text_line_count > 1 && snapshot->text_h % 15 == 0);
     node.text_lines[1] = node.text_lines[0];
     assert(rmgui_layout_update(&layout, index, &node) == -1);
+}
+
+/* An adapter's userdata need not be (or contain) its snapshot paint cache. */
+static int wrapped_measure(const void *ud, const char *text, int px, int width,
+                           int *w, int *h)
+{
+    return rmgui_font_measure_layout(&font, text, px + *(const int *)ud, width, w, h);
+}
+
+static int wrapped_prefix(const void *ud, const char *text, size_t length,
+                          size_t start, size_t end, int px, void *cursor,
+                          int *w, int *h)
+{
+    return rmgui_font_measure_prefix(&font, text, length, start, end,
+                                     px + *(const int *)ud, cursor, w, h);
+}
+
+static void explicit_binding_contract(void)
+{
+    static const char text[] = "AVAVAV AVAVAV AVAVAV AVAVAV";
+    const int default_adjust = 0, node_adjust = 5;
+    const rmgui_rect_t box = {0, 0, 80, 512};
+    rmgui_layout_storage_t no_scratch = storage.storage;
+    no_scratch.text_scratch = NULL;
+    no_scratch.text_scratch_capacity = 0;
+    assert(rmgui_layout_init(&layout, &no_scratch) == 0);
+    rmgui_font_metrics_init(&metrics, &font);
+    rmgui_layout_set_text_binding(&layout, &(rmgui_layout_text_binding_t){
+        .measure = wrapped_measure, .prefix = wrapped_prefix,
+        .userdata = &default_adjust, .metrics = &metrics});
+    rmgui_layout_node_t node = {.id = 1, .kind = RMGUI_LAYOUT_NODE_KIND_TEXT,
+        .text = text, .font_px = 17, .overflow = RMGUI_LAYOUT_OVERFLOW_WRAP,
+        .text_measure_userdata = &node_adjust,
+        .text_lines = {lines[0], lines[1]}, .text_line_capacity = 128};
+    size_t index;
+    assert(rmgui_layout_add_root(&layout, &node, &index) == 0);
+    assert(rmgui_layout_arrange(&layout, index, box) == 0);
+    const rmgui_layout_snapshot_node_t *published = rmgui_layout_snapshot_node(&layout, index);
+    int w, h;
+    assert(rmgui_font_measure_layout(&font, text, 22, box.w, &w, &h) == 0);
+    assert(published->text_w == w && published->text_h == h);
+    assert(published->text_metrics == &metrics && published->text_line_count > 1);
+    const rmgui_text_line_t first = published->text_lines[0];
+
+    /* Without a prefix provider, retained breaking needs caller scratch.
+     * Rebinding and a refused pass must both preserve the published result. */
+    rmgui_layout_set_text_binding(&layout, &(rmgui_layout_text_binding_t){
+        .measure = wrapped_measure, .userdata = &default_adjust});
+    assert(published->text_metrics == &metrics);
+    assert(rmgui_layout_arrange(&layout, index, box) == -1);
+    assert(rmgui_layout_snapshot_node(&layout, index) == published &&
+           published->text_metrics == &metrics && published->text_h == h);
+    assert(published->text_lines[0].end == first.end &&
+           published->text_lines[0].height == first.height);
+
+    /* Without retained lines, alignment uses the measure callback directly. */
+    node.text_lines[0] = node.text_lines[1] = NULL;
+    node.text_line_capacity = 0;
+    node.text = "AV";
+    node.text_align = RMGUI_LAYOUT_ALIGN_END;
+    assert(rmgui_layout_update(&layout, index, &node) == 0);
+    assert(rmgui_layout_arrange(&layout, index, box) == 0);
+    published = rmgui_layout_snapshot_node(&layout, index);
+    assert(!published->text_lines && !published->text_metrics);
+    assert(rmgui_font_measure_layout(&font, node.text, 22, box.w, &w, &h) == 0);
+    assert(published->text_x == box.w - w);
+    rmgui_layout_reset(&layout);
 }
 
 static void draw_contract(void)
@@ -252,8 +321,8 @@ static void retained_draw_contract(void)
     assert(rmgui_layout_init(&layout, &storage.storage) == 0);
     rmgui_font_metrics_init(&metrics, &font);
     rmgui_font_metrics_t override;
-    rmgui_font_metrics_init(&override, &font);
-    rmgui_layout_set_text_measure(&layout, rmgui_font_metrics_measure_layout, &metrics);
+    rmgui_font_metrics_init(&override, &other);
+    rmgui_layout_set_font_metrics(&layout, &metrics);
     rmgui_layout_node_t node = {.id = 1, .kind = RMGUI_LAYOUT_NODE_KIND_TEXT,
         .text = text, .font_px = 17, .overflow = RMGUI_LAYOUT_OVERFLOW_WRAP,
         .text_measure_userdata = &override,
@@ -266,13 +335,13 @@ static void retained_draw_contract(void)
     unsigned old_kerns = kerns, old_tokens = tokens, old_advances = advances;
     unsigned old_flows = flows;
     rmgui_fb_t fb = {320, 512, pixels};
-    rmgui_paint_paragraph(&fb, &font, snapshot, text, 17,
+    rmgui_paint_paragraph(&fb, &other, snapshot, text, 17,
                          (rmgui_color_t){255, 255, 255, 255});
     assert(flows == old_flows && kerns == old_kerns &&
            tokens == old_tokens && advances == old_advances);
     node.text_measure_userdata = NULL;
     assert(rmgui_layout_update(&layout, index, &node) == 0);
-    rmgui_layout_set_text_measure(&layout, rmgui_font_measure_layout, &font);
+    rmgui_layout_set_font(&layout, &font);
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 80, 512}) == 0);
     snapshot = rmgui_layout_snapshot_node(&layout, index);
     assert(snapshot->text_metrics == NULL);
@@ -298,7 +367,7 @@ static void uncapped_flow_contract(void)
         rmgui_font_measure_layout, &font, scratch, LENGTH, &fallback) == -1);
     assert(memcmp(&sentinel, &fallback, sizeof sentinel) == 0);
     assert(rmgui_layout_init(&layout, &storage.storage) == 0);
-    rmgui_layout_set_text_measure(&layout, rmgui_font_measure_layout, &font);
+    rmgui_layout_set_font(&layout, &font);
     rmgui_layout_node_t node = {0};
     size_t index;
     node.id = 1; node.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
@@ -307,11 +376,45 @@ static void uncapped_flow_contract(void)
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 180, 40}) == 0);
     const rmgui_layout_snapshot_node_t *snapshot = rmgui_layout_snapshot_node(&layout, index);
     assert(snapshot->text_truncated && snapshot->text_ellipsis);
-    rmgui_layout_set_text_prefix(&layout, NULL);
+    size_t prefix_bytes = snapshot->text_bytes;
+    rmgui_layout_set_text_binding(&layout, &(rmgui_layout_text_binding_t){
+        .measure = rmgui_font_measure_layout, .userdata = &font});
     assert(rmgui_layout_arrange(&layout, index, (rmgui_rect_t){0, 0, 180, 40}) == 0);
+    snapshot = rmgui_layout_snapshot_node(&layout, index);
+    assert(snapshot->text_ellipsis && snapshot->text_bytes == prefix_bytes);
     rmgui_layout_reset(&layout);
     free(scratch);
     free(text);
+}
+
+static void field_font_replacement(const unsigned char *replacement, size_t length)
+{
+    char text[] = "AVATAR To WA";
+    rmgui_field_t field = {0};
+    rmgui_field_layout_t retained = {0}, fresh = {0};
+    const rmgui_field_metrics_t field_metrics = {&font, 24, 28, 1, 100, 0, NULL};
+    int old_width = rmgui_font_measure(&font, text, sizeof text - 1u, field_metrics.font_px);
+    int new_width = rmgui_font_measure(&other, text, sizeof text - 1u, field_metrics.font_px);
+    rmgui_rect_t box = {0, 0, old_width < new_width ? old_width : new_width, 12 * 28};
+
+    assert(rmgui_field_bind(&field, text, sizeof text - 1u) == 0);
+    assert(rmgui_field_layout(&field, &field_metrics, box, &retained) == 0);
+    assert((retained.rows == 1) == (old_width <= box.w));
+    unsigned laid_out = flows;
+    assert(rmgui_field_layout(&field, &field_metrics, box, &retained) == 0);
+    assert(flows == laid_out);
+
+    rmgui_font_fini(&font);
+    assert(rmgui_font_init(&font, replacement, length) == 0);
+    rmgui_field_layout_invalidate(&retained);
+    assert(rmgui_field_layout(&field, &field_metrics, box, &retained) == 0);
+    assert(flows > laid_out && (retained.rows == 1) == (new_width <= box.w));
+    assert(rmgui_field_layout(&field, &field_metrics, box, &fresh) == 0);
+    assert(retained.rows == fresh.rows && retained.caret_in_view == fresh.caret_in_view &&
+           retained.caret_x == fresh.caret_x && retained.caret_y == fresh.caret_y);
+    laid_out = flows;
+    assert(rmgui_field_layout(&field, &field_metrics, box, &retained) == 0);
+    assert(flows == laid_out);
 }
 
 int main(int argc, char **argv)
@@ -324,11 +427,11 @@ int main(int argc, char **argv)
     assert(rmgui_font_init(&other, other_bytes, other_length) == 0);
     cache_contract();
     flow_contract();
+    explicit_binding_contract();
     uncapped_flow_contract();
     draw_contract();
     retained_draw_contract();
-    rmgui_font_fini(&font);
-    assert(rmgui_font_init(&font, other_bytes, other_length) == 0);
+    field_font_replacement(other_bytes, other_length);
     rmgui_font_metrics_init(&metrics, &font);
     cached("AVATAR To WA", 17, 100);
     rmgui_font_fini(&font);

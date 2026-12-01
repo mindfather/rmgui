@@ -811,8 +811,8 @@ int install_fonts(font_class_t interface,
         }
         desktop_clients_invalidate();
         g.frame_chrome_valid = 0;
-        memset(&g.field_layout, 0, sizeof g.field_layout);
-        memset(&g.value_layout, 0, sizeof g.value_layout);
+        rmgui_field_layout_invalidate(&g.field_layout);
+        rmgui_field_layout_invalidate(&g.value_layout);
     }
     if (memcmp(g.class_font, assignment, sizeof g.class_font) != 0) {
         memcpy(g.class_font, assignment, sizeof g.class_font);
@@ -970,8 +970,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     layout_storage.storage.a11y_records[1] = a11y_records[1];
     if (rmgui_layout_init(&g.kernel, &layout_storage.storage) != 0)
         return -1;
-    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_metrics_measure_layout,
-                                   &layout_metrics);
+    SHOW(rmgui_layout_set_font_metrics)(&g.kernel, &layout_metrics);
     /* The declaration the page boots with, which is also what RESET
      * restores. */
     if (install_preset() != 0)

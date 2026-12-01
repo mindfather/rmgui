@@ -63,6 +63,7 @@ grep -q 'HOT hotspot=widgets-state .*queue=16 .*rc=-1' "$out/x-widgets-capacity.
 show x-widgets-a11y --size 1600x2200 --page "$(page_of Accessibility)" --receipt || fail 'widget semantic records refused'
 cat "$out"/x-widgets-*.txt > "$out/widgets-all.txt"
 for widgets_symbol in \
+    rmgui_field_layout_invalidate \
     rmgui_combo_bind rmgui_combo_filter rmgui_combo_open rmgui_combo_commit rmgui_combo_revert \
     rmgui_combo_suggestion rmgui_combo_input rmgui_combo_paint rmgui_combo_paint_to rmgui_combo_style_register rmgui_a11y_from_combo \
     rmgui_date_valid rmgui_date_days_from_civil rmgui_date_civil_from_days rmgui_date_iso_week \

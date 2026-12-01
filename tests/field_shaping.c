@@ -178,7 +178,7 @@ static void caret_and_input(void)
     key(RMGUI_INPUT_KEY_RIGHT, 0);
     assert(field.caret == 0 && layout.caret_x == 20);
     main_work.options.caret_policy = RMGUI_TEXT_CARET_LOGICAL;
-    layout.valid = 0;
+    rmgui_field_layout_invalidate(&layout);
     assert(rmgui_field_layout(&field, &metrics, box, &layout) == 0);
     key(RMGUI_INPUT_KEY_RIGHT, 0);
     assert(field.caret == 2 && layout.caret_x == 10);
@@ -191,7 +191,7 @@ static void selection_and_click(void)
 {
     init("ab \xd7\x90\xd7\x91 cd", 180, 2 * LINE);
     main_work.options.caret_policy = RMGUI_TEXT_CARET_LOGICAL;
-    layout.valid = 0;
+    rmgui_field_layout_invalidate(&layout);
     assert(rmgui_field_layout(&field, &metrics, box, &layout) == 0);
     key(RMGUI_INPUT_KEY_HOME, 0);
     for (unsigned i = 0; i < 4; ++i) key(RMGUI_INPUT_KEY_RIGHT, RMGUI_INPUT_MOD_SHIFT);
@@ -279,7 +279,7 @@ static void capacities(void)
 {
     init("fi fi fi", 31, 2 * LINE);
     main_work.storage.capacity = 2;
-    layout.valid = 0;
+    rmgui_field_layout_invalidate(&layout);
     rmgui_field_layout_t before = layout;
     assert(rmgui_field_layout(&field, &metrics, box, &layout) == -1);
     assert(memcmp(&layout, &before, sizeof layout) == 0);
@@ -358,7 +358,7 @@ static void fallback_font(void)
     rmgui_fallback_request_t fallback = {.fonts = ordered, .font_count = 1};
     init("fiX", 180, LINE);
     main_work.options.fallback = &fallback;
-    layout.valid = 0;
+    rmgui_field_layout_invalidate(&layout);
     assert(rmgui_field_layout(&field, &metrics, box, &layout) == 0);
     assert(layout.shaped.glyph_count == 2 && layout.shaped.width == 23);
     for (size_t i = 0; i < layout.shaped.glyph_count; ++i)

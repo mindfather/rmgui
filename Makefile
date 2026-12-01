@@ -45,9 +45,8 @@
 #                       the showcase in a Cocoa desktop window, linked
 #                       against the macos-arm64 archives and the Cocoa
 #                       framework
-#   make showcase-web   build/showcase-web/: the showcase as a static page
-#                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
-#                       licenses/) linked from build/wasm-eh
+#   make showcase-web   build/showcase-web/: CPU and GPU pages, their JS/Wasm
+#                       modules and notices, linked from build/wasm-eh
 #   make check-showcase the native showcase's receipts, live states, scripted
 #                       interactions, quiet pointer moves, damaged frames
 #                       (each checked against a whole repaint) and its coverage
@@ -129,7 +128,7 @@ RMGUI_WINDOWS_CFLAGS = $(filter-out -fdata-sections,$(RMGUI_CFLAGS)) -DKDL_STATI
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
                  vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
                  assets/unicode/UNICODE-LICENSE.txt \
-                 tools/stage-meta.sh rmgui.mk
+                 tools/stage-meta.sh rmgui.mk $(RMGUI_MANIFESTS)
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
 N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
@@ -254,6 +253,7 @@ SHOWCASE_FACES_SRC = $(GEN)/showcase_faces.c
 N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
 E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o) $(E)/showcase/faces.o
 SHOWCASE_WEB = build/showcase-web
+SHOWCASE_WEB_FILES := $(addprefix $(SHOWCASE_WEB)/,$(file <tools/showcase-web.files))
 # Both browser renderers expose the complete showcase host contract. Derive
 # exports from declarations so an additive showcase API cannot silently vanish
 # from either browser module.
@@ -938,10 +938,10 @@ $(N)/window-probe: tests/window_probe.c
 
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
-$(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
+$(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/rmgui-showcase.wasm &: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
                                    $(E)/libckdl.a showcase/rmgui_showcase.h $(SHOWCASE_TEST_OBJS) Makefile
 	@mkdir -p $(@D)
-	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $(SHOWCASE_WEB)/rmgui-showcase.js \
 	    $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
 E_SHOWCASE_GPU_OBJS = $(E)/showcase/gpu/rmgui_showcase_gpu.o \
@@ -956,7 +956,7 @@ $(E)/showcase/gpu/%.o: showcase/gpu/%.c \
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
 	    -I$(E)/include -isystem vendor/sokol -MMD -MP -c $< -o $@
 
-$(SHOWCASE_WEB)/rmgui-gpu.js: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
+$(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/rmgui-gpu.wasm &: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
                              $(E_SHOWCASE_OBJS) $(E)/librmgui.a $(E)/libckdl.a \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
@@ -964,9 +964,9 @@ $(SHOWCASE_WEB)/rmgui-gpu.js: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
 	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=104MB \
 	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
-	    -o $@ $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
+	    -o $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
-$(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/gpu.html: $(SHOWCASE_WEB)/%: web/%
+$(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -979,9 +979,7 @@ $(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
 
 showcase-native: $(N)/rmgui-showcase
 
-showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
-              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt \
-              $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/gpu.html
+showcase-web: tools/showcase-web.files $(SHOWCASE_WEB_FILES) $(SHOWCASE_WEB)/licenses/noto-OFL.txt
 
 $(E)/tests/gpu_showcase_mesh.o: rmgui/mesh/mesh_paint.c rmgui/mesh/mesh_render.h
 -include $(E)/tests/gpu_showcase_mesh.d
@@ -1208,7 +1206,7 @@ $(GPU_METADATA): vendor/sokol/sokol_gfx.h \
 $(GPU_OBJS): %/obj/rmgui/gpu/sokol/gpu_sokol.o: %/gpu-sokol.shader
 $(GPU_METADATA): %/rmgui.target: %/gpu-sokol.shader
 $(GPU_METADATA): rmgui/gpu/native/native_programs.glsl
-$(addsuffix /librmgui.a,$(GPU_PACKAGE_DIRS)): %/librmgui.a: %/native-gpu.config
+$(addsuffix /librmgui.a,$(GPU_PACKAGE_DIRS)): %/librmgui.a: %/native-gpu.config $(RMGUI_MANIFESTS)
 $(GPU_METADATA): %/rmgui.target: %/native-gpu.config
 
 $(GPU_NATIVE_CONFIG): gpu-sokol-force

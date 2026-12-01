@@ -24,9 +24,8 @@
 #                            and as a double-clickable .app bundle (make
 #                            showcase-macos-arm64 showcase-macos-arm64-window,
 #                            build/macos-arm64)
-#   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
-#                            rmgui-showcase.wasm (make showcase-web,
-#                            build/wasm-eh): a static page
+#   showcase-web             CPU and GPU static pages and their JS/Wasm
+#                            payloads (make showcase-web, build/wasm-eh)
 #   showcase-src             showcase/, web/, assets/ and tools/bin2c.c;
 #                            build.sh builds the native CLI against an
 #                            extracted library package, without library source
@@ -74,9 +73,10 @@ case $target in
         set -- build/macos-arm64/rmgui-showcase build/macos-arm64/rmgui-showcase-window ;;
     showcase-web)
         lib=wasm-eh make=showcase-web
-        set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
-               build/showcase-web/rmgui-showcase.js \
-               build/showcase-web/rmgui-showcase.wasm ;;
+        set --
+        while IFS= read -r file; do
+            set -- "$@" "build/showcase-web/$file"
+        done < tools/showcase-web.files ;;
     showcase-src)
         lib=native make=showcase-native
         set -- tools/bin2c.c assets/fonts/*.ttf assets/tycoon/*.glb \

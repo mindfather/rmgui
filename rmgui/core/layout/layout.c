@@ -2,7 +2,6 @@
  * reset. */
 #include "layout_internal.h"
 
-#include "font.h"
 #include <string.h>
 
 int rmgui_layout_init(rmgui_layout_t *k, const rmgui_layout_storage_t *storage)
@@ -74,19 +73,9 @@ int rmgui_layout_set_scale(rmgui_layout_t *k, int scale_percent)
     return 0;
 }
 
-void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
-                                   const void *ud)
+static void invalidate_text(rmgui_layout_t *k)
 {
-    size_t i;
-    if (!k)
-        return;
-    k->measure_text = callback;
-    k->measure_text_ud = ud;
-    k->measure_prefix = callback == rmgui_font_measure_layout ?
-        rmgui_font_measure_prefix :
-        callback == rmgui_font_metrics_measure_layout ?
-        rmgui_font_metrics_measure_prefix : NULL;
-    for (i = 0; i < k->node_count; ++i) {
+    for (size_t i = 0; i < k->node_count; ++i) {
         k->nodes[i].measure_avail_w = RMGUI__LAYOUT_NO_KEY;
         k->nodes[i].text_flow_valid = 0;
         k->nodes[i].dirty |= RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT |
@@ -96,12 +85,57 @@ void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn call
     }
 }
 
+static void set_text_binding(rmgui_layout_t *k,
+                             const rmgui_layout_text_binding_t *binding,
+                             unsigned metrics_from_userdata)
+{
+    if (!k)
+        return;
+    k->measure_text = binding->measure;
+    k->measure_prefix = binding->prefix;
+    k->measure_text_ud = binding->userdata;
+    k->text_metrics = binding->metrics;
+    k->text_metrics_from_userdata = metrics_from_userdata != 0;
+    invalidate_text(k);
+}
+
+void rmgui_layout_set_text_binding(rmgui_layout_t *k,
+                                   const rmgui_layout_text_binding_t *binding)
+{
+    set_text_binding(k, binding ? binding : &(rmgui_layout_text_binding_t){0}, 0);
+}
+
+void rmgui_layout_set_font(rmgui_layout_t *k, const rmgui_font_t *font)
+{
+    rmgui_layout_set_text_binding(k, &(rmgui_layout_text_binding_t){
+        .measure = rmgui_font_measure_layout, .prefix = rmgui_font_measure_prefix,
+        .userdata = font
+    });
+}
+
+void rmgui_layout_set_font_metrics(rmgui_layout_t *k, rmgui_font_metrics_t *metrics)
+{
+    set_text_binding(k, &(rmgui_layout_text_binding_t){
+        .measure = rmgui_font_metrics_measure_layout,
+        .prefix = rmgui_font_metrics_measure_prefix,
+        .userdata = metrics, .metrics = metrics
+    }, 1);
+}
+
+void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
+                                   const void *ud)
+{
+    rmgui_layout_set_text_binding(k, &(rmgui_layout_text_binding_t){
+        .measure = callback, .userdata = ud
+    });
+}
+
 void rmgui_layout_set_text_prefix(rmgui_layout_t *k, rmgui_text_prefix_fn prefix)
 {
     if (!k)
         return;
-    rmgui_layout_set_text_measure(k, k->measure_text, k->measure_text_ud);
     k->measure_prefix = prefix;
+    invalidate_text(k);
 }
 
 void rmgui_layout_reset(rmgui_layout_t *k)

@@ -41,7 +41,7 @@ static int reset_probe(void)
     const rmgui_layout_storage_t *storage = storage_page.large ? &roomy.storage : &compact.storage;
     if (SHOW(rmgui_layout_init)(&storage_page.kernel, storage) != 0)
         return -1;
-    rmgui_layout_set_text_measure(&storage_page.kernel, rmgui_font_measure_layout, &g.font);
+    rmgui_layout_set_font(&storage_page.kernel, &g.font);
     node.id = 1;
     node.kind = RMGUI_LAYOUT_NODE_KIND_VBOX;
     node.gap = dpx(8);

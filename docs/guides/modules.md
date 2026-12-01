@@ -14,7 +14,7 @@
 ## Modules
 
 The library is a set of modules, listed with their sources, headers and
-declared dependencies in `rmgui.mk`: `base` (geometry, input events, the
+declared dependencies in `modules.d/<name>.mk`: `base` (geometry, input events, the
 framebuffer, blended primitives, masks, gradients), `motion`, `text` (the
 bytes-in font, measuring, line breaking), `render` (the paint-target IR and
 what it replays), `path` (caller-owned Q16 curves and stroked geometry;

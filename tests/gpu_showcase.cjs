@@ -8,8 +8,9 @@ const {spawn} = require('node:child_process');
 const {guard, launch} = require('./chrome_reap.cjs');
 const assert = require('node:assert/strict');
 const [site, chromium, header, ...extra] = process.argv.slice(2);
-assert(site && chromium && header && !extra.length,
-  'usage: gpu_showcase.cjs site chromium header');
+const navigationOnly = extra.length === 1 && extra[0] === '--navigation-only';
+assert(site && chromium && header && (!extra.length || navigationOnly),
+  'usage: gpu_showcase.cjs site chromium header [--navigation-only]');
 // Native globes with fewer than 32 reference-flat candidates use the unchanged
 // whole-region bounds plus same-size omit/flip/shift/texture controls instead.
 // One run directory holds all scratch: logs, failure receipts, selected
@@ -1574,7 +1575,7 @@ async function main() {
     }
     else {
       await rendererNavigation(`http://127.0.0.1:${server.address().port}`);
-      await nativeGate(`http://127.0.0.1:${server.address().port}`);
+      if (!navigationOnly) await nativeGate(`http://127.0.0.1:${server.address().port}`);
     }
   } finally {
     await Promise.all(browsers.map(browser=>browser.close()));
