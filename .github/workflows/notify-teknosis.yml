@@ -1,0 +1,26 @@
+# Tell teknosis.ltd that a release was published, so it pins, builds,
+# checks, and deploys against it. Needs the TEKNOSIS_DISPATCH_TOKEN secret: a
+# fine-grained token for mindfather/teknosis with Contents read and write.
+name: Notify Teknosis
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Send product-release to mindfather/teknosis
+        env:
+          GH_TOKEN: ${{ secrets.TEKNOSIS_DISPATCH_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: >-
+          gh api repos/mindfather/teknosis/dispatches
+          -f event_type=product-release
+          -f "client_payload[product]=rmgui"
+          -f "client_payload[tag]=$TAG"
