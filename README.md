@@ -14,9 +14,9 @@ event loop, and memory.
 
 ---
 
-![RMGui Docking Workspace: live 60 fps showcase of split-docking, tab merging, undocking to floating windows, and splitter reflow with Markdown rich text, settings controls, and live telemetry.](docs/guides/images/docking-live.webp)
+![RMGui Docking Workspace: live 60 fps showcase of split-docking, tab merging, undocking to floating windows, and splitter reflow across a syntax-highlighted code editor, explorer tree, Markdown rich text, settings controls, and live telemetry.](docs/guides/images/docking-live.webp)
 
-*60 fps pure C11 capture — split-docking with drop-zone previews, live splitter reflow, tab merging, and undocking across an explorer tree, scrollable Markdown rich text, settings controls (sliders with detents, progress meter, checkboxes, radios), and a live telemetry chart.*
+*60 fps pure C11 capture — split-docking with drop-zone previews, live splitter reflow, tab merging, and undocking across an explorer tree, syntax-highlighted `dock.c` code view, scrollable Markdown rich text, settings controls (sliders with detents, progress meter, checkboxes, radios), and a live telemetry chart.*
 
 ---
 
@@ -47,13 +47,7 @@ and heavyweight frameworks that hijack your main loop. RMGui takes a middle path
 
 ---
 
-## Elements & Visuals
-
-![Live 60 fps streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.](docs/guides/images/charts-live.webp)
-
-*60 fps real-time data views — streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.*
-
-### Included Element Set
+## Included Elements
 
 - **Actions & values:** Buttons (rectangular, image, relief, and arbitrary hit-mask shapes), toggles, sliders with detents, spin boxes, radio/checkbox groups.
 - **Text & pickers:** Single- and multi-line text fields (UTF-8, undo coalescing, IME preedit, password masking), searchable combo boxes, dropdowns, date picker, color picker, and scrollable/selectable Markdown rich text.
