@@ -1,5 +1,5 @@
 #!/bin/sh
-# Validate a TestLab rmgui-gpu-replay result directory as the host does:
+# Validate an rmgui-gpu-replay benchmark result directory:
 # flat regular files with portable names, reserved names absent, at most 4096
 # files and 8060928 bytes; gpu.json identity strings non-blank and not
 # "unknown"; bench.json a JSON object; LOG holds the exact GL_RENDERER line;

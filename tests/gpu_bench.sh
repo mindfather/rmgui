@@ -1,6 +1,6 @@
 #!/bin/sh
 # make check-gpu-bench: CPU raster + upload versus native GPU frame times on
-# the EGL surfaceless GLES3 device, for the TestLab rmgui-gpu-replay workload.
+# the EGL surfaceless GLES3 device for the rmgui-gpu-replay workload.
 # The census follows the compiled painter/fixture tables and showcase page roster,
 # at both DPRs, then appends guibench/:
 # anim-400, effects-24, effects-96, panes-24, chart-4096, images-200, anim-4000
@@ -13,8 +13,7 @@
 # usage: gpu_bench.sh BINARY
 # usage: gpu_bench.sh --native-accept OUTDIR
 # usage: gpu_bench.sh --self-test-native OUTDIR (manufactured record controls)
-# Submit a committed integrated revision with `repodev-testlab submit
-# rmgui-gpu-replay REV`; use --native-accept on its collected result directory.
+# Run --native-accept on a collected hardware benchmark result directory.
 # RMGUI_BENCH_NATIVE_ACCEPT=1 also gates immediately after a hardware run.
 # REFUSED/CAPACITY are nonfatal in development, never --native-accept passes.
 # Whole-page scenes use each page's default view: DRAW/BASICS, not DRAW/PATHS.
@@ -58,11 +57,11 @@
 # Native draws are UI-only. Mesh/orb draws are separate and never subtracted.
 # steady_max also records instances, triangles, buffer uploads, copied pixels,
 # blur working pixels/taps, dependency pass area, and clipped quad coverage.
-# Output directory: $TESTLAB_OUT, else build/gpu-bench/out. Files: gpu.json
-# (renderer/vendor/version of the timed context), bench.json, bench.log.
-# TestLab also enables gpu-batches.jsonl: up to three separate diagnostic samples
-# per scene, timestamped native draw batches and pass-begin/clear spans in GPU ns.
-# Outside TestLab, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
+# Output directory: $TESTLAB_OUT (when set by harness), else build/gpu-bench/out.
+# Files: gpu.json (renderer/vendor/version of the timed context), bench.json,
+# bench.log. Harness runs also enable gpu-batches.jsonl: up to three separate
+# diagnostic samples per scene, timestamped native draw batches and pass-begin/
+# clear spans in GPU ns. Locally, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
 # gpu-batches.jsonl retains a whole-record raw prefix within 5 MiB and reports
 # omitted frame/batch serialization counts. Query measurement continues.
 # Diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
