@@ -14,9 +14,9 @@ event loop, and memory.
 
 ---
 
-![RMGui Desktop Environment: live 60 fps showcase cycling through pixel-retro with spinning inline 3D taskbar meshes, translucent Aero glass (experience), and classic Finder/Track Info (lion) skins.](docs/guides/images/hero-desktop.webp)
+![RMGui Docking Workspace: live 60 fps showcase of split-docking, tab merging, undocking to floating windows, and splitter reflow with Markdown rich text, settings controls, and live telemetry.](docs/guides/images/docking-live.webp)
 
-*60 fps capture from `rmgui-showcase` — draggable floating windows, rotating 3D meshes composited inline with 2D controls, and live skin hot-swapping (`pixel-retro` → `experience` → `lion`) in pure C11.*
+*60 fps pure C11 capture — split-docking with drop-zone previews, live splitter reflow, tab merging, and undocking across an explorer tree, scrollable Markdown rich text, settings controls (sliders with detents, progress meter, checkboxes, radios), and a live telemetry chart.*
 
 ---
 
@@ -49,13 +49,9 @@ and heavyweight frameworks that hijack your main loop. RMGui takes a middle path
 
 ## Elements & Visuals
 
-| Real-Time Charts & Telemetry | Docking & Workspaces |
-| :---: | :---: |
-| ![Live 60 fps streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.](docs/guides/images/charts-live.webp) | ![Interactive 60 fps docking layout with file tree, tabbed editor/console, and draggable floating inspector.](docs/guides/images/docking-live.webp) |
-| **Non-Rectangular Hit Masks** | **Particle Effects** |
-| ![60 fps interactive rounded, ellipse, hexagon, and concave star buttons with live pixel-accurate hit-test matrices.](docs/guides/images/shapes-live.webp) | ![60 fps confetti, fireworks, sparks, and shockwave particle bursts with static-slot physics.](docs/guides/images/particles-live.webp) |
-| **Procedural Backdrops & Shaped Tiles** | **Pickers, Calendar & Markdown Rich Text** |
-| ![Zellige and hatch procedural patterns clipped through rounded, hexagonal, and concave-star masks.](docs/guides/images/backdrops-gallery.png) | ![Searchable combo box, ISO calendar date picker, HSVA color picker with swatches, and selectable Markdown rich text.](docs/guides/images/widgets-gallery.png) |
+![Live 60 fps streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.](docs/guides/images/charts-live.webp)
+
+*60 fps real-time data views — streaming area chart, sparkline, stacked bars, flame graph, candlesticks, and heatmap.*
 
 ### Included Element Set
 
