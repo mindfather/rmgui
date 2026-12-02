@@ -16,7 +16,7 @@ event loop, and memory.
 
 ![RMGui Docking Workspace: live 60 fps showcase of split-docking, tab merging, undocking to floating windows, and splitter reflow across a syntax-highlighted code editor, explorer tree, Markdown rich text, settings controls, and live telemetry.](docs/guides/images/docking-live.webp)
 
-*60 fps pure C11 capture — split-docking with drop-zone previews, live splitter reflow, tab merging, and undocking across an explorer tree, syntax-highlighted `dock.c` code view, scrollable Markdown rich text, settings controls (sliders with detents, progress meter, checkboxes, radios), and a live telemetry chart.*
+*split-docking with drop-zone previews, live splitter reflow, tab merging, and undocking across an explorer tree, syntax-highlighted `dock.c` code view, scrollable Markdown rich text, settings controls (sliders with detents, progress meter, checkboxes, radios), and a live telemetry chart.*
 
 ---
 
