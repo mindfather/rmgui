@@ -807,6 +807,11 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
     ink.ready = 0;
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
+    /* Resource id of each ASCII slot in the recording, UINT32_MAX until found:
+     * one stream lookup per distinct ASCII glyph of the call. */
+    uint32_t ascii_ids[RMGUI_FONT_SLOT_LATIN];
+    if (target->kind != RMGUI_TARGET_CPU)
+        memset(ascii_ids, 0xff, sizeof ascii_ids);
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     shaper.metrics = metrics;
     if (center_w > 0 && !centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen))
@@ -830,7 +835,12 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
                 glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
                            baseline + glyph->yoff, window, &ink);
         } else {
-            uint32_t id = recorded_glyph(state, target, glyph_index, font_px);
+            uint32_t id = step.slot < RMGUI_FONT_SLOT_LATIN ? ascii_ids[step.slot] : UINT32_MAX;
+            if (id == UINT32_MAX) {
+                id = recorded_glyph(state, target, glyph_index, font_px);
+                if (step.slot < RMGUI_FONT_SLOT_LATIN)
+                    ascii_ids[step.slot] = id;
+            }
             if (id == UINT32_MAX) {
                 rmgui_target_refuse(target, "glyph coverage not prepared");
                 return;

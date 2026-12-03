@@ -65,11 +65,13 @@ static int cached(const char *text, int px, int width)
 static void cache_contract(void)
 {
     rmgui_font_metrics_init(&metrics, &font);
-    cached("AVATAR To WA", 24, 0);
+    /* ASCII pairs kern from the face's table; a Latin-1 pair queries the face. */
+    cached("\xc3\x80VATAR To W\xc3\x80", 24, 0);
     unsigned first = kerns;
     assert(first > 0);
     int w, h;
-    assert(rmgui_font_metrics_measure_layout(&metrics, "AVATAR To WA", 24, 0, &w, &h) == 0);
+    assert(rmgui_font_metrics_measure_layout(&metrics, "\xc3\x80VATAR To W\xc3\x80", 24, 0,
+                                            &w, &h) == 0);
     assert(kerns == first);
     cached("AVATAR To WA", 13, 0);
     assert(metrics.font_px == 13);

@@ -220,9 +220,40 @@ static int glyph_may_kern(const stbtt_fontinfo *font, int glyph)
     return 0;
 }
 
+/* Records which ASCII pairs kern by a nonzero amount, and their amounts in
+ * ascii_kern while it has room, so ASCII text queries the face for neither.
+ * Slots whose `kerns` is 0 start no kerning pair. */
+static void face_rank_kerning(rmgui_font_face_t *face)
+{
+    unsigned used = 0;
+    for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
+        uint32_t *row = face->ascii_pairs[slot];
+        uint16_t *base = face->ascii_kern_base[slot];
+        unsigned start = used, fits = 1;
+        for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next) {
+            if ((next & 31u) == 0)
+                base[next >> 5] = (uint16_t)used;
+            int kern = face->slots[slot].kerns && face->slots[next].glyph != 0
+                ? rmgui__font_face_kern(face, face->slots[slot].glyph, face->slots[next].glyph)
+                : 0;
+            if (kern == 0)
+                continue;
+            row[next >> 5] |= 1u << (next & 31u);
+            if (used < RMGUI_FONT_ASCII_KERNS && kern >= INT16_MIN && kern <= INT16_MAX)
+                face->ascii_kern[used++] = (int16_t)kern;
+            else
+                fits = 0;
+        }
+        if (!fits) {
+            used = start;
+            for (unsigned word = 0; word < (RMGUI_FONT_SLOT_LATIN + 31u) / 32u; ++word)
+                base[word] = RMGUI_FONT_KERN_QUERY;
+        }
+    }
+}
+
 /* Marks the slots whose glyph may kern before another, so shaping queries
- * kerning only where it can be nonzero, and records which ASCII pairs kern
- * by a nonzero amount, so ASCII text queries only those. */
+ * kerning only where it can be nonzero. */
 static void face_mark_kerning(rmgui_font_face_t *face)
 {
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOTS; ++slot) {
@@ -230,15 +261,7 @@ static void face_mark_kerning(rmgui_font_face_t *face)
         entry->kerns = entry->glyph != 0 &&
                        glyph_may_kern(&face->backend.font, entry->glyph);
     }
-    for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
-        if (!face->slots[slot].kerns)
-            continue;
-        for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next)
-            if (face->slots[next].glyph != 0 &&
-                rmgui__font_face_kern(face, face->slots[slot].glyph,
-                                      face->slots[next].glyph) != 0)
-                face->ascii_pairs[slot][next >> 5] |= 1u << (next & 31u);
-    }
+    face_rank_kerning(face);
 }
 
 /* The glyph cache's empty state is all-zero, so zero-filling the storage
@@ -303,15 +326,7 @@ int rmgui_font_init_provider(rmgui_font_t *font,
         entry->advance = (int16_t)adv;
         entry->kerns = provider->kern != NULL ? 1u : 0u;
     }
-    if (provider->kern != NULL) {
-        for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
-            for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next) {
-                if (provider->kern(user, face->slots[slot].glyph,
-                                   face->slots[next].glyph) != 0)
-                    face->ascii_pairs[slot][next >> 5] |= 1u << (next & 31u);
-            }
-        }
-    }
+    face_rank_kerning(face);
     return 0;
 }
 
