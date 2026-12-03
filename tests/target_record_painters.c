@@ -362,16 +362,20 @@ static void metadata(const scene_t *scene)
             if (resources[i].kind != RMGUI_RESOURCE_GLYPH || resources[i].pixel_size != 600)
                 continue;
             int seen = 0;
-            for (size_t j = 0; j < stream.command_count; ++j)
-                if (commands[j].op == RMGUI_CMD_GLYPH && commands[j].resource == i)
-                    seen = 1;
+            for (size_t j = 0; j < stream.command_count && !seen; ++j) {
+                if (commands[j].op != RMGUI_CMD_GLYPH_RUN) continue;
+                rmgui_target_array_args_t run;
+                memcpy(&run, commands[j].data, sizeof run);
+                const rmgui_target_glyph_t *placed = (const void *)(stream.payload + run.offset);
+                for (int k = 0; k < run.count; ++k) seen |= placed[k].resource == i;
+            }
             CHECK(seen);
             ++oversized;
         }
         CHECK(oversized == 2);
     }
     if (strcmp(scene->name, "window_frame") == 0) {
-        CHECK(op_count(RMGUI_CMD_VGRAD) > 0 && op_count(RMGUI_CMD_GLYPH) > 0);
+        CHECK(op_count(RMGUI_CMD_VGRAD) > 0 && op_count(RMGUI_CMD_GLYPH_RUN) > 0);
         CHECK(op_count(RMGUI_CMD_NINE) > 0 && op_count(RMGUI_CMD_PIXEL) > 0);
     }
     if (strcmp(scene->name, "chart_plot_samples") == 0)
@@ -480,8 +484,12 @@ int main(int argc, char **argv)
         scene->paint(&record);
         CHECK(rmgui_target_finish(&stream) == RMGUI_TARGET_OK);
         allocation_guard = 0;
-        if (scene->stress)
-            CHECK(stream.resource_count == prepared_resources && stream.payload_bytes == prepared_bytes);
+        if (scene->stress) {
+            /* Recording captures nothing: payload grows only by run placements. */
+            size_t placed = prepared_bytes + stream.glyph_placements * sizeof(rmgui_target_glyph_t);
+            CHECK(stream.resource_count == prepared_resources && stream.payload_bytes >= placed &&
+                stream.payload_bytes < placed + _Alignof(rmgui_target_glyph_t));
+        }
         metadata(scene);
         size_t count = stream.resource_count;
 #endif

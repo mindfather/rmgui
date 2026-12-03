@@ -979,7 +979,7 @@ static int attr_oracle(const bench_scene_t *s, const rmgui_draw_stream_t *stream
             out->failure_detail = "omitted-record oracle requires flat, capture-free commands";
             return 0;
         }
-        int class_id = command->op == RMGUI_CMD_GLYPH ? ATTR_GLYPH :
+        int class_id = command->op == RMGUI_CMD_GLYPH || command->op == RMGUI_CMD_GLYPH_RUN ? ATTR_GLYPH :
             command->op == RMGUI_CMD_FRAME_SHADOW ? ATTR_FRAME_SHADOW : ATTR_OTHER;
         int omit = attr_families ? variant && attr_opcode_family(command->op) == variant :
             class_id == variant - 1;
@@ -1089,7 +1089,8 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
     out->stage = "prepare-native-only";
     if (native->pending_stats.cpu_fallbacks || reads != readback_calls) return 0;
     out->stage = "opcode-class-proof";
-    if (attr_encode_error || attr_encode_calls[ATTR_GLYPH] != result.info.ops[RMGUI_CMD_GLYPH] ||
+    if (attr_encode_error || attr_encode_calls[ATTR_GLYPH] !=
+            result.info.ops[RMGUI_CMD_GLYPH] + result.info.ops[RMGUI_CMD_GLYPH_RUN] ||
         attr_encode_calls[ATTR_FRAME_SHADOW] != result.info.ops[RMGUI_CMD_FRAME_SHADOW]) return 0;
     out->stage = "structural-presentation-proof";
     if (!attr_protect_structural(native)) return 0;

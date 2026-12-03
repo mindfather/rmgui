@@ -420,24 +420,29 @@ static int render_cpu(const native_fixture *f, int fault, int standalone,
     ok=scene(f,fault,standalone,&target,&child,child_pixels,&source,&mask,&font,&capture);
     if (recorded) {
         if (fault==NATIVE_DROP_GLYPH) {
-            unsigned seen=0;
+            /* Drop the second placement of the first glyph run. */
             int removed=0;
-            for (size_t i=0;i<root.stream.command_count;++i)
-                if (root.commands[i].op==RMGUI_CMD_GLYPH && ++seen==2) {
-                    memmove(root.commands+i,root.commands+i+1,
-                        (root.stream.command_count-i-1)*sizeof root.commands[0]);
-                    --root.stream.command_count;
-                    --root.stream.glyph_placements;
-                    removed=1;
-                    break;
-                }
+            for (size_t i=0;i<root.stream.command_count && !removed;++i) {
+                if (root.commands[i].op!=RMGUI_CMD_GLYPH_RUN) continue;
+                rmgui_target_array_args_t a;
+                memcpy(&a,root.commands[i].data,sizeof a);
+                if (a.count<2) continue;
+                rmgui_target_glyph_t *run=(void *)(root.stream.payload+a.offset);
+                memmove(run+1,run+2,(size_t)(a.count-2)*sizeof *run);
+                --a.count;
+                memcpy(root.commands[i].data,&a,sizeof a);
+                --root.stream.glyph_placements;
+                removed=1;
+            }
             if (!removed) ok=0;
         }
         rmgui_rect_t clip=fixture_clip(f,fault);
         int has_requested_op=0;
         for (size_t i=0;i<root.stream.command_count;++i) {
             root.commands[i].clip=rmgui_rect_intersect(root.commands[i].clip,clip);
-            if ((int)root.commands[i].op==(int)f->op) has_requested_op=1;
+            if ((int)root.commands[i].op==(int)f->op ||
+                (f->op==NATIVE_GLYPH && root.commands[i].op==RMGUI_CMD_GLYPH_RUN))
+                has_requested_op=1;
         }
         if (!has_requested_op) ok=0;
         if (ok && rmgui_target_finish(&root.stream)==RMGUI_TARGET_OK)

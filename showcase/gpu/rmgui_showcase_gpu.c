@@ -391,7 +391,8 @@ static void controls(rmgui_draw_stream_t *s, unsigned depth)
         for (size_t i = s->command_count; i > 0; --i) {
             rmgui_draw_command_t *c = &s->commands[i - 1];
             rmgui_rect_t r = command_bounds(s, c);
-            if (c->op != RMGUI_CMD_GLYPH || r.w <= 0 || r.h <= 0) continue;
+            if ((c->op != RMGUI_CMD_GLYPH && c->op != RMGUI_CMD_GLYPH_RUN) || r.w <= 0 || r.h <= 0)
+                continue;
             host.control_command = (int)(i - 1); host.control_op = c->op;
             host.control_rect = r; host.control_applied = 1;
             memmove(c, c + 1, (s->command_count - i) * sizeof *c); --s->command_count; break;

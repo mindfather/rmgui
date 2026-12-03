@@ -377,6 +377,18 @@ static rmgui_rect_t coverage_rect(const rmgui_draw_stream_t *s,
     return (rmgui_rect_t){(int)x, (int)y, (int)(right - x), (int)(bottom - y)};
 }
 
+/* Count one translucent command's coverage in the 2D difference array. */
+static void depth_mark(const rmgui_draw_stream_t *s, const rmgui_draw_command_t *c,
+    alpha_cache *cache, int64_t *difference, size_t stride)
+{
+    rmgui_rect_t r = coverage_rect(s, c);
+    if (r.w <= 0 || r.h <= 0 || !translucent_command(s, c, r, cache)) return;
+    size_t left = (size_t)r.x, right = left + (size_t)r.w;
+    size_t top = (size_t)r.y * stride, bottom = ((size_t)r.y + (size_t)r.h) * stride;
+    ++difference[top + left]; --difference[top + right];
+    --difference[bottom + left]; ++difference[bottom + right];
+}
+
 static int scope_depth(const rmgui_draw_stream_t *s, unsigned nesting, size_t *maximum)
 {
     if (!s || s->phase != 1 || s->status != RMGUI_TARGET_OK ||
@@ -388,8 +400,14 @@ static int scope_depth(const rmgui_draw_stream_t *s, unsigned nesting, size_t *m
     size_t stride = (size_t)s->width + 1, rows = (size_t)s->height + 1;
     if (stride > SIZE_MAX / rows / sizeof(int64_t)) return 0;
     size_t source_commands = 0, capacity = 0;
-    for (size_t i = 0; i < s->command_count; ++i)
-        if (s->commands[i].resource < s->resource_count) ++source_commands;
+    for (size_t i = 0; i < s->command_count; ++i) {
+        const rmgui_draw_command_t *c = &s->commands[i];
+        if (c->op == RMGUI_CMD_GLYPH_RUN) {
+            rmgui_target_array_args_t a;
+            memcpy(&a, c->data, sizeof a);
+            source_commands += a.count > 0 ? (size_t)a.count : 0;
+        } else if (c->resource < s->resource_count) ++source_commands;
+    }
     if (source_commands) {
         if (source_commands > SIZE_MAX / 4) return 0;
         capacity = 1;
@@ -407,13 +425,22 @@ static int scope_depth(const rmgui_draw_stream_t *s, unsigned nesting, size_t *m
     }
     for (size_t i = 0; i < s->command_count; ++i) {
         const rmgui_draw_command_t *c = &s->commands[i];
-        rmgui_rect_t r = coverage_rect(s, c);
-        if (r.w <= 0 || r.h <= 0) continue;
-        if (!translucent_command(s, c, r, &cache)) continue;
-        size_t left = (size_t)r.x, right = left + (size_t)r.w;
-        size_t top = (size_t)r.y * stride, bottom = ((size_t)r.y + (size_t)r.h) * stride;
-        ++difference[top + left]; --difference[top + right];
-        --difference[bottom + left]; ++difference[bottom + right];
+        if (c->op != RMGUI_CMD_GLYPH_RUN) {
+            depth_mark(s, c, &cache, difference, stride);
+            continue;
+        }
+        /* Each placement is the GLYPH it stands for. */
+        rmgui_target_array_args_t a;
+        memcpy(&a, c->data, sizeof a);
+        const rmgui_target_glyph_t *run = (const void *)(s->payload + a.offset);
+        rmgui_draw_command_t glyph = {.op = RMGUI_CMD_GLYPH, .clip = c->clip};
+        rmgui_target_basic_args_t args = {.color = a.color};
+        memcpy(glyph.data, &args, sizeof args);
+        for (int j = 0; j < a.count; ++j) {
+            glyph.resource = run[j].resource;
+            glyph.rect = (rmgui_rect_t){run[j].x, run[j].y, 0, 0};
+            depth_mark(s, &glyph, &cache, difference, stride);
+        }
     }
     for (int y = 0; y < s->height; ++y) {
         int64_t row = 0;
@@ -499,14 +526,16 @@ native_class native_bench_compare(const size_t *ops, size_t count,
     native_class selected = NATIVE_CLASS_COUNT;
     for (size_t i = 0; i < count; ++i) {
         if (!ops[i]) continue;
-        if (i >= NATIVE_CLASS_COUNT) { selected = NATIVE_CLASS_COUNT; break; }
-        native_policy p = native_tolerances[i].policy;
+        /* A glyph run is compared as the glyphs it places. */
+        size_t op = i == RMGUI_CMD_GLYPH_RUN ? NATIVE_GLYPH : i;
+        if (op >= NATIVE_CLASS_COUNT) { selected = NATIVE_CLASS_COUNT; break; }
+        native_policy p = native_tolerances[op].policy;
         if (p == NATIVE_AA || p == NATIVE_LEGACY || p == NATIVE_EFFECT ||
             p == NATIVE_RELIEF || p == NATIVE_SAMPLED) {
             selected = NATIVE_CLASS_COUNT;
             break;
         }
-        if (selected == NATIVE_CLASS_COUNT) selected = (native_class)i;
+        if (selected == NATIVE_CLASS_COUNT) selected = (native_class)op;
         else if (native_tolerances[selected].policy != p) {
             selected = NATIVE_CLASS_COUNT;
             break;

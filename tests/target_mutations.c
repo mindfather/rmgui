@@ -67,7 +67,7 @@ static const case_t cases[] = {
     {"CHART_BARS_GROUPED", BARS_GROUPED, RMGUI_CMD_RECT},
     {"CHART_BARS_STACKED", BARS_STACKED, RMGUI_CMD_RECT},
     {"CHART_BAR_HORIZONTAL", BAR_HORIZONTAL, RMGUI_CMD_RECT},
-    {"CHART_LEGEND", LEGEND, RMGUI_CMD_GLYPH}
+    {"CHART_LEGEND", LEGEND, RMGUI_CMD_GLYPH_RUN}
 };
 static const rmgui_rect_t clip = {5, 4, 78, 51};
 static const rmgui_rect_t rect = {2, 1, 65, 47};
@@ -334,7 +334,7 @@ static size_t record_scene(const case_t *test, rmgui_draw_mode_t mode)
     if (test->id == LEGEND) {
         size_t glyphs = 0;
         for (size_t i = 0; i < root->stream.command_count; ++i)
-            glyphs += root->commands[i].op == RMGUI_CMD_GLYPH;
+            glyphs += root->commands[i].op == RMGUI_CMD_GLYPH_RUN;
         CHECK(glyphs >= 1);
     }
     rmgui_draw_fill_rect_to(&root->target, overlay, overlay_color);

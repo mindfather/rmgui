@@ -81,6 +81,25 @@ static int layer_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *
         c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL);
 }
 
+/* A non-empty, aligned placement array in payload naming inked GLYPH
+ * resources, each placed inside the command rect. */
+static int glyph_run_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
+    const rmgui_target_array_args_t *a)
+{
+    if (a->count<=0 || !array_span(s,a->offset,(size_t)a->count,sizeof(rmgui_target_glyph_t),
+            _Alignof(rmgui_target_glyph_t))) return 0;
+    const rmgui_target_glyph_t *run=(const void *)(s->payload+a->offset);
+    int64_t right=(int64_t)c->rect.x+c->rect.w,bottom=(int64_t)c->rect.y+c->rect.h;
+    for (int i=0;i<a->count;++i) {
+        if (run[i].resource>=s->resource_count) return 0;
+        const rmgui_draw_resource_t *r=&s->resources[run[i].resource];
+        if (r->kind!=RMGUI_RESOURCE_GLYPH || r->width<=0 || r->height<=0 ||
+            run[i].x<c->rect.x || run[i].y<c->rect.y ||
+            run[i].x+(int64_t)r->width>right || run[i].y+(int64_t)r->height>bottom) return 0;
+    }
+    return 1;
+}
+
 static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c)
 {
     rmgui_target_array_args_t array;
@@ -145,6 +164,8 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     }
     case RMGUI_CMD_GLYPH:
         return c->resource < s->resource_count && s->resources[c->resource].kind==RMGUI_RESOURCE_GLYPH;
+    case RMGUI_CMD_GLYPH_RUN:
+        return c->flags==0 && glyph_run_valid(s,c,&array);
     case RMGUI_CMD_LAYER: case RMGUI_CMD_LAYER_SHADOW:
         return c->flags<=(c->op==RMGUI_CMD_LAYER_SHADOW ? 1 : 0) && layer_valid(s,c);
     case RMGUI_CMD_COMPOSITE: {
@@ -431,6 +452,15 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     case RMGUI_CMD_GLYPH: {
         const rmgui_draw_resource_t *g=&s->resources[c->resource];
         rmgui__target_replay_glyph(dst,c->clip,r.x,r.y,s->payload+g->offset,g->width,g->height,a.color); break;
+    }
+    case RMGUI_CMD_GLYPH_RUN: {
+        const rmgui_target_glyph_t *run=(const void *)(s->payload+array.offset);
+        for (int i=0;i<array.count;++i) {
+            const rmgui_draw_resource_t *g=&s->resources[run[i].resource];
+            rmgui__target_replay_glyph(dst,c->clip,run[i].x,run[i].y,s->payload+g->offset,
+                g->width,g->height,array.color);
+        }
+        break;
     }
     case RMGUI_CMD_LAYER: case RMGUI_CMD_LAYER_SHADOW: {
         const rmgui_draw_resource_t *g=&s->resources[c->resource];

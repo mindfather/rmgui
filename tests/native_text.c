@@ -137,19 +137,34 @@ static void text_dense(int size, int clipped, int alpha)
     CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
 }
 
+static size_t text_visible_box(rmgui_rect_t box, rmgui_rect_t clip)
+{
+    box=rmgui_rect_intersect(box,clip);
+    box=rmgui_rect_intersect(box,(rmgui_rect_t){0,0,TW,TH});
+    return box.w>0 && box.h>0;
+}
+
 static size_t text_visible_commands(void)
 {
     size_t count=0;
     for (size_t i=0;i<text_record.stream.command_count;++i) {
         const rmgui_draw_command_t *c=&text_record.commands[i];
+        if (c->op==RMGUI_CMD_GLYPH_RUN) {
+            rmgui_target_array_args_t a;
+            memcpy(&a,c->data,sizeof a);
+            const rmgui_target_glyph_t *run=(const void *)(text_record.stream.payload+a.offset);
+            for (int j=0;j<a.count;++j) {
+                const rmgui_draw_resource_t *r=&text_record.resources[run[j].resource];
+                count+=text_visible_box((rmgui_rect_t){run[j].x,run[j].y,r->width,r->height},c->clip);
+            }
+            continue;
+        }
         rmgui_rect_t box=c->rect;
         if (c->op==RMGUI_CMD_GLYPH) {
             box.w=text_record.resources[c->resource].width;
             box.h=text_record.resources[c->resource].height;
         }
-        box=rmgui_rect_intersect(box,c->clip);
-        box=rmgui_rect_intersect(box,(rmgui_rect_t){0,0,TW,TH});
-        count+=box.w>0 && box.h>0;
+        count+=text_visible_box(box,c->clip);
     }
     return count;
 }
@@ -165,7 +180,7 @@ static void text_dense_matrix(rmgui_native_t *native)
                 text_render(native,0,0,0);
                 rmgui_native_stats_t stats=rmgui_native_stats(native);
                 CHECK(stats.instances==visible && stats.runs==1);
-                CHECK(stats.commands[RMGUI_CMD_GLYPH]>20);
+                CHECK(stats.commands[RMGUI_CMD_GLYPH_RUN]>2 && stats.commands[RMGUI_CMD_GLYPH]==0);
                 if (!frame) upload=stats.glyph_upload_bytes;
                 else CHECK(stats.glyph_upload_bytes==0 && stats.glyph_misses==0);
                 native_report report;

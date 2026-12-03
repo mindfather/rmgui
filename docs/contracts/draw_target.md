@@ -20,6 +20,12 @@ OVER; VGRAD is opaque replace. AA uses Q16 positions, 1/256-pixel rounding,
 16x16 sample coverage and OVER/ADD from draw.h. BLIT variants preserve
 fb.h sampling, clipping, copy-versus-over and tint rules. NINE/TILE preserve
 image_fill.h's integer sampling and straight OVER. GLYPH is cached A8 OVER.
+GLYPH_RUN is GLYPH for each of its placements in order: data is a
+rmgui_target_array_args_t whose offset and count name a non-empty array of
+rmgui_target_glyph_t in payload, all drawn in one color under the command
+clip; resource is UINT32_MAX and rect contains every placement's coverage
+box. Text painters record one run per draw call, starting another every 128
+placements.
 LAYER is layer.h premultiplied OVER with the complete recorded transform.
 Every rectangle is in destination device pixels; clipping never rebases it.
 
@@ -43,6 +49,13 @@ release builds rmgui__target_pinned_hash checks no pixels: this is a public
 release contract, not merely an optimization. Freed storage is never valid.
 Generation-stamped sources promise unchanged bytes for an unchanged stamp;
 mutation without a generation bump is deliberately undetected in release.
+
+## `rmgui_target_glyph_t`
+
+One GLYPH_RUN placement: a GLYPH resource index of the same stream, whose
+coverage is at least one pixel in each dimension, and the destination
+position of its top-left coverage pixel. Placements whose coverage misses
+the command clip, and glyphs without coverage, are omitted by the recorder.
 
 ## `rmgui_source_stamp_t`
 

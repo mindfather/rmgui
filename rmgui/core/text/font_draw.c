@@ -772,6 +772,71 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
                        const unsigned char *text, const rmgui_font_step_t *step,
                        int font_px, long long pen, long long top, int face_height, uint8_t alpha);
 
+/* Placements of one recorded GLYPH_RUN, flushed every RUN_GLYPHS. */
+#define RUN_GLYPHS 128
+typedef struct {
+    rmgui_target_t *target;
+    rmgui_rect_t clip;
+    rmgui_color_t color;
+    int count;
+    long long left, top, right, bottom;
+    rmgui_target_glyph_t glyphs[RUN_GLYPHS];
+} glyph_run_t;
+
+static void run_begin(glyph_run_t *run, rmgui_target_t *target, clip_t window,
+                      rmgui_color_t color)
+{
+    run->target = target;
+    run->clip = (rmgui_rect_t){(int)window.left, (int)window.top,
+        (int)(window.right - window.left), (int)(window.bottom - window.top)};
+    run->color = color;
+    run->count = 0;
+}
+
+/* Record the pending placements as one command; 0 once the stream failed. */
+static int run_flush(glyph_run_t *run)
+{
+    if (run->count == 0)
+        return 1;
+    size_t at = rmgui_target_payload(run->target, run->glyphs,
+        (size_t)run->count * sizeof run->glyphs[0], _Alignof(rmgui_target_glyph_t));
+    if (at == SIZE_MAX)
+        return 0;
+    if (at > UINT32_MAX) {
+        rmgui_target_refuse(run->target, "glyph run payload offset");
+        return 0;
+    }
+    rmgui_draw_command_t *command = rmgui_target_command(run->target, RMGUI_CMD_GLYPH_RUN);
+    if (command == NULL)
+        return 0;
+    rmgui_target_array_args_t args = {(uint32_t)at, run->count, run->color};
+    memcpy(command->data, &args, sizeof args);
+    command->rect = (rmgui_rect_t){(int)run->left, (int)run->top,
+        (int)(run->right - run->left), (int)(run->bottom - run->top)};
+    command->clip = run->clip;
+    run->target->destination.record->glyph_placements += (size_t)run->count;
+    run->count = 0;
+    return 1;
+}
+
+static int run_add(glyph_run_t *run, uint32_t id, long long x, long long y,
+                   int width, int height)
+{
+    if (run->count == RUN_GLYPHS && !run_flush(run))
+        return 0;
+    if (run->count == 0) {
+        run->left = x; run->top = y;
+        run->right = x + width; run->bottom = y + height;
+    } else {
+        run->left = x < run->left ? x : run->left;
+        run->top = y < run->top ? y : run->top;
+        run->right = x + width > run->right ? x + width : run->right;
+        run->bottom = y + height > run->bottom ? y + height : run->bottom;
+    }
+    run->glyphs[run->count++] = (rmgui_target_glyph_t){id, (int32_t)x, (int32_t)y};
+    return 1;
+}
+
 static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
                     rmgui_target_t *target, rmgui_rect_t clip,
                     int x, int y, const char *text, size_t length,
@@ -807,11 +872,14 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
     ink.ready = 0;
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
+    glyph_run_t run;
     /* Resource id of each ASCII slot in the recording, UINT32_MAX until found:
      * one stream lookup per distinct ASCII glyph of the call. */
     uint32_t ascii_ids[RMGUI_FONT_SLOT_LATIN];
-    if (target->kind != RMGUI_TARGET_CPU)
+    if (target->kind != RMGUI_TARGET_CPU) {
         memset(ascii_ids, 0xff, sizeof ascii_ids);
+        run_begin(&run, target, window, color);
+    }
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     shaper.metrics = metrics;
     if (center_w > 0 && !centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen))
@@ -821,6 +889,8 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
             continue;
         uint16_t glyph_index = step_glyph(face, step.slot);
         if (state->image != NULL &&
+            (target->kind == RMGUI_TARGET_CPU || step.next - step.offset == 1 ||
+             run_flush(&run)) &&
             paint_image(state, target, window, (const unsigned char *)text, &step, font_px,
                         pen, baseline - rmgui__font_round_float((float)face->ascent * scale),
                         face_height, color.a)) {
@@ -850,24 +920,16 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
             long long gx = pen + g->xoff, gy = baseline + g->yoff;
             if (g->width > 0 && g->height > 0 &&
                 gx < window.right && gy < window.bottom &&
-                gx + g->width > window.left && gy + g->height > window.top) {
-                rmgui_draw_command_t *command =
-                    rmgui_target_command(target, RMGUI_CMD_GLYPH);
-                if (command == NULL)
-                    return;
-                command->resource = id;
-                command->rect = (rmgui_rect_t){(int)gx, (int)gy, g->width, g->height};
-                command->clip = (rmgui_rect_t){window.left, window.top,
-                    window.right - window.left, window.bottom - window.top};
-                memcpy(command->data + offsetof(rmgui_target_basic_args_t, color),
-                       &color, sizeof color);
-                ++stream->glyph_placements;
-            }
+                gx + g->width > window.left && gy + g->height > window.top &&
+                !run_add(&run, id, gx, gy, g->width, g->height))
+                return;
         }
         if (pen > LLONG_MAX - step.advance)
             break;
         pen += step.advance;
     }
+    if (target->kind != RMGUI_TARGET_CPU)
+        (void)run_flush(&run);
 }
 
 void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,

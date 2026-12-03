@@ -196,7 +196,7 @@ const char *showcase_native_op_name(unsigned opcode)
         "MASK_FILL", "INVERT", "CAPTURE", "NINE_SHADE", "TILE_SHADE", "AA_ELLIPSE",
         "IMAGE_BLUR", "BACKDROP_BLUR", "PATH_FILL", "PATH_STROKE",
         "CONIC_GRADIENT", "FILL_ROUNDED_CORNERS", "RECT_BORDER",
-        "NINE_FILTERED", "TILE_FILTERED"
+        "NINE_FILTERED", "TILE_FILTERED", "GLYPH_RUN"
     };
     _Static_assert(sizeof names / sizeof names[0] == RMGUI_CMD_COUNT,
         "showcase native opcode names must cover the IR");
@@ -249,7 +249,7 @@ static unsigned authored_alpha(const rmgui_draw_stream_t *s, const rmgui_draw_co
         c->op == RMGUI_CMD_NINE_SHADE || c->op == RMGUI_CMD_TILE_SHADE) {
         rmgui_target_blit_args_t a; memcpy(&a, c->data, sizeof a); return a.tint.a;
     }
-    if (c->op == RMGUI_CMD_AA_POLYGON) {
+    if (c->op == RMGUI_CMD_AA_POLYGON || c->op == RMGUI_CMD_GLYPH_RUN) {
         rmgui_target_array_args_t a; memcpy(&a, c->data, sizeof a); return a.color.a;
     }
     if (c->op <= RMGUI_CMD_LINE || c->op == RMGUI_CMD_GLYPH) return c->data[3];
@@ -347,7 +347,9 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
         for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
             unsigned a = alpha_at(p, x, y); if (a > maximum) maximum = a;
         }
-        uint64_t bit = UINT64_C(1) << c->op;
+        /* A glyph run is judged as the glyphs it places. */
+        unsigned op = c->op == RMGUI_CMD_GLYPH_RUN ? RMGUI_CMD_GLYPH : c->op;
+        uint64_t bit = UINT64_C(1) << op;
         int translucent = authored_alpha(s, c) < 255;
         int copy = c->op == RMGUI_CMD_REPLACE ||
             (c->op >= RMGUI_CMD_BLIT && c->op <= RMGUI_CMD_BLIT_FILTERED);
@@ -383,7 +385,7 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
                 if (edge) bits[1] |= bit;
                 int source_translucent = translucent || (alpha > 0 && alpha < 255);
                 if (source_translucent) bits[2] |= bit;
-                bits[3] = (uint64_t)c->op + 1 + (bits[1] ? 256u : 0u) +
+                bits[3] = (uint64_t)op + 1 + (bits[1] ? 256u : 0u) +
                     (source_translucent ? 512u : 0u) + epoch + final_over;
                 unsigned id = provenance_set(p, bits);
                 if (id == 4096) return 0;

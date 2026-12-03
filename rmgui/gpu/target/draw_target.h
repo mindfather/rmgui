@@ -43,6 +43,7 @@ typedef enum {
     RMGUI_CMD_PATH_FILL = 43, RMGUI_CMD_PATH_STROKE,
     RMGUI_CMD_CONIC_GRADIENT, RMGUI_CMD_FILL_ROUNDED_CORNERS,
     RMGUI_CMD_RECT_BORDER, RMGUI_CMD_NINE_FILTERED, RMGUI_CMD_TILE_FILTERED,
+    RMGUI_CMD_GLYPH_RUN = 50,
     RMGUI_CMD_COUNT
 } rmgui_target_op_t;
 
@@ -151,6 +152,9 @@ typedef struct { rmgui_layer_transform_t transform; } rmgui_target_layer_args_t;
 
 typedef struct { rmgui_color_t color; int values[5]; } rmgui_target_basic_args_t;
 typedef struct { uint32_t offset; int count; rmgui_color_t color; } rmgui_target_array_args_t;
+/* One placement of a GLYPH_RUN: a GLYPH resource drawn with its top-left
+ * coverage pixel at (x, y), destination device pixels. */
+typedef struct { uint32_t resource; int32_t x, y; } rmgui_target_glyph_t;
 typedef struct { rmgui_draw_point_t from, to; int32_t width; rmgui_color_t color; } rmgui_target_aa_args_t;
 typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_target_blit_args_t;
 typedef struct {

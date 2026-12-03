@@ -336,7 +336,8 @@ int main(void)
             CHECK(mixed_compare(1));
             rmgui_native_stats_t stats=rmgui_native_stats(native);
             CHECK(stats.commands[RMGUI_CMD_RECT]>=3 && stats.commands[RMGUI_CMD_ROUNDED]==4);
-            CHECK(stats.commands[RMGUI_CMD_GRADIENT_LINEAR]==1 && stats.commands[RMGUI_CMD_GLYPH]>20);
+            CHECK(stats.commands[RMGUI_CMD_GRADIENT_LINEAR]==1 && stats.commands[RMGUI_CMD_GLYPH]==0 &&
+                stats.commands[RMGUI_CMD_GLYPH_RUN]==sizeof labels/sizeof labels[0]);
             CHECK(stats.commands[RMGUI_CMD_NINE]==2 && stats.commands[RMGUI_CMD_TILE]==1);
             CHECK(stats.commands[RMGUI_CMD_AA_DISC]==1 && stats.commands[RMGUI_CMD_AA_RING]==1 &&
                 stats.commands[RMGUI_CMD_AA_LINE]==1);

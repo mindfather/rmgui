@@ -255,13 +255,21 @@ static void glyphs(void)
     allocation_guard=1;
     rmgui_font_draw_to(&font,&t,clip,3,4,"g",1,9,(rmgui_color_t){19,233,71,149});
     allocation_guard=0;
-    CHECK(stream.resource_count==prepared && stream.payload_bytes==prepared_bytes);
+    /* Drawing captures nothing: payload grows only by run placements. */
+    size_t placement_bytes=stream.glyph_placements*sizeof(rmgui_target_glyph_t);
+    CHECK(stream.resource_count==prepared && stream.payload_bytes>=prepared_bytes+placement_bytes &&
+        stream.payload_bytes<prepared_bytes+placement_bytes+_Alignof(rmgui_target_glyph_t));
     unsigned oversize_seen=0,supersampled_seen=0;
     for (size_t i=0;i<stream.resource_count;++i) {
         if (resources[i].pixel_size!=600 && resources[i].pixel_size!=9) continue;
         int seen=0;
-        for (size_t j=0;j<stream.command_count;++j)
-            if (commands[j].op==RMGUI_CMD_GLYPH && commands[j].resource==i) seen=1;
+        for (size_t j=0;j<stream.command_count;++j) {
+            if (commands[j].op!=RMGUI_CMD_GLYPH_RUN) continue;
+            rmgui_target_array_args_t run;
+            memcpy(&run,commands[j].data,sizeof run);
+            const rmgui_target_glyph_t *glyphs=(const void *)(stream.payload+run.offset);
+            for (int k=0;k<run.count;++k) if (glyphs[k].resource==i) seen=1;
+        }
         if (resources[i].pixel_size==600) oversize_seen+=(unsigned)seen;
         else supersampled_seen+=(unsigned)seen;
     }
@@ -291,6 +299,16 @@ static void glyphs(void)
     CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_REFUSED);
     CHECK(strcmp(stream.operation,"glyph coverage not prepared")==0);
     rmgui_target_discard(&stream);
+    /* A run whose rect does not contain each placement is invalid. */
+    t=reset();
+    CHECK(rmgui_font_prepare_to(&font,&t,"Wg",2,20)==0);
+    rmgui_font_draw_to(&font,&t,clip,3,4,"Wg",2,20,(rmgui_color_t){1,2,3,255});
+    CHECK(stream.command_count==1 && commands[0].op==RMGUI_CMD_GLYPH_RUN);
+    --commands[0].rect.w;
+    memcpy(b,a,sizeof a);
+    CHECK(rmgui_target_submit(&stream,&dest,NULL,0)==RMGUI_TARGET_INVALID);
+    CHECK(memcmp(a,b,sizeof a)==0);
+    puts("GLYPH_RUN placement outside rect rejects before prefix PASS");
     t=reset();
     rmgui_draw_pixel_to(&t,0,0,(rmgui_color_t){1,2,3,255});
     allocation_guard=1;
