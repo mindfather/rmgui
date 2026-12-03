@@ -25,9 +25,11 @@ static const rmgui_font_face_t *shaping_face(const rmgui_font_t *font,
  * would not fit. */
 static int ascii_prefix(rmgui_font_shaper_t *shaper, int *width, int max_w)
 {
+    const rmgui_font_face_t *face = shaper->face;
+    const uint16_t *advances = shaper->advances;
     const unsigned char *bytes = shaper->bytes;
     size_t at = shaper->offset, length = shaper->limit;
-    int fits = 1;
+    int sum = *width, fits = 1;
     while (at < length && bytes[at] - 0x20u <= 0x7eu - 0x20u) {
         int next = -1;
         if (at + 1 < length) {
@@ -36,16 +38,17 @@ static int ascii_prefix(rmgui_font_shaper_t *shaper, int *width, int max_w)
             next = (int)(bytes[at + 1] - 0x20u);
         }
         unsigned slot = bytes[at] - 0x20u;
-        int advance = rmgui__font_pair_kern(shaper->face, slot, next) == 0
-            ? shaper->advances[slot] : rmgui__font_shaper_advance_uncached(shaper, slot, next);
-        if (advance > max_w - *width) {
+        int advance = rmgui__font_pair_kern(face, slot, next) == 0
+            ? advances[slot] : rmgui__font_shaper_advance_uncached(shaper, slot, next);
+        if (advance > max_w - sum) {
             fits = 0;
             break;
         }
-        *width += advance;
+        sum += advance;
         ++at;
     }
     shaper->offset = at;
+    *width = sum;
     return fits;
 }
 

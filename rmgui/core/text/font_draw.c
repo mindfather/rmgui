@@ -873,18 +873,26 @@ static rmgui_font_advances_t *advances_fill(font_state_t *state, int font_px, fl
     return table;
 }
 
-/* One ASCII glyph of a draw call: its resource, and its coverage relative
- * to the pen when inked inside the clip's rows (width 0: never placed). */
+/* One ASCII glyph of a draw call: its coverage relative to the pen when
+ * inked inside the clip's rows (width 0: never placed). */
 typedef struct {
     int xoff, width, y, height;
 } ascii_glyph_t;
 
-/* Finds the resource of ASCII `slot` into ids[slot] and glyphs[slot],
- * trying the size's hint first; 0, refused, when it was not prepared. */
+/* The ASCII glyphs of one draw call: each slot's resource (UINT32_MAX until
+ * resolved) and coverage, and the left, top and bottom of the resolved inked
+ * boxes, left relative to the pen, which bound every placement of the call. */
+typedef struct {
+    uint32_t ids[RMGUI_FONT_SLOT_LATIN];
+    ascii_glyph_t glyphs[RMGUI_FONT_SLOT_LATIN];
+    long long left, top, bottom;
+} ascii_call_t;
+
+/* Resolves ASCII `slot` into `call`, trying the size's hint first; 0,
+ * refused, when it was not prepared. */
 static int ascii_resolve(font_state_t *state, rmgui_target_t *target,
-                         rmgui_font_advances_t *table, uint32_t *ids,
-                         ascii_glyph_t *glyphs, unsigned slot, int font_px,
-                         long long baseline, clip_t window)
+                         rmgui_font_advances_t *table, ascii_call_t *call,
+                         unsigned slot, int font_px, long long baseline, clip_t window)
 {
     uint16_t glyph = state->face.slots[slot].glyph;
     uint32_t id = table != NULL ? table->ids[slot] : UINT32_MAX;
@@ -900,10 +908,26 @@ static int ascii_resolve(font_state_t *state, rmgui_target_t *target,
     const rmgui_draw_resource_t *r = &target->destination.record->resources[id];
     long long y = baseline + r->yoff;
     int inked = r->width > 0 && r->height > 0 && y < window.bottom && y + r->height > window.top;
-    glyphs[slot] = (ascii_glyph_t){r->xoff, inked ? r->width : 0,
+    call->glyphs[slot] = (ascii_glyph_t){r->xoff, inked ? r->width : 0,
         inked ? (int)y : 0, r->height};
-    ids[slot] = id;
+    call->ids[slot] = id;
+    if (inked) {
+        call->left = r->xoff < call->left ? r->xoff : call->left;
+        call->top = y < call->top ? y : call->top;
+        call->bottom = y + r->height > call->bottom ? y + r->height : call->bottom;
+    }
     return 1;
+}
+
+/* The pending placements of `run`, the first at pen `first`, lie in the
+ * call's box and end by `right`. */
+static void ascii_bound(glyph_run_t *run, const ascii_call_t *call,
+                        long long first, long long right)
+{
+    run->left = first + call->left;
+    run->right = right;
+    run->top = call->top;
+    run->bottom = call->bottom;
 }
 
 /* The printable-ASCII codepoints at the shaper's offset whose successor is
@@ -912,46 +936,66 @@ static int ascii_resolve(font_state_t *state, rmgui_target_t *target,
  * clip's right edge only preparation is checked. Returns the offset the
  * shaper continues from with *pen, or SIZE_MAX once the target failed. */
 static size_t ascii_to(font_state_t *state, glyph_run_t *run, rmgui_font_shaper_t *shaper,
-                       rmgui_font_advances_t *table, int font_px, long long *pen,
+                       rmgui_font_advances_t *table, int font_px, long long *pen_at,
                        long long baseline, clip_t window)
 {
     const unsigned char *text = shaper->bytes;
-    size_t length = shaper->limit, i = shaper->offset;
-    uint32_t ids[RMGUI_FONT_SLOT_LATIN];
-    ascii_glyph_t glyphs[RMGUI_FONT_SLOT_LATIN];
-    memset(ids, 0xff, sizeof ids);
+    size_t length = shaper->limit, i = shaper->offset, done = length;
+    ascii_call_t call;
+    memset(call.ids, 0xff, sizeof call.ids);
+    call.left = call.top = LLONG_MAX;
+    call.bottom = LLONG_MIN;
+    long long pen = *pen_at, first = 0, edge = 0;
     long long right = table != NULL && table->ink_left != INT_MIN
         ? window.right - table->ink_left : LLONG_MAX;
-    for (; i < length && *pen < right; ++i) {
+    for (; i < length && pen < right; ++i) {
         unsigned slot = text[i] - 0x20u;
         int next = -1;
         if (slot > 0x7eu - 0x20u ||
-            (i + 1 < length && (unsigned)(next = text[i + 1] - 0x20) > 0x7eu - 0x20u))
-            return i;
-        if (ids[slot] == UINT32_MAX && !ascii_resolve(state, run->target, table, ids,
-                                                      glyphs, slot, font_px, baseline, window))
+            (i + 1 < length && (unsigned)(next = text[i + 1] - 0x20) > 0x7eu - 0x20u)) {
+            done = i;
+            break;
+        }
+        if (call.ids[slot] == UINT32_MAX &&
+            !ascii_resolve(state, run->target, table, &call, slot, font_px, baseline, window))
             return SIZE_MAX;
-        const ascii_glyph_t *g = &glyphs[slot];
-        long long gx = *pen + g->xoff;
-        if (g->width > 0 && gx < window.right && gx + g->width > window.left &&
-            !run_add(run, ids[slot], gx, g->y, g->width, g->height))
-            return SIZE_MAX;
+        const ascii_glyph_t *g = &call.glyphs[slot];
+        long long gx = pen + g->xoff;
+        if (g->width > 0 && gx < window.right && gx + g->width > window.left) {
+            if (run->count == RUN_GLYPHS) {
+                ascii_bound(run, &call, first, edge);
+                if (!run_flush(run))
+                    return SIZE_MAX;
+            }
+            if (run->count == 0) {
+                first = pen;
+                edge = gx + g->width;
+            }
+            edge = gx + g->width > edge ? gx + g->width : edge;
+            run->glyphs[run->count++] =
+                (rmgui_target_glyph_t){call.ids[slot], (int32_t)gx, g->y};
+        }
         int advance = table != NULL && rmgui__font_pair_kern(&state->face, slot, next) == 0
             ? table->px[slot] : rmgui__font_shaper_advance_uncached(shaper, slot, next);
-        if (*pen > LLONG_MAX - advance)
-            return length;
-        *pen += advance;
+        if (pen > LLONG_MAX - advance) {
+            i = length;
+            break;
+        }
+        pen += advance;
     }
     /* Glyphs from here on start right of the clip, wherever they are. */
-    for (; i < length; ++i) {
+    for (; done == length && i < length; ++i) {
         unsigned slot = text[i] - 0x20u;
         if (slot > 0x7eu - 0x20u)
-            return i;
-        if (ids[slot] == UINT32_MAX && !ascii_resolve(state, run->target, table, ids,
-                                                      glyphs, slot, font_px, baseline, window))
+            done = i;
+        else if (call.ids[slot] == UINT32_MAX &&
+                 !ascii_resolve(state, run->target, table, &call, slot, font_px, baseline, window))
             return SIZE_MAX;
     }
-    return length;
+    if (run->count != 0)
+        ascii_bound(run, &call, first, edge);
+    *pen_at = pen;
+    return done;
 }
 
 static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,

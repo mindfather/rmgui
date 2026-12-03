@@ -110,8 +110,9 @@ static rmgui_native_result_t text(rmgui__native_context_t *c)
 
 /* GLYPH_RUN: every visible placement in one reservation and one run append.
  * Validation placed every placement, inked, inside the command rect: a
- * representable rect makes every gutter box representable, and a rect inside
- * the clip makes every placement visible. */
+ * representable rect makes every gutter box representable, a rect inside
+ * the clip makes every placement visible, and rows inside the clip leave
+ * only each placement's columns to test. */
 static rmgui_native_result_t text_run(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
@@ -125,11 +126,16 @@ static rmgui_native_result_t text_run(rmgui__native_context_t *c)
     int64_t left=cmd->rect.x,top=cmd->rect.y;
     int64_t right=left+cmd->rect.w,bottom=top+cmd->rect.h;
     int whole=representable(left,top,cmd->rect.w,cmd->rect.h);
-    int all=whole && left>=clip[0] && top>=clip[1] && right<=clip[2] && bottom<=clip[3];
+    int rows=whole && top>=clip[1] && bottom<=clip[3];
+    int all=rows && left>=clip[0] && right<=clip[2];
     size_t count=0;
     if (all) count=(size_t)args.count;
-    else if (!whole || (minimum(right,clip[2])>maximum(left,clip[0]) &&
-                        minimum(bottom,clip[3])>maximum(top,clip[1])))
+    else if (rows) {
+        if (minimum(right,clip[2])>maximum(left,clip[0]))
+            for (int i=0;i<args.count;++i)
+                count+=run[i].x<clip[2] && run[i].x+resources[run[i].resource].width>clip[0];
+    } else if (!whole || (minimum(right,clip[2])>maximum(left,clip[0]) &&
+                          minimum(bottom,clip[3])>maximum(top,clip[1])))
         for (int i=0;i<args.count;++i) {
             if (!visible(&resources[run[i].resource],run[i].x,run[i].y,clip)) continue;
             if (!whole) {
@@ -147,7 +153,9 @@ static rmgui_native_result_t text_run(rmgui__native_context_t *c)
     if (result!=RMGUI_NATIVE_OK || !v) return result;
     uint32_t tint=pack(args.color);
     for (int i=0;i<args.count;++i) {
-        if (!all && !visible(&resources[run[i].resource],run[i].x,run[i].y,clip)) continue;
+        const rmgui_draw_resource_t *r=&resources[run[i].resource];
+        if (!all && (rows ? !(run[i].x<clip[2] && run[i].x+r->width>clip[0])
+                          : !visible(r,run[i].x,run[i].y,clip))) continue;
         result=place(c,run[i].resource,run[i].x,run[i].y,clip,tint,v++);
         if (result!=RMGUI_NATIVE_OK) return result;
     }
