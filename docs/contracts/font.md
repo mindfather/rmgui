@@ -7,7 +7,9 @@ obtain their face themselves and install the bytes into a caller-owned
 rmgui_font_t with rmgui_font_init before any measuring or painting.
 
 Ownership. A font is plain caller storage of RMGUI_FONT_BYTES: the face
-table and the glyph-cache index live inside it. The cache holds at most
+table, the glyph-cache index and the ASCII advances of the last 8 sizes
+drawn or prepared live inside it. Drawing fills those advances; measuring
+reads them and computes the same widths without them. The glyph cache holds at most
 1536 resident (glyph, pixel size) pairs across all sizes, not 1536 glyphs
 over the font's lifetime. Atlas space can force earlier eviction, depending
 on glyph and cell dimensions. Recency-based eviction reuses glyph records
@@ -25,9 +27,9 @@ they return a status) and draws paint nothing.
 
 Threads. A `const rmgui_font_t *` parameter only reads the font; any number
 of threads may measure one font at once while no thread draws with it,
-initializes it or finalizes it. rmgui_font_draw fills the glyph cache (its
-`rmgui_font_t *` parameter): a font being drawn with belongs to one thread
-at a time, so give each drawing thread its own font.
+initializes it or finalizes it. rmgui_font_draw fills the glyph cache and
+the advances (its `rmgui_font_t *` parameter): a font being drawn with
+belongs to one thread at a time, so give each drawing thread its own font.
 
 Carrier. Every library function that measures or draws text receives its
 font explicitly: painters take `rmgui_font_t *` as the parameter after the

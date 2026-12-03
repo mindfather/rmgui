@@ -78,6 +78,20 @@ typedef struct {
     uint64_t generation;
     rmgui_font_image_fn image;      /* colour images by codepoint, or NULL */
     void *image_user;
+    /* ASCII advances of the last sizes drawn or prepared: drawing fills
+     * them round robin, measuring only reads them. */
+    rmgui_font_advances_t advances[RMGUI_FONT_ADVANCE_SIZES];
+    unsigned advance_next;
 } font_state_t;
+
+/* The ASCII advances cached for `font_px`, or NULL. Reads only. */
+static inline const uint16_t *rmgui__font_advances(const rmgui_font_t *font, int font_px)
+{
+    const font_state_t *state = (const font_state_t *)(const void *)font->bytes;
+    for (unsigned i = 0; i < RMGUI_FONT_ADVANCE_SIZES; ++i)
+        if (state->advances[i].font_px == font_px)
+            return state->advances[i].px;
+    return NULL;
+}
 
 #endif /* RMGUI_FONT_CACHE_INTERNAL_H */

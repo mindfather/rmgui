@@ -2,7 +2,7 @@
  * prefix provider and the layout callback, all folds over the shaping
  * cursor, so they agree with the painter by construction. None writes the
  * font. */
-#include "font_internal.h"
+#include "font_cache_internal.h"
 #include "text.h"
 
 #include <string.h>
@@ -18,6 +18,37 @@ static const rmgui_font_face_t *shaping_face(const rmgui_font_t *font,
     return rmgui__font_has_face(face) ? face : NULL;
 }
 
+/* Folds the shaper over the printable-ASCII codepoints at its offset whose
+ * successor is printable ASCII or the end, from the cached advances without
+ * decoding, adding each advance to *width while it is at most max_w - *width.
+ * The shaper stays at the first codepoint not folded; 0 when its advance
+ * would not fit. */
+static int ascii_prefix(rmgui_font_shaper_t *shaper, int *width, int max_w)
+{
+    const unsigned char *bytes = shaper->bytes;
+    size_t at = shaper->offset, length = shaper->limit;
+    int fits = 1;
+    while (at < length && bytes[at] - 0x20u <= 0x7eu - 0x20u) {
+        int next = -1;
+        if (at + 1 < length) {
+            if (bytes[at + 1] - 0x20u > 0x7eu - 0x20u)
+                break;
+            next = (int)(bytes[at + 1] - 0x20u);
+        }
+        unsigned slot = bytes[at] - 0x20u;
+        int advance = rmgui__font_pair_kern(shaper->face, slot, next) == 0
+            ? shaper->advances[slot] : rmgui__font_shaper_advance_uncached(shaper, slot, next);
+        if (advance > max_w - *width) {
+            fits = 0;
+            break;
+        }
+        *width += advance;
+        ++at;
+    }
+    shaper->offset = at;
+    return fits;
+}
+
 int rmgui_font_measure(const rmgui_font_t *font, const char *text,
                        size_t length, int font_px)
 {
@@ -29,6 +60,9 @@ int rmgui_font_measure(const rmgui_font_t *font, const char *text,
     int width = 0;
     rmgui__font_shaper_init(&shaper, face, text, 0, length,
                             rmgui__font_face_scale(face, (float)font_px));
+    shaper.advances = rmgui__font_advances(font, font_px);
+    if (shaper.advances != NULL && !ascii_prefix(&shaper, &width, INT_MAX))
+        return INT_MAX;
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (width > INT_MAX - step.advance)
             return INT_MAX;
@@ -46,9 +80,12 @@ size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     int width = 0;
-    size_t fitted = 0;
     rmgui__font_shaper_init(&shaper, face, text, 0, length,
                             rmgui__font_face_scale(face, (float)font_px));
+    shaper.advances = rmgui__font_advances(font, font_px);
+    if (shaper.advances != NULL && !ascii_prefix(&shaper, &width, max_w))
+        return shaper.offset;
+    size_t fitted = shaper.offset;
     while (rmgui__font_shaper_step(&shaper, &step) &&
            step.advance <= max_w - width) {
         width += step.advance;
@@ -118,6 +155,7 @@ static int measure_prefix(rmgui_font_metrics_t *metrics, const void *font,
     rmgui__font_shaper_init(&shaper, face, text, state->offset, end,
                             state->scale);
     shaper.metrics = metrics;
+    shaper.advances = rmgui__font_advances(font, font_px);
     shaper.slot = state->slot;
     shaper.span = state->span;
     /* Every codepoint with a successor before `end` is final; the last one

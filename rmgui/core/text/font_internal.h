@@ -36,6 +36,7 @@
 #define RMGUI_FONT_FACE_MAX_BYTES (16u * 1024u * 1024u)
 #define RMGUI_FONT_ASCII_KERNS 2048u
 #define RMGUI_FONT_KERN_QUERY 0xffffu
+#define RMGUI_FONT_ADVANCE_SIZES 8u
 
 /* What the shaping of one slot needs, resolved once at installation. */
 typedef struct {
@@ -73,6 +74,18 @@ typedef struct {
     uint16_t ascii_kern_base[RMGUI_FONT_SLOT_LATIN][(RMGUI_FONT_SLOT_LATIN + 31u) / 32u];
     int16_t ascii_kern[RMGUI_FONT_ASCII_KERNS];
 } rmgui_font_face_t;
+
+/* The unkerned device-pixel advances of the ASCII slots at one size, each
+ * rounded as the shaper rounds it, a lower bound of every ASCII glyph's left
+ * coverage edge relative to its pen (INT_MIN: none), and each ASCII glyph's
+ * resource index in the last recording drawn at this size, a hint
+ * (UINT32_MAX: none). font_px 0 marks an unused table. */
+typedef struct {
+    int font_px;
+    int ink_left;
+    uint16_t px[RMGUI_FONT_SLOT_LATIN];
+    uint32_t ids[RMGUI_FONT_SLOT_LATIN];
+} rmgui_font_advances_t;
 
 /* The face at the start of `font`'s storage. */
 static inline const rmgui_font_face_t *rmgui__font_face(const rmgui_font_t *font)
@@ -235,10 +248,12 @@ static inline unsigned rmgui__font_decode(const unsigned char *text,
  * byte span and advance (kerned with its successor inside `limit`),
  * decoding every byte once. The pending codepoint at `offset` is decoded
  * iff `span` != 0. `limit` may grow between steps. (units, px) memoizes
- * the last unit-to-pixel rounding; units == INT_MIN means none. */
+ * the last unit-to-pixel rounding; units == INT_MIN means none.
+ * `advances`, when not NULL, holds the unkerned ASCII advances at `scale`. */
 typedef struct {
     const rmgui_font_face_t *face;
     rmgui_font_metrics_t *metrics;
+    const uint16_t *advances;
     const unsigned char *bytes;
     size_t limit;
     size_t offset;
@@ -264,6 +279,7 @@ static inline void rmgui__font_shaper_init(rmgui_font_shaper_t *shaper,
 {
     shaper->face = face;
     shaper->metrics = NULL;
+    shaper->advances = NULL;
     shaper->bytes = (const unsigned char *)text;
     shaper->limit = limit;
     shaper->offset = offset;
@@ -297,12 +313,33 @@ static inline unsigned rmgui__font_bits(uint32_t word)
     return (word * 0x01010101u) >> 24;
 }
 
+/* Kerning of slot `slot` followed by slot `next` (-1: none), font units. An
+ * ASCII pair whose bit is clear kerns by 0 whatever the slots hold. */
+static inline int rmgui__font_pair_kern(const rmgui_font_face_t *face,
+                                        unsigned slot, int next)
+{
+    const rmgui_font_slot_t *slots = face->slots;
+    if (next < 0)
+        return 0;
+    if (slot < RMGUI_FONT_SLOT_LATIN && (unsigned)next < RMGUI_FONT_SLOT_LATIN) {
+        unsigned word = (unsigned)next >> 5, bit = (unsigned)next & 31u;
+        uint32_t row = face->ascii_pairs[slot][word];
+        if (!((row >> bit) & 1u) || !slots[slot].kerns || slots[next].glyph == 0)
+            return 0;
+        unsigned base = face->ascii_kern_base[slot][word];
+        if (base != RMGUI_FONT_KERN_QUERY)
+            return face->ascii_kern[base + rmgui__font_bits(row & ((1u << bit) - 1u))];
+    } else if (!slots[slot].kerns || slots[next].glyph == 0) {
+        return 0;
+    }
+    return rmgui__font_face_kern(face, slots[slot].glyph, slots[next].glyph);
+}
+
 /* Advance of a token followed by `next` (-1: none), in device pixels. */
 static inline int rmgui__font_shaper_advance_uncached(rmgui_font_shaper_t *shaper,
                                                       unsigned slot, int next)
 {
     const rmgui_font_face_t *face = shaper->face;
-    const rmgui_font_slot_t *slots = face->slots;
     if (slot == RMGUI_FONT_ZERO_TOKEN)
         return 0;
     if (slot >= RMGUI_FONT_GLYPH_TOKEN) {
@@ -312,21 +349,10 @@ static inline int rmgui__font_shaper_advance_uncached(rmgui_font_shaper_t *shape
     }
     if (next >= (int)RMGUI_FONT_SLOTS)
         next = -1;
-    int units = slots[slot].advance;
-    if (slots[slot].kerns && next >= 0 && slots[next].glyph != 0) {
-        if (slot < RMGUI_FONT_SLOT_LATIN && (unsigned)next < RMGUI_FONT_SLOT_LATIN) {
-            unsigned word = (unsigned)next >> 5, bit = (unsigned)next & 31u;
-            uint32_t row = face->ascii_pairs[slot][word];
-            if ((row >> bit) & 1u) {
-                unsigned base = face->ascii_kern_base[slot][word];
-                units += base != RMGUI_FONT_KERN_QUERY
-                    ? face->ascii_kern[base + rmgui__font_bits(row & ((1u << bit) - 1u))]
-                    : rmgui__font_face_kern(face, slots[slot].glyph, slots[next].glyph);
-            }
-        } else {
-            units += rmgui__font_face_kern(face, slots[slot].glyph, slots[next].glyph);
-        }
-    }
+    int kern = rmgui__font_pair_kern(face, slot, next);
+    if (kern == 0 && slot < RMGUI_FONT_SLOT_LATIN && shaper->advances)
+        return shaper->advances[slot];
+    int units = face->slots[slot].advance + kern;
     if (units != shaper->units) {
         int px = rmgui__font_round_float((float)units * shaper->scale);
         shaper->units = units;

@@ -473,16 +473,22 @@ uint32_t rmgui_target_find_glyph(const rmgui_target_t *t, uint64_t face,
     return UINT32_MAX;
 }
 
+/* 1 when resource `index` of the recording is the glyph (face, glyph, size). */
+int rmgui__target_glyph_at(const rmgui_target_t *t, uint64_t face, int glyph, int size,
+    uint32_t index)
+{
+    return t != NULL && t->kind == RMGUI_TARGET_RECORD && t->destination.record != NULL &&
+        index < t->destination.record->resource_count &&
+        glyph_matches(&t->destination.record->resources[index], face, glyph, size);
+}
+
 /* Glyph resources are unique per key within a stream, so a hint naming a
  * matching resource is the search result; any other hint searches. */
 uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *t, uint64_t face,
     int glyph, int size, uint32_t hint)
 {
-    if (t != NULL && t->kind == RMGUI_TARGET_RECORD && t->destination.record != NULL &&
-        hint < t->destination.record->resource_count &&
-        glyph_matches(&t->destination.record->resources[hint], face, glyph, size))
-        return hint;
-    return rmgui_target_find_glyph(t, face, glyph, size);
+    return rmgui__target_glyph_at(t, face, glyph, size, hint) ? hint :
+        rmgui_target_find_glyph(t, face, glyph, size);
 }
 
 /* Capture a glyph the caller has just failed to find in this stream. */

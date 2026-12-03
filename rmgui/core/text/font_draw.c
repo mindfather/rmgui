@@ -23,8 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Record-target glyph seams of draw_target.c: lookup verifying a resource
- * index hint first, and capture after a failed lookup. */
+/* Record-target glyph seams of draw_target.c: whether a resource index is a
+ * glyph, lookup verifying a resource index hint first, and capture after a
+ * failed lookup. */
+int rmgui__target_glyph_at(const rmgui_target_t *, uint64_t, int, int, uint32_t);
 uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *, uint64_t, int, int, uint32_t);
 uint32_t rmgui__target_glyph_capture(rmgui_target_t *, uint64_t, int, int,
     const unsigned char *, int, int, int, int, int);
@@ -772,13 +774,14 @@ static int paint_image(const font_state_t *state, rmgui_target_t *target, clip_t
                        const unsigned char *text, const rmgui_font_step_t *step,
                        int font_px, long long pen, long long top, int face_height, uint8_t alpha);
 
-/* Placements of one recorded GLYPH_RUN, flushed every RUN_GLYPHS. */
+/* Placements of one recorded GLYPH_RUN, flushed every RUN_GLYPHS. count and
+ * the bounds share no type with a placement field: storing one reloads neither. */
 #define RUN_GLYPHS 128
 typedef struct {
     rmgui_target_t *target;
     rmgui_rect_t clip;
     rmgui_color_t color;
-    int count;
+    size_t count;
     long long left, top, right, bottom;
     rmgui_target_glyph_t glyphs[RUN_GLYPHS];
 } glyph_run_t;
@@ -799,7 +802,7 @@ static int run_flush(glyph_run_t *run)
     if (run->count == 0)
         return 1;
     size_t at = rmgui_target_payload(run->target, run->glyphs,
-        (size_t)run->count * sizeof run->glyphs[0], _Alignof(rmgui_target_glyph_t));
+        run->count * sizeof run->glyphs[0], _Alignof(rmgui_target_glyph_t));
     if (at == SIZE_MAX)
         return 0;
     if (at > UINT32_MAX) {
@@ -809,12 +812,12 @@ static int run_flush(glyph_run_t *run)
     rmgui_draw_command_t *command = rmgui_target_command(run->target, RMGUI_CMD_GLYPH_RUN);
     if (command == NULL)
         return 0;
-    rmgui_target_array_args_t args = {(uint32_t)at, run->count, run->color};
+    rmgui_target_array_args_t args = {(uint32_t)at, (int32_t)run->count, run->color};
     memcpy(command->data, &args, sizeof args);
     command->rect = (rmgui_rect_t){(int)run->left, (int)run->top,
         (int)(run->right - run->left), (int)(run->bottom - run->top)};
     command->clip = run->clip;
-    run->target->destination.record->glyph_placements += (size_t)run->count;
+    run->target->destination.record->glyph_placements += run->count;
     run->count = 0;
     return 1;
 }
@@ -835,6 +838,120 @@ static int run_add(glyph_run_t *run, uint32_t id, long long x, long long y,
     }
     run->glyphs[run->count++] = (rmgui_target_glyph_t){id, (int32_t)x, (int32_t)y};
     return 1;
+}
+
+/* The ASCII table at `font_px`, cached round robin on first use; NULL when
+ * an advance does not fit it. */
+static rmgui_font_advances_t *advances_fill(font_state_t *state, int font_px, float scale)
+{
+    for (unsigned i = 0; i < RMGUI_FONT_ADVANCE_SIZES; ++i)
+        if (state->advances[i].font_px == font_px)
+            return &state->advances[i];
+    rmgui_font_advances_t *table =
+        &state->advances[state->advance_next++ % RMGUI_FONT_ADVANCE_SIZES];
+    table->font_px = 0;
+    for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
+        int px = rmgui__font_round_float((float)state->face.slots[slot].advance * scale);
+        if (px > UINT16_MAX)
+            return NULL;
+        table->px[slot] = (uint16_t)(px > 0 ? px : 1);
+    }
+    memset(table->ids, 0xff, sizeof table->ids);
+    /* Every slot glyph lies in the repertoire box, and glyph boxes round
+     * monotonically: its left edge bounds theirs. The tofu box starts right
+     * of the pen. A provider's repertoire box is an estimate. */
+    table->ink_left = INT_MIN;
+    int factor = is_supersampled(font_px) ? SUPERSAMPLE_SCALE : 1, x0, y0, x1, y1;
+    if (!state->face.is_provider &&
+        rmgui__font_face_repertoire_box(&state->face,
+            rmgui__font_face_scale(&state->face, (float)font_px * factor),
+            &x0, &y0, &x1, &y1)) {
+        downsample_box(font_px, &x0, &y0, &x1, &y1);
+        table->ink_left = x0 < 0 ? x0 : 0;
+    }
+    table->font_px = font_px;
+    return table;
+}
+
+/* One ASCII glyph of a draw call: its resource, and its coverage relative
+ * to the pen when inked inside the clip's rows (width 0: never placed). */
+typedef struct {
+    int xoff, width, y, height;
+} ascii_glyph_t;
+
+/* Finds the resource of ASCII `slot` into ids[slot] and glyphs[slot],
+ * trying the size's hint first; 0, refused, when it was not prepared. */
+static int ascii_resolve(font_state_t *state, rmgui_target_t *target,
+                         rmgui_font_advances_t *table, uint32_t *ids,
+                         ascii_glyph_t *glyphs, unsigned slot, int font_px,
+                         long long baseline, clip_t window)
+{
+    uint16_t glyph = state->face.slots[slot].glyph;
+    uint32_t id = table != NULL ? table->ids[slot] : UINT32_MAX;
+    if (!rmgui__target_glyph_at(target, state->generation, glyph, font_px, id)) {
+        id = recorded_glyph(state, target, glyph, font_px);
+        if (id == UINT32_MAX) {
+            rmgui_target_refuse(target, "glyph coverage not prepared");
+            return 0;
+        }
+        if (table != NULL)
+            table->ids[slot] = id;
+    }
+    const rmgui_draw_resource_t *r = &target->destination.record->resources[id];
+    long long y = baseline + r->yoff;
+    int inked = r->width > 0 && r->height > 0 && y < window.bottom && y + r->height > window.top;
+    glyphs[slot] = (ascii_glyph_t){r->xoff, inked ? r->width : 0,
+        inked ? (int)y : 0, r->height};
+    ids[slot] = id;
+    return 1;
+}
+
+/* The printable-ASCII codepoints at the shaper's offset whose successor is
+ * printable ASCII or the end, into a recording: the shaper's advances
+ * without decoding, each glyph's resource found once per call. Past the
+ * clip's right edge only preparation is checked. Returns the offset the
+ * shaper continues from with *pen, or SIZE_MAX once the target failed. */
+static size_t ascii_to(font_state_t *state, glyph_run_t *run, rmgui_font_shaper_t *shaper,
+                       rmgui_font_advances_t *table, int font_px, long long *pen,
+                       long long baseline, clip_t window)
+{
+    const unsigned char *text = shaper->bytes;
+    size_t length = shaper->limit, i = shaper->offset;
+    uint32_t ids[RMGUI_FONT_SLOT_LATIN];
+    ascii_glyph_t glyphs[RMGUI_FONT_SLOT_LATIN];
+    memset(ids, 0xff, sizeof ids);
+    long long right = table != NULL && table->ink_left != INT_MIN
+        ? window.right - table->ink_left : LLONG_MAX;
+    for (; i < length && *pen < right; ++i) {
+        unsigned slot = text[i] - 0x20u;
+        int next = -1;
+        if (slot > 0x7eu - 0x20u ||
+            (i + 1 < length && (unsigned)(next = text[i + 1] - 0x20) > 0x7eu - 0x20u))
+            return i;
+        if (ids[slot] == UINT32_MAX && !ascii_resolve(state, run->target, table, ids,
+                                                      glyphs, slot, font_px, baseline, window))
+            return SIZE_MAX;
+        const ascii_glyph_t *g = &glyphs[slot];
+        long long gx = *pen + g->xoff;
+        if (g->width > 0 && gx < window.right && gx + g->width > window.left &&
+            !run_add(run, ids[slot], gx, g->y, g->width, g->height))
+            return SIZE_MAX;
+        int advance = table != NULL && rmgui__font_pair_kern(&state->face, slot, next) == 0
+            ? table->px[slot] : rmgui__font_shaper_advance_uncached(shaper, slot, next);
+        if (*pen > LLONG_MAX - advance)
+            return length;
+        *pen += advance;
+    }
+    /* Glyphs from here on start right of the clip, wherever they are. */
+    for (; i < length; ++i) {
+        unsigned slot = text[i] - 0x20u;
+        if (slot > 0x7eu - 0x20u)
+            return i;
+        if (ids[slot] == UINT32_MAX && !ascii_resolve(state, run->target, table, ids,
+                                                      glyphs, slot, font_px, baseline, window))
+            return SIZE_MAX;
+    }
+    return length;
 }
 
 static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
@@ -876,14 +993,26 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
     /* Resource id of each ASCII slot in the recording, UINT32_MAX until found:
      * one stream lookup per distinct ASCII glyph of the call. */
     uint32_t ascii_ids[RMGUI_FONT_SLOT_LATIN];
-    if (target->kind != RMGUI_TARGET_CPU) {
-        memset(ascii_ids, 0xff, sizeof ascii_ids);
+    if (target->kind != RMGUI_TARGET_CPU)
         run_begin(&run, target, window, color);
-    }
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     shaper.metrics = metrics;
+    rmgui_font_advances_t *advances = advances_fill(state, font_px, scale);
+    shaper.advances = advances != NULL ? advances->px : NULL;
     if (center_w > 0 && !centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen))
         return;
+    if (target->kind != RMGUI_TARGET_CPU && state->image == NULL) {
+        size_t offset = ascii_to(state, &run, &shaper, advances, font_px, &pen, baseline, window);
+        if (offset == SIZE_MAX)
+            return;
+        if (offset == length) {
+            (void)run_flush(&run);
+            return;
+        }
+        shaper.offset = offset;
+    }
+    if (target->kind != RMGUI_TARGET_CPU)
+        memset(ascii_ids, 0xff, sizeof ascii_ids);
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;
@@ -1008,6 +1137,8 @@ int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, &state->face, text, 0, length, scale);
+    const rmgui_font_advances_t *advances = advances_fill(state, font_px, scale);
+    shaper.advances = advances != NULL ? advances->px : NULL;
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;

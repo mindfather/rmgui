@@ -1,5 +1,5 @@
 #include "shaper.h"
-#include "font_internal.h"
+#include "font_cache_internal.h"
 #include "bidi.h"
 #include <string.h>
 
@@ -63,6 +63,7 @@ int rmgui_shaper_simple(void *user, const rmgui_shaper_run_t *run,
     rmgui_font_shaper_t cursor;
     rmgui__font_shaper_init(&cursor, face, run->text, 0, length,
         rmgui__font_face_scale(face, (float)run->font_px));
+    cursor.advances = rmgui__font_advances(run->font, run->font_px);
     uint8_t span;
     uint32_t cp = decode_scalar(bytes, length, &span);
     if (rtl) cp = rmgui_bidi_mirror(cp);
