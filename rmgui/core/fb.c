@@ -284,15 +284,15 @@ void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
 
 /*
  * The taps of one destination position on one source axis (fb.h's
- * rmgui_fb_blit_filtered): `count` source positions from `relative`
- * (within src_rect) or `first` (within src), weights summing to `total`.
- * A box axis (unit > 0) weighs relative position k by the part of
- * [lo, hi) within [k * unit, (k + 1) * unit); a bilinear axis (unit == 0)
- * weighs its taps weight[0] and weight[1].
+ * rmgui_fb_blit_filtered): `count` source positions from `first` (within
+ * src), weighing the first w0, the last w1 and each one between them mid,
+ * weights summing to `total`. A box axis weighs a position by its part of
+ * the destination pixel's source span, so only its ends are partial; a
+ * bilinear axis has at most two taps.
  */
 typedef struct {
-    int64_t first, relative, count, lo, hi, unit;
-    uint64_t weight[2], total;
+    int64_t first, count;
+    uint64_t w0, w1, mid, total;
 } filter_axis_t;
 
 /* The taps of position i of a destination extent d over a source extent
@@ -300,14 +300,15 @@ typedef struct {
 static filter_axis_t filter_axis(int64_t origin, int64_t s, int64_t d,
                                  int64_t i)
 {
-    filter_axis_t a;
-    memset(&a, 0, sizeof a);
+    filter_axis_t a = {0};
+    int64_t relative;
     if (s > 2 * d) {
-        a.lo = i * s;
-        a.hi = a.lo + s;
-        a.unit = d;
-        a.relative = a.lo / d;
-        a.count = (a.hi + d - 1) / d - a.relative;
+        int64_t lo = i * s, hi = lo + s;
+        relative = lo / d;
+        a.count = (hi + d - 1) / d - relative;
+        a.mid = (uint64_t)d;
+        a.w0 = (uint64_t)(((relative + 1) * d < hi ? (relative + 1) * d : hi) - lo);
+        a.w1 = (uint64_t)(hi - (relative + a.count - 1) * d);
         a.total = (uint64_t)s;
     } else {
         int64_t last = 2 * d * (s - 1);
@@ -315,32 +316,66 @@ static filter_axis_t filter_axis(int64_t origin, int64_t s, int64_t d,
         t = t < 0 ? 0 : t > last ? last : t;
         uint64_t far = ((uint64_t)(t % (2 * d)) * FILTER_ONE + (uint64_t)d) /
                        (uint64_t)(2 * d);
-        a.relative = t / (2 * d);
+        relative = t / (2 * d);
         a.count = far == 0 || far == FILTER_ONE ? 1 : 2;
-        a.weight[0] = FILTER_ONE - far;
-        a.weight[1] = far;
+        a.w0 = FILTER_ONE - far;
+        a.w1 = far;
         if (far == FILTER_ONE) {
-            ++a.relative;
-            a.weight[0] = FILTER_ONE;
+            ++relative;
+            a.w0 = FILTER_ONE;
         }
         a.total = FILTER_ONE;
     }
-    a.first = origin + a.relative;
+    a.first = origin + relative;
     return a;
 }
 
-/* The weight of tap n (0 <= n < count) of `a`. */
-static uint64_t filter_weight(const filter_axis_t *a, int64_t n)
+/* Weighted sums of taps: r, g, b as sum(w * alpha * c), a as sum(w * alpha). */
+typedef struct {
+    uint64_t r, g, b, a;
+} filter_sum_t;
+
+/* s plus pixel px at weight w. */
+static inline filter_sum_t filter_tap(filter_sum_t s, const uint8_t *px, uint64_t w)
 {
-    if (a->unit == 0)
-        return a->weight[n];
-    int64_t lo = (a->relative + n) * a->unit;
-    int64_t hi = lo + a->unit;
-    if (lo < a->lo)
-        lo = a->lo;
-    if (hi > a->hi)
-        hi = a->hi;
-    return (uint64_t)(hi - lo);
+    uint64_t weighted = w * px[3];
+    s.r += weighted * px[0];
+    s.g += weighted * px[1];
+    s.b += weighted * px[2];
+    s.a += weighted;
+    return s;
+}
+
+/* s plus t at weight w. */
+static inline filter_sum_t filter_add(filter_sum_t s, filter_sum_t t, uint64_t w)
+{
+    s.r += w * t.r;
+    s.g += w * t.g;
+    s.b += w * t.b;
+    s.a += w * t.a;
+    return s;
+}
+
+/* The x taps of one source row. The interior taps share one weight, so
+ * they are summed unweighted and scaled once. */
+static inline filter_sum_t filter_row(const uint8_t *px, const filter_axis_t *x)
+{
+    filter_sum_t s = filter_tap((filter_sum_t){0, 0, 0, 0}, px, x->w0);
+    if (x->count == 1)
+        return s;
+    const uint8_t *last = px + (size_t)(x->count - 1) * RMGUI_FB_BYTES_PER_PIXEL;
+    if (x->count > 2) {
+        filter_sum_t inner = {0, 0, 0, 0};
+        for (px += RMGUI_FB_BYTES_PER_PIXEL; px < last; px += RMGUI_FB_BYTES_PER_PIXEL) {
+            uint32_t alpha = px[3];
+            inner.r += alpha * px[0];
+            inner.g += alpha * px[1];
+            inner.b += alpha * px[2];
+            inner.a += alpha;
+        }
+        s = filter_add(s, inner, x->mid);
+    }
+    return filter_tap(s, last, x->w1);
 }
 
 /* The filtered pixel of src under the taps x and y, as a pixel word. */
@@ -355,29 +390,25 @@ static uint32_t filter_sample(const rmgui_fb_t *src, const filter_axis_t *x,
         memcpy(&out, row, sizeof out);
         return out;
     }
-    /* r, g, b: sum(w * alpha * c); [3]: sum(w * alpha) */
-    uint64_t sum[4] = {0, 0, 0, 0};
-    for (int64_t n = 0; n < y->count; ++n, row += stride) {
-        uint64_t part[4] = {0, 0, 0, 0};
-        const uint8_t *px = row;
-        for (int64_t m = 0; m < x->count;
-             ++m, px += RMGUI_FB_BYTES_PER_PIXEL) {
-            uint64_t weighted = filter_weight(x, m) * px[3];
-            part[0] += weighted * px[0];
-            part[1] += weighted * px[1];
-            part[2] += weighted * px[2];
-            part[3] += weighted;
+    filter_sum_t zero = {0, 0, 0, 0};
+    filter_sum_t sum = filter_add(zero, filter_row(row, x), y->w0);
+    if (y->count > 1) {
+        const uint8_t *last = row + (size_t)(y->count - 1) * stride;
+        if (y->count > 2) {
+            filter_sum_t inner = zero;
+            for (row += stride; row < last; row += stride)
+                inner = filter_add(inner, filter_row(row, x), 1);
+            sum = filter_add(sum, inner, y->mid);
         }
-        uint64_t wy = filter_weight(y, n);
-        for (int c = 0; c < 4; ++c)
-            sum[c] += wy * part[c];
+        sum = filter_add(sum, filter_row(last, x), y->w1);
     }
     uint8_t rgba[4] = {0, 0, 0, 0};
-    if (sum[3] != 0) {
-        uint64_t total = x->total * y->total;
-        for (int c = 0; c < 3; ++c)
-            rgba[c] = (uint8_t)((2 * sum[c] + sum[3]) / (2 * sum[3]));
-        rgba[3] = (uint8_t)((2 * sum[3] + total) / (2 * total));
+    if (sum.a != 0) {
+        uint64_t total = x->total * y->total, d = 2 * sum.a;
+        rgba[0] = (uint8_t)((2 * sum.r + sum.a) / d);
+        rgba[1] = (uint8_t)((2 * sum.g + sum.a) / d);
+        rgba[2] = (uint8_t)((2 * sum.b + sum.a) / d);
+        rgba[3] = (uint8_t)((2 * sum.a + total) / (2 * total));
     }
     memcpy(&out, rgba, sizeof out);
     return out;

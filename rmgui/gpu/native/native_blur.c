@@ -414,8 +414,9 @@ static rmgui_native_result_t blur_surface(rmgui__native_context_t *c,
         return RMGUI_NATIVE_REFUSED;
     if (blend==RMGUI_NATIVE_BLEND_OVER) blend=RMGUI_NATIVE_BLEND_PREMULTIPLIED;
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,c->width,c->height});
-    if ((tint.a==0 && blend!=RMGUI_NATIVE_BLEND_REPLACE) || rmgui_rect_intersect(dst,clip).w<=0 ||
-        rmgui_rect_intersect(dst,clip).h<=0) return RMGUI_NATIVE_OK;
+    rmgui_rect_t visible=rmgui_rect_intersect(dst,clip);
+    if ((tint.a==0 && blend!=RMGUI_NATIVE_BLEND_REPLACE) || visible.w<=0 || visible.h<=0)
+        return RMGUI_NATIVE_OK;
     if (!blur_precise(src) || !blur_precise(dst) || (!c->writer->counting && source==c->target))
         return RMGUI_NATIVE_REFUSED;
     rmgui__native_writer_t *w=c->writer;
@@ -481,17 +482,21 @@ rmgui_native_result_t rmgui__native_surface_affine(rmgui__native_context_t *c,
 {
     if (!t || t->scale_x_q16<=0 || t->scale_y_q16<=0 || width<=0 || height<=0)
         return RMGUI_NATIVE_REFUSED;
-    double cosine=rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16+16384u)&65535u))/65536.0;
-    double sine=rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16&65535u))/65536.0;
-    double m00,m01,m10,m11;
-    blur_inverse(t,cosine,sine,&m00,&m01,&m10,&m11);
-    double sx=rect.w*0.5+t->pivot_x_q16/65536.0,sy=rect.h*0.5+t->pivot_y_q16/65536.0;
-    double dx=rect.x+sx+t->offset_x_q16/65536.0,dy=rect.y+sy+t->offset_y_q16/65536.0;
     rmgui_rect_t bounds=rmgui_layer_bounds(rect,t,NULL,100);
-    dx-=bounds.x; dy-=bounds.y;
-    rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_AFFINE,
-        .p0={(float)m00,(float)m01,blur_origin(sx,m00,m01,dx,dy),1},
-        .p1={(float)m10,(float)m11,blur_origin(sy,m10,m11,dx,dy),0}};
+    rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_AFFINE};
+    if (!c->writer->counting) { /* counting writes no instance */
+        double cosine=rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16+16384u)&65535u))/65536.0;
+        double sine=rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16&65535u))/65536.0;
+        double m00,m01,m10,m11;
+        blur_inverse(t,cosine,sine,&m00,&m01,&m10,&m11);
+        double sx=rect.w*0.5+t->pivot_x_q16/65536.0,sy=rect.h*0.5+t->pivot_y_q16/65536.0;
+        double dx=rect.x+sx+t->offset_x_q16/65536.0-bounds.x;
+        double dy=rect.y+sy+t->offset_y_q16/65536.0-bounds.y;
+        instance.p0[0]=(float)m00; instance.p0[1]=(float)m01;
+        instance.p0[2]=blur_origin(sx,m00,m01,dx,dy); instance.p0[3]=1;
+        instance.p1[0]=(float)m10; instance.p1[1]=(float)m11;
+        instance.p1[2]=blur_origin(sy,m10,m11,dx,dy);
+    }
     return blur_surface(c,source,RMGUI_GPU_SLOT_WHITE,(rmgui_rect_t){0,0,width,height},
         bounds,clip,(rmgui_color_t){255,255,255,t->opacity},RMGUI_NATIVE_BLEND_PREMULTIPLIED,
         t->filter==RMGUI_LAYER_FILTER_NEAREST ? RMGUI_NATIVE_NEAREST : RMGUI_NATIVE_LINEAR,&instance);

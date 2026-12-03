@@ -36,12 +36,21 @@ typedef struct {
 
 typedef struct { double position, normal_min, normal_max; } mesh_bounds_t;
 
+typedef struct {
+    mesh_vertex_params_t v;
+    mesh_fragment_params_t f;
+    uint8_t outline_alpha;
+} mesh_plan_t;
+
 struct rmgui_gpu_mesh {
     rmgui_mesh_render_model_t view;
     const rmgui_mesh_render_model_t *model;
     mesh_bounds_t bounds;
     float *depths;
     uint8_t *projected;
+    /* Large models: 1 where a primitive's indices reference every vertex of
+     * its range, whose depths then bound the primitive exactly. */
+    uint8_t *covered;
     sg_shader shader;
     sg_pipeline pipelines[5];
     sg_pipeline surface_pipelines[2];
@@ -213,6 +222,7 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
     free(g->normals);
     free(g->uv_translation);
     free(g->draws);
+    free(g->covered);
     free(g);
 }
 
@@ -309,7 +319,16 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
     if (model->large) {
         g->depths = malloc((size_t)model->vertex_count * sizeof *g->depths);
         g->projected = malloc(model->vertex_count);
-        if (!g->depths || !g->projected) goto fail;
+        g->covered = malloc(model->primitive_count ? model->primitive_count : 1);
+        if (!g->depths || !g->projected || !g->covered) goto fail;
+        for (uint32_t i = 0; i < model->primitive_count; ++i) {
+            const rmgui_mesh_primitive_t *p = &model->primitives[i];
+            uint8_t *seen = g->projected + p->first_vertex;
+            memset(seen, 0, p->vertex_count);
+            for (uint32_t j = 0; j < p->index_count; ++j)
+                g->projected[rmgui_mesh_render_index(model, p->first_index + j)] = 1;
+            g->covered[i] = !memchr(seen, 0, p->vertex_count);
+        }
     }
     g->encode_output = d->color_format != SG_PIXELFORMAT_SRGB8A8 &&
                        d->color_format != SG_PIXELFORMAT_SBGR8A8;
@@ -515,17 +534,47 @@ static int mesh_projection_bounded(const rmgui_gpu_mesh_t *g, int node,
     return relative*(axis+1.0)<FLT_MAX/64.0 && pixel<FLT_MAX/64.0;
 }
 
+/* A model vertex's depth along the view once posed by world. */
+static float mesh_depth(const float *world, const float *position,
+                        const float *eye, const float *forward)
+{
+    float relative[3];
+    for (unsigned i=0;i<3;++i)
+        relative[i]=world[i]*position[0]+world[4+i]*position[1]+
+            world[8+i]*position[2]+world[12+i]-eye[i];
+    return mesh_dot(relative,forward);
+}
+
 static int mesh_depth_valid(const rmgui_gpu_mesh_t *g,
     const rmgui_mesh_render_instance_t *instance, int node, uint32_t index,
     const mesh_vertex_params_t *v, float *depth)
 {
-    const float *position=g->model->vertices[index].position,*world=instance->world[node];
-    float relative[3];
-    for (unsigned i=0;i<3;++i)
-        relative[i]=world[i]*position[0]+world[4+i]*position[1]+
-            world[8+i]*position[2]+world[12+i]-v->eye[i];
-    *depth=mesh_dot(relative,v->forward);
+    *depth=mesh_depth(instance->world[node],g->model->vertices[index].position,v->eye,v->forward);
     return isfinite(*depth) && *depth>0;
+}
+
+/* Depths of a primitive's whole vertex range, which holds every index it
+ * references (mesh_model_valid), into g->depths: 1 when all are valid, with
+ * their maximum. */
+static int mesh_range_depths(rmgui_gpu_mesh_t *g, const float *pose,
+                             const rmgui_mesh_primitive_t *p,
+                             const mesh_vertex_params_t *v, float *maximum)
+{
+    const rmgui_mesh_vertex_t *vertex = g->model->vertices + p->first_vertex;
+    float *depth = g->depths + p->first_vertex, top = 0;
+    float world[16], eye[3], forward[3];
+    int valid = 1;
+    memcpy(world, pose, sizeof world);
+    memcpy(eye, v->eye, sizeof eye);
+    memcpy(forward, v->forward, sizeof forward);
+    for (uint32_t i = 0; i < p->vertex_count; ++i) {
+        float d = mesh_depth(world, vertex[i].position, eye, forward);
+        depth[i] = d;
+        if (!(isfinite(d) && d > 0)) valid = 0;
+        else if (d > top) top = d;
+    }
+    *maximum = top;
+    return valid;
 }
 
 static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
@@ -571,13 +620,34 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
     for (uint32_t node = 0; node < m->node_count; ++node) {
         int visible = mesh_visible(g, instance, (int)node);
         int bounded=mesh_projection_bounded(g,(int)node,instance,v);
-        if (g->projected) memset(g->projected, 0, m->vertex_count);
+        int ranged = bounded && g->depths;
+        const rmgui_mesh_primitive_t *done = NULL;
+        float top = 0;
+        int valid = 0;
+        if (g->projected && !ranged) memset(g->projected, 0, m->vertex_count);
         for (uint32_t p = 0; p < m->primitive_count; ++p) {
             const rmgui_mesh_primitive_t *primitive = &m->primitives[p];
             if (primitive->mesh != m->nodes[node].mesh) continue;
             float mean = 0;
             int needs_mean = !m->large || mesh_material(m, (int)p)->blend;
-            for (uint32_t j = 0; j < primitive->index_count; ++j) {
+            if (ranged) {
+                /* Every depth once per vertex; a primitive covering its range
+                 * without a mean needs no index walk, others validate and
+                 * average what they reference. */
+                if (!done || done->first_vertex != primitive->first_vertex ||
+                    done->vertex_count != primitive->vertex_count) {
+                    valid = mesh_range_depths(g, instance->world[node], primitive, v, &top);
+                    done = primitive;
+                }
+                if (valid && !needs_mean && g->covered[p]) {
+                    if (top > maximum_depth) maximum_depth = top;
+                } else for (uint32_t j = 0; j < primitive->index_count; ++j) {
+                    float depth = g->depths[rmgui_mesh_render_index(m, primitive->first_index + j)];
+                    if (!(isfinite(depth) && depth > 0)) return 0;
+                    if (depth > maximum_depth) maximum_depth = depth;
+                    if (needs_mean) mean += depth / (float)primitive->index_count;
+                }
+            } else for (uint32_t j = 0; j < primitive->index_count; ++j) {
                 float depth;
                 uint32_t index = rmgui_mesh_render_index(m, primitive->first_index + j);
                 if (g->projected && g->projected[index]) {
@@ -590,7 +660,7 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
                         g->projected[index] = 1;
                     }
                 }
-                maximum_depth = fmaxf(maximum_depth, depth);
+                if (depth > maximum_depth) maximum_depth = depth;
                 if (needs_mean) mean += depth / (float)primitive->index_count;
             }
             if (!isfinite(mean)) return 0;
@@ -696,12 +766,6 @@ static rmgui_rect_t mesh_clip(rmgui_rect_t dst, rmgui_rect_t clip,
     if (x0 >= x1 || y0 >= y1) return (rmgui_rect_t){0, 0, 0, 0};
     return (rmgui_rect_t){(int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0)};
 }
-
-typedef struct {
-    mesh_vertex_params_t v;
-    mesh_fragment_params_t f;
-    uint8_t outline_alpha;
-} mesh_plan_t;
 
 /* Complete validation, pose collection and uniform setup: no GPU state is
  * touched, so a refusal here leaves every destination as it was. */

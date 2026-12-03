@@ -534,6 +534,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         underlays[i] = (rmgui_native_external_binding_t){.source = items[i].underlay};
     }
     host.animated = animated;
+    /* A stream recorded for its damage alone repaints only over the output
+     * this presenter retained; any other frame needs the whole sheet. */
+    rmgui_rect_t want = {x, y, w, h};
+    if (!host.output_valid || host.width != width || host.height != height)
+        want = (rmgui_rect_t){0, 0, width, height};
+    if (!rmgui_showcase_presenter_covers(want)) rmgui_showcase_presenter_record_whole();
     if (host.stream.phase == 1 && control_fixture(&host.stream) != 0) return -1;
     double pool_start = emscripten_get_now();
     static showcase_pools_t need, next;
@@ -567,6 +573,10 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     int resized = host.width != width || host.height != height;
     int recreate = showcase_native_pools_next(&next, &host.pools, &need, 0) || geometry_changed;
     if (recreate || resized) {
+        if (!rmgui_showcase_presenter_covers((rmgui_rect_t){0, 0, width, height})) {
+            rmgui_showcase_presenter_record_whole();
+            return rmgui_showcase_gpu_present(0, 0, width, height, dt);
+        }
         if (geometry_changed && showcase_native_pools_cover(&host.pools, &need)) next = host.pools;
         if (recreate && showcase_pools_bytes(&next) > SHOWCASE_POOL_BUDGET_BYTES)
             return fail("Native GPU frame exceeds presenter texture budget");
@@ -650,6 +660,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
             sg_commit(); return fail("GPU consume refused recorded frame");
         }
         host.output_valid = retained; host.refused = 0;
+        rmgui_showcase_presenter_retained(retained);
         ++host.frames;
         if (retained) ++host.frame_draws;
         rmgui_native_stats_t stats = rmgui_native_stats(host.native);

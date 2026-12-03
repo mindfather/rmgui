@@ -996,7 +996,7 @@ async function newCapabilityGate(page) {
  * policy and the refusal table live in native_showcase.cjs. */
 async function nativeGate(origin) {
   const policy=require('./native_showcase.cjs');
-  policy.checkRegistry(fs.readFileSync(path.join(__dirname,'..','rmgui','gpu','native_registry.c'),'utf8'));
+  policy.checkRegistry(fs.readFileSync(path.join(__dirname,'..','rmgui','gpu','native','native_registry.c'),'utf8'));
   const cpuBrowser=new Browser([],'cpu'),nativeBrowser=new Browser([],'native');
   const cpu=await cpuBrowser.page(origin+'/index.html'),nat=await nativeBrowser.page(origin+'/gpu.html');
   const each=async fn=>{for(const page of [cpu,nat])await fn(page);};

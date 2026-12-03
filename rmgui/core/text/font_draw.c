@@ -1145,6 +1145,32 @@ void rmgui_font_draw_with_metrics(rmgui_font_t *font,
                                    text, length, font_px, color);
 }
 
+/* The stream resource of glyph `index` at font_px, captured on first use;
+ * UINT32_MAX, refused, when its coverage cannot be made. */
+static uint32_t prepare_glyph(font_state_t *state, rmgui_target_t *target, uint16_t index,
+                              int font_px)
+{
+    uint32_t id = recorded_glyph(state, target, index, font_px);
+    if (id != UINT32_MAX)
+        return id;
+    const cached_glyph_t *g = glyph_get(state, index, font_px);
+    if (g == NULL) {
+        rmgui_target_refuse(target, "glyph preparation raster failure");
+        return UINT32_MAX;
+    }
+    const unsigned char *coverage = g->standalone;
+    int stride = g->width;
+    if (g->width != 0 && g->height != 0 && coverage == NULL) {
+        coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
+        stride = PAGE_W;
+    }
+    id = rmgui__target_glyph_capture(target, state->generation, index, font_px,
+        coverage, g->width, g->height, stride, g->xoff, g->yoff);
+    if (id != UINT32_MAX)
+        ((cached_glyph_t *)g)->record = id;
+    return id;
+}
+
 int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
                           const char *text, size_t length, int font_px)
 {
@@ -1181,32 +1207,36 @@ int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, &state->face, text, 0, length, scale);
-    const rmgui_font_advances_t *advances = advances_fill(state, font_px, scale);
+    rmgui_font_advances_t *advances = advances_fill(state, font_px, scale);
     shaper.advances = advances != NULL ? advances->px : NULL;
+    /* Printable ASCII followed by printable ASCII or the end draws as its
+     * slot's glyph (ascii_to()), so it is prepared without shaping; the
+     * size's slot ids skip glyphs this stream already holds. */
+    size_t i = 0;
+    for (; state->image == NULL && i < length; ++i) {
+        unsigned slot = (unsigned char)text[i] - 0x20u;
+        if (slot > 0x7eu - 0x20u ||
+            (i + 1 < length && (unsigned char)text[i + 1] - 0x20u > 0x7eu - 0x20u))
+            break;
+        uint16_t index = state->face.slots[slot].glyph;
+        if (advances != NULL &&
+            rmgui__target_glyph_at(target, state->generation, index, font_px, advances->ids[slot]))
+            continue;
+        uint32_t id = prepare_glyph(state, target, index, font_px);
+        if (id == UINT32_MAX)
+            return -1;
+        if (advances != NULL)
+            advances->ids[slot] = id;
+    }
+    shaper.offset = i;
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;
         uint16_t index = step.slot >= RMGUI_FONT_GLYPH_TOKEN
             ? (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN)
             : state->face.slots[step.slot].glyph;
-        if (recorded_glyph(state, target, index, font_px) != UINT32_MAX)
-            continue;
-        const cached_glyph_t *g = glyph_get(state, index, font_px);
-        if (g == NULL) {
-            rmgui_target_refuse(target, "glyph preparation raster failure");
+        if (prepare_glyph(state, target, index, font_px) == UINT32_MAX)
             return -1;
-        }
-        const unsigned char *coverage = g->standalone;
-        int stride = g->width;
-        if (g->width != 0 && g->height != 0 && coverage == NULL) {
-            coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
-            stride = PAGE_W;
-        }
-        uint32_t id = rmgui__target_glyph_capture(target, state->generation, index, font_px,
-            coverage, g->width, g->height, stride, g->xoff, g->yoff);
-        if (id == UINT32_MAX)
-            return -1;
-        ((cached_glyph_t *)g)->record = id;
     }
     return 0;
 }

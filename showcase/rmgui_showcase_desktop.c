@@ -281,6 +281,41 @@ static void wallpaper_scale_clip(rmgui_fb_t *destination, const rmgui_fb_t *sour
     }
 }
 
+/* The wallpaper scaled to the desktop, kept while the wallpaper's stamp, the
+ * desktop size and the opacity choice stand; CPU paints copy from it. */
+static struct {
+    rmgui_fb_t fb;
+    rmgui_source_stamp_t stamp;
+    int opaque;
+} wall_scaled;
+
+static const rmgui_fb_t *wallpaper_scaled(const rmgui_fb_t *wall, rmgui_rect_t desktop, int opaque)
+{
+    const rmgui_source_stamp_t *stamp = shell_frame.art->wallpaper_stamp;
+    if (wall_scaled.fb.pixels && wall_scaled.fb.width == desktop.w &&
+        wall_scaled.fb.height == desktop.h && wall_scaled.opaque == opaque &&
+        wall_scaled.stamp.identity == stamp->identity &&
+        wall_scaled.stamp.generation == stamp->generation)
+        return &wall_scaled.fb;
+    rmgui_fb_free(&wall_scaled.fb);
+    if (rmgui_fb_alloc(&wall_scaled.fb, desktop.w, desktop.h) != 0) return NULL;
+    rmgui_rect_t all = {0, 0, desktop.w, desktop.h};
+    wallpaper_scale_clip(&wall_scaled.fb, wall, all, all, opaque);
+    wall_scaled.stamp = *stamp;
+    wall_scaled.opaque = opaque;
+    return &wall_scaled.fb;
+}
+
+/* wallpaper_scale_clip of wall over desktop within clip, from the cache. */
+static void wallpaper_copy(rmgui_fb_t *fb, const rmgui_fb_t *wall, rmgui_rect_t desktop,
+                           rmgui_rect_t clip, int opaque)
+{
+    const rmgui_fb_t *scaled = wallpaper_scaled(wall, desktop, opaque);
+    if (scaled == NULL) wallpaper_scale_clip(fb, wall, desktop, clip, opaque);
+    else rmgui_fb_blit_filtered(fb, scaled, (rmgui_rect_t){0, 0, desktop.w, desktop.h},
+        desktop, clip);
+}
+
 void desktop_wallpaper_scale(rmgui_fb_t *destination, const rmgui_fb_t *source,
                              rmgui_rect_t bounds, rmgui_rect_t clip)
 {
@@ -330,6 +365,7 @@ void desktop_reset(void)
     free(damage_saved);
     damage_saved = NULL;
     damage_capacity = 0;
+    rmgui_fb_free(&wall_scaled.fb);
 }
 
 static void shell_snapshot(void)
@@ -1386,6 +1422,11 @@ rmgui_rect_t desktop_damage_begin(rmgui_rect_t rect)
             g.fb.pixels + ((size_t)(work.y + y) * (size_t)g.fb.width + (size_t)work.x) * 4,
             (size_t)work.w * 4);
     return work;
+}
+
+rmgui_rect_t desktop_damage_work(rmgui_rect_t rect)
+{
+    return glass_damage(rect, 1);
 }
 
 void desktop_damage_end(rmgui_rect_t rect, rmgui_rect_t work)
@@ -2496,12 +2537,12 @@ static void wallpaper_uncovered(rmgui_fb_t *fb, const rmgui_fb_t *wall,
                 wallpaper_uncovered(fb, wall, desktop, strips[part], id);
         return;
     }
-    wallpaper_scale_clip(fb, wall, desktop, clip, 1);
+    wallpaper_copy(fb, wall, desktop, clip, 1);
 }
 
 static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
-    const rmgui_fb_t *wall = shell_frame.art->wallpaper;
+    const rmgui_fb_t *wall = shell_frame.art->wallpaper, *scaled;
     const sk_material_palette_t *p = &shell_frame.skin->palette;
     rmgui_rect_t desktop = shell_frame.desktop;
     int tiger = showcase_chrome_active() == SHOWCASE_CHROME_TIGER;
@@ -2517,7 +2558,11 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
         return;
     if (target->kind == RMGUI_TARGET_CPU && opaque) {
         wallpaper_uncovered(target->destination.cpu, wall, desktop, clip, 0);
-    } else if (tiger)
+    } else if (tiger && target->kind == RMGUI_TARGET_CPU &&
+               (scaled = wallpaper_scaled(wall, desktop, 0)) != NULL)
+        showcase_rmgui_fb_blit_filtered(target, 0, scaled,
+            (rmgui_rect_t){0, 0, scaled->width, scaled->height}, desktop, clip);
+    else if (tiger)
         showcase_rmgui_fb_blit_filtered(target, 0, wall,
             (rmgui_rect_t){0, 0, wall->width, wall->height}, desktop, clip);
     else

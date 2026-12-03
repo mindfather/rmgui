@@ -989,6 +989,15 @@ void rmgui_showcase_text(const char *utf8);
  * The CPU framebuffer and pixel observers retain the last CPU paint, not GPU
  * readback; the presenter owns the recorded frame's actual output pixels. */
 void rmgui_showcase_record_presenter(rmgui_draw_stream_t *stream);
+/* The presenter keeps its last output (nonzero) or not; while it does, a
+ * frame records only its damage, which the presenter composites over that
+ * output. Recording a new stream, or a refusal, clears it. */
+void rmgui_showcase_presenter_retained(int retained);
+/* 1 when the presenter stream repaints `damage`: it was recorded whole, or
+ * for a damage holding it. Otherwise rmgui_showcase_presenter_record_whole()
+ * re-records the arranged frame whole. */
+int rmgui_showcase_presenter_covers(rmgui_rect_t damage);
+void rmgui_showcase_presenter_record_whole(void);
 
 /* Explicit glyph planning walks the arranged full frame without painting.
  * Caller owns bounded stream storage; planning may populate font caches. */

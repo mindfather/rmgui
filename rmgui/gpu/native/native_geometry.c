@@ -29,12 +29,16 @@ static rmgui__native_run_key_t geometry_key(const rmgui__native_context_t *c)
         .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
 }
 
+/* Exact on the finite, never negative-zero bounds below, without libm. */
+static double lesser(double a,double b) { return a<b ? a : b; }
+static double greater(double a,double b) { return a>b ? a : b; }
+
 static void clip_box(const rmgui__native_context_t *c,float clip[4])
 {
     const rmgui_rect_t r=c->command->clip;
-    clip[0]=(float)fmax(r.x,0); clip[1]=(float)fmax(r.y,0);
-    clip[2]=(float)fmin((double)r.x+r.w,c->width);
-    clip[3]=(float)fmin((double)r.y+r.h,c->height);
+    clip[0]=(float)greater(r.x,0); clip[1]=(float)greater(r.y,0);
+    clip[2]=(float)lesser((double)r.x+r.w,c->width);
+    clip[3]=(float)lesser((double)r.y+r.h,c->height);
 }
 
 static rmgui_native_result_t instance(rmgui__native_context_t *c,
@@ -42,25 +46,27 @@ static rmgui_native_result_t instance(rmgui__native_context_t *c,
 {
     clip_box(c,value->clip);
     if (!color.a || box[2]<=box[0] || box[3]<=box[1] ||
-        fmin(box[2],value->clip[2])<=fmax(box[0],value->clip[0]) ||
-        fmin(box[3],value->clip[3])<=fmax(box[1],value->clip[1])) return RMGUI_NATIVE_OK;
+        lesser(box[2],value->clip[2])<=greater(box[0],value->clip[0]) ||
+        lesser(box[3],value->clip[3])<=greater(box[1],value->clip[1])) return RMGUI_NATIVE_OK;
     for (unsigned i=0;i<4;++i)
         if (fabs(box[i])>8388608.0) return RMGUI_NATIVE_REFUSED;
-    value->rect[0]=(float)fmax(box[0],value->clip[0]);
-    value->rect[1]=(float)fmax(box[1],value->clip[1]);
-    value->rect[2]=(float)(fmin(box[2],value->clip[2])-value->rect[0]);
-    value->rect[3]=(float)(fmin(box[3],value->clip[3])-value->rect[1]);
-    value->uv[0]-=value->rect[0]; value->uv[1]-=value->rect[1];
-    if (value->flags==GEOMETRY_TRIANGLE) {
-        value->uv[2]-=value->rect[0]; value->uv[3]-=value->rect[1];
-        value->p0[0]-=value->rect[0]; value->p0[1]-=value->rect[1];
-    }
-    value->tint=color_bits(color);
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *out=NULL;
     rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&out);
     if (result!=RMGUI_NATIVE_OK) return result;
-    if (out) *out=*value;
+    if (out) {
+        value->rect[0]=(float)greater(box[0],value->clip[0]);
+        value->rect[1]=(float)greater(box[1],value->clip[1]);
+        value->rect[2]=(float)(lesser(box[2],value->clip[2])-value->rect[0]);
+        value->rect[3]=(float)(lesser(box[3],value->clip[3])-value->rect[1]);
+        value->uv[0]-=value->rect[0]; value->uv[1]-=value->rect[1];
+        if (value->flags==GEOMETRY_TRIANGLE) {
+            value->uv[2]-=value->rect[0]; value->uv[3]-=value->rect[1];
+            value->p0[0]-=value->rect[0]; value->p0[1]-=value->rect[1];
+        }
+        value->tint=color_bits(color);
+        *out=*value;
+    }
     rmgui__native_run_key_t key=geometry_key(c);
     if (c->command->op==RMGUI_CMD_LINE) key.blend=RMGUI_NATIVE_BLEND_OVER;
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
@@ -252,14 +258,16 @@ static rmgui_native_result_t geometry(rmgui__native_context_t *c)
         v.p0[1]=(cmd->flags>>1)&1;
         if (radius<=0 || (x==tx && y==ty && v.p0[1]==0)) return RMGUI_NATIVE_OK;
         v.flags=GEOMETRY_LINE; v.p0[0]=(float)radius;
-        double length=hypot(tx-x,ty-y);
-        double dx=length>0 ? (tx-x)/length : 0,dy=length>0 ? (ty-y)/length : 0;
-        double t=fmax(0,fmin(length,((double)c->width*0.5-x)*dx+((double)c->height*0.5-y)*dy));
-        v.uv[0]=(float)(x+t*dx); v.uv[1]=(float)(y+t*dy);
-        v.uv[2]=(float)dx; v.uv[3]=(float)dy;
-        v.p1[1]=(float)-t; v.p1[2]=(float)(length-t);
-        box[0]=fmin(x,tx)-radius-1; box[1]=fmin(y,ty)-radius-1;
-        box[2]=fmax(x,tx)+radius+1; box[3]=fmax(y,ty)+radius+1;
+        if (!c->writer->counting) { /* counting writes no instance */
+            double length=hypot(tx-x,ty-y);
+            double dx=length>0 ? (tx-x)/length : 0,dy=length>0 ? (ty-y)/length : 0;
+            double t=fmax(0,fmin(length,((double)c->width*0.5-x)*dx+((double)c->height*0.5-y)*dy));
+            v.uv[0]=(float)(x+t*dx); v.uv[1]=(float)(y+t*dy);
+            v.uv[2]=(float)dx; v.uv[3]=(float)dy;
+            v.p1[1]=(float)-t; v.p1[2]=(float)(length-t);
+        }
+        box[0]=lesser(x,tx)-radius-1; box[1]=lesser(y,ty)-radius-1;
+        box[2]=greater(x,tx)+radius+1; box[3]=greater(y,ty)+radius+1;
         break;
     }
     case RMGUI_CMD_STROKE_ROUNDED: case RMGUI_CMD_GLOW_ROUNDED: {

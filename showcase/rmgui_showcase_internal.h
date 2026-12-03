@@ -1034,6 +1034,8 @@ int desktop_period_active(void);
 int desktop_clip_safe(size_t index);
 /* Glass damage includes forward dependencies; CPU repaint borrows a saved halo. */
 rmgui_rect_t desktop_damage_clip(rmgui_rect_t rect);
+/* The region a repaint of rect paints: rect with the glass halo it reads. */
+rmgui_rect_t desktop_damage_work(rmgui_rect_t rect);
 rmgui_rect_t desktop_damage_begin(rmgui_rect_t rect);
 void desktop_damage_end(rmgui_rect_t rect, rmgui_rect_t work);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
@@ -1499,6 +1501,10 @@ void paint_pattern(void);
 /* Record the arranged full frame without sealing or committing. Requires a
  * ready host and an open record target matching its framebuffer dimensions. */
 void showcase_target_record(rmgui_target_t *target);
+/* showcase_target_record() and rmgui_showcase_target_prepare() of only the
+ * nodes a repaint of `damage` paints, clipped to it. */
+void showcase_target_record_region(rmgui_target_t *target, rmgui_rect_t damage);
+int showcase_target_prepare_region(rmgui_target_t *target, rmgui_rect_t damage);
 /* Seal/submit a matching recorded frame; commit host generation/damage only
  * after successful replay. Failed streams release resources without painting. */
 int showcase_target_submit(rmgui_target_t *target, void *scratch, size_t capacity);

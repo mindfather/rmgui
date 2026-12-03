@@ -35,6 +35,13 @@ static int inventory(showcase_native_capacity_t *c, const rmgui_draw_stream_t *s
             c->vertices += (size_t)args.count * 2;
             c->indices += (size_t)args.count * 9;
         }
+        /* One instance per placement: a run is one command for many glyphs. */
+        if (op == RMGUI_CMD_GLYPH_RUN) {
+            rmgui_target_array_args_t args;
+            memcpy(&args, command->data, sizeof args);
+            if (args.count < 0 || args.count > 65536) return 0;
+            c->instances += (size_t)args.count;
+        }
     }
     c->passes += s->resource_count * 4;
     c->dependencies += s->resource_count * 4;

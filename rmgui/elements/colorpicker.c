@@ -403,19 +403,22 @@ static void outline(rmgui_target_t *t, rmgui_rect_t r, rmgui_rect_t clip, rmgui_
         if (r.w > 1) fill(t,(rmgui_rect_t){r.x+r.w-1,r.y+1,1,r.h-2},clip,c);
     }
 }
+/* One fill per visible checker cell; each pixel is covered once, as by rows. */
 static void checker(rmgui_target_t *t, rmgui_rect_t r, rmgui_rect_t clip, picker_style s)
 {
     rmgui_rect_t visible = rmgui_rect_intersect(r, clip);
-    int x, y;
-    for (y = visible.y; (int64_t)y < (int64_t)visible.y + visible.h; ++y) {
-        int row = (y-r.y)/s.checker;
-        for (x = visible.x; (int64_t)x < (int64_t)visible.x + visible.w;) {
-            int64_t next = (int64_t)r.x + (((int64_t)x-r.x)/s.checker+1)*s.checker;
-            int64_t end = (int64_t)visible.x+visible.w;
-            if (next > end) next = end;
-            fill(t,(rmgui_rect_t){x,y,(int)(next-x),1},clip,
-                s.colors[3 + ((row + (x-r.x)/s.checker) & 1)]);
-            x = (int)next;
+    int64_t right = (int64_t)visible.x + visible.w, bottom = (int64_t)visible.y + visible.h;
+    int64_t x, y, x1, y1, row, column;
+    for (y = visible.y; y < bottom; y = y1) {
+        row = (y - r.y) / s.checker;
+        y1 = (int64_t)r.y + (row + 1) * s.checker;
+        if (y1 > bottom) y1 = bottom;
+        for (x = visible.x; x < right; x = x1) {
+            column = (x - r.x) / s.checker;
+            x1 = (int64_t)r.x + (column + 1) * s.checker;
+            if (x1 > right) x1 = right;
+            fill(t, (rmgui_rect_t){(int)x, (int)y, (int)(x1 - x), (int)(y1 - y)}, clip,
+                 s.colors[3 + ((row + column) & 1)]);
         }
     }
 }

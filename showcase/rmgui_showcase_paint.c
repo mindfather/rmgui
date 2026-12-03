@@ -1290,6 +1290,11 @@ static void damage_settle(const rmgui_layout_snapshot_t *s)
 }
 
 static rmgui_draw_stream_t *presenter_stream;
+/* The presenter keeps its last output (rmgui_showcase_presenter_retained),
+ * and the region the current stream repaints: the sheet, or one frame's
+ * damage over that output. */
+static int presenter_retained;
+static rmgui_rect_t presenter_region;
 
 void showcase_retire_sources(void)
 {
@@ -1302,17 +1307,37 @@ void rmgui_showcase_record_presenter(rmgui_draw_stream_t *stream)
     if (presenter_stream != NULL)
         rmgui_target_discard(presenter_stream);
     presenter_stream = stream;
+    presenter_retained = 0;
     damage_full();
 }
 
-static void record_presenter_frame(void)
+void rmgui_showcase_presenter_retained(int retained)
+{
+    presenter_retained = retained != 0;
+}
+
+int rmgui_showcase_presenter_covers(rmgui_rect_t damage)
+{
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    return rect_inside(sheet, presenter_region) ||
+           (damage.w > 0 && damage.h > 0 && rect_inside(damage, presenter_region));
+}
+
+static void record_presenter_frame(rmgui_rect_t region)
 {
     rmgui_target_t target;
     rmgui_target_discard(presenter_stream);
     target = rmgui_target_record(presenter_stream, g.fb.width, g.fb.height);
-    if (rmgui_showcase_target_prepare(&target) == 0)
-        showcase_target_record(&target);
+    presenter_region = region;
+    if (showcase_target_prepare_region(&target, region) == 0)
+        showcase_target_record_region(&target, region);
     (void)rmgui_target_finish(presenter_stream);
+}
+
+void rmgui_showcase_presenter_record_whole(void)
+{
+    if (presenter_stream != NULL)
+        record_presenter_frame((rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
 }
 
 void paint_whole(const rmgui_style_snapshot_t *style)
@@ -1324,7 +1349,7 @@ void paint_whole(const rmgui_style_snapshot_t *style)
     rmgui_rect_t anim;
 
     if (presenter_stream != NULL)
-        record_presenter_frame();
+        record_presenter_frame((rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     else
         paint_nodes(target, prepare, style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     anim_frame_done();
@@ -1358,9 +1383,22 @@ void paint_frame(const rmgui_style_snapshot_t *style)
         return;
     }
     if (presenter_stream != NULL) {
-        record_presenter_frame();
+        /* A retaining presenter composites this frame's damage over its last
+         * output, so only the damage is recorded: its repaint region, with
+         * the glass halo it reads, as the CPU path repaints it. Earlier
+         * unpresented damage, taskbar meshes or animation leaving the damage
+         * need the whole sheet. */
+        int partial = !whole && presenter_retained && rect_empty_of(g.presented) &&
+            rmgui_showcase_mesh_item_count() == 0;
+        record_presenter_frame(partial ? damage : sheet);
         anim_frame_done();
-        (void)anim_damage_take(&anim);
+        int taken = anim_damage_take(&anim);
+        if (partial && (taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
+                        !anim_damage_whole(damage))) {
+            record_presenter_frame(sheet);
+            anim_frame_done();
+            (void)anim_damage_take(&anim);
+        }
         ++g.paint_generation;
         damage_settle(snapshot);
         g.frame_damage = whole ? sheet : damage;
@@ -1436,7 +1474,15 @@ void paint_pattern(void)
                     (rmgui_color_t){255, 255, 255, 255});
 }
 
-int rmgui_showcase_target_prepare(rmgui_target_t *target)
+/* The region a record of `damage` repaints: the sheet, or the damage with
+ * the glass halo its repaint reads (desktop_damage_work). */
+static rmgui_rect_t record_work(rmgui_rect_t damage)
+{
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    return rect_inside(sheet, damage) ? sheet : desktop_damage_work(damage);
+}
+
+int showcase_target_prepare_region(rmgui_target_t *target, rmgui_rect_t damage)
 {
     rmgui_rect_t saved;
     if (!g.ready || target == NULL || target->kind != RMGUI_TARGET_RECORD ||
@@ -1444,12 +1490,17 @@ int rmgui_showcase_target_prepare(rmgui_target_t *target)
         return -1;
     show_scope_reset(target);
     saved = g.paint_damage;
-    paint_nodes(target, 1, &g.style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    paint_nodes(target, 1, &g.style, record_work(damage));
     g.paint_damage = saved;
     return target->destination.record->status == RMGUI_TARGET_OK ? 0 : -1;
 }
 
-void showcase_target_record(rmgui_target_t *target)
+int rmgui_showcase_target_prepare(rmgui_target_t *target)
+{
+    return showcase_target_prepare_region(target, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+}
+
+void showcase_target_record_region(rmgui_target_t *target, rmgui_rect_t damage)
 {
     rmgui_rect_t saved = g.paint_damage;
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
@@ -1457,9 +1508,14 @@ void showcase_target_record(rmgui_target_t *target)
     if (snapshot != NULL)
         (void)damage_read(snapshot, &pending);
     rmgui__skin_stamp_lookup_t previous = rmgui__skin_stamp_scope(skins_record_stamp);
-    paint_nodes(target, 0, &g.style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    paint_nodes(target, 0, &g.style, record_work(damage));
     (void)rmgui__skin_stamp_scope(previous);
     g.paint_damage = saved;
+}
+
+void showcase_target_record(rmgui_target_t *target)
+{
+    showcase_target_record_region(target, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
 }
 
 int showcase_target_submit(rmgui_target_t *target, void *scratch, size_t capacity)

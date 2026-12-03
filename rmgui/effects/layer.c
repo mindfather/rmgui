@@ -156,15 +156,23 @@ static int is_translation(const affine_t *m)
 static box_t affine_box(const affine_t *m)
 {
     int64_t min_x = INT64_MAX, min_y = INT64_MAX, max_x = INT64_MIN, max_y = INT64_MIN;
+    /* A corner's source x depends on its column alone and y on its row, so
+     * the four corners share two of each rotated term. */
+    int64_t cx[2], sx[2], sy[2], cy[2];
+    for (int side = 0; side < 2; ++side) {
+        int64_t qx = (int64_t)(side ? m->w + 1 : -1) * Q16_ONE - m->cs_x;
+        int64_t qy = (int64_t)(side ? m->h + 1 : -1) * Q16_ONE - m->cs_y;
+        int64_t ux = floor_div(qx * m->scale_x_q16, Q16_ONE);
+        int64_t uy = floor_div(qy * m->scale_y_q16, Q16_ONE);
+        cx[side] = floor_div(m->cos_q16 * ux, Q16_ONE);
+        sx[side] = floor_div(m->sin_q16 * ux, Q16_ONE);
+        sy[side] = floor_div(m->sin_q16 * uy, Q16_ONE);
+        cy[side] = floor_div(m->cos_q16 * uy, Q16_ONE);
+    }
     for (int corner = 0; corner < 4; ++corner) {
-        int64_t qx = (int64_t)((corner & 1) ? m->w + 1 : -1) * Q16_ONE - m->cs_x;
-        int64_t qy = (int64_t)((corner & 2) ? m->h + 1 : -1) * Q16_ONE - m->cs_y;
-        int64_t sx = floor_div(qx * m->scale_x_q16, Q16_ONE);
-        int64_t sy = floor_div(qy * m->scale_y_q16, Q16_ONE);
-        int64_t px = m->cd_x + floor_div(m->cos_q16 * sx, Q16_ONE) -
-                     floor_div(m->sin_q16 * sy, Q16_ONE);
-        int64_t py = m->cd_y + floor_div(m->sin_q16 * sx, Q16_ONE) +
-                     floor_div(m->cos_q16 * sy, Q16_ONE);
+        int column = corner & 1, row = (corner >> 1) & 1;
+        int64_t px = m->cd_x + cx[column] - sy[row];
+        int64_t py = m->cd_y + sx[column] + cy[row];
         min_x = px < min_x ? px : min_x;
         max_x = px > max_x ? px : max_x;
         min_y = py < min_y ? py : min_y;
@@ -1014,14 +1022,6 @@ static ink_t shadow_ink(const rmgui_layer_shadow_t *s, uint8_t opacity)
     return ink;
 }
 
-/* shape_mask()'s value at the pixel whose doubled offsets are (qx, qy). */
-static uint8_t mask_value(const halo_t *halo, int64_t qx, int64_t qy)
-{
-    if (qx > 0 && qy > 0)
-        return halo_at(halo, isqrt_floor((qx * qx + qy * qy) * 16384));
-    return halo_at(halo, (qx > qy ? qx : qy) * 128);
-}
-
 /* |2p + 1 - m| - extent: shape_mask()'s doubled offset of pixel p. */
 static int64_t mask_offset(int64_t p, int64_t m, int64_t extent)
 {
@@ -1029,12 +1029,33 @@ static int64_t mask_offset(int64_t p, int64_t m, int64_t extent)
     return (d < 0 ? -d : d) - extent;
 }
 
+/* floor(sqrt(value)) for 0 <= value < 2^50, given that it lies within 256
+ * of near. */
+static int64_t isqrt_near(int64_t value, int64_t near)
+{
+    if (near * near > value)
+        return isqrt_below(value, near);
+    int64_t root = near;
+    for (int64_t step = 256; step != 0; step >>= 1) {
+        int64_t t = root + step;
+        if (t * t <= value)
+            root = t;
+    }
+    return root;
+}
+
+/* The columns mask_window() tables at a time. */
+#define MASK_WINDOW_CHUNK 64
+
 /*
  * Makes the region [0, bw) x [0, bh) of `mask` hold the pixels [ox, ox +
  * bw) x [oy, oy + bh) of the mask refresh_mask() makes for (w, h, s), and 0
- * where they lie outside its region: the same rounded fill, and each
- * falloff pixel from mask_value(), which is what shape_mask() computes by
- * mirroring and root stepping.
+ * where they lie outside its region: the same rounded fill and falloff
+ * pixels, the latter as shape_mask() defines them from each pixel's doubled
+ * offsets (qx, qy). Off the corners a pixel is halo_at() of the larger
+ * offset, which, halo_at() falling with distance, is the smaller of the two
+ * offsets' values: one per column and one per row. In a corner the root
+ * moves by at most 256 per column, as in shape_mask().
  */
 static void mask_window(rmgui_fb_t *mask, int w, int h, const rmgui_layer_shadow_t *s, int ox,
                         int oy, int bw, int bh)
@@ -1059,19 +1080,77 @@ static void mask_window(rmgui_fb_t *mask, int w, int h, const rmgui_layer_shadow
         return;
     int x0 = ox < 0 ? -ox : 0, y0 = oy < 0 ? -oy : 0;
     int x1 = mw - ox < bw ? mw - ox : bw, y1 = mh - oy < bh ? mh - oy : bh;
-    for (int y = y0; y < y1; ++y) {
-        uint8_t *line = mask->pixels + (size_t)y * stride;
-        int bottom = 2 * ((int64_t)oy + y) + 1 >= mh;
-        int64_t qy = mask_offset((int64_t)oy + y, mh, h);
-        for (int x = x0; x < x1; ++x) {
+    int corners = uniform ? 1 : 4;
+    /* A corner's root: 0 from s_zero up, 255 below s_full (shape_mask()). */
+    int64_t s_zero[4], s_full[4];
+    for (int corner = 0; corner < corners; ++corner) {
+        int64_t zero_root = halos[corner].zero_q8 + halos[corner].r_q8;
+        int64_t full_root = halos[corner].full_q8 + halos[corner].r_q8;
+        s_zero[corner] = zero_root * zero_root;
+        s_full[corner] = full_root >= 0 ? (full_root + 1) * (full_root + 1) : 0;
+    }
+    for (int c0 = x0; c0 < x1; c0 += MASK_WINDOW_CHUNK) {
+        int c1 = x1 - c0 < MASK_WINDOW_CHUNK ? x1 : c0 + MASK_WINDOW_CHUNK;
+        /* Per column of the chunk, for the corner on its side of the top
+         * half [0] and of the bottom half [1]: the doubled offset qx and
+         * halo_at() of it. */
+        int64_t qx[2][MASK_WINDOW_CHUNK];
+        uint8_t column[2][MASK_WINDOW_CHUNK], side[MASK_WINDOW_CHUNK];
+        for (int x = c0; x < c1; ++x) {
             int right = 2 * ((int64_t)ox + x) + 1 >= mw;
-            int corner = uniform ? 0 : bottom ? (right ? 2 : 3) : right;
-            int r = radii[corner];
-            put_mask(line + (size_t)x * 4u,
-                     mask_value(&halos[corner],
-                        mask_offset((int64_t)ox + x, mw, w - 2 * (int64_t)r),
-                        qy + 2 * (int64_t)r),
-                     hollow);
+            int64_t base = mask_offset((int64_t)ox + x, mw, w);
+            side[x - c0] = (uint8_t)right;
+            for (int half = 0; half < 2; ++half) {
+                int corner = uniform ? 0 : half ? (right ? 2 : 3) : right;
+                qx[half][x - c0] = base + 2 * (int64_t)radii[corner];
+                column[half][x - c0] = halo_at(&halos[corner], qx[half][x - c0] * 128);
+            }
+        }
+        for (int y = y0; y < y1; ++y) {
+            uint8_t *line = mask->pixels + (size_t)y * stride;
+            int half = 2 * ((int64_t)oy + y) + 1 >= mh;
+            int64_t base = mask_offset((int64_t)oy + y, mh, h);
+            /* Per side: the corner, the doubled offset qy and halo_at() of it. */
+            int corner[2];
+            int64_t qy[2];
+            uint8_t row[2];
+            for (int right = 0; right < 2; ++right) {
+                corner[right] = uniform ? 0 : half ? (right ? 2 : 3) : right;
+                qy[right] = base + 2 * (int64_t)radii[corner[right]];
+                row[right] = halo_at(&halos[corner[right]], qy[right] * 128);
+            }
+            const int64_t *qxs = qx[half];
+            const uint8_t *columns = column[half];
+            int64_t root = -1;
+            int last = -1;
+            for (int x = c0; x < c1; ++x) {
+                int right = side[x - c0], k = corner[right];
+                int64_t a = qxs[x - c0], b = qy[right];
+                uint8_t v;
+                if (right != last) {
+                    root = -1;
+                    last = right;
+                }
+                if (a > 0 && b > 0) {
+                    int64_t sq = (a * a + b * b) * 16384;
+                    if (sq >= s_zero[k] || sq < s_full[k]) {
+                        v = sq >= s_zero[k] ? 0 : 255;
+                        root = -1;
+                    } else {
+                        root = root < 0 ? isqrt_floor(sq) : isqrt_near(sq, root);
+                        v = halo_at(&halos[k], root);
+                    }
+                } else {
+                    root = -1;
+                    v = a > b ? columns[x - c0] : row[right];
+                }
+                if (hollow) {
+                    put_mask(line + (size_t)x * 4u, v, 1);
+                } else {
+                    uint32_t word = v * 0x01010101u;
+                    memcpy(line + (size_t)x * 4u, &word, sizeof word);
+                }
+            }
         }
     }
 }
@@ -1091,6 +1170,38 @@ static int mask_casts(const rmgui_layer_t *layer, int w, int h, const rmgui_laye
     if (layer->mask.pixels == NULL || !region_valid(w, h, s->blur_px))
         return 0;
     return mask_holds(layer, w, h, s) || (layer->mask.width >= 2 && layer->mask.height >= 2);
+}
+
+/* The smallest row y in [p->box.y0, p->box.y1) whose sample v in
+ * pass_row() is at least `bound`, or p->box.y1. Precondition: v does not
+ * vary along a row (dv_dx == 0) and does not fall with y (dv_dy > 0). */
+static int64_t first_row(const pass_t *p, int64_t bound)
+{
+    const affine_t *m = p->m;
+    int64_t lo = p->box.y0, hi = p->box.y1;
+    while (lo < hi) {
+        int64_t y = lo + (hi - lo) / 2;
+        int64_t v = m->cs_y + floor_div(m->dv_dy * (y * Q16_ONE + Q16_HALF - m->cd_y), Q16_ONE);
+        if (v >= bound) hi = y;
+        else lo = y + 1;
+    }
+    return lo;
+}
+
+/*
+ * Narrows an interior_only pass's box to the rows whose v pass_row()
+ * admits, margin <= v < h - margin, when v does not vary along a row and
+ * rises with y: those rows are then one run, and the others sample nothing.
+ */
+static void pass_narrow_rows(pass_t *p)
+{
+    const affine_t *m = p->m;
+    if (!p->interior_only || m->dv_dx != 0 || m->dv_dy <= 0 || box_empty(p->box))
+        return;
+    int64_t margin = p->filter == RMGUI_LAYER_FILTER_BILINEAR ? Q16_HALF : 0;
+    int64_t y0 = first_row(p, margin), y1 = first_row(p, (int64_t)m->h * Q16_ONE - margin);
+    p->box.y0 = y0;
+    p->box.y1 = y1 > y0 ? y1 : y0;
 }
 
 /*
@@ -1129,6 +1240,7 @@ static void composite_shadow_tiled(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_
             tile.h = (keys_y - ky < step_y ? keys_y - ky : step_y) + apron;
             tile.cs_x -= (int64_t)(kx - apron) * Q16_ONE;
             tile.cs_y -= (int64_t)(ky - apron) * Q16_ONE;
+            pass_narrow_rows(&p);
             if (!pass_samples(&p))
                 continue;
             mask_window(&layer->mask, element->w, element->h, s, kx - apron, ky - apron, tile.w,

@@ -30,6 +30,11 @@ static exhibit_slot_t slots[EXHIBIT_SLOTS];
 static uint16_t order[EXHIBIT_SLOTS];
 static int recorded;
 static int dropped;
+/* Identifiers are literals and static name tables, whose text never changes
+ * at an address, passed again every frame: a direct-mapped cache of their
+ * addresses skips hashing and comparing the text. */
+#define EXHIBIT_RECENT 512u
+static struct { const char *name; uint16_t index; } recent[EXHIBIT_RECENT];
 
 static uint32_t fnv1a(const char *text)
 {
@@ -44,6 +49,7 @@ static uint32_t fnv1a(const char *text)
 void exhibit_reset(void)
 {
     memset(slots, 0, sizeof slots);
+    memset(recent, 0, sizeof recent);
     recorded = 0;
     dropped = 0;
 }
@@ -53,6 +59,11 @@ const char *exhibit(const char *identifier)
     uint64_t bit = g.ready && g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT
                        ? UINT64_C(1) << (unsigned)g.page
                        : UINT64_C(1) << EXHIBIT_BOOT_BIT;
+    unsigned line = (unsigned)((uintptr_t)identifier >> 3) & (EXHIBIT_RECENT - 1u);
+    if (recent[line].name == identifier) {
+        slots[recent[line].index].pages |= bit;
+        return identifier;
+    }
     uint32_t hash = fnv1a(identifier);
     unsigned probe;
 
@@ -63,12 +74,14 @@ const char *exhibit(const char *identifier)
             slot->name = identifier;
             slot->pages = bit;
             order[recorded++] = (uint16_t)index;
-            return identifier;
-        }
-        if (strcmp(slot->name, identifier) == 0) {
+        } else if (strcmp(slot->name, identifier) == 0) {
             slot->pages |= bit;
-            return identifier;
+        } else {
+            continue;
         }
+        recent[line].name = identifier;
+        recent[line].index = (uint16_t)index;
+        return identifier;
     }
     ++dropped;
     return identifier;

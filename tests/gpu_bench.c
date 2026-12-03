@@ -1174,8 +1174,10 @@ static const rmgui_fb_t *cpu_paint(const bench_scene_t *s)
     }
 }
 
-/* Record one sealed frame. NULL with *refused set on a record-side failure. */
-static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **refused)
+/* Record one sealed frame; a showcase records only the nodes repainting
+ * `region` (the sheet: all). NULL with *refused set on a record-side failure. */
+static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, rmgui_rect_t region,
+                                         const char **refused)
 {
     rmgui_draw_stream_t *st = &big.stream;
     *refused = NULL;
@@ -1205,11 +1207,11 @@ static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **re
         rmgui_target_t t = big_target(s->width, s->height);
         if (mesh_scene(s)) rmgui_showcase_mesh_presenter(1);
         rmgui_rect_t anim;
-        if (rmgui_showcase_target_prepare(&t) != 0) {
+        if (showcase_target_prepare_region(&t, region) != 0) {
             *refused = big.stream.operation ? big.stream.operation : "showcase-target-prepare";
             return NULL;
         }
-        showcase_target_record(&t);
+        showcase_target_record_region(&t, region);
         anim_frame_done();
         (void)anim_damage_take(&anim);
         break;
@@ -1697,7 +1699,14 @@ static rmgui_native_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     if (!verify && !retained_input) scene_step(s);
     const char *refused = NULL;
     show_native_mode(1);
-    rmgui_draw_stream_t *stream = record_frame(s, &refused);
+    /* A retained showcase frame without taskbar meshes, whose damage the
+     * mesh cannot widen, records only that damage over the initial output. */
+    rmgui_rect_t region = {0, 0, s->width, s->height};
+    if (retained_input && s->kind == KIND_SHOWCASE && !mesh_scene(s) &&
+        rmgui_showcase_mesh_item_count() == 0 &&
+        (size_t)retained_input->damage.w * retained_input->damage.h < (size_t)s->width * s->height)
+        region = retained_input->damage;
+    rmgui_draw_stream_t *stream = record_frame(s, region, &refused);
     show_native_mode(0);
     if (!stream) {
         if (count_work) (void)cpu_work_end();
@@ -2046,7 +2055,8 @@ static rmgui_native_result_t native_pool_storage(const bench_scene_t *scene,
     run->verdict_valid = 1;
     const char *refused = NULL;
     show_native_mode(1);
-    rmgui_draw_stream_t *stream = record_frame(scene, &refused);
+    rmgui_draw_stream_t *stream = record_frame(scene,
+        (rmgui_rect_t){0, 0, scene->width, scene->height}, &refused);
     show_native_mode(0);
     if (!stream)
         return native_pool_failure(&budget, RMGUI_NATIVE_REFUSED, "pool-probe",
@@ -2239,7 +2249,7 @@ static int size_capacity(const bench_scene_t *s)
 {
     const char *refused;
     show_native_mode(1);
-    rmgui_draw_stream_t *st = record_frame(s, &refused);
+    rmgui_draw_stream_t *st = record_frame(s, (rmgui_rect_t){0, 0, s->width, s->height}, &refused);
     show_native_mode(0);
     if (!st) {
         result.status = "REFUSED"; result.refused_stage = "record"; result.refused_op = refused;
