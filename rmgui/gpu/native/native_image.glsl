@@ -229,8 +229,11 @@ vec4 filtered_source(vec2 pixel) {
 }
 void main() {
 @include_block native_image_cheap
+    /* The rasterized pixel's center, not the interpolated varying: its error
+     * depends on the quad's clipped corners, so the same blit clipped to a
+     * damage region would shift the bilinear weights by a unit on radeonsi. */
     vec2 pixel=source_rect.xy;
-    pixel+=(device_position-shape.xy)*source_rect.zw/shape.zw;
+    pixel+=(floor(device_position)+vec2(0.5)-shape.xy)*source_rect.zw/shape.zw;
     vec4 color;
     if (settings.y==0.0) color=straight_bilinear(pixel);
     else color=filtered_source(pixel);
