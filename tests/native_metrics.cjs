@@ -101,6 +101,7 @@
       integer(roi.h, 0, 2147483647) &&
       (meta.reference_contract === undefined || meta.reference_contract === 0 ||
         (meta.reference_contract === 1 && classes[op].name === 'ROUNDED')) &&
+      (meta.filtered_support === undefined || integer(meta.filtered_support, 0, 2147483647)) &&
       ['regions', 'reference_coverage', 'candidate_coverage'].every(field =>
         meta[field] == null || bytes(meta[field], pixels));
   }
@@ -203,7 +204,9 @@
    * return the finite invalid_input report. Null metadata selects the full image.
    * op is a native_class index or its exact uppercase table name. Inputs are unchanged.
    * meta.crop=true skips only the final full-frame MAE/filtered-MAE ceilings;
-   * callers must also compare the complete frame with crop absent or false. */
+   * callers must also compare the complete frame with crop absent or false.
+   * meta.filtered_support (integer >= 0) is the fewest pixels roi_filtered_mae
+   * averages over, as native_roi.filtered_support in native_metrics.h. */
   function compare(op, reference, candidate, meta = null) {
     op = classIndex(op);
     const r = emptyReport(op);
@@ -313,7 +316,7 @@
       r.edge_percent_gt64 = 100 * edgeGt64 / r.edge_pixels;
     }
     if (r.legacy_edge_pixels) r.legacy_edge_mae = legacyEdgesum / (4 * r.legacy_edge_pixels);
-    if (localPixels) r.roi_filtered_mae = roilp / (4 * localPixels);
+    if (localPixels) r.roi_filtered_mae = roilp / (4 * Math.max(localPixels, m.filtered_support || 0));
     if (r.ink_pixels) r.ink_mae = inksum / (4 * r.ink_pixels);
     r.coverage_disagreement_pixels = covdiff / 255;
     r.coverage_disagreement_percent = refsum ? 100 * covdiff / refsum : (covdiff ? 100 : 0);

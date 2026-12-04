@@ -45,7 +45,13 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * hardware_translucent is explicit source provenance: the selected fixture's
  * OVER/ADD source tint alpha is below 255. Never infer it from destination
  * alpha, candidate differences or AA geometry. It opts eligible interiors
- * into native_hardware_translucent; all other frozen limits remain active. */
+ * into native_hardware_translucent; all other frozen limits remain active.
+ * filtered_support (>= 0) is the fewest pixels roi_filtered_mae averages over:
+ * its low-pass sum divides by max(selected pixels, filtered_support). Zero
+ * keeps the selected count. A few-pixel group, such as the anti-aliased tips
+ * of a small chevron, would otherwise turn that mean into a per-pixel gate
+ * stricter than its own edge limits; faults spread over the group still
+ * reject, and every max/MAE gate keeps the selected count. */
 enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
        NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32,
        NATIVE_REGION_LEGACY_STREAK=64, NATIVE_REGION_COVERAGE_EXACT=128 };
@@ -58,7 +64,7 @@ typedef enum {
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
-    int require_fractional, grayscale, hardware_translucent, crop;
+    int require_fractional, grayscale, hardware_translucent, crop, filtered_support;
     native_reference_contract reference_contract;
 } native_roi;
 /* All MAE/max values are RGBA8 code values; percentages are [0,100], centroid

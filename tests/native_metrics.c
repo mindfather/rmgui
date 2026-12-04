@@ -114,6 +114,7 @@ int native_compare(native_class op, native_image a, native_image b,
     r->failed_metric="invalid_input";
     if (op<0 || op>=NATIVE_CLASS_COUNT || !valid(a) || !valid(b) ||
         a.width!=b.width || a.height!=b.height || m->roi.w<0 || m->roi.h<0 ||
+        m->filtered_support<0 ||
         (m->reference_contract!=NATIVE_REFERENCE_CPU_PUBLIC &&
          m->reference_contract!=NATIVE_REFERENCE_ROUNDED_AA) ||
         (m->reference_contract==NATIVE_REFERENCE_ROUNDED_AA && op!=NATIVE_ROUNDED)) return 0;
@@ -205,7 +206,8 @@ int native_compare(native_class op, native_image a, native_image b,
         r->edge_percent_gt64=100.0*edge_gt64/r->edge_pixels;
     }
     if (r->legacy_edge_pixels) r->legacy_edge_mae=legacy_edgesum/(4*(double)r->legacy_edge_pixels);
-    if (local_pixels) r->roi_filtered_mae=roilp/(4*(double)local_pixels);
+    if (local_pixels) r->roi_filtered_mae=roilp/(4*(double)(local_pixels>(size_t)m->filtered_support ?
+        local_pixels : (size_t)m->filtered_support));
     if (r->ink_pixels) r->ink_mae=inksum/(4*(double)r->ink_pixels);
     r->coverage_disagreement_pixels=covdiff/255;
     r->coverage_disagreement_percent=refsum ? 100*covdiff/refsum : (covdiff ? 100 : 0);

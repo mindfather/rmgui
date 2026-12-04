@@ -184,11 +184,18 @@ function crop(image, x0, y0, w, h) {
   return {width: w, height: h, stride: w * 4, rgba};
 }
 
+/** Fewest pixels a group's low-pass ROI mean averages over: 8x8 device pixels.
+ * Smaller groups (the anti-aliased tips of a dropdown chevron are 15 pixels)
+ * would otherwise judge one or two vertex pixels by the mean limit instead of
+ * their class edge limits; group-wide faults still exceed the mean. */
+const FILTERED_SUPPORT = 64;
+
 /** Compare a native candidate with the CPU reference under the frozen J rows.
  * Each provenance group is compared in a crop of its bounding box plus a
  * one-pixel unselected filter apron; only group pixels are selected (EFFECT,
  * or INK for glyphs), so empty space cannot dilute it. Crops enforce their
- * class-local limits; full-frame aggregate ceilings always run once over
+ * class-local limits, the ROI mean over at least FILTERED_SUPPORT pixels;
+ * full-frame aggregate ceilings always run once over
  * the uncropped frame. mask (width*height bytes, nonzero = mesh insertion
  * pixel judged by the bounded mesh checks instead) removes those pixels from
  * every group and takes them from the reference in the candidate, so neither
@@ -227,7 +234,8 @@ function compareFrame(reference, candidate, prov, stopOnFailure = false, mask = 
     // An all-unselected crop would make the comparator select the whole ROI.
     if (!selected) continue;
     const report = metrics.compare(g.op, crop(reference, x0, y0, w, h), crop(outside, x0, y0, w, h),
-      {roi: {x: 0, y: 0, w, h}, regions, hardware_translucent: g.translucent, crop: true});
+      {roi: {x: 0, y: 0, w, h}, regions, hardware_translucent: g.translucent, crop: true,
+        filtered_support: FILTERED_SUPPORT});
     reports.push({key: g.key, op: g.op, pixels: selected, edgePixels: g.edgePixels, box: [x0, y0, w, h], report});
     const samples = [];
     if (!report.pass && prov.censusIndex) {

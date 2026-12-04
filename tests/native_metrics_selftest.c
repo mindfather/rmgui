@@ -34,8 +34,9 @@ static void emit(const char *name, native_class op, native_image a, native_image
         printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
         hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
         fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
-        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d,\"reference_contract\":%d}",
-            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop,(int)m->reference_contract);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d,\"filtered_support\":%d,\"reference_contract\":%d}",
+            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop,m->filtered_support,
+            (int)m->reference_contract);
     }
     fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
 }
@@ -238,6 +239,36 @@ static void crop_limits(void)
     full=compare_case("crop-full-frame-filter-still-rejects",NATIVE_LINE,
         reference,candidate_image,&meta,0);
     assertion(strcmp(full.failed_metric,"filtered_mae")==0,"full-frame filtered ceiling remains one");
+}
+
+/* Two 33-code vertex pixels in a 16-pixel all-edge AA group pass every edge
+ * gate but fail the ROI mean; a 64-pixel support judges them as sparse, while
+ * a fault spread over the group and a negative support still reject. */
+static void filtered_support_limits(void)
+{
+    enum { W=16 };
+    uint8_t a[W*4],b[W*4],regions[W],ac[W],bc[W];
+    memset(a,100,sizeof a); memcpy(b,a,sizeof b);
+    memset(regions,NATIVE_REGION_EDGE|NATIVE_REGION_EFFECT,sizeof regions);
+    memset(ac,128,sizeof ac); memcpy(bc,ac,sizeof bc);
+    native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
+    native_roi m={.roi={0,0,W,1},.regions=regions,.reference_coverage=ac,
+        .candidate_coverage=bc,.crop=1};
+    memset(b,133,4); memset(b+4*(W-1),133,4);
+    native_report r=compare_case("filtered-support-sparse-unsupported",NATIVE_AA_POLYGON,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"roi_filtered_mae")==0 && r.roi_filtered_mae==4.125 &&
+        r.edge_max==33,"sparse vertex pixels fail the unsupported ROI mean");
+    m.filtered_support=64;
+    r=compare_case("filtered-support-sparse-supported",NATIVE_AA_POLYGON,ia,ib,&m,1);
+    assertion(r.roi_filtered_mae==1.03125 && r.edge_mae==4.125,
+        "support divides only the ROI mean");
+    memset(b,109,sizeof b);
+    r=compare_case("filtered-support-spread-fault",NATIVE_AA_POLYGON,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"roi_filtered_mae")==0 && r.roi_filtered_mae==2.25,
+        "group-wide fault exceeds the supported mean");
+    m.filtered_support=-1;
+    r=compare_case("filtered-support-negative",NATIVE_AA_POLYGON,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"invalid_input")==0,"negative support is invalid");
 }
 
 
@@ -639,7 +670,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); line_roi_limits(); crop_limits(); rounded_contract_limits();
+    synthetic(); line_roi_limits(); crop_limits(); filtered_support_limits(); rounded_contract_limits();
     support_quantization(); display_effect_coverage(); effect_large_differences();
     legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
