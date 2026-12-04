@@ -206,11 +206,7 @@ static void ng_quad_draw(rmgui_target_t *target, native_class op,
     rmgui_color_t ink={239,61,173,(uint8_t)(standalone ? 255 : 181)};
     if (op==NATIVE_RECT) rmgui_draw_fill_rect_to(target,rect,ink);
     else if (op==NATIVE_OUTLINE) rmgui_draw_rect_to(target,rect,ink);
-    else {
-        /* These cases measure the display AA contract. */
-        target->antialias=RMGUI_ANTIALIAS_ON;
-        rmgui_draw_fill_rounded_to(target,rect,radius,ink);
-    }
+    else rmgui_draw_fill_rounded_to(target,rect,radius,ink);
 }
 
 static void ng_quad_case(rmgui_native_t *native, native_class op,
@@ -353,7 +349,8 @@ static void ng_antialias_setting(rmgui_native_t *native)
         {10,8,3,3},{-3,-1,19,15},{5,4,50,41},{10,8,40,9}};
     static const int radii[]={-1,0,1,4,7,13,INT_MAX};
     static const rmgui_rect_t clips[]={{0,0,64,56},{15,6,1,2},{4,13,5,1}};
-    for (unsigned on=RMGUI_ANTIALIAS_OFF;on<=RMGUI_ANTIALIAS_ON;++on) {
+    for (int on=0;on<=1;++on) {
+    rmgui_antialias_t setting=on ? RMGUI_ANTIALIAS_ON : RMGUI_ANTIALIAS_OFF;
     size_t cases=0,failures=ng_failures;
     int worst=0;
     for (int opaque=0;opaque<=1;++opaque)
@@ -368,13 +365,13 @@ static void ng_antialias_setting(rmgui_native_t *native)
         if (standalone || !opaque) memset(direct,0,bytes);
         else memcpy(direct,ng.initial,bytes);
         rmgui_fb_t fb={ng.reference.width,ng.reference.height,direct};
-        rmgui__target_rounded_clip(&fb,clips[c],boxes[b],radii[r],ink,on);
+        rmgui__target_rounded_clip(&fb,clips[c],boxes[b],radii[r],ink,setting);
         rmgui_fb_t coverage={fb.width,fb.height,ng_standalone};
         memset(ng_standalone,0,bytes);
         rmgui__target_rounded_clip(&coverage,clips[c],boxes[b],radii[r],
-            (rmgui_color_t){255,255,255,255},on);
+            (rmgui_color_t){255,255,255,255},setting);
         rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
-        target.antialias=(rmgui_antialias_t)on;
+        target.antialias=setting;
         rmgui_draw_fill_rounded_to(&target,boxes[b],radii[r],ink);
         for (size_t i=0;i<ng_record.stream.command_count;++i) ng_record.commands[i].clip=clips[c];
         CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
@@ -403,15 +400,16 @@ static void ng_antialias_setting(rmgui_native_t *native)
             }
         }
         if (!good) {
-            fprintf(stderr,"FAIL native-geometry antialias=%u rounded box=%d,%d,%d,%d radius=%d clip=%zu opaque=%d standalone=%d\n",
-                on,boxes[b].x,boxes[b].y,boxes[b].w,boxes[b].h,radii[r],c,opaque,standalone);
+            fprintf(stderr,"FAIL native-geometry antialias=%s rounded box=%d,%d,%d,%d radius=%d clip=%zu opaque=%d standalone=%d\n",
+                on ? "ON" : "OFF",boxes[b].x,boxes[b].y,boxes[b].w,boxes[b].h,radii[r],c,opaque,standalone);
             ++ng_failures;
         }
     }
-    printf("%s native-geometry antialias=%u rounded cases=%zu settled-max-difference=%d\n",
-        ng_failures==failures ? "PASS" : "FAIL",on,cases,worst);
+    printf("%s native-geometry antialias=%s rounded cases=%zu settled-max-difference=%d\n",
+        ng_failures==failures ? "PASS" : "FAIL",on ? "ON" : "OFF",cases,worst);
     }
     rmgui_target_t target=record_begin(&ng_record,64,56);
+    target.antialias=RMGUI_ANTIALIAS_OFF;
     rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){-50000,-50000,100064,100056},
         50000,(rmgui_color_t){239,61,173,181});
     CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
@@ -530,6 +528,8 @@ static void ng_draw_case(rmgui_target_t *target, ng_case id, int standalone)
     rmgui_rect_t box={15,12,33,29};
     rmgui_draw_point_t polygon[4]={{12*Q+Q/4,17*Q},{39*Q,10*Q+Q/4},
         {51*Q+Q/2,34*Q},{23*Q,44*Q+Q/4}};
+    /* The LINE scenarios are the Bresenham line: antialias OFF. */
+    if (id>=NG_LINE_HORIZONTAL && id<=NG_LINE_CURVES) target->antialias=RMGUI_ANTIALIAS_OFF;
     switch (id) {
     case NG_GEOMETRY_ADD:
         if (ng_add_part<0 || ng_add_part==0) rmgui_draw_aa_disc_to(target,clip,center,9*Q,c,RMGUI_DRAW_MODE_ADD);
@@ -859,6 +859,7 @@ static void ng_line_control_result(const char *name, int fractional)
 static void ng_fan_record(int control)
 {
     rmgui_target_t target=record_begin(&ng_record,NG_PAGE_WIDTH,NG_PAGE_HEIGHT);
+    target.antialias=RMGUI_ANTIALIAS_OFF;
     int shift=control==1;
     for (int i=0;i<=8;++i) {
         rmgui_draw_line_to(&target,948+shift,217,948+shift+i*221/8,122,
@@ -916,12 +917,14 @@ static void ng_doubled_endpoints(rmgui_native_t *native)
     memset(ng.rgba,0,BYTES); memset(ng.coverage,0,PIXELS);
     rmgui_fb_t cpu={ng.reference.width,ng.reference.height,ng.rgba};
     rmgui_target_t target=rmgui_target_cpu(&cpu);
+    target.antialias=RMGUI_ANTIALIAS_OFF;
     rmgui_color_t ink={255,255,255,128};
     rmgui_draw_line_to(&target,30,27,31,27,ink);
     ng.coverage[27*ng.reference.width+30]=ng.coverage[27*ng.reference.width+31]=255;
     metadata(&ng); ng_line_band();
     for (int doubled=0;doubled<=1;++doubled) {
         target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+        target.antialias=RMGUI_ANTIALIAS_OFF;
         rmgui_draw_line_to(&target,30,27,31,27,ink);
         if (doubled) {
             rmgui_draw_pixel_to(&target,30,27,ink);

@@ -494,8 +494,11 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
             shadow.color=(rmgui_color_t){0,0,0,120}; shadow.offset_x=dpx(3); shadow.offset_y=dpx(5);
             shadow.blur_px=dpx(5); shadow.radii=(rmgui_corner_radii_t){dpx(12),dpx(12),dpx(12),dpx(12)};
             rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+            /* rmgui_layer_begin paints an identity transform directly, the
+             * shadow first; the record scope takes the same direct path so
+             * anti-aliased edges blend once, as on the CPU. */
             if (target->kind==RMGUI_TARGET_RECORD) {
-                if (show_scope_surface_begin(target,card,clip,&transform,&shadow)==0) {
+                if (show_scope_begin(target,card,clip,&transform,&shadow)==0) {
                     rmgui_draw_fill_rounded_to(target,show_local_rect(target,card),dpx(12),colour->rgba);
                     show_scope_end(target);
                 }

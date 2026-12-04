@@ -28,7 +28,8 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
     const rmgui_draw_command_t *cmd=c->command;
     int hsv=cmd->op==RMGUI_CMD_RECT && cmd->flags==RMGUI__RECT_HSV;
     int smooth=cmd->op==RMGUI_CMD_ROUNDED && cmd->flags==RMGUI_ANTIALIAS_ON;
-    if (cmd->flags && !hsv && !smooth) return RMGUI_NATIVE_REFUSED;
+    int aliased=cmd->op==RMGUI_CMD_ROUNDED && cmd->flags==RMGUI_ANTIALIAS_OFF;
+    if (cmd->flags && !hsv && !aliased) return RMGUI_NATIVE_REFUSED;
     int64_t box[4],clip[4];
     if (!solid_box(c,box,clip)) {
         if (!c->writer->counting) ++c->native->pending_stats.culled_commands;

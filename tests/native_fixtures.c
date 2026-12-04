@@ -214,16 +214,16 @@ static int scene(const native_fixture *f, int fault, int standalone,
     case NATIVE_VLINE: rmgui_draw_vline_to(t, 29*s, 7*s, 43*s, color); break;
     case NATIVE_OUTLINE:
         rmgui_draw_rect_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, color); break;
-    case NATIVE_ROUNDED: {
-        /* The ROUNDED fixture is the display AA contract. */
+    case NATIVE_ROUNDED:
+        rmgui_draw_fill_rounded_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, 7*s, color); break;
+    case NATIVE_LINE: {
+        /* The LINE class is the Bresenham line: antialias OFF. */
         rmgui_antialias_t antialias = t->antialias;
-        t->antialias = RMGUI_ANTIALIAS_ON;
-        rmgui_draw_fill_rounded_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, 7*s, color);
+        t->antialias = RMGUI_ANTIALIAS_OFF;
+        rmgui_draw_line_to(t, 9*s, 12*s, 52*s, 41*s, color);
         t->antialias = antialias;
         break;
     }
-    case NATIVE_LINE:
-        rmgui_draw_line_to(t, 9*s, 12*s, 52*s, 41*s, color); break;
     case NATIVE_VGRAD: {
         rmgui_draw_vgrad_stop_t v[3] = {{0,{255,11,7,255}},
             {18*s,{13,211,31,255}}, {37*s,{17,31,255,255}}};

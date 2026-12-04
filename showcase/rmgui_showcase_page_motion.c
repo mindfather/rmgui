@@ -677,14 +677,19 @@ static void plot_frame(rmgui_target_t *target, int prepare, rmgui_rect_t area, i
                      g.style.colors.text_muted);
 }
 
-/* `count` (> 1) samples of `v`, stretched across the area's width. */
+/* `count` (> 1) samples of `v`, stretched across the area's width. The plots
+ * join integer samples column by column, so they draw with antialias OFF:
+ * one-pixel AA segments would blend their shared ends twice. */
 static void plot_series(rmgui_target_t *target, int prepare, rmgui_rect_t area, const int32_t *v, int count, int32_t lo,
                         int32_t hi, rmgui_color_t color)
 {
+    rmgui_antialias_t saved = target->antialias;
     int x;
+    target->antialias = RMGUI_ANTIALIAS_OFF;
     for (x = 1; x < count; ++x)
         showcase_rmgui_draw_line(target, prepare, plot_x(area, x - 1, count), plot_y(area, v[x - 1], lo, hi),
                         plot_x(area, x, count), plot_y(area, v[x], lo, hi), color);
+    target->antialias = saved;
 }
 
 /* Sample `x` of `count` (> 1) of the curve a CELL_CURVE + ease, CELL_SINE or
@@ -702,18 +707,22 @@ static int32_t curve_sample(int cell, int x, int count)
                              (uint32_t)(count - 1));
 }
 
-/* A cell's curve sampled once per device column of the area. */
+/* A cell's curve sampled once per device column of the area, antialias OFF
+ * as for plot_series. */
 static void plot_curve(rmgui_target_t *target, int prepare, rmgui_rect_t area, int cell, int32_t lo, int32_t hi,
                        rmgui_color_t color)
 {
     int32_t prev = curve_sample(cell, 0, area.w);
+    rmgui_antialias_t saved = target->antialias;
     int x;
+    target->antialias = RMGUI_ANTIALIAS_OFF;
     for (x = 1; x < area.w; ++x) {
         int32_t v = curve_sample(cell, x, area.w);
         showcase_rmgui_draw_line(target, prepare, area.x + x - 1, plot_y(area, prev, lo, hi), area.x + x,
                         plot_y(area, v, lo, hi), color);
         prev = v;
     }
+    target->antialias = saved;
 }
 
 static void plot_dot(rmgui_target_t *target, int prepare, int x, int y)

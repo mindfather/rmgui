@@ -122,7 +122,7 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     case RMGUI_CMD_LINE:
         return 1;
     case RMGUI_CMD_ROUNDED:
-        return c->flags <= RMGUI_ANTIALIAS_ON;
+        return c->flags == RMGUI_ANTIALIAS_ON || c->flags == RMGUI_ANTIALIAS_OFF;
     case RMGUI_CMD_AA_DISC: case RMGUI_CMD_AA_RING: case RMGUI_CMD_AA_ELLIPSE:
         return c->flags <= 1;
     case RMGUI_CMD_AA_LINE:

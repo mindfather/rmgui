@@ -30,7 +30,7 @@ if (rmgui_draw_fill_rounded_corners(fb, clip, rect, radii, color,
 | Limits | For a casting shadow, set `shadow.radii = radii`. Nonnegative values clamp to half the shorter edge, rounded down. Use the same face and shadow extent. |
 | Motion | Call `rmgui_element_motion_visual(m, rs, radii, t, shadow)`. Device-pixel radii are not scaled again. |
 | Uniform faces | Use `rmgui_corner_radii_uniform(rs.corner_radius)` for resolved controls. Progress has an authored radius; radio indicators use half their width; checkboxes are square. |
-| Sampling | `rmgui_draw_fill_rounded` uses binary scanlines. `_rounded_corners` antialiases; asymmetric shadows follow that coverage. Uniform shadows retain their legacy silhouette. `rmgui_draw_fill_rounded_to` and `rmgui_draw_line_to` follow the target's `antialias`: OFF (the default) is binary, ON antialiases, on the CPU and native renderers alike. |
+| Sampling | `rmgui_draw_fill_rounded` uses binary scanlines. `_rounded_corners` antialiases; asymmetric shadows follow that coverage. Uniform shadows retain their legacy silhouette. `rmgui_draw_fill_rounded_to` and `rmgui_draw_line_to` follow the target's `antialias`: ON (the default) antialiases, OFF is binary, on the CPU and native renderers alike. |
 | Shadow initializer | `{offset_x, offset_y, {tl, tr, br, bl}, blur_px, color, mode}` |
 
 [Rounded geometry contract](../contracts/rounded.md)

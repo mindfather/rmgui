@@ -87,20 +87,23 @@ storage for an explicit retry. No damage/generation counter is owned here.
 ## `rmgui_antialias_t`
 
 Edge treatment of the shape calls that do not name it:
-rmgui_draw_fill_rounded_to and rmgui_draw_line_to. OFF, the zero value, keeps
-their legacy binary pixels; ON anti-aliases them. CPU replay and the native
-renderer follow the recorded value, so both draw the same shape. AA_* calls
-always anti-alias; axis-aligned fills and outlines are unaffected.
+rmgui_draw_fill_rounded_to and rmgui_draw_line_to. ON, the zero value and
+default, anti-aliases them; OFF keeps their legacy binary pixels. CPU replay
+and the native renderer follow the recorded value, so both draw the same
+shape. AA_* calls always anti-alias; axis-aligned fills and outlines are
+unaffected.
 
 ## `rmgui_target_t`
 
 Tagged destination: a record target has no framebuffer or pixel pointer.
-antialias is set by the application; constructors leave it OFF. Targets the
-application derives for nested content start OFF unless it copies the value.
+antialias is the application's choice; constructors leave it ON. Targets the
+application derives for nested content start ON unless it copies the value.
 
 ## `rmgui_target_cpu`
 
-Wrap a valid CPU framebuffer, preserving all existing primitive semantics.
+Wrap a valid CPU framebuffer. With antialias OFF every primitive keeps its
+named CPU function's pixels; ON changes only the calls rmgui_antialias_t
+lists.
 
 ## `rmgui_target_record`
 

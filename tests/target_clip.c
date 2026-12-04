@@ -185,6 +185,7 @@ static void record(const primitive_t *p, rmgui_rect_t clip)
         .resources = resources, .resource_capacity = COUNT(resources),
         .payload = payload.bytes, .payload_capacity = sizeof payload.bytes};
     rmgui_target_t target = rmgui_target_record(&stream, W, H);
+    target.antialias = RMGUI_ANTIALIAS_OFF; /* the legacy functions' pixels */
     rmgui_rect_t r = p->rect;
     switch (p->op) {
     case RMGUI_CMD_REPLACE: rmgui_fb_fill_rect_to(&target, r, p->color); break;

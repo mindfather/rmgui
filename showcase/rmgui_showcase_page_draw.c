@@ -398,8 +398,8 @@ static void paint_rects(rmgui_target_t *target, int prepare, rmgui_rect_t area,
     ((void)SHOW(rmgui_draw_rect), showcase_rmgui_draw_rect)(target, prepare, area, RED);
 }
 
-/* The rounded fills under the target's antialias setting, on CPU and native
- * alike: the right one ON, the others OFF. */
+/* Shapes under the target's antialias setting, on CPU and native alike: the
+ * right rounded fill ON, the other fills and the line fan OFF. */
 static void set_antialias(rmgui_target_t *target, rmgui_antialias_t antialias)
 {
     (void)exhibit(antialias == RMGUI_ANTIALIAS_ON ? "RMGUI_ANTIALIAS_ON" : "RMGUI_ANTIALIAS_OFF");
@@ -421,18 +421,22 @@ static void paint_rounded(rmgui_target_t *target, int prepare, rmgui_rect_t area
     target->antialias = saved;
 }
 
+/* rmgui_draw_line's Bresenham fan: antialias OFF. */
 static void paint_fan(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int x0 = area.x;
     int y0 = area.y + area.h - 1;
+    rmgui_antialias_t saved = target->antialias;
     int i;
 
+    set_antialias(target, RMGUI_ANTIALIAS_OFF);
     for (i = 0; i <= 8; ++i) {
         ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + i * (area.w - 1) / 8, area.y,
                               RED);
         ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + area.w - 1,
                               y0 - i * (area.h - 1) / 8, BLUE);
     }
+    target->antialias = saved;
 }
 
 static void paint_vgrad(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t ink,

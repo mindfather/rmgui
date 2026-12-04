@@ -409,6 +409,7 @@ static inline void fixture(recording_t *r, recording_t *child, rmgui_target_op_t
     case RMGUI_CMD_OUTLINE: rmgui_draw_rect_to(&t, rect, color); break;
     case RMGUI_CMD_ROUNDED: rmgui_draw_fill_rounded_to(&t, rect, 9, color); break;
     case RMGUI_CMD_LINE:
+        t.antialias = RMGUI_ANTIALIAS_OFF; /* LINE is the Bresenham line */
         rmgui_draw_line_to(&t, -11, 47, 57, -3, color);
         rmgui_draw_line_to(&t, 9, 3, 19, 49, color); break;
     case RMGUI_CMD_VGRAD:
