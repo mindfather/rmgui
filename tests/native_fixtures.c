@@ -214,8 +214,14 @@ static int scene(const native_fixture *f, int fault, int standalone,
     case NATIVE_VLINE: rmgui_draw_vline_to(t, 29*s, 7*s, 43*s, color); break;
     case NATIVE_OUTLINE:
         rmgui_draw_rect_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, color); break;
-    case NATIVE_ROUNDED:
-        rmgui_draw_fill_rounded_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, 7*s, color); break;
+    case NATIVE_ROUNDED: {
+        /* The ROUNDED fixture is the display AA contract. */
+        rmgui_antialias_t antialias = t->antialias;
+        t->antialias = RMGUI_ANTIALIAS_ON;
+        rmgui_draw_fill_rounded_to(t, (rmgui_rect_t){22*s,18*s,19*s,17*s}, 7*s, color);
+        t->antialias = antialias;
+        break;
+    }
     case NATIVE_LINE:
         rmgui_draw_line_to(t, 9*s, 12*s, 52*s, 41*s, color); break;
     case NATIVE_VGRAD: {

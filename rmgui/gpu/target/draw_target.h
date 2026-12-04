@@ -92,10 +92,13 @@ typedef struct rmgui_draw_stream {
     int width, height;
 } rmgui_draw_stream_t;
 
+typedef enum { RMGUI_ANTIALIAS_OFF, RMGUI_ANTIALIAS_ON } rmgui_antialias_t;
+
 typedef struct {
     enum { RMGUI_TARGET_CPU, RMGUI_TARGET_RECORD } kind;
     int width, height;
     union { rmgui_fb_t *cpu; rmgui_draw_stream_t *record; } destination;
+    rmgui_antialias_t antialias;
 } rmgui_target_t;
 
 rmgui_target_t rmgui_target_cpu(rmgui_fb_t *fb);

@@ -502,7 +502,9 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
             } else {
                 rmgui_layer_target_t out;
                 if (rmgui_layer_begin(&widgets.preview,target->destination.cpu,card,clip,&transform,&shadow,&out)==0) {
-                    rmgui_draw_fill_rounded(out.fb,out.rect,dpx(12),colour->rgba);
+                    rmgui_target_t layer=rmgui_target_cpu(out.fb);
+                    layer.antialias=target->antialias;
+                    rmgui_draw_fill_rounded_to(&layer,out.rect,dpx(12),colour->rgba);
                     rmgui_layer_end(&widgets.preview);
                 }
             }

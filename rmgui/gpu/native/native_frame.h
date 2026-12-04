@@ -17,8 +17,8 @@
  * linear R8 atlas binding at view slot 0.
  * New programs add their stage blocks to native_programs.glsl and create all
  * blend pipelines in backend_create, never during encode or consume. */
-enum { RMGUI_NATIVE_QUAD_SOLID=0, RMGUI_NATIVE_QUAD_ROUNDED=2,
-    RMGUI_NATIVE_QUAD_GLYPH=3, RMGUI_NATIVE_QUAD_VGRAD=4,
+enum { RMGUI_NATIVE_QUAD_SOLID=0, RMGUI_NATIVE_QUAD_ROUNDED_ALIASED=1,
+    RMGUI_NATIVE_QUAD_ROUNDED=2, RMGUI_NATIVE_QUAD_GLYPH=3, RMGUI_NATIVE_QUAD_VGRAD=4,
     RMGUI_NATIVE_QUAD_FRAME_SHADOW=5, RMGUI_NATIVE_QUAD_HSV=6 };
 rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *,
     const rmgui__native_run_key_t *, size_t first, size_t count, uint32_t classes);

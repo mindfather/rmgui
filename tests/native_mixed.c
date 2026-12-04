@@ -101,8 +101,12 @@ static void mixed_item(rmgui_target_t *target,int item,int coverage)
             (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){240*s*Q,0},
             stops,3,RMGUI_DRAW_MODE_OVER)==0);
     } else if (item>=2 && item<=5) {
+        /* These items measure the display AA contract. */
+        rmgui_antialias_t antialias=target->antialias;
+        target->antialias=RMGUI_ANTIALIAS_ON;
         rmgui_draw_fill_rounded_to(target,mixed_rounded_box(item),6*s,
             mixed_rounded_tint(item,coverage));
+        target->antialias=antialias;
     } else if (item==MIXED_QUAD_FIRST || item==MIXED_QUAD_SECOND) {
         rmgui_rect_t box=item==MIXED_QUAD_FIRST ? mixed_box(162,43,42,31) : mixed_box(181,58,43,30);
         rmgui_color_t fill=item==MIXED_QUAD_FIRST ?

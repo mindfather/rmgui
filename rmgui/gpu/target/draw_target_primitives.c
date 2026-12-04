@@ -1,6 +1,8 @@
 #include "draw_target.h"
+#include "target_clip.h"
 
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 static int cpu(const rmgui_target_t *t)
@@ -61,13 +63,44 @@ RUN_TARGET(rmgui_draw_vline, RMGUI_CMD_VLINE)
 void rmgui_draw_fill_rounded_to(rmgui_target_t *t, rmgui_rect_t rect,
                                int radius, rmgui_color_t color)
 {
-    if (cpu(t)) { rmgui_draw_fill_rounded(t->destination.cpu,rect,radius,color); return; }
-    if (t != NULL) (void)basic(t, RMGUI_CMD_ROUNDED, rect, color, radius);
+    if (cpu(t)) {
+        rmgui_fb_t *fb = t->destination.cpu;
+        if (fb != NULL)
+            rmgui__target_rounded_clip(fb, (rmgui_rect_t){0, 0, fb->width, fb->height},
+                                       rect, radius, color, t->antialias);
+        return;
+    }
+    rmgui_draw_command_t *c = t != NULL ? basic(t, RMGUI_CMD_ROUNDED, rect, color, radius) : NULL;
+    if (c != NULL)
+        c->flags = t->antialias == RMGUI_ANTIALIAS_ON ? RMGUI_ANTIALIAS_ON : RMGUI_ANTIALIAS_OFF;
+}
+
+/* A one-pixel butt-capped AA line between pixel centres, each end extended
+ * half a pixel so the endpoint pixels stay covered; a point is one pixel. */
+static int aa_line(rmgui_target_t *t, int x0, int y0, int x1, int y1,
+                   rmgui_color_t color)
+{
+    enum { LIMIT = 32766 };
+    if (x0 < -LIMIT || x0 > LIMIT || y0 < -LIMIT || y0 > LIMIT ||
+        x1 < -LIMIT || x1 > LIMIT || y1 < -LIMIT || y1 > LIMIT)
+        return 0;
+    double dx = (double)x1 - x0, dy = (double)y1 - y0, length = sqrt(dx * dx + dy * dy);
+    double ux = length > 0 ? dx / length : 1, uy = length > 0 ? dy / length : 0;
+    rmgui_draw_point_t from = {(int32_t)floor((x0 + 0.5 - 0.5 * ux) * 65536.0 + 0.5),
+                               (int32_t)floor((y0 + 0.5 - 0.5 * uy) * 65536.0 + 0.5)};
+    rmgui_draw_point_t to = {(int32_t)floor((x1 + 0.5 + 0.5 * ux) * 65536.0 + 0.5),
+                             (int32_t)floor((y1 + 0.5 + 0.5 * uy) * 65536.0 + 0.5)};
+    rmgui_draw_aa_line_to(t, (rmgui_rect_t){0, 0, t->width, t->height}, from, to,
+                          65536, RMGUI_DRAW_CAP_BUTT, color, RMGUI_DRAW_MODE_OVER);
+    return 1;
 }
 
 void rmgui_draw_line_to(rmgui_target_t *t, int x0, int y0, int x1, int y1,
                         rmgui_color_t color)
 {
+    if (t != NULL && t->antialias == RMGUI_ANTIALIAS_ON &&
+        aa_line(t, x0, y0, x1, y1, color))
+        return;
     if (cpu(t)) { rmgui_draw_line(t->destination.cpu,x0,y0,x1,y1,color); return; }
     if (t != NULL) (void)basic(t, RMGUI_CMD_LINE,(rmgui_rect_t){x0,y0,x1,y1},color,0);
 }

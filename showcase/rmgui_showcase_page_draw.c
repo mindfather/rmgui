@@ -398,29 +398,45 @@ static void paint_rects(rmgui_target_t *target, int prepare, rmgui_rect_t area,
     ((void)SHOW(rmgui_draw_rect), showcase_rmgui_draw_rect)(target, prepare, area, RED);
 }
 
+/* Each shape under the target's antialias setting, on CPU and native alike:
+ * the right rounded fill and every other blue fan line ON, the rest OFF. */
+static void set_antialias(rmgui_target_t *target, rmgui_antialias_t antialias)
+{
+    (void)exhibit(antialias == RMGUI_ANTIALIAS_ON ? "RMGUI_ANTIALIAS_ON" : "RMGUI_ANTIALIAS_OFF");
+    target->antialias = antialias;
+}
+
 static void paint_rounded(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int w = (area.w - 2 * dpx(CANVAS_PAD)) / 3;
+    rmgui_antialias_t saved = target->antialias;
     int i;
 
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < 3; ++i) {
+        set_antialias(target, i == 2 ? RMGUI_ANTIALIAS_ON : RMGUI_ANTIALIAS_OFF);
         ((void)SHOW(rmgui_draw_fill_rounded), showcase_rmgui_draw_fill_rounded)(target, prepare,
             (rmgui_rect_t){area.x + i * (w + dpx(CANVAS_PAD)), area.y, w, area.h},
             dpx(RADII[i]), i == 1 ? GREEN : BLUE);
+    }
+    target->antialias = saved;
 }
 
 static void paint_fan(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int x0 = area.x;
     int y0 = area.y + area.h - 1;
+    rmgui_antialias_t saved = target->antialias;
     int i;
 
     for (i = 0; i <= 8; ++i) {
+        set_antialias(target, RMGUI_ANTIALIAS_OFF);
         ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + i * (area.w - 1) / 8, area.y,
                               RED);
+        set_antialias(target, i & 1 ? RMGUI_ANTIALIAS_ON : RMGUI_ANTIALIAS_OFF);
         ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + area.w - 1,
                               y0 - i * (area.h - 1) / 8, BLUE);
     }
+    target->antialias = saved;
 }
 
 static void paint_vgrad(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t ink,

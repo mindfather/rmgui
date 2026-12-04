@@ -9,4 +9,10 @@
 int rmgui__target_clip_replay(const rmgui_draw_stream_t *,
                                const rmgui_draw_command_t *, rmgui_fb_t *);
 
+/* ROUNDED on a CPU destination within clip: legacy integer rows unless
+ * antialias is RMGUI_ANTIALIAS_ON, then rmgui_draw_fill_rounded_corners
+ * coverage with four equal radii, clamped like the legacy fill. */
+void rmgui__target_rounded_clip(rmgui_fb_t *, rmgui_rect_t clip,
+    rmgui_rect_t rect, int radius, rmgui_color_t, unsigned antialias);
+
 #endif

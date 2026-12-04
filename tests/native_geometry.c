@@ -2,6 +2,8 @@
 #include "native_frame.h"
 #include "target_native_geometry.h"
 #include "native_fixtures.c"
+#include "draw_internal.h"
+#include "target_clip.h"
 #include <limits.h>
 
 static native_fixture ng;
@@ -204,7 +206,11 @@ static void ng_quad_draw(rmgui_target_t *target, native_class op,
     rmgui_color_t ink={239,61,173,(uint8_t)(standalone ? 255 : 181)};
     if (op==NATIVE_RECT) rmgui_draw_fill_rect_to(target,rect,ink);
     else if (op==NATIVE_OUTLINE) rmgui_draw_rect_to(target,rect,ink);
-    else rmgui_draw_fill_rounded_to(target,rect,radius,ink);
+    else {
+        /* These cases measure the display AA contract. */
+        target->antialias=RMGUI_ANTIALIAS_ON;
+        rmgui_draw_fill_rounded_to(target,rect,radius,ink);
+    }
 }
 
 static void ng_quad_case(rmgui_native_t *native, native_class op,
@@ -333,6 +339,105 @@ static void ng_rounded_boundaries(rmgui_native_t *native)
                 (rmgui_rect_t){-2456964,-2456964,16777200,16777200},8388600,
                 clips[c],64,56,opaque,"rounded-large-negative");
     }
+}
+
+/* Both settings against native: OFF is the CPU legacy fill byte for byte.
+ * ON agrees wherever the CPU coverage is settled (0 or whole, as are all
+ * eight neighbours); the one-pixel ramp follows native's quad-derivative
+ * width there and the exact gradient on the CPU. Radii whose square leaves
+ * 32 bits refuse OFF, and an AA line_to records AA_LINE that replays as the
+ * direct CPU draw. */
+static void ng_antialias_setting(rmgui_native_t *native)
+{
+    static const rmgui_rect_t boxes[]={{10,8,19,15},{11,9,19,15},{10,8,1,7},
+        {10,8,3,3},{-3,-1,19,15},{5,4,50,41},{10,8,40,9}};
+    static const int radii[]={-1,0,1,4,7,13,INT_MAX};
+    static const rmgui_rect_t clips[]={{0,0,64,56},{15,6,1,2},{4,13,5,1}};
+    for (unsigned on=RMGUI_ANTIALIAS_OFF;on<=RMGUI_ANTIALIAS_ON;++on) {
+    size_t cases=0,failures=ng_failures;
+    int worst=0;
+    for (int opaque=0;opaque<=1;++opaque)
+        for (size_t b=0;b<sizeof boxes/sizeof boxes[0];++b)
+            for (size_t r=0;r<sizeof radii/sizeof radii[0];++r)
+                for (size_t c=0;c<sizeof clips/sizeof clips[0];++c)
+                    for (int standalone=0;standalone<=1;++standalone) {
+        CHECK(native_fixture_build(&ng,NATIVE_ROUNDED,1,opaque,0));
+        size_t bytes=ng.reference.stride*(size_t)ng.reference.height;
+        rmgui_color_t ink={239,61,173,(uint8_t)(standalone ? 255 : 181)};
+        uint8_t *direct=ng_cpu_standalone;
+        if (standalone || !opaque) memset(direct,0,bytes);
+        else memcpy(direct,ng.initial,bytes);
+        rmgui_fb_t fb={ng.reference.width,ng.reference.height,direct};
+        rmgui__target_rounded_clip(&fb,clips[c],boxes[b],radii[r],ink,on);
+        rmgui_fb_t coverage={fb.width,fb.height,ng_standalone};
+        memset(ng_standalone,0,bytes);
+        rmgui__target_rounded_clip(&coverage,clips[c],boxes[b],radii[r],
+            (rmgui_color_t){255,255,255,255},on);
+        rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+        target.antialias=(rmgui_antialias_t)on;
+        rmgui_draw_fill_rounded_to(&target,boxes[b],radii[r],ink);
+        for (size_t i=0;i<ng_record.stream.command_count;++i) ng_record.commands[i].clip=clips[c];
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        ng_render(native,ng_pixels,standalone);
+        ++cases;
+        /* OFF coverage is exact: the same pixels change, and only translucent
+         * ink over an opaque page may round by the hardware blend row. */
+        int limit=opaque && !standalone ? 2 : 0,good=1;
+        for (size_t p=0;p<bytes;p+=4) {
+            int x=(int)(p/4%(size_t)fb.width),y=(int)(p/4/(size_t)fb.width);
+            uint8_t settled=ng_standalone[p+3];
+            if (on && settled!=0 && settled!=255) continue;
+            int skip=0;
+            if (on) for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx)
+                if (x+dx>=0 && x+dx<fb.width && y+dy>=0 && y+dy<fb.height &&
+                    ng_standalone[4*((size_t)(y+dy)*(size_t)fb.width+(size_t)(x+dx))+3]!=settled)
+                    skip=1;
+            if (skip) continue;
+            int changed_cpu=memcmp(direct+p,ng.initial+p,4)!=0;
+            int changed_gpu=memcmp(ng_pixels+p,ng.initial+p,4)!=0;
+            if (opaque && !standalone && changed_cpu!=changed_gpu) good=0;
+            for (int k=0;k<4;++k) {
+                int difference=abs(ng_pixels[p+(size_t)k]-direct[p+(size_t)k]);
+                if (difference>worst) worst=difference;
+                if (difference>limit) good=0;
+            }
+        }
+        if (!good) {
+            fprintf(stderr,"FAIL native-geometry antialias=%u rounded box=%d,%d,%d,%d radius=%d clip=%zu opaque=%d standalone=%d\n",
+                on,boxes[b].x,boxes[b].y,boxes[b].w,boxes[b].h,radii[r],c,opaque,standalone);
+            ++ng_failures;
+        }
+    }
+    printf("%s native-geometry antialias=%u rounded cases=%zu settled-max-difference=%d\n",
+        ng_failures==failures ? "PASS" : "FAIL",on,cases,worst);
+    }
+    rmgui_target_t target=record_begin(&ng_record,64,56);
+    rmgui_draw_fill_rounded_to(&target,(rmgui_rect_t){-50000,-50000,100064,100056},
+        50000,(rmgui_color_t){239,61,173,181});
+    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
+    CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+    printf("PASS native-geometry aliased-rounded radius-50000 refused\n");
+    static const int lines[][4]={{8,25,54,25},{31,7,31,49},{23,5,37,50},{52,41,9,12},{31,27,31,27}};
+    for (size_t l=0;l<sizeof lines/sizeof lines[0];++l) {
+        rmgui_color_t ink={239,61,173,181};
+        memset(ng_cpu_standalone,0,64*56*4); memset(ng_readback,0,64*56*4);
+        rmgui_fb_t fb={64,56,ng_cpu_standalone},replay={64,56,ng_readback};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        cpu.antialias=RMGUI_ANTIALIAS_ON;
+        rmgui_draw_line_to(&cpu,lines[l][0],lines[l][1],lines[l][2],lines[l][3],ink);
+        rmgui_target_t gpu=record_begin(&ng_record,64,56);
+        gpu.antialias=RMGUI_ANTIALIAS_ON;
+        rmgui_draw_line_to(&gpu,lines[l][0],lines[l][1],lines[l][2],lines[l][3],ink);
+        CHECK(ng_record.stream.command_count==1 && ng_record.commands[0].op==RMGUI_CMD_AA_LINE);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_target_submit(&ng_record.stream,&replay,NULL,0)==RMGUI_TARGET_OK);
+        CHECK(!memcmp(ng_cpu_standalone,ng_readback,64*56*4));
+        size_t covered=0;
+        for (int i=0;i<64*56;++i) covered+=ng_cpu_standalone[4*i+3]!=0;
+        CHECK(covered>0);
+    }
+    printf("PASS native-geometry antialiased line_to records AA_LINE and replays as direct CPU\n");
 }
 
 static void ng_rounded_reference_edges(void)
@@ -851,6 +956,7 @@ int main(void)
     ng_matrix(native); ng_quad_clip_edges(native); ng_boundaries(native); ng_invalid_strokes();
     ng_rounded_reference_edges();
     ng_rounded_boundaries(native);
+    ng_antialias_setting(native);
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);
     ng_draw_fan(native); ng_doubled_endpoints(native);

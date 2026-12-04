@@ -33,7 +33,8 @@ Every rectangle is in destination device pixels; clipping never rebases it.
 
 Exactly 64 bytes. resource is a stream-local resource index; data contains
 value arguments or a payload offset, never a borrowed scratch pointer.
-flags holds AA blend mode in bit 0 and AA line cap in bit 1.
+flags holds AA blend mode in bit 0 and AA line cap in bit 1. ROUNDED flags
+hold the recording target's rmgui_antialias_t.
 The color picker's internal SV rectangle variant records an opaque plane
 and its hue; clipping preserves the original sampling coordinates.
 
@@ -83,9 +84,19 @@ On any failure no prefix may replay. finish seals; submit checks the entire
 stream before drawing and consumes it. discard cancels resources and resets
 storage for an explicit retry. No damage/generation counter is owned here.
 
+## `rmgui_antialias_t`
+
+Edge treatment of the shape calls that do not name it:
+rmgui_draw_fill_rounded_to and rmgui_draw_line_to. OFF, the zero value, keeps
+their legacy binary pixels; ON anti-aliases them. CPU replay and the native
+renderer follow the recorded value, so both draw the same shape. AA_* calls
+always anti-alias; axis-aligned fills and outlines are unaffected.
+
 ## `rmgui_target_t`
 
 Tagged destination: a record target has no framebuffer or pixel pointer.
+antialias is set by the application; constructors leave it OFF. Targets the
+application derives for nested content start OFF unless it copies the value.
 
 ## `rmgui_target_cpu`
 
@@ -177,11 +188,21 @@ Straight-over clipped fill, matching rmgui_draw_fill_rect.
 
 ## `rmgui_draw_fill_rounded_to`
 
-Integer-isqrt rounded fill, matching rmgui_draw_fill_rounded.
+Integer-isqrt rounded fill, matching rmgui_draw_fill_rounded, when the
+target's antialias is OFF. ON is the display anti-aliased fill: the radius
+clamps to half the shorter edge, each corner arc is centred radius + 1/2 px
+inside its corner, and a pixel whose centre lies past the arc centre on both
+axes covers clamp(1/2 - (distance - radius), 0, 1); other pixels are whole.
+Native renders the same arcs with its quad-derivative ramp width, so the
+renderers agree except on the one-pixel ramp. The native renderer refuses OFF
+fills whose clamped radius exceeds 46340.
 
 ## `rmgui_draw_line_to`
 
-Inclusive Bresenham line with draw.h half-toward-start rounding.
+Inclusive Bresenham line with draw.h half-toward-start rounding when the
+target's antialias is OFF. ON records AA_LINE: one pixel wide, butt caps,
+between pixel centres extended half a pixel at each end; a point covers its
+pixel. Endpoints beyond +/-32766 keep the Bresenham line.
 
 ## `rmgui_draw_vgrad_to`
 

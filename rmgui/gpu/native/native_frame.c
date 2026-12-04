@@ -27,7 +27,8 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     int hsv=cmd->op==RMGUI_CMD_RECT && cmd->flags==RMGUI__RECT_HSV;
-    if (cmd->flags && !hsv) return RMGUI_NATIVE_REFUSED;
+    int smooth=cmd->op==RMGUI_CMD_ROUNDED && cmd->flags==RMGUI_ANTIALIAS_ON;
+    if (cmd->flags && !hsv && !smooth) return RMGUI_NATIVE_REFUSED;
     int64_t box[4],clip[4];
     if (!solid_box(c,box,clip)) {
         if (!c->writer->counting) ++c->native->pending_stats.culled_commands;
@@ -78,6 +79,15 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
             return RMGUI_NATIVE_OK;
         }
     }
+    rmgui_target_basic_args_t args;
+    memcpy(&args,c->command->data,sizeof args);
+    /* The legacy fill's integer radius clamp; aliased rows square it in 32
+     * bits. The display AA contract clamps to half the shorter edge. */
+    int64_t radius=minimum(maximum(0,args.values[0]),minimum(box[2],box[3])/2);
+    if (cmd->op==RMGUI_CMD_ROUNDED && !smooth && radius>46340) return RMGUI_NATIVE_REFUSED;
+    float smooth_radius=(float)maximum(0,args.values[0]);
+    if (smooth_radius>(float)minimum(box[2],box[3])*0.5f)
+        smooth_radius=(float)minimum(box[2],box[3])*0.5f;
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *v=NULL;
     rmgui_native_result_t result=rmgui__native_write_instances(c->writer,count,&v);
@@ -86,10 +96,9 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
         return result;
     }
     if (!v) return RMGUI_NATIVE_OK;
-    rmgui_target_basic_args_t args;
-    memcpy(&args,c->command->data,sizeof args);
     unsigned kind=hsv ? RMGUI_NATIVE_QUAD_HSV :
-        cmd->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
+        cmd->op!=RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_SOLID :
+        smooth ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_ROUNDED_ALIASED;
     rmgui__native_blend_t blend=c->command->op==RMGUI_CMD_REPLACE ? RMGUI_NATIVE_BLEND_REPLACE :
         c->command->op==RMGUI_CMD_INVERT ? RMGUI_NATIVE_BLEND_INVERT : RMGUI_NATIVE_BLEND_OVER;
     if (blend==RMGUI_NATIVE_BLEND_REPLACE && args.color.a==255)
@@ -110,11 +119,7 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
             v[j].uv[0]=(float)(extent&65535u);
             v[j].uv[1]=(float)(extent>>16);
             v[j].resource=(uint32_t)args.values[0];
-        } else {
-            v[j].p0[0]=(float)maximum(0,args.values[0]);
-            float radius_limit=(float)minimum(box[2],box[3])*0.5f;
-            if (v[j].p0[0]>radius_limit) v[j].p0[0]=radius_limit;
-        }
+        } else v[j].p0[0]=smooth ? smooth_radius : (float)radius;
     }
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=blend,
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,

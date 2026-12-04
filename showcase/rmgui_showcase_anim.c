@@ -256,6 +256,7 @@ static int show_scope_open(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect
         return 0;
     }
     child = rmgui_target_record(&scope->stream, rect.w, rect.h);
+    child.antialias = target->antialias;
     root = show_scopes.root.destination.record;
     for (i = 0; i < root->resource_count; ++i) {
         rmgui_draw_resource_t resource = root->resources[i];

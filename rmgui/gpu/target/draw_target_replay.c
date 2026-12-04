@@ -114,13 +114,15 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     }
     if (c->op<RMGUI_CMD_GRADIENT_LINEAR && c->op!=RMGUI_CMD_AA_DISC &&
         c->op!=RMGUI_CMD_AA_RING && c->op!=RMGUI_CMD_AA_LINE &&
-        c->op!=RMGUI_CMD_AA_POLYGON && c->flags!=0)
+        c->op!=RMGUI_CMD_AA_POLYGON && c->op!=RMGUI_CMD_ROUNDED && c->flags!=0)
         return 0;
     switch ((rmgui_target_op_t)c->op) {
     case RMGUI_CMD_REPLACE: case RMGUI_CMD_RECT: case RMGUI_CMD_PIXEL:
     case RMGUI_CMD_HLINE: case RMGUI_CMD_VLINE: case RMGUI_CMD_OUTLINE:
-    case RMGUI_CMD_ROUNDED: case RMGUI_CMD_LINE:
+    case RMGUI_CMD_LINE:
         return 1;
+    case RMGUI_CMD_ROUNDED:
+        return c->flags <= RMGUI_ANTIALIAS_ON;
     case RMGUI_CMD_AA_DISC: case RMGUI_CMD_AA_RING: case RMGUI_CMD_AA_ELLIPSE:
         return c->flags <= 1;
     case RMGUI_CMD_AA_LINE:
@@ -392,7 +394,10 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     case RMGUI_CMD_HLINE: rmgui_draw_hline(dst,r.x,r.y,r.w,a.color); break;
     case RMGUI_CMD_VLINE: rmgui_draw_vline(dst,r.x,r.y,r.w,a.color); break;
     case RMGUI_CMD_OUTLINE: rmgui_draw_rect(dst,r,a.color); break;
-    case RMGUI_CMD_ROUNDED: rmgui_draw_fill_rounded(dst,r,a.values[0],a.color); break;
+    case RMGUI_CMD_ROUNDED:
+        rmgui__target_rounded_clip(dst,(rmgui_rect_t){0,0,dst->width,dst->height},
+            r,a.values[0],a.color,c->flags);
+        break;
     case RMGUI_CMD_LINE: rmgui_draw_line(dst,r.x,r.y,r.w,r.h,a.color); break;
     case RMGUI_CMD_VGRAD:
         rmgui_draw_vgrad(dst,r,(const rmgui_draw_vgrad_stop_t *)(const void *)(s->payload+array.offset),array.count); break;
