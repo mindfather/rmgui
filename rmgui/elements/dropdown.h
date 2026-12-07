@@ -48,7 +48,7 @@ int rmgui_dropdown_draw(const rmgui_ui_t *ui, const rmgui_dropdown_view_t *dropd
 int rmgui_dropdown_option_prepare(const rmgui_ui_t *ui,
     const rmgui_dropdown_view_t *dropdown, size_t option);
 
-/** Draw a LIST_ROW-styled option in a host-arranged popup row. Option is an
+/** Draw a LIST_ROW-styled option, as a menu item, in a host-arranged popup row. Option is an
  * absolute index. Returns 0 or -1 for invalid arguments or style; paint errors
  * latch on the target. */
 int rmgui_dropdown_option_draw(const rmgui_ui_t *ui,

@@ -257,7 +257,7 @@ static void grammar_matrix(void)
 {
     static const struct { const char *target,*part; } tuples[]={
       {"button","face"},{"dropdown","face"},{"slider","track"},{"slider","fill"},{"slider","thumb"},
-      {"choice","indicator"},{"list-row","face"},{"text-field","face"},{"tab","face"},
+      {"choice","indicator"},{"list-row","face"},{"list-row","menu-item"},{"text-field","face"},{"tab","face"},
       {"choice","radio-indicator"},{"choice","check-mark"},{"choice","radio-mark"},
       {"window","face"},{"window","body"},{"window","card"},{"window","title"},
       {"window","close"},{"window","minimize"},{"window","maximize"},{"window","restore"},

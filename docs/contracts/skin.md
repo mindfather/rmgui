@@ -21,6 +21,13 @@ TAB/TRACK the whole strip, and TAB/FACE a rounded single tab.
 
 * SCROLLBAR-only axis-specific art; absent entries use THUMB/TRACK.
 
+## `RMGUI_SKIN_PART_MENU_ITEM`
+
+* LIST_ROW art for popup rows: context-menu items, dropdown options and combo
+suggestions. Absent entries use LIST_ROW/FACE. Lion declares it so that, as
+in Aqua, a hovered, pressed or keyboard-focused menu item takes the selection
+highlight while in-window list rows show no hover face.
+
 ## `rmgui_skin_mode_t`
 
 Nine-patch uses physical source insets; tile repeats the full source.

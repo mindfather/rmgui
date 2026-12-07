@@ -11,7 +11,7 @@ const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT] = {
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
     "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
     "toolbar", "status", "tab-segment-first", "tab-segment-last",
-    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark"
+    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark", "menu-item"
 };
 
 _Static_assert(RMGUI_SKIN_PART_ARROW_RIGHT == 24, "existing part values are stable");
@@ -22,7 +22,8 @@ _Static_assert(RMGUI_SKIN_PART_TOOLBAR == 25 && RMGUI_SKIN_PART_STATUS == 26 &&
                RMGUI_SKIN_PART_TRACK_HORIZONTAL == 30 &&
                RMGUI_SKIN_PART_CHECK_MARK == 31 &&
                RMGUI_SKIN_PART_RADIO_MARK == 32 &&
-               RMGUI_SKIN_PART_COUNT == 33, "additive skin part vocabulary");
+               RMGUI_SKIN_PART_MENU_ITEM == 33 &&
+               RMGUI_SKIN_PART_COUNT == 34, "additive skin part vocabulary");
 static int strict_name(const char *name)
 {
     size_t i;
@@ -45,6 +46,7 @@ static int meaningful(unsigned target, unsigned part)
     case RMGUI_SKIN_TARGET_TAB: return part == RMGUI_SKIN_PART_FACE || part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST || part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST;
     case RMGUI_SKIN_TARGET_PROGRESS: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_STRIPES;
     case RMGUI_SKIN_TARGET_SCROLLBAR: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_THUMB || part == RMGUI_SKIN_PART_DECREMENT || part == RMGUI_SKIN_PART_INCREMENT || (part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT) || part == RMGUI_SKIN_PART_THUMB_HORIZONTAL || part == RMGUI_SKIN_PART_TRACK_HORIZONTAL;
+    case RMGUI_SKIN_TARGET_LIST_ROW: return part == RMGUI_SKIN_PART_FACE || part == RMGUI_SKIN_PART_MENU_ITEM;
     default: return part == RMGUI_SKIN_PART_FACE;
     }
 }

@@ -1384,6 +1384,69 @@ static void check_dropdown_chevron(rmgui_fb_t *fb, uint8_t *before)
     }
 }
 
+static void paint_row(rmgui_fb_t *fb, const rmgui_skin_binding_t *skins,
+                      rmgui_style_states_t states, int menu)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    blank(fb);
+    if (rmgui_style_resolve_with_skins(rmgui_style_builtin(), skins,
+            RMGUI_STYLE_CLASS_LIST_ROW, states, 14, 100, &rs) != 0) {
+        EXPECT(0, "LIST_ROW resolve with states %u", (unsigned)states);
+        return;
+    }
+    if (menu)
+        rmgui_list_row_paint_menu_to(&target, NULL, &rs, WIDGET, WIDGET, NULL);
+    else
+        rmgui_list_row_paint_to(&target, NULL, &rs, WIDGET, WIDGET, NULL);
+}
+
+/* As in Aqua, a Lion menu item under the pointer or keyboard takes the
+ * selection highlight, while an in-window list row shows no hover face and a
+ * disabled item none at all. Skins without the part paint menu rows as rows. */
+static void check_menu_item_hover(rmgui_fb_t *fb, uint8_t *before)
+{
+    static uint8_t highlight[FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL];
+    static const rmgui_style_states_t lit[] = {
+        RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_SELECTED,
+        RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_HOVER};
+    rmgui_skin_builtin_t *lion = rmgui_skin_builtin_create("lion", rmgui_style_builtin(), NULL, 0);
+    rmgui_skin_builtin_t *experience =
+        rmgui_skin_builtin_create("experience", rmgui_style_builtin(), NULL, 0);
+    if (lion != NULL && experience != NULL) {
+        const rmgui_skin_binding_t *aqua = rmgui_skin_builtin_binding(lion);
+        const rmgui_skin_binding_t *xp = rmgui_skin_builtin_binding(experience);
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_SELECTED, 0);
+        snapshot(fb, highlight);
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_NORMAL, 0);
+        snapshot(fb, before);
+        EXPECT(memcmp(before, highlight, sizeof highlight) != 0,
+               "Lion selected row differs from the plain row");
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_HOVER, 0);
+        EXPECT(!differs(fb, before), "Lion list row hover keeps the plain face");
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_NORMAL, 1);
+        EXPECT(!differs(fb, before), "Lion idle menu item keeps the plain face");
+        for (size_t i = 0; i < sizeof lit / sizeof lit[0]; ++i) {
+            paint_row(fb, aqua, lit[i], 1);
+            EXPECT(!differs(fb, highlight),
+                   "Lion menu item states %u take the selection highlight", (unsigned)lit[i]);
+        }
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_DISABLED, 0);
+        snapshot(fb, before);
+        paint_row(fb, aqua, RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_HOVER, 1);
+        EXPECT(!differs(fb, before), "disabled Lion menu item shows no highlight");
+        paint_row(fb, xp, RMGUI_STYLE_STATE_HOVER, 0);
+        snapshot(fb, before);
+        paint_row(fb, xp, RMGUI_STYLE_STATE_HOVER, 1);
+        EXPECT(!differs(fb, before), "Experience menu item falls back to its list row face");
+    } else {
+        EXPECT(0, "built-in Lion and Experience skins");
+    }
+    rmgui_skin_builtin_destroy(experience);
+    rmgui_skin_builtin_destroy(lion);
+}
+
 static void check_lion_dropdown_well(rmgui_fb_t *fb, uint8_t *before)
 {
     const rmgui_style_snapshot_t *theme = rmgui_style_builtin();
@@ -1830,6 +1893,7 @@ int main(int argc, char **argv)
     check_dropdown_outside_press();
     check_dropdown_chevron(&fb, before);
     check_lion_dropdown_well(&fb, before);
+    check_menu_item_hover(&fb, before);
     check_lion_dropdown_chevron_contrast(&fb, before);
     check_remix_selected_tab_seam(&fb);
     check_dropdown_label(&fb, before);

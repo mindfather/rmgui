@@ -212,7 +212,7 @@ void rmgui_combo_paint_to(rmgui_target_t *target, rmgui_font_t *font,
         int y1 = popup_edge(popup.h, s->visible_rows, n + 1);
         if (y1 > extent.h) y1 = extent.h;
         rmgui_rect_t r = {popup.x, popup.y + y0, extent.w, y1 - y0};
-        rmgui_list_row_paint_to(target, font, i == s->active ? active : normal,
+        rmgui_list_row_paint_menu_to(target, font, i == s->active ? active : normal,
             r, clip, s->entries[s->matches[i]]);
         y0 = y1;
     }

@@ -46,6 +46,12 @@ intersection of `rect` and `clip`. NULL `fb` or `rs` paints nothing; NULL
 Explicit row destination with identical skin, text and clipping semantics.
 RECORD requires prepared label glyphs and latches bounded-storage failures.
 
+## `rmgui_list_row_paint_menu_to`
+
+Paints a popup row (menu item, dropdown option, combo suggestion) like
+rmgui_list_row_paint_to, but from the skin's LIST_ROW/MENU_ITEM face, and the
+label in that face's ink. A skin without that part paints LIST_ROW/FACE.
+
 ## `rmgui_list_row_states`
 
 The state set to paint row `row` with: SELECTED when selected, HOVER when

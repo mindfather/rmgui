@@ -1606,8 +1606,12 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
                 (void)SHOW(rmgui_list_row_draw)(&ui, &g.list, row, show_local_rect(target, r));
             break;
         }
-        /* The skinned class specimens override the disabled ink after resolution. */
-        ((void)SHOW(rmgui_list_row_paint), showcase_rmgui_list_row_paint)(target, prepare, &g.font, rs, r, node->clip, text);
+        /* The skinned class specimens override the disabled ink after resolution;
+         * dropdown options are popup rows, so they take the menu-item face. */
+        if (purpose == SPEC_OPTION)
+            showcase_rmgui_list_row_paint_menu(target, prepare, &g.font, rs, r, node->clip, text);
+        else
+            ((void)SHOW(rmgui_list_row_paint), showcase_rmgui_list_row_paint)(target, prepare, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         paint_live_field(target, prepare, node, rs);

@@ -45,6 +45,8 @@ Invalid index or NULL self returns NORMAL.
 actions contains self-&gt;count resolved item styles. Paints the container,
 model separators and labels, clipped to rect intersect clip. NULL self, fb,
 rs or (for a nonempty menu) actions paints nothing; NULL font omits labels.
+Items paint the skin's LIST_ROW/MENU_ITEM face and label ink where the skin
+declares it, else LIST_ROW/FACE with the item's own text colour.
 
 ## `rmgui_context_menu_input`
 

@@ -32,6 +32,9 @@ void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 void rmgui_list_row_paint_to(rmgui_target_t *, rmgui_font_t *,
     const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
 
+void rmgui_list_row_paint_menu_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
+
 rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
                                            size_t row);
 

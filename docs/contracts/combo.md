@@ -67,7 +67,8 @@ NULL/malformed geometry yields a zero result.
 ## `rmgui_combo_paint_to`
 
 Paint caller-resolved extension styles: field_style, row_style and active
-style. Prepare text for RECORD. No allocation; target failures latch.
+style. Popup rows paint as menu items (rmgui_list_row_paint_menu_to).
+Prepare text for RECORD. No allocation; target failures latch.
 
 ## `rmgui_combo_style_register`
 

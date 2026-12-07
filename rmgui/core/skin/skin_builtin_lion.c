@@ -41,13 +41,19 @@ static rmgui_color_t semantic(const sk_material_palette_t *p, int hue_degrees)
     return (rmgui_color_t){(uint8_t)(r + m), (uint8_t)(g + m), (uint8_t)(b + m), p->accent.a};
 }
 
+/* Aqua highlights a menu item under the pointer or keyboard; list rows only when selected. */
+static unsigned row_lit(const rmgui_skin_t *e)
+{
+    return e->part == RMGUI_SKIN_PART_MENU_ITEM ? GS | GP | GH | GF : GS | GP;
+}
+
 static int content(const rmgui_skin_t *e)
 {
     return e->part == RMGUI_SKIN_PART_BODY || e->part == RMGUI_SKIN_PART_CARD ||
         e->target == RMGUI_SKIN_TARGET_PANEL || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
         e->target == RMGUI_SKIN_TARGET_TEXT_FIELD || e->target == RMGUI_SKIN_TARGET_BACKDROP ||
         (e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
-         ((e->states & GD) || !(e->states & (GS | GH | GP))));
+         ((e->states & GD) || !(e->states & (row_lit(e) | GH))));
 }
 
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
@@ -154,7 +160,8 @@ static void focus(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palet
     rmgui_rect_t r = e->source;
     int x, y, unit = sk_px(1, e->tier_percent), rad = radius(e);
     if (!(e->states & GF) || (e->states & GD) || e->target == RMGUI_SKIN_TARGET_TAB ||
-        e->target == RMGUI_SKIN_TARGET_WINDOW || sk_global_caption(e->part)) return;
+        e->target == RMGUI_SKIN_TARGET_WINDOW || e->part == RMGUI_SKIN_PART_MENU_ITEM ||
+        sk_global_caption(e->part)) return;
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int outer = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
         int ring = sk_global_cover(SK_LION, x - 2 * unit, y - 2 * unit,
@@ -311,7 +318,7 @@ static void selection(rmgui_fb_t *fb, const rmgui_skin_t *e,
     rmgui_rect_t r = e->source;
     int x, y;
     rmgui_color_t base = e->states & GI ? p->base : p->focus;
-    if (!(e->states & (GS | GP))) base = p->background;
+    if (!(e->states & row_lit(e))) base = p->background;
     for (y = 0; y < r.h; ++y) {
         int t = r.h > 1 ? y * 256 / (r.h - 1) : 128;
         rmgui_color_t c = blend(base, p->background, (256 - t) / 10);
@@ -430,7 +437,7 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
         }
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         s.rounded_corners = 0;
-        if (!(e->states & (GS | GP))) {
+        if (!(e->states & row_lit(e))) {
             p.base = p.background;
             s.states &= ~GA;
         }

@@ -95,7 +95,7 @@ a NULL label paints as empty and a NULL font paints no label.
 
 ## `rmgui_dropdown_option_states`
 
-State set of popup row `option` for painting with rmgui_list_row_paint:
+State set of popup row `option` for painting with rmgui_list_row_paint_menu_to:
 HOVER under the pointer, PRESSED while pressed and hovered, SELECTED for
 the committed option, FOCUSED for the highlighted option while open,
 DISABLED while the dropdown is. An option &gt;= count returns NORMAL.

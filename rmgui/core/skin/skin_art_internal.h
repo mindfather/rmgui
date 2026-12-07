@@ -206,6 +206,7 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
     G_PART(CHOICE, CHECK_MARK, GS | GH | GP | GD, 0),
     G_PART(CHOICE, RADIO_MARK, GS | GH | GP | GD, 0),
     G_PART(LIST_ROW, FACE, G_ALL, 0),
+    G_PART(LIST_ROW, MENU_ITEM, G_ALL, 0),
     G_PART(TEXT_FIELD, FACE, G_ALL, 0),
     G_PART(TAB, FACE, G_ALL, 0),
     G_PART(TAB, TRACK, G_ALL, 0),
@@ -394,6 +395,8 @@ static inline void sk_global_geometry(const sk_global_style_t *s, int skin, rmgu
 
 static inline int sk_global_part_enabled(const sk_global_part_t *part, int skin)
 {
+    /* Only Lion's menus differ from its list rows; elsewhere MENU_ITEM falls back to FACE. */
+    if (part->part == RMGUI_SKIN_PART_MENU_ITEM) return skin == SK_LION;
     if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS ||
          part->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL ||
          part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ||

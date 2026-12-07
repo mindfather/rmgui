@@ -52,7 +52,7 @@ static const char *const part_names[RMGUI_SKIN_PART_COUNT] = {
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
     "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
     "toolbar", "status", "tab-segment-first", "tab-segment-last",
-    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark"
+    "thumb-horizontal", "track-horizontal", "check-mark", "radio-mark", "menu-item"
 };
 static int errors;
 static void require(int ok, const char *name, const char *detail)
@@ -281,6 +281,8 @@ static void tuple_inventory(const char *style)
             }
             if (strcmp(style, "lion") == 0 && target == RMGUI_SKIN_TARGET_TAB)
                 mask |= PART(TRACK) | PART(FILL) | PART(TAB_SEGMENT_FIRST) | PART(TAB_SEGMENT_LAST);
+            if (strcmp(style, "lion") == 0 && target == RMGUI_SKIN_TARGET_LIST_ROW)
+                mask |= PART(MENU_ITEM);
             if (!(mask & (UINT64_C(1) << part))) continue;
             for (inactive = 0; inactive <=
                  (target == RMGUI_SKIN_TARGET_WINDOW || target == RMGUI_SKIN_TARGET_BACKDROP ? 1u : 0u); ++inactive)
@@ -1740,7 +1742,7 @@ static void scene_assert(int page, int scene)
             if (g.roles[i].role == ROLE_CHOICE_OPTION && g.roles[i].cell == CHOICE_SKIN &&
                 snapshot->nodes[i].visible) {
                 ++count;
-                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE, snapshot->nodes[i].rect);
+                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_MENU_ITEM, snapshot->nodes[i].rect);
             }
         require(count == rmgui_showcase_skin_count() && matched == count,
                 "settings-skin-popup", "named option faces were not painted");
@@ -1749,7 +1751,7 @@ static void scene_assert(int page, int scene)
         for (i = 0; i < g.specimen_count; ++i)
             if (g.specimen_meta[i].purpose == SPEC_OPTION) {
                 ++count;
-                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE, g.specimens[i].rect);
+                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_MENU_ITEM, g.specimens[i].rect);
             }
         require(count > 0 && matched == count, "dropdown-popup", "live option rows were not painted");
     } else {
@@ -1837,7 +1839,10 @@ static int surface_scene_roles(void)
                     int settings = scenes[scene].page == 0 && scenes[scene].scene == 1 &&
                         q->target == RMGUI_SKIN_TARGET_WINDOW;
                     int x = q->dst.x + (settings ? 8 : 6), y = q->dst.y + q->dst.h / 2;
-                    if (!q->sheet || q->part != RMGUI_SKIN_PART_FACE ||
+                    /* Popup rows paint a skin's menu-item face where it has one. */
+                    int menu = q->target == RMGUI_SKIN_TARGET_LIST_ROW &&
+                        q->part == RMGUI_SKIN_PART_MENU_ITEM && q->painted;
+                    if (!q->sheet || (q->part != RMGUI_SKIN_PART_FACE && !menu) ||
                         (!settings && (q->states != 0 ||
                          (q->target != RMGUI_SKIN_TARGET_PANEL &&
                           q->target != RMGUI_SKIN_TARGET_CONTEXT_MENU &&
@@ -2071,6 +2076,10 @@ static int coverage(const char *out)
                         }
                         if (!q.painted && (q.part == RMGUI_SKIN_PART_CHECK_MARK || q.part == RMGUI_SKIN_PART_RADIO_MARK)) {
                             printf("FALLBACK name=%s optional-mark=procedural\n", name);
+                            continue;
+                        }
+                        if (!q.painted && q.part == RMGUI_SKIN_PART_MENU_ITEM) {
+                            printf("FALLBACK name=%s optional-menu-item=list-row-face\n", name);
                             continue;
                         }
                         require(q.painted == 1, name, "consulted tuple has no declaration");

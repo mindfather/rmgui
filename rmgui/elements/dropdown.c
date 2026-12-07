@@ -622,7 +622,7 @@ int rmgui_dropdown_option_draw(const rmgui_ui_t *ui,
         rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_LIST_ROW,
             rmgui_dropdown_option_states(dropdown->state, option), &style) != 0)
         return -1;
-    rmgui_list_row_paint_to(ui->target, ui->font, &style, box, ui->clip,
+    rmgui_list_row_paint_menu_to(ui->target, ui->font, &style, box, ui->clip,
         ui->font != NULL ? view_label(dropdown, option) : NULL);
     return 0;
 }

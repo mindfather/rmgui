@@ -1129,6 +1129,23 @@ static inline void showcase_rmgui_list_row_paint(rmgui_target_t *target, int pre
     rmgui_list_row_paint_to(target, font, rs, show_local_rect(target, rect), show_scope_clip(target, clip), label);
 }
 
+/* A popup row: the skin's menu-item face where it has one, else the list row's. */
+static inline void showcase_rmgui_list_row_paint_menu(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font,
+    const rmgui_style_resolved_t *rs,
+    rmgui_rect_t rect,
+    rmgui_rect_t clip,
+    const char *label)
+{
+    if (prepare) {
+        if (label != NULL && rmgui_font_prepare_to(font, target, label, strlen(label), rs->font_px) != 0) return;
+        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
+        return;
+    }
+    exhibit("rmgui_list_row_paint_menu_to");
+    rmgui_list_row_paint_menu_to(target, font, rs, show_local_rect(target, rect), show_scope_clip(target, clip), label);
+}
+
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_choice_paint(rmgui_target_t *target, int prepare,
     rmgui_font_t *font,

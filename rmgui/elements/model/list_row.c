@@ -43,13 +43,18 @@ rmgui_size_t rmgui_list_row_measure(const rmgui_font_t *font,
     return size;
 }
 
-void rmgui_list_row_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
-                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                          rmgui_rect_t clip, const char *label)
+static void row_paint(rmgui_target_t *fb, rmgui_font_t *font,
+                      const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                      rmgui_rect_t clip, const char *label, rmgui_skin_part_t part)
 {
     if (fb == NULL || rs == NULL)
         return;
-    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_LIST_ROW,
+    if (part != RMGUI_SKIN_PART_FACE &&
+        !rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_LIST_ROW, part, rs->states,
+                             rect, clip, rs->skin_origin_x, rs->skin_origin_y))
+        part = RMGUI_SKIN_PART_FACE;
+    if (part == RMGUI_SKIN_PART_FACE &&
+        !rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_LIST_ROW,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, clip,
                           rs->skin_origin_x, rs->skin_origin_y)) {
         rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
@@ -59,8 +64,21 @@ void rmgui_list_row_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
                             rect.y + rs->padding_y, label, strlen(label),
                             rs->font_px, rmgui__skin_label_ink(rs,
-                                RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE,
-                                rs->states));
+                                RMGUI_SKIN_TARGET_LIST_ROW, part, rs->states));
+}
+
+void rmgui_list_row_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label)
+{
+    row_paint(fb, font, rs, rect, clip, label, RMGUI_SKIN_PART_FACE);
+}
+
+void rmgui_list_row_paint_menu_to(rmgui_target_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label)
+{
+    row_paint(fb, font, rs, rect, clip, label, RMGUI_SKIN_PART_MENU_ITEM);
 }
 
 void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,

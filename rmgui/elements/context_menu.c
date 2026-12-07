@@ -7,6 +7,7 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "skin_internal.h"
 #include "ui_internal.h"
 
 
@@ -143,7 +144,13 @@ static void paint_action(rmgui_target_t *fb, rmgui_font_t *font,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          const char *label)
 {
-    if (!rmgui_skin_paint_to(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
+    rmgui_color_t ink = item->text;
+    if (rmgui_skin_paint_to(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
+                            RMGUI_SKIN_PART_MENU_ITEM, item->states, row, bound,
+                            item->skin_origin_x, item->skin_origin_y)) {
+        ink = rmgui__skin_label_ink(item, RMGUI_SKIN_TARGET_LIST_ROW,
+                                    RMGUI_SKIN_PART_MENU_ITEM, item->states);
+    } else if (!rmgui_skin_paint_to(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
                           RMGUI_SKIN_PART_FACE, item->states, row, bound,
                           item->skin_origin_x, item->skin_origin_y)) {
         rmgui__paint_rule_to(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
@@ -158,7 +165,7 @@ static void paint_action(rmgui_target_t *fb, rmgui_font_t *font,
     }
     rmgui_paint_text_to(fb, font, row, bound, row.x + item->padding_x,
                      row.y + (row.h - item->line_height) / 2, label,
-                     strlen(label), item->font_px, item->text);
+                     strlen(label), item->font_px, ink);
 }
 
 /* The low-level path supplies row styles; the typed path resolves them in place. */
