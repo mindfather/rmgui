@@ -3,7 +3,7 @@
 gpu_sokol.h — GPU compositing inside a host-owned sokol render pass.
 
 The consumer must use sokol_gfx.h commit
-ba938930bd77e7ebcbe3871740a3e0c9d00c96c0: sokol structs cross this ABI by
+8c2732dc1d9cfbe98d52fd647c75938c5e226bbe: sokol structs cross this ABI by
 value. The host owns one sokol_gfx implementation and its backend selection,
 sg_setup/shutdown, devices, contexts, swapchains, passes and commits.
 All calls run on that host's sg thread. Creation, destruction and uploads

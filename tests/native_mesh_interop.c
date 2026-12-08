@@ -214,7 +214,7 @@ static void mesh_render(rmgui_native_t *native, rmgui_showcase_native_mesh_t *br
         }
         wrong_image = sg_make_image(&(sg_image_desc){.width = side, .height = side,
             .pixel_format = SG_PIXELFORMAT_RGBA8,
-            .data.mip_levels[0] = {wrong_pixels, (size_t)side * (size_t)side * 4}});
+            .data = {wrong_pixels, (size_t)side * (size_t)side * 4}});
         wrong_view = sg_make_view(&(sg_view_desc){.texture.image = wrong_image});
         external[MI - 1].binding.image = wrong_image;
         external[MI - 1].binding.view = wrong_view;

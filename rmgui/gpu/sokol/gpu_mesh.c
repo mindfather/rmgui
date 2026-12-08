@@ -351,7 +351,7 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
         .width = model->atlas.pixels ? model->atlas.width : 1,
         .height = model->atlas.pixels ? model->atlas.height : 1,
         .pixel_format = SG_PIXELFORMAT_RGBA8,
-        .data.mip_levels[0] = {
+        .data = {
             model->atlas.pixels ? model->atlas.pixels : white,
             model->atlas.pixels ? (size_t)model->atlas.width * (size_t)model->atlas.height * 4 : 4
         },
@@ -1392,7 +1392,7 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_create(rmgui_gpu_mesh_raster_t **out,
         tables[2][i] = (float)i / 255.0f;
     }
     r->lut = sg_make_image(&(sg_image_desc){.width = 256, .height = 3,
-        .pixel_format = SG_PIXELFORMAT_R32F, .data.mip_levels[0] = SG_RANGE(tables)});
+        .pixel_format = SG_PIXELFORMAT_R32F, .data = SG_RANGE(tables)});
     r->lut_texture = sg_make_view(&(sg_view_desc){.texture.image = r->lut});
     static const float vertices[] = {-1, -1, 3, -1, -1, 3};
     r->triangle = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(vertices)});

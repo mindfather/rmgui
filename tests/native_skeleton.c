@@ -837,7 +837,7 @@ static void byte_stats_external(const rmgui_native_desc_t *desc)
     memset(pixels,113,sizeof pixels);
     rmgui_fb_t fb={11,1,pixels};
     sg_image image=sg_make_image(&(sg_image_desc){.width=11,.height=1,
-        .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={pixels,sizeof pixels}});
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.data={pixels,sizeof pixels}});
     sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
     rmgui_native_external_t external={.binding={.source=&fb,.image=image,
         .view=view,.width=11,.height=1},.representation=RMGUI_NATIVE_STRAIGHT_RGBA};

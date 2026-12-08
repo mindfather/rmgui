@@ -391,7 +391,7 @@ static void external_cases(void)
         result("external-target", 0); goto cleanup;
     }
     image = sg_make_image(&(sg_image_desc){.width = 8, .height = 8,
-        .pixel_format = SG_PIXELFORMAT_RGBA8, .data.mip_levels[0] = {storage, sizeof storage}});
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .data = {storage, sizeof storage}});
     view = sg_make_view(&(sg_view_desc){.texture.image = image});
     if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID || sg_query_view_state(view) != SG_RESOURCESTATE_VALID) {
         result("external-fixture", 0); goto cleanup;
@@ -518,7 +518,7 @@ static void nearest_cases(void)
         }
     image = sg_make_image(&(sg_image_desc){.width = w, .height = h,
         .pixel_format = SG_PIXELFORMAT_RGBA8,
-        .data.mip_levels[0] = {pixels, (size_t)w * (size_t)h * 4}});
+        .data = {pixels, (size_t)w * (size_t)h * 4}});
     if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID) {
         result("exact-nearest-source-image", 0); goto cleanup;
     }
@@ -550,7 +550,7 @@ static void nearest_boundary_cases(void)
         }
     if (!target_create(&t, 7, 7)) { result("exact-nearest-boundary-target", 0); goto cleanup; }
     image = sg_make_image(&(sg_image_desc){.width = 8, .height = 8,
-        .pixel_format = SG_PIXELFORMAT_RGBA8, .data.mip_levels[0] = {storage, sizeof storage}});
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .data = {storage, sizeof storage}});
     if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID) {
         result("exact-nearest-boundary-image", 0); goto cleanup;
     }
@@ -620,7 +620,7 @@ static void nearest_product_guard_case(void)
     }
     if (!target_create(&t, 7, 7)) { result(name, 0); goto cleanup; }
     image = sg_make_image(&(sg_image_desc){.width = 257, .height = 1,
-        .pixel_format = SG_PIXELFORMAT_RGBA8, .data.mip_levels[0] = {storage, sizeof storage}});
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .data = {storage, sizeof storage}});
     if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID) {
         result(name, 0); goto cleanup;
     }
@@ -760,7 +760,7 @@ static void invalid_cases(void)
         images[i] = sg_make_image(&(sg_image_desc){.type = types[i], .width = 8, .height = 8,
             .num_slices = i == 1 ? 2 : i == 2 ? 6 : 1,
             .pixel_format = i == 0 ? SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8,
-            .data.mip_levels[0] = {data, i == 0 ? 64 : i == 1 ? 512 : sizeof data}});
+            .data = {data, i == 0 ? 64 : i == 1 ? 512 : sizeof data}});
         views[i] = sg_make_view(&(sg_view_desc){.texture.image = images[i]});
         result("wrong-image-fixture-is-valid", sg_query_image_state(images[i]) == SG_RESOURCESTATE_VALID &&
                sg_query_view_state(views[i]) == SG_RESOURCESTATE_VALID);
@@ -771,7 +771,7 @@ static void invalid_cases(void)
     failed = sg_alloc_view();
     sg_fail_view(failed);
     dead_image = sg_make_image(&(sg_image_desc){.width = 8, .height = 8,
-        .data.mip_levels[0] = {data, 256}});
+        .data = {data, 256}});
     dead_image_view = sg_make_view(&(sg_view_desc){.texture.image = dead_image});
     sg_destroy_image(dead_image); dead_image.id = 0;
     target_begin(&t, clear_pixel);

@@ -130,7 +130,7 @@ static void effect_render(rmgui_native_t *native)
     sg_image initial={0}; sg_view initial_view={0};
     if (f->opaque && !effect_standalone && !effect_no_initial) {
         initial=sg_make_image(&(sg_image_desc){.width=width,.height=height,
-            .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={f->initial,bytes}});
+            .pixel_format=SG_PIXELFORMAT_RGBA8,.data={f->initial,bytes}});
         initial_view=sg_make_view(&(sg_view_desc){.texture.image=initial});
     }
     rmgui_rect_t damage=fixture_clip(f,-1);
@@ -781,7 +781,7 @@ static void effect_ordered_blurs(rmgui_native_t *native)
             /* Both readbacks are normalized top-left RGBA8, without unpremultiplication. */
             CHECK(memcmp(effect_source_pixels,effect_pixels,bytes)==0);
             sg_image image=sg_make_image(&(sg_image_desc){.width=width,.height=height,
-                .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={effect_source_pixels,bytes}});
+                .pixel_format=SG_PIXELFORMAT_RGBA8,.data={effect_source_pixels,bytes}});
             sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
             rmgui_native_external_t external={.binding={.source=&effect_source,.image=image,
                 .view=view,.width=width,.height=height,.v_up=0},
@@ -987,7 +987,7 @@ static void effect_external_minification(rmgui_native_t *native)
             if (representation) for (int c=0;c<3;++c) dst[c]=(uint8_t)((src[c]*src[3]+127)/255);
         }
         sg_image image=sg_make_image(&(sg_image_desc){.width=32,.height=32,.pixel_format=SG_PIXELFORMAT_RGBA8,
-            .data.mip_levels[0]={external_pixels,sizeof external_pixels}});
+            .data={external_pixels,sizeof external_pixels}});
         sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
         rmgui_native_external_t external={.binding={.source=&effect_source,.image=image,.view=view,
             .width=32,.height=32,.v_up=up},.representation=representation ?

@@ -199,7 +199,7 @@ static void image_external_case(rmgui_native_t *native,int test)
             }
         }
         sg_image image=sg_make_image(&(sg_image_desc){.width=18,.height=18,.pixel_format=SG_PIXELFORMAT_RGBA8,
-            .data.mip_levels[0]={flipped,sizeof flipped}});
+            .data={flipped,sizeof flipped}});
         sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
         rmgui_native_external_t external={.binding={.source=&image_source,.image=image,.view=view,
             .width=18,.height=18,.v_up=up},.representation=premultiplied ? RMGUI_NATIVE_PREMULTIPLIED_RGBA : RMGUI_NATIVE_STRAIGHT_RGBA};
@@ -368,7 +368,7 @@ static void image_filtered_footprints(rmgui_native_t *native)
                 }
             }
             image=sg_make_image(&(sg_image_desc){.width=23,.height=19,.pixel_format=SG_PIXELFORMAT_RGBA8,
-                .data.mip_levels[0]={external_pixels,sizeof external_pixels}});
+                .data={external_pixels,sizeof external_pixels}});
             view=sg_make_view(&(sg_view_desc){.texture.image=image});
             external=(rmgui_native_external_t){.binding={.source=&source,.image=image,.view=view,
                 .width=23,.height=19,.v_up=up},
@@ -534,7 +534,7 @@ static void image_area_quotient(const rmgui_native_desc_t *base)
             f->rgba[ch]=(uint8_t)((2*color[ch]+alpha)/(2*alpha));
         f->rgba[3]=(uint8_t)((2*alpha+8193)/(2*8193));
         sg_image image=sg_make_image(&(sg_image_desc){.width=source.width,.height=source.height,
-            .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={external_pixels,sizeof external_pixels}});
+            .pixel_format=SG_PIXELFORMAT_RGBA8,.data={external_pixels,sizeof external_pixels}});
         sg_view view=sg_make_view(&(sg_view_desc){.texture.image=image});
         rmgui_native_external_t external={.binding={.source=&source,.image=image,.view=view,
             .width=source.width,.height=source.height,.v_up=up},
@@ -583,7 +583,7 @@ static void image_sampler_order(rmgui_native_t *native)
             for (int y=0;y<18;++y)
                 memcpy(pixels+18*4*y,image_source_pixels+18*4*(up ? 17-y : y),18*4);
             image=sg_make_image(&(sg_image_desc){.width=18,.height=18,.pixel_format=SG_PIXELFORMAT_RGBA8,
-                .data.mip_levels[0]={pixels,sizeof pixels}});
+                .data={pixels,sizeof pixels}});
             view=sg_make_view(&(sg_view_desc){.texture.image=image});
             external=(rmgui_native_external_t){.binding={.source=&image_source,.image=image,.view=view,
                 .width=18,.height=18,.v_up=up},.representation=RMGUI_NATIVE_STRAIGHT_RGBA};

@@ -109,7 +109,7 @@ static rmgui_native_result_t make_texture(rmgui__gpu_texture_t *t, int attachmen
         .sample_count = 1 };
     d.usage.color_attachment = attachment != 0;
     d.usage.copy_dst = !attachment && !initial;
-    if (initial) d.data.mip_levels[0] = (sg_range){initial, initial_bytes};
+    if (initial) d.data = (sg_range){initial, initial_bytes};
     t->image = sg_make_image(&d);
     if (sg_query_image_state(t->image) != SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
