@@ -36,7 +36,7 @@ trap 'exit 1' HUP INT TERM
 if [ -n "${RMGUI_SUMS_FILE-}" ]; then
     cp "$RMGUI_SUMS_FILE" "$tmp/sums"
 else
-    curl -fsS "$base/releases/download/$tag/SHA256SUMS" -o "$tmp/sums"
+    curl -fsSL "$base/releases/download/$tag/SHA256SUMS" -o "$tmp/sums"
 fi
 
 prefix=rmgui-$new_version-native-
@@ -73,6 +73,7 @@ for f in $RMGUI_RELEASE_FILES; do
     sed \
         -e "s#rmgui-$ov-\([a-z0-9_-]*\)-$os#rmgui-$new_version-\1-$new_short#g" \
         -e "s#Latest public release: v$ov (ABI $oa)#Latest public release: v$new_version (ABI $new_abi)#g" \
+        -e "s#Download v$ov (ABI $oa)#Download v$new_version (ABI $new_abi)#g" \
         -e "s#Download v$ov <small>(ABI $oa)#Download v$new_version <small>(ABI $new_abi)#g" \
         -e "/captured with/!s#v$ov#v$new_version#g" \
         "$f" > "$tmp/file"

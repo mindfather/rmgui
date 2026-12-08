@@ -2,7 +2,7 @@
 
 ## 1. Choose a package
 
-Download from [v0.14.4](https://github.com/mindfather/rmgui/releases/tag/v0.14.4).
+Download from [v0.16.0](https://github.com/mindfather/rmgui/releases/tag/v0.16.0).
 Check the archive against `SHA256SUMS`, then unpack it.
 
 | Target | Library archive |
@@ -26,7 +26,7 @@ Check the archive against `SHA256SUMS`, then unpack it.
 From the repository root, point `package` to the unpacked Linux archive:
 
 ```sh
-package=/path/to/rmgui-0.14.4-native-febeb3f319b7
+package=/path/to/rmgui-0.16.0-native-b2d3b2d3d326
 cc -std=c11 -I"$package/include" docs/examples/meters.c \
     "$package/librmgui.a" "$package/libckdl.a" -lm -o meters
 ./meters > meters.rgba
@@ -63,7 +63,7 @@ Extract `showcase-src` beside the matching `native` package. From the
 showcase-source directory:
 
 ```sh
-sh build.sh ../rmgui-0.14.4-native-febeb3f319b7
+sh build.sh ../rmgui-0.16.0-native-b2d3b2d3d326
 build/rmgui-showcase --help
 ```
 
