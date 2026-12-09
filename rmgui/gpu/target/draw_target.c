@@ -10,6 +10,10 @@ _Static_assert(sizeof(rmgui_draw_command_t) == 64, "command size");
 _Static_assert(sizeof(rmgui_target_basic_args_t) == 24, "basic args");
 _Static_assert(sizeof(rmgui_target_aa_args_t) == 24, "AA args");
 _Static_assert(sizeof(rmgui_target_blit_args_t) == 24, "blit args");
+/* Streams hash and compare resources as raw bytes: no padding may exist. */
+_Static_assert(sizeof(rmgui_draw_resource_t) == 4 * sizeof(uint64_t) +
+    4 * sizeof(void *) + 8 * sizeof(int), "resource has no padding");
+_Static_assert(sizeof(rmgui_resource_kind_t) == sizeof(int), "resource kind is an int");
 
 static void fail(rmgui_draw_stream_t *s, rmgui_target_status_t status,
                  const char *operation)

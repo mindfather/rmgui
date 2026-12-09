@@ -67,15 +67,13 @@ typedef struct {
 
 struct rmgui_draw_stream;
 typedef struct {
-    rmgui_resource_kind_t kind;
-    uint64_t identity;
+    uint64_t identity, hash, source_identity, generation;
     const void *borrowed;
     size_t offset, bytes;
-    uint64_t hash;
+    const rmgui_source_stamp_t *stamp;
+    rmgui_resource_kind_t kind;
     int width, height, stride;
     int glyph, pixel_size, xoff, yoff;
-    const rmgui_source_stamp_t *stamp;
-    uint64_t source_identity, generation;
 } rmgui_draw_resource_t;
 
 typedef struct rmgui_draw_stream {
