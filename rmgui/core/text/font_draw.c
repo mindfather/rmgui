@@ -417,11 +417,14 @@ static int glyph_render(const rmgui_font_face_t *face,
     return 1;
 }
 
+/* A cell's bytes: slot s of a band owns cell_w * h consecutive bytes of the
+ * band's rows, so a glyph's coverage is stored contiguously with stride
+ * glyph->width, as a standalone bitmap is, rather than one page row apart. */
 static unsigned char *atlas_pixels(const glyph_cache_t *cache,
                                    const band_t *band, unsigned slot)
 {
     return cache->pages[band->page] + (size_t)band->y * PAGE_W +
-           (size_t)slot * band->cell_w;
+           (size_t)slot * band->cell_w * band->h;
 }
 
 /* Places `glyph` in an atlas cell of its size: 1 placed, 0 when the cell
@@ -491,9 +494,8 @@ static int glyph_store(font_state_t *font, cached_glyph_t *glyph,
         return 0;
     if (placed) {
         bitmap = atlas_pixels(cache, &cache->bands[glyph->band], glyph->slot);
-        stride = PAGE_W;
-        for (int row = 0; row < glyph->height; ++row)
-            memset(bitmap + (size_t)row * PAGE_W, 0, glyph->width);
+        stride = glyph->width;
+        memset(bitmap, 0, (size_t)glyph->width * glyph->height);
     } else if ((bitmap = standalone_place(cache, glyph)) != NULL) {
         stride = glyph->width;
     } else {
@@ -646,15 +648,9 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
                        const cached_glyph_t *glyph, long long x, long long y,
                        clip_t clip, ink_t *ink)
 {
-    const unsigned char *pixels;
-    size_t stride;
-    if (glyph->standalone != NULL) {
-        pixels = glyph->standalone;
-        stride = glyph->width;
-    } else {
-        pixels = atlas_pixels(cache, &cache->bands[glyph->band], glyph->slot);
-        stride = PAGE_W;
-    }
+    const unsigned char *pixels = glyph->standalone != NULL ? glyph->standalone :
+        atlas_pixels(cache, &cache->bands[glyph->band], glyph->slot);
+    size_t stride = glyph->width;
     int c0, c1, r0, r1;
     if (!clip_span((int64_t)clip.left - x, (int64_t)clip.right - x,
                    glyph->width, &c0, &c1) ||
@@ -745,7 +741,7 @@ static int centered_pen(font_state_t *state, rmgui_target_t *target,
                 const unsigned char *coverage = g->standalone ? g->standalone :
                     atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
                 grow_ink(pen + g->xoff, coverage, g->width, g->height,
-                    g->standalone ? g->width : PAGE_W, &left, &right);
+                    g->width, &left, &right);
             }
         } else {
             uint32_t id = recorded_glyph(state, target, step_glyph(shaper.face, step.slot), px);
@@ -1159,13 +1155,10 @@ static uint32_t prepare_glyph(font_state_t *state, rmgui_target_t *target, uint1
         return UINT32_MAX;
     }
     const unsigned char *coverage = g->standalone;
-    int stride = g->width;
-    if (g->width != 0 && g->height != 0 && coverage == NULL) {
+    if (g->width != 0 && g->height != 0 && coverage == NULL)
         coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
-        stride = PAGE_W;
-    }
     id = rmgui__target_glyph_capture(target, state->generation, index, font_px,
-        coverage, g->width, g->height, stride, g->xoff, g->yoff);
+        coverage, g->width, g->height, g->width, g->xoff, g->yoff);
     if (id != UINT32_MAX)
         ((cached_glyph_t *)g)->record = id;
     return id;
@@ -1350,13 +1343,10 @@ int rmgui__font_prepare_glyph(rmgui_font_t *font, rmgui_target_t *target,
     if (!g) { rmgui_target_refuse(target, "shaped glyph raster failure"); return -1; }
     if (target->kind == RMGUI_TARGET_CPU) return 0;
     const unsigned char *coverage = g->standalone;
-    int stride = g->width;
-    if (g->width && g->height && !coverage) {
+    if (g->width && g->height && !coverage)
         coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
-        stride = PAGE_W;
-    }
     uint32_t id = rmgui__target_glyph_capture(target, state->generation, (int)index, px,
-        coverage, g->width, g->height, stride, g->xoff, g->yoff);
+        coverage, g->width, g->height, g->width, g->xoff, g->yoff);
     if (id == UINT32_MAX) return -1;
     ((cached_glyph_t *)g)->record = id;
     return 0;
