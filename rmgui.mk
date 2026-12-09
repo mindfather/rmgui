@@ -106,7 +106,9 @@ CKDL_SRCS = \
     vendor/ckdl/src/tokenizer.c vendor/ckdl/src/utf8.c
 
 # One compiler contract for every target and every unit, library or test.
-RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2 -ffunction-sections -fdata-sections $(RMGUI_INCLUDE_FLAGS)
+# -ffp-contract=off keeps a*b+c two rounded operations on FMA targets (arm64),
+# as on x86-64 baseline and wasm, so floating-point pixels agree across targets.
+RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2 -ffp-contract=off -ffunction-sections -fdata-sections $(RMGUI_INCLUDE_FLAGS)
 ifeq ($(RMGUI_OWNED_SOURCE_FAST_PATH),1)
 RMGUI_CFLAGS += -DRMGUI_OWNED_SOURCE_FAST_PATH=1
 endif
