@@ -85,6 +85,14 @@ static int clamped(int position, int offset, int extent)
     return value < 0 ? 0 : value >= extent ? extent-1 : (int)value;
 }
 
+/* Even column-strip width, 8..32 pixels, whose 2*support+1 plane rows of
+ * `bytes` per pixel fit in 32 KiB where they can. */
+static int strip_width(uint32_t support, size_t bytes)
+{
+    size_t width=32768/(bytes*(2*(size_t)support+1));
+    return width < 8 ? 8 : width > 32 ? 32 : (int)(width & ~(size_t)1);
+}
+
 static void opaque_gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
     unsigned char *output, unsigned char *plane, const unsigned char *weights,
     uint32_t support, rmgui_rect_t visible)
@@ -124,34 +132,41 @@ static void opaque_gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
             dest+=sizeof values;
         }
     }
-    for (int y=visible.y;y<visible.y+visible.h;++y)
-        for (int x=visible.x;x<last_x;x+=2) {
-            double red=0,green=0,blue=0,red1=0,green1=0,blue1=0;
-            int pair=last_x-x>1;
-            for (int k=-(int)support;k<=(int)support;++k) {
-                int sy=clamped(y,k,h);
-                double factor=weight(weights,(uint32_t)(k<0 ? -k : k));
-                const unsigned char *p=plane+((size_t)sy*(size_t)w+(size_t)x)*3*sizeof(double);
-                const unsigned char *q=p+(pair ? 3*sizeof(double) : 0);
-                red+=factor*component(p,0);
-                green+=factor*component(p,1);
-                blue+=factor*component(p,2);
-                red1+=factor*component(q,0);
-                green1+=factor*component(q,1);
-                blue1+=factor*component(q,2);
+    /* The vertical passes run in column strips (strip_width): successive
+     * output rows of a strip find all but one of their plane rows still in
+     * L1, where full-width rows would refetch every plane row. */
+    int strip=strip_width(support,3*sizeof(double));
+    for (int x0=visible.x;x0<last_x;x0+=strip) {
+        int x1=last_x-x0 < strip ? last_x : x0+strip;
+        for (int y=visible.y;y<visible.y+visible.h;++y)
+            for (int x=x0;x<x1;x+=2) {
+                double red=0,green=0,blue=0,red1=0,green1=0,blue1=0;
+                int pair=x1-x>1;
+                for (int k=-(int)support;k<=(int)support;++k) {
+                    int sy=clamped(y,k,h);
+                    double factor=weight(weights,(uint32_t)(k<0 ? -k : k));
+                    const unsigned char *p=plane+((size_t)sy*(size_t)w+(size_t)x)*3*sizeof(double);
+                    const unsigned char *q=p+(pair ? 3*sizeof(double) : 0);
+                    red+=factor*component(p,0);
+                    green+=factor*component(p,1);
+                    blue+=factor*component(p,2);
+                    red1+=factor*component(q,0);
+                    green1+=factor*component(q,1);
+                    blue1+=factor*component(q,2);
+                }
+                unsigned char *p=output+4*((size_t)y*(size_t)w+(size_t)x);
+                p[0]=byte(red*255.0/alpha);
+                p[1]=byte(green*255.0/alpha);
+                p[2]=byte(blue*255.0/alpha);
+                p[3]=alpha_byte;
+                if (pair) {
+                    p[4]=byte(red1*255.0/alpha);
+                    p[5]=byte(green1*255.0/alpha);
+                    p[6]=byte(blue1*255.0/alpha);
+                    p[7]=alpha_byte;
+                }
             }
-            unsigned char *p=output+4*((size_t)y*(size_t)w+(size_t)x);
-            p[0]=byte(red*255.0/alpha);
-            p[1]=byte(green*255.0/alpha);
-            p[2]=byte(blue*255.0/alpha);
-            p[3]=alpha_byte;
-            if (pair) {
-                p[4]=byte(red1*255.0/alpha);
-                p[5]=byte(green1*255.0/alpha);
-                p[6]=byte(blue1*255.0/alpha);
-                p[7]=alpha_byte;
-            }
-        }
+    }
 }
 
 static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
@@ -211,9 +226,11 @@ static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
             values,(size_t)count*4*sizeof(double));
         x+=count;
     }
-    for (int y=visible.y;y<visible.y+visible.h;++y) for (int x=visible.x;x<last_x;) {
+    int strip=strip_width(support,4*sizeof(double));
+    for (int x0=visible.x;x0<last_x;x0+=strip)
+    for (int y=visible.y;y<visible.y+visible.h;++y) {
         double values[32][4]={{0}};
-        int count=last_x-x < 32 ? last_x-x : 32;
+        int x=x0,count=last_x-x < strip ? last_x-x : strip;
         for (int k=-(int)support;k<=(int)support;++k) {
             int sy=clamped(y,k,h);
             double factor=weight(weights,(uint32_t)(k<0 ? -k : k));
@@ -228,7 +245,6 @@ static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
             for (int c=0;c<3;++c)
                 p[c]=p[3] == 0 ? 0 : byte(values[i][c]*255.0/values[i][3]);
         }
-        x+=count;
     }
 }
 
