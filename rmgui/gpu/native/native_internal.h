@@ -54,9 +54,11 @@ typedef struct {
     rmgui_native_alpha_t alpha;
 } rmgui__native_run_key_t;
 /* A layer-composite run may sample up to RMGUI_NATIVE_SURFACE_SOURCES distinct
- * equal-geometry surfaces: sources[0] is key.source and each instance's
- * `resource` field selects its source. source_count is 0 for every other run. */
-enum { RMGUI_NATIVE_SURFACE_SOURCES = 8 };
+ * surfaces and a paint run up to RMGUI_NATIVE_PAINT_SOURCES images (each
+ * filtered source needs two texture units): sources[0] is key.source and each
+ * instance's `resource` field selects its source. source_count is 0 for
+ * every other run. */
+enum { RMGUI_NATIVE_SURFACE_SOURCES = 8, RMGUI_NATIVE_PAINT_SOURCES = 4 };
 typedef struct {
     rmgui__native_run_key_t key;
     size_t first, count, first_index, index_count;

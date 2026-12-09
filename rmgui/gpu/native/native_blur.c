@@ -803,17 +803,30 @@ void rmgui__native_blur_program_draw_run(rmgui_native_t *g,const rmgui__native_p
     int multi=run->source_count>1;
     sg_apply_pipeline(multi ? b->multi_pipeline : b->surface_pipelines[pipeline]);
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
-    sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
         .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
         .views={[0]=source.view,[1]=mask.view},
         .samplers={[0]=run->key.sampler==RMGUI_NATIVE_NEAREST ? b->nearest : b->linear,[1]=b->nearest}};
-    /* Only the multi-source program declares views 2..: they carry run sources
-     * 1.., and unused slots repeat source 0. */
-    for (unsigned i=1;multi && i<RMGUI_NATIVE_SURFACE_SOURCES;++i) {
-        rmgui__gpu_store_view_t other=source;
-        if (i<run->source_count && !rmgui__gpu_store_view(g->store,run->sources[i],&other)) return;
-        bindings.views[1+i]=other.view;
+    if (!multi) {
+        sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
+    } else {
+        /* Only the multi-source program declares views 2..: they carry run
+         * sources 1.., unused slots repeat source 0. Each source has its own
+         * extent and settings row; the mask row and the shared settings
+         * (mask orientation, mask and sampler mode) keep their places. */
+        float multi_fragment[4+4+8*4+8*4]={0};
+        memcpy(multi_fragment,fragment+4,8*sizeof(float));
+        for (unsigned i=0;i<RMGUI_NATIVE_SURFACE_SOURCES;++i) {
+            rmgui__gpu_store_view_t other=source;
+            if (i<run->source_count && !rmgui__gpu_store_view(g->store,run->sources[i],&other)) return;
+            if (i) bindings.views[1+i]=other.view;
+            float *extent=multi_fragment+8+i*4,*settings=multi_fragment+8+32+i*4;
+            extent[0]=(float)other.allocated_width; extent[1]=(float)other.allocated_height;
+            extent[2]=(float)other.width; extent[3]=(float)other.height;
+            settings[0]=other.v_up ? 1.0f : 0.0f;
+            settings[2]=other.representation==RMGUI_NATIVE_STRAIGHT_RGBA ? 1.0f : 0.0f;
+        }
+        sg_apply_uniforms(1,&(sg_range){multi_fragment,sizeof multi_fragment});
     }
     sg_apply_bindings(&bindings); sg_draw(0,6,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes; ++g->pending_stats.draws;

@@ -1,4 +1,4 @@
-@vs native_image_vs
+@block native_image_vs_inputs
 layout(binding=0) uniform native_image_vertex_params { vec4 target; };
 layout(binding=3) uniform texture2D paint_parameters;
 layout(binding=3) uniform sampler parameter_sampler;
@@ -26,7 +26,9 @@ vec4 parameter(float row) {
     float index=instance_p0.x+row;
     return texelFetch(sampler2D(paint_parameters,parameter_sampler),ivec2(mod(index,target.w),floor(index/target.w)),0);
 }
-void main() {
+@end
+
+@block native_image_vs_body
     vec2 lo=max(instance_rect.xy,instance_clip.xy);
     vec2 hi=min(instance_rect.xy+instance_rect.zw,instance_clip.zw);
     vec2 p=mix(lo,max(lo,hi),corner);
@@ -50,19 +52,28 @@ void main() {
         }
     }
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
+@end
+
+@vs native_image_vs
+@include_block native_image_vs_inputs
+void main() {
+@include_block native_image_vs_body
+}
+@end
+
+@vs native_image_multi_vs
+@include_block native_image_vs_inputs
+in uint instance_resource;
+flat out uint source_slot;
+void main() {
+@include_block native_image_vs_body
+    source_slot=instance_resource;
 }
 @end
 
 @block native_image_fragment
-layout(binding=1) uniform native_image_fragment_params {
-    vec4 image_extent;
-    vec4 mask_extent;
-    vec4 settings;
-    vec4 atlas_extent;
-};
 layout(binding=0) uniform texture2D glyph_atlas;
 layout(binding=0) uniform sampler glyph_sampler;
-layout(binding=1) uniform texture2D source_image;
 layout(binding=2) uniform texture2D shape_image;
 layout(binding=1) uniform sampler source_sampler;
 layout(binding=2) uniform sampler shape_sampler;
@@ -81,7 +92,74 @@ flat in vec4 shade_low;
 flat in vec4 shade_middle;
 flat in vec4 shade_high;
 out vec4 frag_color;
-@include_block native_cheap_coverage
+@end
+
+@block native_image_single
+layout(binding=1) uniform native_image_fragment_params {
+    vec4 image_extent;
+    vec4 mask_extent;
+    vec4 settings;
+    vec4 atlas_extent;
+};
+layout(binding=1) uniform texture2D source_image;
+void select_source() {}
+vec4 sample_source(vec2 uv) { return textureLod(sampler2D(source_image,source_sampler),uv,0.0); }
+@end
+
+// Sources of one run may differ in extent, orientation and representation:
+// each has its own row, and settings is assembled per instance in the
+// single-source layout (x parameter width, y representation, z source
+// orientation, w mask orientation).
+@block native_image_multi
+layout(binding=1) uniform native_image_multi_fragment_params {
+    vec4 mask_extent;
+    vec4 shared_settings;
+    vec4 atlas_extent;
+    vec4 source_extents[4];
+    vec4 source_settings[4];
+};
+layout(binding=1) uniform texture2D source_image;
+layout(binding=5) uniform texture2D source_image1;
+layout(binding=6) uniform texture2D source_image2;
+layout(binding=7) uniform texture2D source_image3;
+flat in uint source_slot;
+vec4 image_extent;
+vec4 settings;
+void select_source() {
+    int index=int(min(source_slot,3u));
+    image_extent=source_extents[index];
+    settings=vec4(shared_settings.x,source_settings[index].y,source_settings[index].z,shared_settings.w);
+}
+vec4 sample_source(vec2 uv) {
+    switch (source_slot) {
+    case 1u: return textureLod(sampler2D(source_image1,source_sampler),uv,0.0);
+    case 2u: return textureLod(sampler2D(source_image2,source_sampler),uv,0.0);
+    case 3u: return textureLod(sampler2D(source_image3,source_sampler),uv,0.0);
+    default: return textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+    }
+}
+@end
+
+@block native_image_straight_single
+layout(binding=4) uniform texture2D straight_image;
+layout(binding=4) uniform sampler straight_sampler;
+vec4 sample_straight(vec2 uv) { return textureLod(sampler2D(straight_image,straight_sampler),uv,0.0); }
+@end
+
+@block native_image_straight_multi
+layout(binding=4) uniform texture2D straight_image;
+layout(binding=8) uniform texture2D straight_image1;
+layout(binding=9) uniform texture2D straight_image2;
+layout(binding=10) uniform texture2D straight_image3;
+layout(binding=4) uniform sampler straight_sampler;
+vec4 sample_straight(vec2 uv) {
+    switch (source_slot) {
+    case 1u: return textureLod(sampler2D(straight_image1,straight_sampler),uv,0.0);
+    case 2u: return textureLod(sampler2D(straight_image2,straight_sampler),uv,0.0);
+    case 3u: return textureLod(sampler2D(straight_image3,straight_sampler),uv,0.0);
+    default: return textureLod(sampler2D(straight_image,straight_sampler),uv,0.0);
+    }
+}
 @end
 
 @block native_image_cheap
@@ -108,8 +186,7 @@ out vec4 frag_color;
     frag_color=vec4(color.rgb,color.a*coverage);
 @end
 
-@fs native_image_nearest_fs
-@include_block native_image_fragment
+@block native_image_nearest_body
 /* Quotients below are of integer-valued operands; float division and mod() are
  * not correctly rounded on every GPU (radeonsi), which moves a texel whenever
  * the exact quotient is a whole number. Integer division is exact, and the
@@ -133,6 +210,7 @@ vec3 sprite_cell(float i,float destination_count,float source_count,float near_s
 }
 void main() {
 @include_block native_image_cheap
+    select_source();
     vec2 local=floor(device_position-shape.xy);
     vec2 pixel=source_rect.xy;
     if (control.x==3.0) {
@@ -157,7 +235,7 @@ void main() {
     vec4 color;
     vec2 uv=clamp(pixel,source_rect.xy+vec2(0.5),source_rect.xy+source_rect.zw-vec2(0.5))/image_extent.xy;
     if (settings.z>0.0) uv.y=1.0-uv.y;
-    color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+    color=sample_source(uv);
     if (settings.y>0.0) color.rgb=color.a>0.0 ? color.rgb/color.a : vec3(0.0);
     float stops=options.w;
     if (stops>0.0) {
@@ -172,14 +250,11 @@ void main() {
 }
 @end
 
-@fs native_image_filtered_fs
-@include_block native_image_fragment
-layout(binding=4) uniform texture2D straight_image;
-layout(binding=4) uniform sampler straight_sampler;
+@block native_image_filtered_body
 vec4 fetch_source(vec2 pixel) {
     vec2 uv=pixel/image_extent.xy;
     if (settings.z>0.0) uv.y=1.0-uv.y;
-    return textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+    return sample_source(uv);
 }
 vec4 straight_bilinear(vec2 pixel) {
     vec2 base=floor(pixel-vec2(0.5));
@@ -229,6 +304,7 @@ vec4 filtered_source(vec2 pixel) {
 }
 void main() {
 @include_block native_image_cheap
+    select_source();
     /* The rasterized pixel's center, not the interpolated varying: its error
      * depends on the quad's clipped corners, so the same blit clipped to a
      * damage region would shift the bilinear weights by a unit on radeonsi. */
@@ -243,10 +319,40 @@ void main() {
         all(lessThan(abs(fract(point-vec2(0.5))),vec2(0.00001)))) {
         vec2 uv=point/image_extent.xy;
         if (settings.z>0.0) uv.y=1.0-uv.y;
-        color.rgb=textureLod(sampler2D(straight_image,straight_sampler),uv,0.0).rgb;
+        color.rgb=sample_straight(uv).rgb;
     }
     color.a=floor(color.a*255.0+0.5001)/255.0;
     color*=tint;
 @include_block native_image_coverage
 }
+@end
+
+@fs native_image_nearest_fs
+@include_block native_image_fragment
+@include_block native_image_single
+@include_block native_cheap_coverage
+@include_block native_image_nearest_body
+@end
+
+@fs native_image_filtered_fs
+@include_block native_image_fragment
+@include_block native_image_single
+@include_block native_image_straight_single
+@include_block native_cheap_coverage
+@include_block native_image_filtered_body
+@end
+
+@fs native_image_nearest_multi_fs
+@include_block native_image_fragment
+@include_block native_image_multi
+@include_block native_cheap_coverage
+@include_block native_image_nearest_body
+@end
+
+@fs native_image_filtered_multi_fs
+@include_block native_image_fragment
+@include_block native_image_multi
+@include_block native_image_straight_multi
+@include_block native_cheap_coverage
+@include_block native_image_filtered_body
 @end

@@ -179,11 +179,12 @@ typedef struct {
     size_t staging_offset,upload_size;
     int valid;
 } paint_source;
+/* shaders/pipelines index: filtered | multi-source << 1. */
 typedef struct {
-    sg_shader shaders[2];
+    sg_shader shaders[4];
     sg_buffer corners,staging;
     sg_sampler nearest,linear;
-    sg_pipeline pipelines[2][5];
+    sg_pipeline pipelines[4][5];
     sg_image parameters;
     sg_view parameter_view;
     paint_source *sources;
@@ -194,7 +195,7 @@ typedef struct {
     int parameter_width;
 } paint_program;
 
-static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend)
+static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend,int multi)
 {
     sg_pipeline_desc p={.shader=shader,.sample_count=1,.depth.pixel_format=SG_PIXELFORMAT_NONE,
         .layout={.buffers={[0]={.stride=2*sizeof(float)},[1]={.stride=96,.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
@@ -209,6 +210,8 @@ static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend)
             .src_factor_rgb=blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_SRC_ALPHA,
             .dst_factor_rgb=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
             .src_factor_alpha=SG_BLENDFACTOR_ONE,.dst_factor_alpha=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA}}};
+    if (multi) p.layout.attrs[6]=(sg_vertex_attr_state){.buffer_index=1,
+        .offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT};
     return p;
 }
 
@@ -220,20 +223,27 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     b->sources=calloc(g->store->mask_first ? g->store->mask_first : 1,sizeof *b->sources);
     b->parameter_shadow=calloc(g->writer.parameter_capacity,sizeof *b->parameter_shadow);
     if (!b->sources || !b->parameter_shadow) return RMGUI_NATIVE_BACKEND;
-    for (unsigned filtered=0;filtered<2;++filtered) {
-        const sg_shader_desc *d=filtered ?
+    for (unsigned variant=0;variant<4;++variant) {
+        unsigned filtered=variant&1u,multi=variant>>1;
+        const sg_shader_desc *d=multi ? (filtered ?
+            rmgui_native410_paint_filtered_multi_shader_desc(sg_query_backend()) :
+            rmgui_native410_paint_nearest_multi_shader_desc(sg_query_backend())) : filtered ?
             rmgui_native410_paint_filtered_shader_desc(sg_query_backend()) :
             rmgui_native410_paint_nearest_shader_desc(sg_query_backend());
         if (!d) return RMGUI_NATIVE_BACKEND;
         sg_shader_desc shader=*d;
         if (sg_query_backend()==SG_BACKEND_GLCORE) {
-            shader.vertex_func.source=(const char *)rmgui_native410_native_image_vs_source_glsl330;
-            shader.fragment_func.source=filtered ?
+            shader.vertex_func.source=multi ?
+                (const char *)rmgui_native410_native_image_multi_vs_source_glsl330 :
+                (const char *)rmgui_native410_native_image_vs_source_glsl330;
+            shader.fragment_func.source=multi ? (filtered ?
+                (const char *)rmgui_native410_native_image_filtered_multi_fs_source_glsl330 :
+                (const char *)rmgui_native410_native_image_nearest_multi_fs_source_glsl330) : filtered ?
                 (const char *)rmgui_native410_native_image_filtered_fs_source_glsl330 :
                 (const char *)rmgui_native410_native_image_nearest_fs_source_glsl330;
         }
-        b->shaders[filtered]=sg_make_shader(&shader);
-        if (sg_query_shader_state(b->shaders[filtered])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
+        b->shaders[variant]=sg_make_shader(&shader);
+        if (sg_query_shader_state(b->shaders[variant])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
     b->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
@@ -264,10 +274,14 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     b->bytes=malloc(b->bytes_capacity);
     b->staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.image_staging_bytes,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
-    for (unsigned filtered=0;filtered<2;++filtered) for (unsigned i=0;i<5;++i) {
-        sg_pipeline_desc p=paint_pipeline(b->shaders[filtered],i);
-        b->pipelines[filtered][i]=sg_make_pipeline(&p);
-        if (sg_query_pipeline_state(b->pipelines[filtered][i])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
+    /* Image draws record only REPLACE and OVER (image() picks the blend), and
+     * only those runs merge sources: the multi-source variants exist for
+     * those two blends alone. */
+    for (unsigned variant=0;variant<4;++variant) for (unsigned i=0;i<5;++i) {
+        if (variant>>1 && i!=RMGUI_NATIVE_BLEND_REPLACE && i!=RMGUI_NATIVE_BLEND_OVER) continue;
+        sg_pipeline_desc p=paint_pipeline(b->shaders[variant],i,variant>>1);
+        b->pipelines[variant][i]=sg_make_pipeline(&p);
+        if (sg_query_pipeline_state(b->pipelines[variant][i])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
     return b->bytes && sg_query_view_state(b->parameter_view)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(b->staging)==SG_RESOURCESTATE_VALID &&
@@ -282,16 +296,16 @@ void rmgui__native_paint_program_release(rmgui_native_t *g)
         if (b->sources[i].view.id) sg_destroy_view(b->sources[i].view);
         if (b->sources[i].image.id) sg_destroy_image(b->sources[i].image);
     }
-    for (unsigned filtered=0;filtered<2;++filtered) for (unsigned i=0;i<5;++i)
-        if (b->pipelines[filtered][i].id) sg_destroy_pipeline(b->pipelines[filtered][i]);
+    for (unsigned variant=0;variant<4;++variant) for (unsigned i=0;i<5;++i)
+        if (b->pipelines[variant][i].id) sg_destroy_pipeline(b->pipelines[variant][i]);
     if (b->parameter_view.id) sg_destroy_view(b->parameter_view);
     if (b->parameters.id) sg_destroy_image(b->parameters);
     if (b->nearest.id) sg_destroy_sampler(b->nearest);
     if (b->linear.id) sg_destroy_sampler(b->linear);
     if (b->corners.id) sg_destroy_buffer(b->corners);
     if (b->staging.id) sg_destroy_buffer(b->staging);
-    for (unsigned filtered=0;filtered<2;++filtered)
-        if (b->shaders[filtered].id) sg_destroy_shader(b->shaders[filtered]);
+    for (unsigned variant=0;variant<4;++variant)
+        if (b->shaders[variant].id) sg_destroy_shader(b->shaders[variant]);
     free(b->parameter_shadow); free(b->bytes); free(b->sources); free(b); g->family_state[1]=NULL;
 }
 
@@ -305,12 +319,12 @@ static uint16_t half(float x)
     return (uint16_t)(((uint32_t)exponent<<10)+((bits&0x7fffff)+4096)/8192);
 }
 
-static int source_slot(rmgui_native_t *g,rmgui__gpu_slot_id source)
+int rmgui__native_paint_pool_slot(const rmgui__gpu_store_t *store,rmgui__gpu_slot_id source)
 {
     rmgui__gpu_store_view_t view;
-    if (!rmgui__gpu_store_view(g->store,source,&view)) return -1;
-    for (size_t i=0;i<g->store->mask_first;++i)
-        if (g->store->slots[i].texture.image.id==view.image.id) return (int)i;
+    if (!rmgui__gpu_store_view(store,source,&view)) return -1;
+    for (size_t i=0;i<store->mask_first;++i)
+        if (store->slots[i].texture.image.id==view.image.id) return (int)i;
     return -1;
 }
 
@@ -370,23 +384,41 @@ rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
         b->parameter_count=count;
     }
     for (size_t i=0;i<g->writer.run_count;++i) {
-        const rmgui__native_run_key_t *key=&g->writer.runs[i].key;
-        if (key->program!=RMGUI_NATIVE_PROGRAM_PAINT || key->sampler==RMGUI_NATIVE_NEAREST) continue;
-        int slot=source_slot(g,key->source);
-        if (slot<0) continue;
-        paint_source *cached=&b->sources[slot];
-        rmgui__gpu_pool_slot_t *source=&g->store->slots[slot];
-        if (cached->valid && cached->serial==g->store->serial) continue;
-        int changed=!cached->valid || cached->content.hash!=source->content.hash ||
-            cached->content.width!=source->content.width || cached->content.height!=source->content.height;
-        for (size_t j=0;j<g->store->upload_count;++j)
-            if (g->store->textures[g->store->uploads[j].texture].image.id==source->texture.image.id) changed=1;
-        if (changed) premultiply(g,(size_t)slot);
-        cached->serial=g->store->serial;
+        const rmgui__native_run_t *run=&g->writer.runs[i];
+        if (run->key.program!=RMGUI_NATIVE_PROGRAM_PAINT || run->key.sampler==RMGUI_NATIVE_NEAREST) continue;
+        for (uint32_t k=0;k<(run->source_count ? run->source_count : 1u);++k) {
+            int slot=rmgui__native_paint_pool_slot(g->store,run->source_count ? run->sources[k] : run->key.source);
+            if (slot<0) continue;
+            paint_source *cached=&b->sources[slot];
+            rmgui__gpu_pool_slot_t *source=&g->store->slots[slot];
+            if (cached->valid && cached->serial==g->store->serial) continue;
+            int changed=!cached->valid || cached->content.hash!=source->content.hash ||
+                cached->content.width!=source->content.width || cached->content.height!=source->content.height;
+            for (size_t j=0;j<g->store->upload_count;++j)
+                if (g->store->textures[g->store->uploads[j].texture].image.id==source->texture.image.id) changed=1;
+            if (changed) premultiply(g,(size_t)slot);
+            cached->serial=g->store->serial;
+        }
     }
     for (size_t i=0;i<g->store->mask_first;++i)
         if (b->sources[i].upload_size) copy_source(g,i);
     return RMGUI_NATIVE_OK;
+}
+
+/* The source a filtered paint samples, its premultiplied copy for pool
+ * images, and whether that view holds premultiplied RGBA. */
+static int paint_view(rmgui_native_t *g,const rmgui__native_run_t *run,rmgui__gpu_slot_id id,
+    rmgui__gpu_store_view_t *source,sg_view *view,float *representation)
+{
+    paint_program *b=g->family_state[1];
+    if (!rmgui__gpu_store_view(g->store,id,source)) return 0;
+    *view=source->view;
+    *representation=run->key.alpha==RMGUI_NATIVE_PREMULTIPLIED_RGBA ? 1.0f : 0.0f;
+    if (run->key.sampler!=RMGUI_NATIVE_NEAREST) {
+        int slot=rmgui__native_paint_pool_slot(g->store,id);
+        if (slot>=0) { *view=b->sources[slot].view; *representation=1; }
+    }
+    return 1;
 }
 
 void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
@@ -394,35 +426,60 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
 {
     paint_program *b=g->family_state[1];
     rmgui__gpu_store_view_t source,mask,atlas;
-    if (!rmgui__gpu_store_view(g->store,run->key.source,&source) ||
+    sg_view view;
+    float representation;
+    if (!paint_view(g,run,run->key.source,&source,&view,&representation) ||
         !rmgui__gpu_store_view(g->store,run->key.mask,&mask) ||
         !rmgui__gpu_store_view(g->store,RMGUI_GPU_SLOT_GLYPH,&atlas)) return;
-    int slot=source_slot(g,run->key.source);
     int filtered=run->key.sampler!=RMGUI_NATIVE_NEAREST;
-    float representation=run->key.alpha==RMGUI_NATIVE_PREMULTIPLIED_RGBA ? 1.0f : 0.0f;
-    sg_view view=source.view;
-    if (filtered && slot>=0) { view=b->sources[slot].view; representation=1; }
+    int multi=run->source_count>1;
     float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,(float)b->parameter_width};
-    float fragment[16]={(float)source.allocated_width,(float)source.allocated_height,(float)source.width,(float)source.height,
-        (float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
-        (float)b->parameter_width,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,
-        (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
-    int pipeline=filtered*5+(int)run->key.blend;
-    int changed=state->pipeline!=pipeline;
-    if (changed) {
-        sg_apply_pipeline(b->pipelines[filtered][run->key.blend]);
-        sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
-        ++g->pending_stats.pipeline_changes;
-    }
-    if (changed || rmgui__gpu_compare(g->store,state->fragment,fragment,sizeof fragment)) {
-        sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
-        memcpy(state->fragment,fragment,sizeof fragment);
-    }
-    state->pipeline=pipeline;
+    float fragment[12+8*RMGUI_NATIVE_PAINT_SOURCES]={0};
+    size_t fragment_size=16*sizeof(float);
     sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
         .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
         .views={[0]=atlas.view,[1]=view,[2]=mask.view,[3]=b->parameter_view,[4]=source.view},
         .samplers={[0]=b->linear,[1]=filtered && representation>0 ? b->linear : b->nearest,[2]=b->nearest,[3]=b->nearest,[4]=b->nearest}};
+    if (!multi) {
+        const float single[16]={(float)source.allocated_width,(float)source.allocated_height,(float)source.width,(float)source.height,
+            (float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
+            (float)b->parameter_width,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,
+            (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
+        memcpy(fragment,single,sizeof single);
+    } else {
+        /* Views 5..7 carry run sources 1.. and 8..10 their straight originals;
+         * unused slots repeat source 0. Every source has its own extent and
+         * settings row after the mask, shared settings and atlas rows. */
+        const float shared[12]={(float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
+            (float)b->parameter_width,0,0,mask.v_up ? 1.0f : 0.0f,
+            (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
+        memcpy(fragment,shared,sizeof shared);
+        fragment_size=sizeof fragment;
+        for (unsigned i=0;i<RMGUI_NATIVE_PAINT_SOURCES;++i) {
+            rmgui__gpu_store_view_t other=source;
+            sg_view other_view=view;
+            float other_representation=representation;
+            if (i && i<run->source_count &&
+                !paint_view(g,run,run->sources[i],&other,&other_view,&other_representation)) return;
+            if (i) { bindings.views[4+i]=other_view; bindings.views[7+i]=other.view; }
+            float *extent=fragment+12+i*4,*settings=fragment+12+4*RMGUI_NATIVE_PAINT_SOURCES+i*4;
+            extent[0]=(float)other.allocated_width; extent[1]=(float)other.allocated_height;
+            extent[2]=(float)other.width; extent[3]=(float)other.height;
+            settings[1]=other_representation; settings[2]=other.v_up ? 1.0f : 0.0f;
+        }
+    }
+    int pipeline=(multi*2+filtered)*5+(int)run->key.blend;
+    int changed=state->pipeline!=pipeline;
+    if (changed) {
+        sg_apply_pipeline(b->pipelines[multi*2+filtered][run->key.blend]);
+        sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
+        ++g->pending_stats.pipeline_changes;
+    }
+    if (changed || rmgui__gpu_compare(g->store,state->fragment,fragment,fragment_size)) {
+        sg_apply_uniforms(1,&(sg_range){fragment,fragment_size});
+        memcpy(state->fragment,fragment,fragment_size);
+    }
+    state->pipeline=pipeline;
     sg_apply_bindings(&bindings); sg_draw(0,6,(int)run->count);
     ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }

@@ -915,7 +915,7 @@ int main(void)
     CHECK(context_open());
     sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
         .depth_format=SG_PIXELFORMAT_NONE,.sample_count=1},.logger.func=logger,
-        .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
+        .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256,.pipeline_pool_size=128});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
         .begin_pass=nf_blur_trace_pass,.make_pipeline=nf_create_pipeline,

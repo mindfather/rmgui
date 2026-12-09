@@ -161,11 +161,6 @@ void main() {
 @end
 
 @block native_blur_surface_inputs
-layout(binding=1) uniform native_blur_surface_fragment_params {
-    vec4 image_extent;
-    vec4 mask_extent;
-    vec4 settings;
-};
 layout(binding=0) uniform sampler surface_sampler;
 layout(binding=1) uniform sampler mask_sampler;
 in vec2 device_position;
@@ -176,8 +171,8 @@ flat in vec4 mapping_x;
 flat in vec4 mapping_y;
 flat in uvec3 attributes;
 out vec4 frag_color;
-// Which of the run's equal-geometry sources this instance samples: layer and
-// shadow composites store the index in the instance's first auxiliary word.
+// Which of the run's sources this instance samples: layer and shadow
+// composites store the index in the instance's first auxiliary word.
 uint source_index;
 @end
 
@@ -222,6 +217,7 @@ void main() {
     uint kind=attributes.x;
     bool affine=kind==1u || kind==3u;
     source_index=affine ? attributes.y : 0u;
+    select_source();
     vec2 position=floor(device_position)+vec2(0.5);
     vec2 local=position-destination_rect.xy;
     vec2 pixel=source_rect.xy+local*source_rect.zw/destination_rect.zw;
@@ -271,8 +267,14 @@ void main() {
 @fs native_blur_surface_fs
 @include_block native_blur_distance
 @include_block native_blur_surface_inputs
+layout(binding=1) uniform native_blur_surface_fragment_params {
+    vec4 image_extent;
+    vec4 mask_extent;
+    vec4 settings;
+};
 layout(binding=0) uniform texture2D surface_image;
 layout(binding=1) uniform texture2D surface_mask;
+void select_source() {}
 vec4 source_lod(vec2 uv) { return textureLod(sampler2D(surface_image,surface_sampler),uv,0.0); }
 vec4 source_load(ivec2 texel) { return texelFetch(sampler2D(surface_image,surface_sampler),texel,0); }
 @include_block native_blur_surface_body
@@ -281,6 +283,15 @@ vec4 source_load(ivec2 texel) { return texelFetch(sampler2D(surface_image,surfac
 @fs native_blur_surface_multi_fs
 @include_block native_blur_distance
 @include_block native_blur_surface_inputs
+// Sources of one run may differ in extent, orientation and alpha
+// representation: each has its own row; mask and sampling settings are
+// shared. settings is assembled per instance in the single-source layout.
+layout(binding=1) uniform native_blur_surface_multi_fragment_params {
+    vec4 mask_extent;
+    vec4 shared_settings;
+    vec4 source_extents[8];
+    vec4 source_settings[8];
+};
 layout(binding=0) uniform texture2D surface_image;
 layout(binding=1) uniform texture2D surface_mask;
 layout(binding=2) uniform texture2D surface_image1;
@@ -290,6 +301,13 @@ layout(binding=5) uniform texture2D surface_image4;
 layout(binding=6) uniform texture2D surface_image5;
 layout(binding=7) uniform texture2D surface_image6;
 layout(binding=8) uniform texture2D surface_image7;
+vec4 image_extent;
+vec4 settings;
+void select_source() {
+    int index=int(min(source_index,7u));
+    image_extent=source_extents[index];
+    settings=vec4(source_settings[index].x,shared_settings.y,source_settings[index].z,shared_settings.w);
+}
 vec4 source_lod(vec2 uv) {
     switch (source_index) {
     case 1u: return textureLod(sampler2D(surface_image1,surface_sampler),uv,0.0);

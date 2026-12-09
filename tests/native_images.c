@@ -291,7 +291,7 @@ static void image_multiple_filtered(rmgui_native_t *native)
         image_render(native,-1);
         CHECK(log_errors==errors);
         rmgui_native_stats_t stats=rmgui_native_stats(native);
-        CHECK(stats.instances==2 && stats.runs==2);
+        CHECK(stats.instances==2 && stats.runs==1);
         CHECK(native->writer.parameter_count==6);
         if (frame) CHECK(stats.image_upload_bytes==0);
         else CHECK(stats.image_upload_bytes>0);
@@ -654,12 +654,13 @@ static void image_adjacent_sources(const rmgui_native_desc_t *base)
         image_render(native,-1);
         rmgui_native_stats_t stats=rmgui_native_stats(native);
         const rmgui__native_run_t *runs=native->writer.runs;
-        size_t last=(size_t)(1+between);
+        size_t last=between ? 2 : 0;
         CHECK(stats.runs==last+1);
         CHECK(runs[0].key.program==RMGUI_NATIVE_PROGRAM_PAINT &&
             runs[last].key.program==RMGUI_NATIVE_PROGRAM_PAINT &&
             runs[0].key.blend==runs[last].key.blend);
         if (between) CHECK(runs[1].key.program!=RMGUI_NATIVE_PROGRAM_PAINT);
+        else CHECK(runs[0].source_count==2);
         native_image candidate={image_pixels,64,56,64*4};
         for (size_t i=0;i<2;++i) {
             native_roi meta={.roi={origins[i][0],origins[i][1],sources[i].width,sources[i].height}};

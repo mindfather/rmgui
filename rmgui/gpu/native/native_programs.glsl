@@ -8,6 +8,8 @@
 @include native_image.glsl
 @program paint_nearest native_image_vs native_image_nearest_fs
 @program paint_filtered native_image_vs native_image_filtered_fs
+@program paint_nearest_multi native_image_multi_vs native_image_nearest_multi_fs
+@program paint_filtered_multi native_image_multi_vs native_image_filtered_multi_fs
 @include native_geometry.glsl
 @program geometry native_geometry_vs native_geometry_fs
 @program polygon native_polygon_vs native_polygon_fs

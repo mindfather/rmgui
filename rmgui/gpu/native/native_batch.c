@@ -1,5 +1,6 @@
 #include "native_frame.h"
 #include "native_blur.h"
+#include "native_image.h"
 
 static int equal_key(const rmgui__native_run_key_t *a,
     const rmgui__native_run_key_t *b)
@@ -9,9 +10,10 @@ static int equal_key(const rmgui__native_run_key_t *a,
         a->mask_sampler==b->mask_sampler && a->alpha==b->alpha;
 }
 
-/* Layer and shadow composites of equal-geometry surfaces share one draw: the
- * run records up to RMGUI_NATIVE_SURFACE_SOURCES sources and each instance
- * stores which of them it samples. */
+/* Layer and shadow composites share one draw: the run records up to
+ * RMGUI_NATIVE_SURFACE_SOURCES sources, each instance stores which of them
+ * it samples, and the multi-source program reads each source's extent,
+ * orientation and representation from its own uniform row. */
 static int surface_composite(const rmgui__native_writer_t *w,
     const rmgui__native_run_key_t *key,size_t first,size_t count)
 {
@@ -29,25 +31,29 @@ static int equal_except_source(const rmgui__native_run_key_t *a,
         a->mask_sampler==b->mask_sampler && a->alpha==b->alpha;
 }
 
-static int same_geometry(rmgui__gpu_store_t *store,rmgui__gpu_slot_id a,rmgui__gpu_slot_id b)
-{
-    rmgui__gpu_store_view_t va,vb;
-    if (!rmgui__gpu_store_view(store,a,&va) || !rmgui__gpu_store_view(store,b,&vb)) return 0;
-    return va.allocated_width==vb.allocated_width && va.allocated_height==vb.allocated_height &&
-        va.width==vb.width && va.height==vb.height && va.v_up==vb.v_up &&
-        va.representation==vb.representation;
-}
-
-/* Index of key->source in the run, adding it when the run has room and the
- * geometry matches; -1 when this composite needs a run of its own. */
-static int surface_source(rmgui__gpu_store_t *store,rmgui__native_run_t *run,
-    const rmgui__native_run_key_t *key)
+/* Index of key->source in the run, adding it when the run has fewer than
+ * limit sources; -1 when this draw needs a run of its own. */
+static int run_source(rmgui__native_run_t *run,const rmgui__native_run_key_t *key,uint32_t limit)
 {
     for (uint32_t i=0;i<run->source_count;++i) if (run->sources[i]==key->source) return (int)i;
-    if (run->source_count==RMGUI_NATIVE_SURFACE_SOURCES ||
-        !same_geometry(store,run->sources[0],key->source)) return -1;
+    if (run->source_count>=limit) return -1;
     run->sources[run->source_count]=key->source;
     return (int)run->source_count++;
+}
+
+/* Paint draws of different images share a run when everything but the image
+ * matches; the multi-source pipelines cover the REPLACE and OVER blends that
+ * image draws record. Filtered sampling also fixes the sampler per run, so
+ * the sources must agree on whether they are pool images sampled through
+ * their premultiplied copies. */
+static int paint_source(const rmgui__native_context_t *c,const rmgui__native_run_t *run,
+    const rmgui__native_run_key_t *key)
+{
+    return key->program==RMGUI_NATIVE_PROGRAM_PAINT && run->source_count &&
+        (key->blend==RMGUI_NATIVE_BLEND_REPLACE || key->blend==RMGUI_NATIVE_BLEND_OVER) &&
+        equal_except_source(&run->key,key) && (key->sampler==RMGUI_NATIVE_NEAREST ||
+        (rmgui__native_paint_pool_slot(c->store,run->key.source)<0)==
+        (rmgui__native_paint_pool_slot(c->store,key->source)<0));
 }
 
 /* Carry only bounded OVER spans through the adjacent shader. Painter order,
@@ -109,6 +115,7 @@ rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
             cheap_bridge(w,last->first,last->count)) {
             promote_cheap(w,last->first,last->count,key->program);
             last->key=*key;
+            if (key->program==RMGUI_NATIVE_PROGRAM_PAINT) { last->source_count=1; last->sources[0]=key->source; }
         } else if (carries_cheap(last->key.program) && key->program==RMGUI_NATIVE_PROGRAM_CHEAP &&
             cheap_bridge(w,first,count)) {
             promote_cheap(w,first,count,last->key.program);
@@ -119,7 +126,7 @@ rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
     if (last && last->source_count && last->first+last->count==first &&
         key->blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED &&
         surface_composite(w,key,first,count) && equal_except_source(&last->key,key)) {
-        int index=surface_source(c->store,last,key);
+        int index=run_source(last,key,RMGUI_NATIVE_SURFACE_SOURCES);
         if (index>=0) {
             w->instances[first].resource=(uint32_t)index;
             last->count+=count; last->class_mask|=classes;
@@ -130,13 +137,23 @@ rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
         last->count+=count; last->class_mask|=classes;
         return RMGUI_NATIVE_OK;
     }
+    if (last && last->first+last->count==first && paint_source(c,last,key)) {
+        int index=run_source(last,key,RMGUI_NATIVE_PAINT_SOURCES);
+        if (index>=0) {
+            for (size_t i=first;i<first+count;++i) w->instances[i].resource=(uint32_t)index;
+            last->count+=count; last->class_mask|=classes;
+            return RMGUI_NATIVE_OK;
+        }
+    }
     if (last) {
         unsigned reason=last->key.target!=key->target ? 3 :
             last->key.program!=key->program ? 2 : last->key.blend!=key->blend ? 0 : 1;
         ++c->native->pending_stats.flushes[reason];
     }
     rmgui__native_run_t run={.key=*key,.first=first,.count=count,.class_mask=classes};
-    if (surface_composite(w,key,first,count)) { run.source_count=1; run.sources[0]=key->source; }
+    if (surface_composite(w,key,first,count) || key->program==RMGUI_NATIVE_PROGRAM_PAINT) {
+        run.source_count=1; run.sources[0]=key->source;
+    }
     rmgui_native_result_t result=rmgui__native_write_run(w,&run);
     if (result!=RMGUI_NATIVE_OK) {
         ++c->native->pending_stats.flushes[4];
