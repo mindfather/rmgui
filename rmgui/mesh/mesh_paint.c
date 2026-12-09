@@ -11,12 +11,14 @@
 #define PAINT_NO_SURFACE (-1)
 #define PAINT_NO_SEED (-1)
 
+/* The nearest surface at a sample, read by the edge and outline passes.
+ * Colour, the opaque depth the raster tests against and the edge flag are
+ * planes of their own, so each pass streams only the bytes it uses. */
 typedef struct {
-    float rgba[4];
-    float depth, opaque_depth;
+    float depth;
     float normal[3], slope[2];
-    int material, edge;
-} paint_sample_t;
+    int material;
+} paint_surface_t;
 
 typedef struct {
     int node, primitive;
@@ -45,7 +47,10 @@ typedef struct {
     int projected_node;
     const rmgui_mesh_camera_t *camera;
     const rmgui_mesh_style_t *style;
-    paint_sample_t *samples;
+    float (*color)[4];
+    float *opaque_depth;
+    paint_surface_t *surface;
+    uint8_t *edge;
     int *nearest_x, *rows;
     int64_t *starts;
     int width, height;
@@ -208,7 +213,10 @@ static size_t paint_layout(const rmgui_mesh_render_model_t *model,
     if (sh > SIZE_MAX / sw) return 0;
     size_t offset = 0, count = sw * sh;
     paint_context_t layout = {0};
-    layout.samples = paint_take(storage, &offset, count, sizeof *layout.samples);
+    layout.color = paint_take(storage, &offset, count, sizeof *layout.color);
+    layout.opaque_depth = paint_take(storage, &offset, count, sizeof *layout.opaque_depth);
+    layout.surface = paint_take(storage, &offset, count, sizeof *layout.surface);
+    layout.edge = paint_take(storage, &offset, count, sizeof *layout.edge);
     layout.nearest_x = paint_take(storage, &offset, count, sizeof *layout.nearest_x);
     layout.rows = paint_take(storage, &offset, sh, sizeof *layout.rows);
     layout.starts = paint_take(storage, &offset, sh, sizeof *layout.starts);
@@ -866,9 +874,8 @@ static int paint_raster_triangle(paint_context_t *context,
                           v[2].depth * weight[2];
             if (!isfinite(depth) || depth <= 0.0f)
                 return 0;
-            paint_sample_t *sample = &context->samples[
-                (size_t)y * (size_t)context->width + (size_t)x];
-            if (depth >= sample->opaque_depth)
+            size_t index = (size_t)y * (size_t)context->width + (size_t)x;
+            if (depth >= context->opaque_depth[index])
                 continue;
             float normal[3], color[4];
             if (!paint_shade(context, material, triangle, weight, badge_ink,
@@ -877,16 +884,17 @@ static int paint_raster_triangle(paint_context_t *context,
             if (color[3] <= 0.0f)
                 continue;
             if (material->blend) {
-                paint_over(sample->rgba, color);
+                paint_over(context->color[index], color);
             } else {
-                memcpy(sample->rgba, color, sizeof sample->rgba);
-                sample->opaque_depth = depth;
+                memcpy(context->color[index], color, sizeof color);
+                context->opaque_depth[index] = depth;
             }
-            if (depth < sample->depth) {
-                sample->depth = depth;
-                memcpy(sample->normal, normal, sizeof sample->normal);
-                memcpy(sample->slope, triangle->slope, sizeof sample->slope);
-                sample->material = material_id;
+            paint_surface_t *surface = &context->surface[index];
+            if (depth < surface->depth) {
+                surface->depth = depth;
+                memcpy(surface->normal, normal, sizeof surface->normal);
+                memcpy(surface->slope, triangle->slope, sizeof surface->slope);
+                surface->material = material_id;
             }
         }
     }
@@ -914,12 +922,16 @@ static int paint_draw(paint_context_t *context, const paint_draw_t *draw)
 static int paint_render(paint_context_t *context)
 {
     size_t count = (size_t)context->width * (size_t)context->height;
-    memset(context->samples, 0, count * sizeof *context->samples);
-    for (size_t i = 0; i < count; ++i) {
-        context->samples[i].depth = INFINITY;
-        context->samples[i].opaque_depth = INFINITY;
-        context->samples[i].material = PAINT_NO_SURFACE;
-    }
+    const paint_surface_t empty = {INFINITY, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f},
+                                   PAINT_NO_SURFACE};
+    float *opaque_depth = context->opaque_depth;
+    paint_surface_t *surface = context->surface;
+    memset(context->color, 0, count * sizeof *context->color);
+    memset(context->edge, 0, count * sizeof *context->edge);
+    for (size_t i = 0; i < count; ++i)
+        opaque_depth[i] = INFINITY;
+    for (size_t i = 0; i < count; ++i)
+        surface[i] = empty;
     for (int i = 0; i < context->draw_count; ++i) {
         if (!paint_material(context, context->draws[i].primitive)->blend &&
             !paint_draw(context, &context->draws[i]))
@@ -944,7 +956,7 @@ static int paint_render(paint_context_t *context)
 }
 
 static int paint_depth_edge(const paint_context_t *context,
-                             const paint_sample_t *a, const paint_sample_t *b,
+                             const paint_surface_t *a, const paint_surface_t *b,
                              int dx, int dy)
 {
     float difference = b->depth - a->depth;
@@ -957,9 +969,11 @@ static int paint_depth_edge(const paint_context_t *context,
     return residual > tolerance;
 }
 
-static void paint_mark_edge(paint_context_t *context, paint_sample_t *a,
-                             paint_sample_t *b, int dx, int dy)
+static void paint_mark_edge(const paint_context_t *context,
+                             const paint_surface_t *surface, uint8_t *edge,
+                             size_t ia, size_t ib, int dx, int dy)
 {
+    const paint_surface_t *a = &surface[ia], *b = &surface[ib];
     if (a->material < 0 || b->material < 0)
         return;
     int material_a = a->material;
@@ -977,29 +991,28 @@ static void paint_mark_edge(paint_context_t *context, paint_sample_t *a,
     int crease = paint_dot(a->normal, b->normal) < 0.5f;
     if (material_a == material_b && !depth_edge && !crease)
         return;
-    paint_sample_t *near = depth_edge && b->depth < a->depth ? b : a;
-    near->edge = 1;
+    edge[depth_edge && b->depth < a->depth ? ib : ia] = 1;
 }
 
 static void paint_mark_edges(paint_context_t *context)
 {
-    for (int y = 0; y < context->height; ++y) {
-        for (int x = 0; x < context->width; ++x) {
-            size_t index = (size_t)y * (size_t)context->width + (size_t)x;
-            if (x + 1 < context->width)
-                paint_mark_edge(context, &context->samples[index],
-                                 &context->samples[index + 1], 1, 0);
-            if (y + 1 < context->height)
-                paint_mark_edge(context, &context->samples[index],
-                                 &context->samples[index + (size_t)context->width],
-                                 0, 1);
+    const paint_surface_t *surface = context->surface;
+    uint8_t *edge = context->edge;
+    size_t width = (size_t)context->width, height = (size_t)context->height;
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            size_t index = y * width + x;
+            if (x + 1 < width)
+                paint_mark_edge(context, surface, edge, index, index + 1, 1, 0);
+            if (y + 1 < height)
+                paint_mark_edge(context, surface, edge, index, index + width, 0, 1);
         }
     }
 }
 
-static int paint_seed(const paint_sample_t *sample, int interior)
+static int paint_seed(const paint_context_t *context, size_t index, int interior)
 {
-    return interior ? sample->edge : sample->material >= 0;
+    return interior ? context->edge[index] : context->surface[index].material >= 0;
 }
 
 static void paint_nearest_rows(paint_context_t *context, int interior)
@@ -1008,13 +1021,13 @@ static void paint_nearest_rows(paint_context_t *context, int interior)
         size_t row = (size_t)y * (size_t)context->width;
         int previous = PAINT_NO_SEED;
         for (int x = 0; x < context->width; ++x) {
-            if (paint_seed(&context->samples[row + (size_t)x], interior))
+            if (paint_seed(context, row + (size_t)x, interior))
                 previous = x;
             context->nearest_x[row + (size_t)x] = previous;
         }
         previous = PAINT_NO_SEED;
         for (int x = context->width - 1; x >= 0; --x) {
-            if (paint_seed(&context->samples[row + (size_t)x], interior))
+            if (paint_seed(context, row + (size_t)x, interior))
                 previous = x;
             int *nearest = &context->nearest_x[row + (size_t)x];
             if (previous != PAINT_NO_SEED &&
@@ -1071,8 +1084,8 @@ static int paint_envelope(const paint_context_t *context, int x,
 }
 
 static int paint_same_surface(const paint_context_t *context,
-                               const paint_sample_t *sample,
-                               const paint_sample_t *seed, int dx, int dy)
+                               const paint_surface_t *sample,
+                               const paint_surface_t *seed, int dx, int dy)
 {
     if (sample->material < 0 ||
         sample->material != seed->material ||
@@ -1102,17 +1115,17 @@ static void paint_outline_pass(paint_context_t *context, int interior,
             int dy = y - seed_y;
             if ((int64_t)dx * dx + (int64_t)dy * dy > radius * radius)
                 continue;
-            paint_sample_t *sample = &context->samples[
-                (size_t)y * (size_t)context->width + (size_t)x];
+            size_t index = (size_t)y * (size_t)context->width + (size_t)x;
+            const paint_surface_t *sample = &context->surface[index];
             if (interior) {
-                const paint_sample_t *seed = &context->samples[
+                const paint_surface_t *seed = &context->surface[
                     (size_t)seed_y * (size_t)context->width + (size_t)seed_x];
                 if (!paint_same_surface(context, sample, seed, dx, dy))
                     continue;
             } else if (sample->material >= 0) {
                 continue;
             }
-            paint_over(sample->rgba, color);
+            paint_over(context->color[index], color);
         }
     }
 }
@@ -1187,11 +1200,11 @@ static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
             size_t sy = (size_t)(y - rect.y) * (size_t)supersample;
             for (int dy = 0; dy < supersample; ++dy) {
                 for (int dx = 0; dx < supersample; ++dx) {
-                    const paint_sample_t *sample = &context->samples[
+                    const float *sample = context->color[
                         (sy + (size_t)dy) * (size_t)context->width + sx +
                         (size_t)dx];
                     for (int i = 0; i < 4; ++i)
-                        sum[i] += sample->rgba[i];
+                        sum[i] += sample[i];
                 }
             }
             uint8_t *pixel = fb->pixels +
