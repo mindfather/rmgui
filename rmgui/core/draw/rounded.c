@@ -1,6 +1,7 @@
 #include "rounded.h"
 
 #include <limits.h>
+#include <math.h>
 
 #include "draw_math.h"
 
@@ -149,6 +150,169 @@ static void rmgui__paint(rmgui_fb_t *fb, int x, int y, rmgui_color_t color,
     }
 }
 
+/* rmgui__paint at `alpha` over [x0, x1) x [y0, y1), already inside fb. */
+static void rmgui__paint_span(rmgui_fb_t *fb, int x0, int x1, int y0, int y1,
+                              rmgui_color_t color, unsigned alpha,
+                              rmgui_draw_mode_t mode)
+{
+    if (x0 >= x1 || y0 >= y1 || alpha == 0)
+        return;
+    if (mode == RMGUI_DRAW_MODE_OVER) {
+        blend_rect(fb, x0, y0, x1, y1, color.r, color.g, color.b, (uint8_t)alpha);
+        return;
+    }
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            rmgui__paint(fb, x, y, color, alpha, mode);
+}
+
+static int64_t rmgui__floor_div(int64_t a, int64_t b)
+{
+    int64_t q = a / b;
+    return q - (a % b != 0 && a < 0);
+}
+
+static int64_t rmgui__max64(int64_t a, int64_t b)
+{
+    return a > b ? a : b;
+}
+
+static int rmgui__clamp_int(int64_t v, int low, int high)
+{
+    return v < low ? low : v > high ? high : (int)v;
+}
+
+/*
+ * Pixels whose 16 samples (offsets 8 + 16k in Q8) on one axis lie outside
+ * every corner square of the shape on that axis, as [x0, x1) and [y0, y1).
+ * A pixel in either range has qx <= 0 or qy <= 0 at every sample, so
+ * rmgui__inside reduces to the shape's box there.
+ */
+typedef struct {
+    int64_t x0, x1, y0, y1;
+} rmgui__box_t;
+
+static rmgui__box_t rmgui__box(const rmgui__rounded_t *s)
+{
+    const int64_t *r = s->radius;
+    rmgui__box_t b;
+    b.x0 = -rmgui__floor_div(8 - s->left - rmgui__max64(r[0], r[3]), 256);
+    b.x1 = rmgui__floor_div(s->right - rmgui__max64(r[1], r[2]) - 248, 256) + 1;
+    b.y0 = -rmgui__floor_div(8 - s->top - rmgui__max64(r[0], r[1]), 256);
+    b.y1 = rmgui__floor_div(s->bottom - rmgui__max64(r[2], r[3]) - 248, 256) + 1;
+    return b;
+}
+
+/* Samples of pixel p on one axis strictly inside (low, high). */
+static int rmgui__axis_samples(int64_t p, int64_t low, int64_t high)
+{
+    int64_t base = p * 256 + 8;
+    int64_t first = rmgui__floor_div(low - base, 16) + 1;
+    int64_t last = -rmgui__floor_div(base - high, 16) - 1;
+    if (first < 0)
+        first = 0;
+    if (last > 15)
+        last = 15;
+    return last >= first ? (int)(last - first + 1) : 0;
+}
+
+static int64_t rmgui__min64(int64_t a, int64_t b)
+{
+    return a < b ? a : b;
+}
+
+/* The largest m >= 0 with m * m < r * r - q * q, for 0 < q < r < 2^41. The
+ * floating-point root is only an estimate; exact squares settle it. */
+static int64_t rmgui__chord(int64_t r, int64_t q)
+{
+    rmgui__wide_t rr = rmgui__square((uint64_t)r), qq = rmgui__square((uint64_t)q);
+    rmgui__wide_t value = {rr.hi - qq.hi - (rr.lo < qq.lo), rr.lo - qq.lo};
+    int64_t m = (int64_t)sqrt((double)value.hi * 18446744073709551616.0 + (double)value.lo);
+    if (m >= r)
+        m = r - 1;
+    while (m > 0 && rmgui__compare(rmgui__square((uint64_t)m), value) >= 0)
+        --m;
+    while (rmgui__compare(rmgui__square((uint64_t)(m + 1)), value) < 0)
+        ++m;
+    return m;
+}
+
+/* Samples sx + 8 + 16i (i = 0..15) in [lo, hi]. */
+static unsigned rmgui__samples_between(int64_t sx, int64_t lo, int64_t hi)
+{
+    int64_t first = -rmgui__floor_div(sx + 8 - lo, 16);
+    int64_t last = rmgui__floor_div(hi - sx - 8, 16);
+    if (first < 0)
+        first = 0;
+    if (last > 15)
+        last = 15;
+    return last >= first ? (unsigned)(last - first + 1) : 0;
+}
+
+/*
+ * Samples sx + 8 + 16i (i = 0..15) on the sample row y for which
+ * rmgui__inside(s, x, y) holds, in closed form: per half of the shape the
+ * inside samples are one interval, bounded by the box and, where y lies in
+ * the corner's rows, by the corner's chord on that row.
+ */
+static unsigned rmgui__row_samples(const rmgui__rounded_t *s, int64_t sx, int64_t y)
+{
+    if (y <= s->top || y >= s->bottom)
+        return 0;
+    int bottom = 2 * y >= s->top + s->bottom;
+    int64_t split = -rmgui__floor_div(-(s->left + s->right), 2);
+    unsigned count = 0;
+    for (int right = 0; right < 2; ++right) {
+        int64_t lo = right ? rmgui__max64(s->left + 1, split) : s->left + 1;
+        int64_t hi = right ? s->right - 1 : rmgui__min64(s->right - 1, split - 1);
+        int64_t r = s->radius[bottom ? (right ? 2 : 3) : right];
+        int64_t qy = bottom ? y - s->bottom + r : s->top + r - y;
+        if (qy > 0) {
+            int64_t m = qy < r ? rmgui__chord(r, qy) : 0;
+            if (right)
+                hi = rmgui__min64(hi, s->right - r + m);
+            else
+                lo = rmgui__max64(lo, s->left + r - m);
+        }
+        count += rmgui__samples_between(sx, lo, hi);
+    }
+    return count;
+}
+
+/* Inside samples of the pixel at Q8 (sx, sy): 256, 0, or the exact count. */
+static unsigned rmgui__fill_coverage(const rmgui__rounded_t *s, int64_t sx, int64_t sy)
+{
+    if (rmgui__whole_pixel(s, sx, sy))
+        return 256;
+    if (rmgui__empty_pixel(s, sx, sy))
+        return 0;
+    unsigned coverage = 0;
+    for (int j = 0; j < 16; ++j)
+        coverage += rmgui__row_samples(s, sx, sy + 16 * j + 8);
+    return coverage;
+}
+
+/* Samples inside outer and not inside inner of the pixel at Q8 (sx, sy).
+ * Every sample inside inner is inside outer, so rows subtract. */
+static unsigned rmgui__stroke_coverage(const rmgui__rounded_t *outer,
+                                       const rmgui__rounded_t *inner,
+                                       int64_t sx, int64_t sy)
+{
+    if (rmgui__whole_pixel(inner, sx, sy) || rmgui__empty_pixel(outer, sx, sy))
+        return 0;
+    int full = rmgui__whole_pixel(outer, sx, sy);
+    int empty = rmgui__empty_pixel(inner, sx, sy);
+    if (full && empty)
+        return 256;
+    unsigned coverage = 0;
+    for (int j = 0; j < 16; ++j) {
+        int64_t py = sy + 16 * j + 8;
+        coverage += (full ? 16 : rmgui__row_samples(outer, sx, py)) -
+                    (empty ? 0 : rmgui__row_samples(inner, sx, py));
+    }
+    return coverage;
+}
+
 int rmgui_rect_inset(rmgui_rect_t rect, rmgui_insets_t insets,
                       rmgui_rect_t *out)
 {
@@ -180,21 +344,26 @@ int rmgui_draw_fill_rounded_corners(rmgui_fb_t *fb, rmgui_rect_t clip,
     if (color.a == 0 || !rmgui__bounds(fb, clip, rect, 0, &x0, &y0, &x1, &y1))
         return 0;
     rmgui__rounded_t shape = rmgui__geometry(rect, radii);
+    /* The bounds lie inside rect, so a box pixel is whole. */
+    rmgui__box_t box = rmgui__box(&shape);
+    int bx0 = rmgui__clamp_int(box.x0, x0, x1);
+    int bx1 = rmgui__clamp_int(box.x1, bx0, x1);
+    int by0 = rmgui__clamp_int(box.y0, y0, y1);
+    int by1 = rmgui__clamp_int(box.y1, by0, y1);
+    rmgui__paint_span(fb, x0, x1, by0, by1, color, color.a, mode);
     for (int y = y0; y < y1; ++y) {
-        for (int x = x0; x < x1; ++x) {
-            int64_t sx = (int64_t)x * 256, sy = (int64_t)y * 256;
-            unsigned coverage = 256;
-            if (!rmgui__whole_pixel(&shape, sx, sy)) {
-                if (rmgui__empty_pixel(&shape, sx, sy))
-                    continue;
-                coverage = 0;
-                for (int j = 0; j < 16; ++j)
-                    for (int i = 0; i < 16; ++i)
-                        coverage += (unsigned)rmgui__inside(&shape,
-                            sx + 16 * i + 8, sy + 16 * j + 8);
-            }
-            rmgui__paint(fb, x, y, color, (color.a * coverage + 128) / 256, mode);
+        if (y == by0 && by0 < by1) {
+            y = by1 - 1;
+            continue;
         }
+        int64_t sy = (int64_t)y * 256;
+        for (int x = x0; x < bx0; ++x)
+            rmgui__paint(fb, x, y, color,
+                (color.a * rmgui__fill_coverage(&shape, (int64_t)x * 256, sy) + 128) / 256, mode);
+        rmgui__paint_span(fb, bx0, bx1, y, y + 1, color, color.a, mode);
+        for (int x = bx1; x < x1; ++x)
+            rmgui__paint(fb, x, y, color,
+                (color.a * rmgui__fill_coverage(&shape, (int64_t)x * 256, sy) + 128) / 256, mode);
     }
     return 0;
 }
@@ -213,12 +382,13 @@ int rmgui_draw_border_rect(rmgui_fb_t *fb, rmgui_rect_t clip,
         return 0;
     int64_t right = (int64_t)inner.x + inner.w;
     int64_t bottom = (int64_t)inner.y + inner.h;
+    int ix0 = rmgui__clamp_int(inner.x, x0, x1), ix1 = rmgui__clamp_int(right, ix0, x1);
     for (int y = y0; y < y1; ++y) {
-        int middle = y >= inner.y && y < bottom;
-        for (int x = x0; x < x1; ++x) {
-            if (middle && x >= inner.x && x < right)
-                continue;
-            rmgui__paint(fb, x, y, color, color.a, mode);
+        if (y >= inner.y && y < bottom) {
+            rmgui__paint_span(fb, x0, ix0, y, y + 1, color, color.a, mode);
+            rmgui__paint_span(fb, ix1, x1, y, y + 1, color, color.a, mode);
+        } else {
+            rmgui__paint_span(fb, x0, x1, y, y + 1, color, color.a, mode);
         }
     }
     return 0;
@@ -245,24 +415,33 @@ int rmgui_draw_stroke_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
     inner.right -= width; inner.bottom -= width;
     for (int i = 0; i < 4; ++i)
         inner.radius[i] = inner.radius[i] > width ? inner.radius[i] - width : 0;
+    /* Where both shapes reduce to boxes the count is exact in closed form:
+     * inner's box lies inside outer's, so outer-not-inner samples number
+     * cx(outer) * cy(outer) - cx(inner) * cy(inner). Pixels whose samples
+     * are all inside inner have no coverage and are skipped. */
+    rmgui__box_t ob = rmgui__box(&outer), ib = rmgui__box(&inner);
     for (int y = y0; y < y1; ++y) {
+        int64_t sy = (int64_t)y * 256;
+        int oy = y >= ob.y0 && y < ob.y1, iy = y >= ib.y0 && y < ib.y1;
+        int cyo = rmgui__axis_samples(y, outer.top, outer.bottom);
+        int cyi = rmgui__axis_samples(y, inner.top, inner.bottom);
+        int skip0 = x1, skip1 = x1;
+        if (oy && iy && cyi == 16) {
+            skip0 = rmgui__clamp_int(rmgui__floor_div(inner.left - 8, 256) + 1, x0, x1);
+            skip1 = rmgui__clamp_int(-rmgui__floor_div(248 - inner.right, 256), skip0, x1);
+        }
         for (int x = x0; x < x1; ++x) {
-            int64_t sx = (int64_t)x * 256, sy = (int64_t)y * 256;
-            if (rmgui__whole_pixel(&inner, sx, sy))
+            if (x == skip0 && skip0 < skip1) {
+                x = skip1 - 1;
                 continue;
-            if (rmgui__empty_pixel(&outer, sx, sy))
-                continue;
-            int full = rmgui__whole_pixel(&outer, sx, sy);
-            int empty = rmgui__empty_pixel(&inner, sx, sy);
-            int coverage = full && empty ? 256 : 0;
-            if (!(full && empty))
-                for (int j = 0; j < 16; ++j)
-                    for (int i = 0; i < 16; ++i) {
-                        int64_t px = sx + 16 * i + 8, py = sy + 16 * j + 8;
-                        coverage += (full || rmgui__inside(&outer, px, py)) &&
-                                    (empty || !rmgui__inside(&inner, px, py));
-                    }
-            rmgui__paint(fb, x, y, color, (color.a * (unsigned)coverage + 128) / 256, mode);
+            }
+            unsigned coverage;
+            if ((oy || (x >= ob.x0 && x < ob.x1)) && (iy || (x >= ib.x0 && x < ib.x1)))
+                coverage = (unsigned)(rmgui__axis_samples(x, outer.left, outer.right) * cyo -
+                                      rmgui__axis_samples(x, inner.left, inner.right) * cyi);
+            else
+                coverage = rmgui__stroke_coverage(&outer, &inner, (int64_t)x * 256, sy);
+            rmgui__paint(fb, x, y, color, (color.a * coverage + 128) / 256, mode);
         }
     }
     return 0;
