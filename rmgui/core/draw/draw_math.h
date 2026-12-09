@@ -161,6 +161,8 @@ static inline void blend_over(uint8_t *px, uint8_t r, uint8_t g, uint8_t b,
 /*
  * Store the 4 bytes `rgba` verbatim into `rows` rows of `span` pixels each,
  * the first starting at `first`, consecutive rows `stride` bytes apart.
+ * Rows of at most 16 pixels are stored directly: copying them with a
+ * library call per row costs more than the stores.
  * Preconditions: span >= 1, rows >= 1, every addressed byte writable.
  */
 static inline void fill_rows(uint8_t *first, size_t stride, size_t span,
@@ -168,6 +170,14 @@ static inline void fill_rows(uint8_t *first, size_t stride, size_t span,
 {
     uint32_t packed;
     memcpy(&packed, rgba, sizeof packed);
+    if (span <= 16) {
+        for (size_t row = 0; row < rows; ++row) {
+            uint8_t *px = first + row * stride;
+            for (size_t col = 0; col < span; ++col, px += RMGUI_FB_BYTES_PER_PIXEL)
+                memcpy(px, &packed, sizeof packed);
+        }
+        return;
+    }
     uint8_t *px = first;
     for (size_t col = 0; col < span; ++col, px += RMGUI_FB_BYTES_PER_PIXEL)
         memcpy(px, &packed, sizeof packed);
