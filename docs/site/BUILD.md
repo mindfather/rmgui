@@ -4,16 +4,16 @@ The project site is static. Assemble a release copy with `sh`, `awk`, `make`,
 Doxygen, Python 3 with FontTools (`python3-fonttools` on Debian and Ubuntu), `tar`,
 `sha256sum` and Emscripten 6.0.9 (`emcc` on `PATH`).
 Download these two archives from
-[the v0.16.0 release](https://github.com/mindfather/rmgui/releases/tag/v0.16.0):
+[the v0.17.0 release](https://github.com/mindfather/rmgui/releases/tag/v0.17.0):
 
-- `rmgui-0.16.0-showcase-web-b2d3b2d3d326.tar.gz`, for the full showcase.
-- `rmgui-0.16.0-wasm-b2d3b2d3d326.tar.gz`, for the specimens and Reward HUD.
+- `rmgui-0.17.0-showcase-web-ab5900ab6331.tar.gz`, for the full showcase.
+- `rmgui-0.17.0-wasm-ab5900ab6331.tar.gz`, for the specimens and Reward HUD.
 
 From the repository root, with the two archives in the current directory:
 
 ```sh
-sh docs/site/build.sh rmgui-0.16.0-showcase-web-b2d3b2d3d326.tar.gz \
-  rmgui-0.16.0-wasm-b2d3b2d3d326.tar.gz /tmp/rmgui-site
+sh docs/site/build.sh rmgui-0.17.0-showcase-web-ab5900ab6331.tar.gz \
+  rmgui-0.17.0-wasm-ab5900ab6331.tar.gz /tmp/rmgui-site
 ```
 
 The destination must not exist. The script generates the API reference from
