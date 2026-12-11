@@ -53,7 +53,8 @@ typedef struct {
     uint8_t *edge;
     int *nearest_x, *rows;
     int64_t *starts;
-    int width, height;
+    int width, height, outlined;
+    float outline[4];
     float forward[3], right[3], up[3], light[3], projection;
     float (*normal_matrix)[9];
     float srgb[256];
@@ -104,8 +105,10 @@ static void paint_cross(const float a[3], const float b[3], float out[3])
 
 static int paint_normalize(float vector[3])
 {
-    float maximum = fmaxf(fabsf(vector[0]),
-                         fmaxf(fabsf(vector[1]), fabsf(vector[2])));
+    float x = fabsf(vector[0]), y = fabsf(vector[1]), z = fabsf(vector[2]);
+    float maximum = x > y ? x : y;
+    if (z > maximum)
+        maximum = z;
     if (!paint_finite(vector, 3) || maximum == 0.0f)
         return 0;
     for (int i = 0; i < 3; ++i)
@@ -567,14 +570,87 @@ static int paint_top_left(const paint_vertex_t *a, const paint_vertex_t *b)
     return dy < 0.0f || (dy == 0.0f && b->xy[0] > a->xy[0]);
 }
 
+/* Triangles narrower than this scan their whole bounds per row. */
+#define PAINT_SPAN_MIN_WIDTH 8
+
+typedef struct {
+    float ax, ay, ex, ey;
+    double inverse_ey, reach;
+} paint_span_edge_t;
+
+typedef struct {
+    paint_span_edge_t edge[3];
+    int x0, x1, narrowed;
+} paint_span_t;
+
+static void paint_span_setup(const paint_triangle_t *triangle, paint_span_t *span)
+{
+    const paint_vertex_t *v = triangle->vertex;
+    span->x0 = triangle->x0;
+    span->x1 = triangle->x1;
+    span->narrowed = triangle->x1 - triangle->x0 >= PAINT_SPAN_MIN_WIDTH;
+    for (int i = 0; i < 3; ++i) {
+        const paint_vertex_t *a = &v[(i + 1) % 3], *b = &v[(i + 2) % 3];
+        paint_span_edge_t *edge = &span->edge[i];
+        edge->ax = a->xy[0];
+        edge->ay = a->xy[1];
+        edge->ex = b->xy[0] - a->xy[0];
+        edge->ey = b->xy[1] - a->xy[1];
+        edge->inverse_ey = edge->ey == 0.0f ? 0.0 : 1.0 / edge->ey;
+        double reach0 = fabs((double)triangle->x0 + 0.5 - edge->ax);
+        double reach1 = fabs((double)triangle->x1 + 0.5 - edge->ax);
+        edge->reach = fabs((double)edge->ey) * (reach0 > reach1 ? reach0 : reach1);
+    }
+}
+
+/* Narrow a row of the triangle's bounds to the samples that can pass every
+ * edge test. Each crossing is widened by a bound on the rounding error of
+ * paint_edge, so the per-sample tests remain the only coverage rule. */
+static int paint_row_span(const paint_span_t *span, int y, int *left, int *right)
+{
+    *left = span->x0;
+    *right = span->x1;
+    if (!span->narrowed)
+        return 1;
+    double lo = span->x0, hi = span->x1;
+    float py = (float)y + 0.5f;
+    for (int i = 0; i < 3; ++i) {
+        const paint_span_edge_t *edge = &span->edge[i];
+        double rise = (double)edge->ex * (double)(py - edge->ay);
+        double bound = rise + (fabs(rise) + edge->reach) * 0x1p-20 + 0x1p-140;
+        if (edge->ey == 0.0f) {
+            if (bound < 0.0)
+                return 0;
+            continue;
+        }
+        double cross = edge->ax + bound * edge->inverse_ey - 0.5;
+        if (edge->ey > 0.0f) {
+            if (cross + 1.0 < hi)
+                hi = floor(cross) + 1.0;
+        } else if (cross - 1.0 > lo) {
+            lo = ceil(cross) - 1.0;
+        }
+    }
+    if (lo > hi)
+        return 0;
+    *left = (int)lo;
+    *right = (int)hi;
+    return 1;
+}
+
 static int paint_triangle_has_sample(const paint_triangle_t *triangle)
 {
     const paint_vertex_t *v = triangle->vertex;
     int inclusive[3] = {paint_top_left(&v[1], &v[2]),
                         paint_top_left(&v[2], &v[0]),
                         paint_top_left(&v[0], &v[1])};
+    paint_span_t span;
+    paint_span_setup(triangle, &span);
     for (int y = triangle->y0; y <= triangle->y1; ++y) {
-        for (int x = triangle->x0; x <= triangle->x1; ++x) {
+        int left, right;
+        if (!paint_row_span(&span, y, &left, &right))
+            continue;
+        for (int x = left; x <= right; ++x) {
             float px = (float)x + 0.5f, py = (float)y + 0.5f;
             float edge[3] = {paint_edge(&v[1], &v[2], px, py),
                              paint_edge(&v[2], &v[0], px, py),
@@ -855,8 +931,13 @@ static int paint_raster_triangle(paint_context_t *context,
     int inclusive[3] = {paint_top_left(&v[1], &v[2]),
                         paint_top_left(&v[2], &v[0]),
                         paint_top_left(&v[0], &v[1])};
+    paint_span_t span;
+    paint_span_setup(triangle, &span);
     for (int y = triangle->y0; y <= triangle->y1; ++y) {
-        for (int x = triangle->x0; x <= triangle->x1; ++x) {
+        int left, right;
+        if (!paint_row_span(&span, y, &left, &right))
+            continue;
+        for (int x = left; x <= right; ++x) {
             float px = (float)x + 0.5f;
             float py = (float)y + 0.5f;
             float weight[3] = {paint_edge(&v[1], &v[2], px, py),
@@ -889,6 +970,8 @@ static int paint_raster_triangle(paint_context_t *context,
                 memcpy(context->color[index], color, sizeof color);
                 context->opaque_depth[index] = depth;
             }
+            if (!context->outlined)
+                continue;
             paint_surface_t *surface = &context->surface[index];
             if (depth < surface->depth) {
                 surface->depth = depth;
@@ -927,11 +1010,12 @@ static int paint_render(paint_context_t *context)
     float *opaque_depth = context->opaque_depth;
     paint_surface_t *surface = context->surface;
     memset(context->color, 0, count * sizeof *context->color);
-    memset(context->edge, 0, count * sizeof *context->edge);
     for (size_t i = 0; i < count; ++i)
         opaque_depth[i] = INFINITY;
-    for (size_t i = 0; i < count; ++i)
-        surface[i] = empty;
+    if (context->outlined) {
+        for (size_t i = 0; i < count; ++i)
+            surface[i] = empty;
+    }
     for (int i = 0; i < context->draw_count; ++i) {
         if (!paint_material(context, context->draws[i].primitive)->blend &&
             !paint_draw(context, &context->draws[i]))
@@ -1130,23 +1214,34 @@ static void paint_outline_pass(paint_context_t *context, int interior,
     }
 }
 
-static void paint_outline(paint_context_t *context)
+static int paint_outline_color(const paint_context_t *context, float color[4])
 {
     rmgui_color_t outline = context->style->outline;
     outline.a = rmgui_mesh_render_outline_alpha(outline.a,
         context->width / context->style->supersample,
         context->height / context->style->supersample);
     if (context->style->outline_width == 0 || outline.a == 0)
+        return 0;
+    color[0] = paint_decode(outline.r);
+    color[1] = paint_decode(outline.g);
+    color[2] = paint_decode(outline.b);
+    color[3] = (float)outline.a / 255.0f;
+    return 1;
+}
+
+static void paint_outline(paint_context_t *context)
+{
+    if (!context->outlined)
         return;
-    float color[4] = {paint_decode(outline.r), paint_decode(outline.g),
-                      paint_decode(outline.b), (float)outline.a / 255.0f};
     int width = context->style->outline_width * context->style->supersample;
     if (context->width >= 48 * context->style->supersample &&
         context->height >= 48 * context->style->supersample) {
+        memset(context->edge, 0,
+               (size_t)context->width * (size_t)context->height * sizeof *context->edge);
         paint_mark_edges(context);
-        paint_outline_pass(context, 1, width - 1, color);
+        paint_outline_pass(context, 1, width - 1, context->outline);
     }
-    paint_outline_pass(context, 0, width, color);
+    paint_outline_pass(context, 0, width, context->outline);
 }
 
 static uint8_t paint_byte(float value)
@@ -1154,12 +1249,85 @@ static uint8_t paint_byte(float value)
     return (uint8_t)floorf(paint_clamp(value) * 255.0f + 0.5f);
 }
 
+/* Least linear value that encodes to each sRGB byte from 1 to 255. */
+static const float paint_encode_floor[255] = {
+    0x1.3e4566p-13f, 0x1.dd681cp-12f, 0x1.8dd6c2p-11f, 0x1.167cbap-10f,
+    0x1.660e16p-10f, 0x1.b59f6ep-10f, 0x1.029864p-9f, 0x1.2a6112p-9f,
+    0x1.5229bep-9f, 0x1.79f26cp-9f, 0x1.a1e5a2p-9f, 0x1.cbf734p-9f,
+    0x1.f86808p-9f, 0x1.13a0cp-8f, 0x1.2c4666p-8f, 0x1.46297cp-8f,
+    0x1.614e62p-8f, 0x1.7db96cp-8f, 0x1.9b6ed8p-8f, 0x1.ba72ccp-8f,
+    0x1.dac95cp-8f, 0x1.fc7688p-8f, 0x1.0fbf2p-7f, 0x1.21f232p-7f,
+    0x1.34d664p-7f, 0x1.486d8ep-7f, 0x1.5cb98ep-7f, 0x1.71bc32p-7f,
+    0x1.877746p-7f, 0x1.9dec8cp-7f, 0x1.b51dc4p-7f, 0x1.cd0ca8p-7f,
+    0x1.e5bae6p-7f, 0x1.ff2a24p-7f, 0x1.0cae06p-6f, 0x1.1a292p-6f,
+    0x1.28072cp-6f, 0x1.3648f8p-6f, 0x1.44ef5p-6f, 0x1.53faf2p-6f,
+    0x1.636ca8p-6f, 0x1.734532p-6f, 0x1.838552p-6f, 0x1.942dc6p-6f,
+    0x1.a53f48p-6f, 0x1.b6ba9ap-6f, 0x1.c8a068p-6f, 0x1.daf16cp-6f,
+    0x1.edae5ep-6f, 0x1.006bf8p-5f, 0x1.0a376cp-5f, 0x1.1439dcp-5f,
+    0x1.1e73a2p-5f, 0x1.28e514p-5f, 0x1.338e8ap-5f, 0x1.3e7056p-5f,
+    0x1.498ad4p-5f, 0x1.54de48p-5f, 0x1.606b0cp-5f, 0x1.6c3172p-5f,
+    0x1.7831ccp-5f, 0x1.846c68p-5f, 0x1.90e196p-5f, 0x1.9d91a6p-5f,
+    0x1.aa7ce8p-5f, 0x1.b7a3a6p-5f, 0x1.c50632p-5f, 0x1.d2a4d4p-5f,
+    0x1.e07fdcp-5f, 0x1.ee979cp-5f, 0x1.fcec4ep-5f, 0x1.05bf24p-4f,
+    0x1.0d26e8p-4f, 0x1.14ad98p-4f, 0x1.1c535ap-4f, 0x1.24185p-4f,
+    0x1.2bfcap-4f, 0x1.34006cp-4f, 0x1.3c23d8p-4f, 0x1.446708p-4f,
+    0x1.4cca2p-4f, 0x1.554d4p-4f, 0x1.5df08ep-4f, 0x1.66b42ep-4f,
+    0x1.6f983ap-4f, 0x1.789cd8p-4f, 0x1.81c22cp-4f, 0x1.8b0854p-4f,
+    0x1.946f74p-4f, 0x1.9df7aep-4f, 0x1.a7a12p-4f, 0x1.b16becp-4f,
+    0x1.bb5832p-4f, 0x1.c56614p-4f, 0x1.cf95b2p-4f, 0x1.d9e72ap-4f,
+    0x1.e45a9ep-4f, 0x1.eef034p-4f, 0x1.f9a7fcp-4f, 0x1.02411p-3f,
+    0x1.07bf5ep-3f, 0x1.0d4ef8p-3f, 0x1.12efeep-3f, 0x1.18a24ep-3f,
+    0x1.1e6628p-3f, 0x1.243b8cp-3f, 0x1.2a2288p-3f, 0x1.301b2ap-3f,
+    0x1.362584p-3f, 0x1.3c41a2p-3f, 0x1.426f96p-3f, 0x1.48af6ep-3f,
+    0x1.4f0134p-3f, 0x1.5564f8p-3f, 0x1.5bdacep-3f, 0x1.6262cp-3f,
+    0x1.68fcdep-3f, 0x1.6fa93ap-3f, 0x1.7667dap-3f, 0x1.7d38dp-3f,
+    0x1.841c28p-3f, 0x1.8b11f4p-3f, 0x1.921a42p-3f, 0x1.99351ep-3f,
+    0x1.a06296p-3f, 0x1.a7a2b8p-3f, 0x1.aef592p-3f, 0x1.b65b32p-3f,
+    0x1.bdd3a4p-3f, 0x1.c55ef8p-3f, 0x1.ccfd3ap-3f, 0x1.d4ae8p-3f,
+    0x1.dc72c6p-3f, 0x1.e44a24p-3f, 0x1.ec34a6p-3f, 0x1.f4325ap-3f,
+    0x1.fc434cp-3f, 0x1.0233c4p-2f, 0x1.064f9p-2f, 0x1.0a750ep-2f,
+    0x1.0ea444p-2f, 0x1.12dd3cp-2f, 0x1.171ff8p-2f, 0x1.1b6c82p-2f,
+    0x1.1fc2ep-2f, 0x1.242316p-2f, 0x1.288d2cp-2f, 0x1.2d0128p-2f,
+    0x1.317f12p-2f, 0x1.3606eep-2f, 0x1.3a98c2p-2f, 0x1.3f3496p-2f,
+    0x1.43da7p-2f, 0x1.488a54p-2f, 0x1.4d444ap-2f, 0x1.52085ap-2f,
+    0x1.56d686p-2f, 0x1.5baed6p-2f, 0x1.609152p-2f, 0x1.657e02p-2f,
+    0x1.6a74e4p-2f, 0x1.6f7602p-2f, 0x1.748164p-2f, 0x1.79970cp-2f,
+    0x1.7eb704p-2f, 0x1.83e14ep-2f, 0x1.8915f4p-2f, 0x1.8e54fap-2f,
+    0x1.939e64p-2f, 0x1.98f23cp-2f, 0x1.9e5084p-2f, 0x1.a3b944p-2f,
+    0x1.a92c82p-2f, 0x1.aeaa42p-2f, 0x1.b4328ap-2f, 0x1.b9c562p-2f,
+    0x1.bf62cep-2f, 0x1.c50ad4p-2f, 0x1.cabd78p-2f, 0x1.d07ac4p-2f,
+    0x1.d642b8p-2f, 0x1.dc155ep-2f, 0x1.e1f2bap-2f, 0x1.e7dad2p-2f,
+    0x1.edcdacp-2f, 0x1.f3cb4cp-2f, 0x1.f9d3cp-2f, 0x1.ffe6fep-2f,
+    0x1.03028ap-1f, 0x1.061704p-1f, 0x1.0930fp-1f, 0x1.0c504ep-1f,
+    0x1.0f7524p-1f, 0x1.129f74p-1f, 0x1.15cf3ep-1f, 0x1.190488p-1f,
+    0x1.1c3f54p-1f, 0x1.1f7fa4p-1f, 0x1.22c57cp-1f, 0x1.2610dcp-1f,
+    0x1.2961c8p-1f, 0x1.2cb844p-1f, 0x1.301452p-1f, 0x1.3375f2p-1f,
+    0x1.36dd2ap-1f, 0x1.3a49fcp-1f, 0x1.3dbc6ap-1f, 0x1.413476p-1f,
+    0x1.44b224p-1f, 0x1.483576p-1f, 0x1.4bbe6ep-1f, 0x1.4f4d1p-1f,
+    0x1.52e15cp-1f, 0x1.567b58p-1f, 0x1.5a1b08p-1f, 0x1.5dc066p-1f,
+    0x1.616b7cp-1f, 0x1.651c4ap-1f, 0x1.68d2d2p-1f, 0x1.6c8f18p-1f,
+    0x1.70511ep-1f, 0x1.7418e6p-1f, 0x1.77e674p-1f, 0x1.7bb9cap-1f,
+    0x1.7f92eap-1f, 0x1.8371d6p-1f, 0x1.87569p-1f, 0x1.8b411ep-1f,
+    0x1.8f317ep-1f, 0x1.9327b4p-1f, 0x1.9723c4p-1f, 0x1.9b25bp-1f,
+    0x1.9f2d7ap-1f, 0x1.a33b22p-1f, 0x1.a74ebp-1f, 0x1.ab682p-1f,
+    0x1.af877ap-1f, 0x1.b3acbcp-1f, 0x1.b7d7ecp-1f, 0x1.bc090ap-1f,
+    0x1.c0401ap-1f, 0x1.c47d22p-1f, 0x1.c8c016p-1f, 0x1.cd090cp-1f,
+    0x1.d157f4p-1f, 0x1.d5ace2p-1f, 0x1.da07c6p-1f, 0x1.de68b6p-1f,
+    0x1.e2cfap-1f, 0x1.e73c9ap-1f, 0x1.ebaf94p-1f, 0x1.f028a4p-1f,
+    0x1.f4a7b6p-1f, 0x1.f92ce2p-1f, 0x1.fdb81cp-1f
+};
+
 static uint8_t paint_encode(float linear)
 {
-    linear = paint_clamp(linear);
-    float encoded = linear <= 0.0031308f ? 12.92f * linear :
-                    1.055f * powf(linear, 1.0f / 2.4f) - 0.055f;
-    return paint_byte(encoded);
+    unsigned low = 0, high = 255;
+    while (low < high) {
+        unsigned middle = (low + high) / 2;
+        if (linear >= paint_encode_floor[middle])
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return (uint8_t)low;
 }
 
 static uint8_t paint_divide_255(unsigned value)
@@ -1193,19 +1361,26 @@ static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
                                         (int64_t)clip.y + clip.h));
     int supersample = context->style->supersample;
     float divisor = (float)(supersample * supersample);
+    float encoded_from[3] = {0.0f, 0.0f, 0.0f};
+    uint8_t encoded[3] = {0, 0, 0};
     for (int64_t y = y0; y < y1; ++y) {
         for (int64_t x = x0; x < x1; ++x) {
-            float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             size_t sx = (size_t)(x - rect.x) * (size_t)supersample;
             size_t sy = (size_t)(y - rect.y) * (size_t)supersample;
-            for (int dy = 0; dy < supersample; ++dy) {
-                for (int dx = 0; dx < supersample; ++dx) {
-                    const float *sample = context->color[
-                        (sy + (size_t)dy) * (size_t)context->width + sx +
-                        (size_t)dx];
-                    for (int i = 0; i < 4; ++i)
-                        sum[i] += sample[i];
+            const float *sum = context->color[sy * (size_t)context->width + sx];
+            float total[4];
+            if (supersample > 1) {
+                memset(total, 0, sizeof total);
+                for (int dy = 0; dy < supersample; ++dy) {
+                    for (int dx = 0; dx < supersample; ++dx) {
+                        const float *sample = context->color[
+                            (sy + (size_t)dy) * (size_t)context->width + sx +
+                            (size_t)dx];
+                        for (int i = 0; i < 4; ++i)
+                            total[i] += sample[i];
+                    }
                 }
+                sum = total;
             }
             uint8_t *pixel = fb->pixels +
                 ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
@@ -1216,7 +1391,12 @@ static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
             }
             uint8_t alpha = paint_byte(sum[3] / divisor);
             for (int i = 0; i < 3; ++i) {
-                uint8_t channel = paint_encode(sum[i] / sum[3]);
+                float linear = sum[i] / sum[3];
+                if (linear != encoded_from[i]) {
+                    encoded_from[i] = linear;
+                    encoded[i] = paint_encode(linear);
+                }
+                uint8_t channel = encoded[i];
                 pixel[i] = straight ? channel :
                     paint_divide_255((unsigned)channel * alpha +
                                      (unsigned)pixel[i] * (255u - alpha));
@@ -1303,6 +1483,7 @@ static rmgui_mesh_result_t paint_scene(rmgui_fb_t *fb, rmgui_rect_t rect,
     context.style = style;
     context.width = rect.w * style->supersample;
     context.height = rect.h * style->supersample;
+    context.outlined = paint_outline_color(&context, context.outline);
     context.projected_node = -1;
     if (!paint_camera_setup(&context))
         return RMGUI_MESH_ARGUMENT;
