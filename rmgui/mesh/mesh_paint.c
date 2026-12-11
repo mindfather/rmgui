@@ -580,15 +580,14 @@ typedef struct {
 
 typedef struct {
     paint_span_edge_t edge[3];
-    int x0, x1, narrowed;
 } paint_span_t;
 
-static void paint_span_setup(const paint_triangle_t *triangle, paint_span_t *span)
+/* Return whether rows of the triangle are worth narrowing; if so, fill span. */
+static int paint_span_setup(const paint_triangle_t *triangle, paint_span_t *span)
 {
+    if (triangle->x1 - triangle->x0 < PAINT_SPAN_MIN_WIDTH)
+        return 0;
     const paint_vertex_t *v = triangle->vertex;
-    span->x0 = triangle->x0;
-    span->x1 = triangle->x1;
-    span->narrowed = triangle->x1 - triangle->x0 >= PAINT_SPAN_MIN_WIDTH;
     for (int i = 0; i < 3; ++i) {
         const paint_vertex_t *a = &v[(i + 1) % 3], *b = &v[(i + 2) % 3];
         paint_span_edge_t *edge = &span->edge[i];
@@ -601,18 +600,15 @@ static void paint_span_setup(const paint_triangle_t *triangle, paint_span_t *spa
         double reach1 = fabs((double)triangle->x1 + 0.5 - edge->ax);
         edge->reach = fabs((double)edge->ey) * (reach0 > reach1 ? reach0 : reach1);
     }
+    return 1;
 }
 
-/* Narrow a row of the triangle's bounds to the samples that can pass every
- * edge test. Each crossing is widened by a bound on the rounding error of
+/* Narrow [*left, *right] on row y to the samples that can pass every edge
+ * test. Each crossing is widened by a bound on the rounding error of
  * paint_edge, so the per-sample tests remain the only coverage rule. */
 static int paint_row_span(const paint_span_t *span, int y, int *left, int *right)
 {
-    *left = span->x0;
-    *right = span->x1;
-    if (!span->narrowed)
-        return 1;
-    double lo = span->x0, hi = span->x1;
+    double lo = *left, hi = *right;
     float py = (float)y + 0.5f;
     for (int i = 0; i < 3; ++i) {
         const paint_span_edge_t *edge = &span->edge[i];
@@ -645,10 +641,10 @@ static int paint_triangle_has_sample(const paint_triangle_t *triangle)
                         paint_top_left(&v[2], &v[0]),
                         paint_top_left(&v[0], &v[1])};
     paint_span_t span;
-    paint_span_setup(triangle, &span);
+    int narrowed = paint_span_setup(triangle, &span);
     for (int y = triangle->y0; y <= triangle->y1; ++y) {
-        int left, right;
-        if (!paint_row_span(&span, y, &left, &right))
+        int left = triangle->x0, right = triangle->x1;
+        if (narrowed && !paint_row_span(&span, y, &left, &right))
             continue;
         for (int x = left; x <= right; ++x) {
             float px = (float)x + 0.5f, py = (float)y + 0.5f;
@@ -932,10 +928,10 @@ static int paint_raster_triangle(paint_context_t *context,
                         paint_top_left(&v[2], &v[0]),
                         paint_top_left(&v[0], &v[1])};
     paint_span_t span;
-    paint_span_setup(triangle, &span);
+    int narrowed = paint_span_setup(triangle, &span);
     for (int y = triangle->y0; y <= triangle->y1; ++y) {
-        int left, right;
-        if (!paint_row_span(&span, y, &left, &right))
+        int left = triangle->x0, right = triangle->x1;
+        if (narrowed && !paint_row_span(&span, y, &left, &right))
             continue;
         for (int x = left; x <= right; ++x) {
             float px = (float)x + 0.5f;
