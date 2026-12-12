@@ -325,6 +325,8 @@ static int has_extension(const char *name)
     return 0;
 }
 
+#include "gpu_bench_pipeline.h"
+
 static void context_open(void)
 {
     PFNEGLGETPLATFORMDISPLAYEXTPROC platform =
@@ -1509,6 +1511,7 @@ typedef struct {
     size_t max_vertex_upload_bytes, max_non_vertex_upload_bytes;
     size_t max_blur_working_pixels, max_blur_taps;
     size_t max_quad_bbox_pixels, max_dependency_pass_pixels;
+    uint64_t max_gaussian_sample_requests;
 } native_run_t;
 
 typedef struct {
@@ -2106,7 +2109,10 @@ static rmgui_native_result_t native_pool_storage(const bench_scene_t *scene,
 static void native_batch_profile(const bench_scene_t *, gpu_t *, rmgui_native_t *);
 static void measure_retained(const bench_scene_t *, gpu_t *, rmgui_native_t *, int, int);
 static void bench_hotspot(const char *, int *, int *);
-typedef struct { size_t quad_bbox_pixels, dependency_pass_pixels; } native_draw_area_t;
+typedef struct {
+    size_t quad_bbox_pixels, dependency_pass_pixels;
+    uint64_t gaussian_sample_requests;
+} native_draw_area_t;
 static native_draw_area_t native_draw_area(const rmgui_native_t *native);
 
 static void measure_native(const bench_scene_t *s, int frames, int warmup)
@@ -2216,6 +2222,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         native_draw_area_t area = native_draw_area(native);
         STEADY_MAX(max_quad_bbox_pixels, area.quad_bbox_pixels);
         STEADY_MAX(max_dependency_pass_pixels, area.dependency_pass_pixels);
+        STEADY_MAX(max_gaussian_sample_requests, area.gaussian_sample_requests);
 #undef STEADY_MAX
         if (t.instructions) add(&run->instructions, (double)t.instructions);
         add(&run->record, t.record); add(&run->prepare, t.prepare);
@@ -2922,6 +2929,7 @@ static void batch_timers_open(const char *dir)
             batch_timer_reason = batch_timer_available ? NULL : "timestamp query allocation failed";
         } else batch_timer_reason = "GL_TIMESTAMP_EXT has no supported counter bits";
     }
+    const char *pipeline_reason = batch_timer_available ? pipeline_stats_open() : batch_timer_reason;
     FATAL(snprintf(path, sizeof path, "%s/gpu-batches.jsonl", dir) < (int)sizeof path);
     batch_json = fopen(path, "w");
     FATAL(batch_json != NULL);
@@ -2931,6 +2939,11 @@ static void batch_timers_open(const char *dir)
         "\"available\":%s,\"reason\":", batch_timer_available ? "true" : "false");
     json_maybe_string(batch_timer_reason);
     fputs(",\"renderer\":", json); json_string(gl_renderer);
+    fputs(",\"pipeline_statistics\":{\"source\":\"GL_INTEL_performance_query\","
+        "\"scope\":\"single context, complete native diagnostic frame\",\"available\":", json);
+    fputs(pipeline_stats.handle ? "true" : "false", json);
+    fputs(",\"reason\":", json); json_maybe_string(pipeline_reason);
+    fputs("}", json);
     fprintf(json, ",\"renderer_class\":\"%s\",\"timer\":\"GL_TIMESTAMP_EXT pairs\","
         "\"counter_bits\":%d,\"max_records_per_frame\":%d,\"max_samples_per_scene_mode\":%d,\"max_policies_per_sample\":1,"
         "\"sampling\":\"native diagnostics run after all timing/damage series with independent scene initialization and excluded warmup; no measured warmup, CPU upload or damage frames\","
@@ -2965,6 +2978,7 @@ static void batch_timers_open(const char *dir)
 static void batch_timers_close(void)
 {
     if (!batch_timer_enabled) return;
+    pipeline_stats_close();
     if (batch_queries) batch_delete_queries(BATCH_TIMER_RECORDS * 2, batch_queries);
     long prefix_bytes = ftell(batch_json);
     FATAL(prefix_bytes >= 0);
@@ -3063,6 +3077,17 @@ static double instance_bbox(const rmgui__native_instance_t *v, const rmgui__nati
         fmax(0, ceil(bottom - .5) - ceil(y - .5));
 }
 
+/* Sum per-pass requests: multiplying total taps by total area would
+ * count the other axes, stages and chains again. */
+static uint64_t gaussian_pass_requests(const rmgui__native_writer_t *w,
+    const rmgui__native_pass_t *pass)
+{
+    if (pass->kind != RMGUI_NATIVE_PASS_BLUR_H && pass->kind != RMGUI_NATIVE_PASS_BLUR_V) return 0;
+    size_t row = w->dependencies[pass->first_dependency].parameter;
+    unsigned pairs = (unsigned)w->parameters[row + 3][2];
+    return (uint64_t)pass->region.w * pass->region.h * (1 + 2 * pairs);
+}
+
 /* Prepared draw coverage, not shader invocations. Overlap counts separately;
  * triangle geometry is separate. Dependency passes draw across the scissor. */
 static native_draw_area_t native_draw_area(const rmgui_native_t *native)
@@ -3074,6 +3099,7 @@ static native_draw_area_t native_draw_area(const rmgui_native_t *native)
         if (pass->region.w <= 0 || pass->region.h <= 0) continue;
         if (pass->dependency_count) {
             area.dependency_pass_pixels += (size_t)pass->region.w * pass->region.h;
+            area.gaussian_sample_requests += gaussian_pass_requests(w, pass);
             continue;
         }
         for (size_t i = pass->first_run; i < pass->first_run + pass->run_count; ++i) {
@@ -3186,6 +3212,14 @@ static void batch_attribution(const rmgui_native_t *native, const batch_timer_re
     fprintf(json, "],\"large_omitted\":%zu", omitted);
 }
 
+static uint64_t gaussian_sample_requests(const rmgui__native_writer_t *writer)
+{
+    uint64_t requests = 0;
+    for (size_t i = 0; i < writer->pass_count; ++i)
+        requests += gaussian_pass_requests(writer, &writer->passes[i]);
+    return requests;
+}
+
 static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_native_t *native)
 {
     for (int sample = 0; sample < BATCH_TIMER_SAMPLES; ++sample) {
@@ -3199,8 +3233,10 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
         sg_trace_hooks previous = sg_install_trace_hooks(&hooks);
         frame_times_t times = {0};
         rmgui_native_stats_t counters = {0};
+        if (pipeline_stats.handle) pipeline_stats.begin(pipeline_stats.handle);
         rmgui_native_result_t r = native_frame(scene, gpu, native, 0, NULL, &times, &counters, -1);
         batch_boundary();
+        if (pipeline_stats.handle) pipeline_stats_finish();
         (void)sg_install_trace_hooks(&previous);
         const char *status = r != RMGUI_NATIVE_OK ? "native_error" :
             times.gpu < 0 ? "disjoint" : "ok";
@@ -3216,6 +3252,12 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                 "\"records\":%zu,\"dropped_records\":%zu,\"frame_gpu_ms\":",
                 sample, status, batch_count, batch_dropped);
             if (!strcmp(status, "ok")) fprintf(json, "%.9f", times.gpu); else fputs("null", json);
+            fputs(",\"pipeline_statistics\":", json);
+            if (pipeline_stats.handle && !strcmp(status, "ok")) pipeline_stats_json(json);
+            else fputs("null", json);
+            fputs(",\"gaussian_sample_requests\":", json);
+            if (r == RMGUI_NATIVE_OK) fprintf(json, "%" PRIu64, gaussian_sample_requests(&native->writer));
+            else fputs("null", json);
             fputs("}\n", json);
         }
         batch_json_end_record(start, 1);
@@ -3356,13 +3398,13 @@ static void json_native(const bench_scene_t *s)
         "\"instances\":%zu,\"triangles\":%zu,\"buffer_upload_bytes\":%zu,\"copied_pixels\":%zu,"
         "\"vertex_upload_bytes\":%zu,\"non_vertex_upload_bytes\":%zu,"
         "\"blur_working_pixels\":%zu,\"blur_taps\":%zu,\"quad_bbox_pixels\":%zu,"
-        "\"dependency_pass_pixels\":%zu}",
+        "\"dependency_pass_pixels\":%zu,\"gaussian_sample_requests\":%" PRIu64 "}",
         r->cpu_fallbacks_observed, r->max_ui_draws, r->max_glyph_upload_bytes,
         r->max_image_upload_bytes, r->max_readbacks, r->max_instances, r->max_triangles,
         r->max_buffer_upload_bytes, r->max_copied_pixels, r->max_vertex_upload_bytes,
         r->max_non_vertex_upload_bytes,
         r->max_blur_working_pixels, r->max_blur_taps,
-        r->max_quad_bbox_pixels, r->max_dependency_pass_pixels);
+        r->max_quad_bbox_pixels, r->max_dependency_pass_pixels, r->max_gaussian_sample_requests);
     fprintf(json, ",\"mesh\":{\"insertions\":%zu,\"mesh_draws\":%zu,\"conversions\":%zu,"
         "\"uploads\":%zu,\"retained_hits\":%zu,\"cpu_rasterizations\":%zu,\"gpu_ms\":null,"
         "\"gpu_timing\":\"included_in_frame_total\",\"check\":",
@@ -4038,11 +4080,15 @@ int main(int argc, char **argv)
     }
     for (int y = 0; y < 10; ++y) for (int x = 0; x < 8; ++x)
         fill_mask_bytes[y * 8 + x] = x == 0 || y == 0 || x == 7 || y == 9 ? 127 : 255;
+    /* Settings placement survives showcase shutdown. Replay the same initial
+     * geometry, not the final 2x window left behind by the timing series. */
+    if (batch_timer_available) settings_report_checkpoint(0);
     run_scenes(frames, warmup);
     cpu_work_close();
     if (cpu_work_error) fprintf(stderr, "CPU_WORK unavailable: %s\n", strerror(cpu_work_error));
     if (retained_capture_only) FATAL(native_passed + native_failed == 1);
     if (batch_timer_available) {
+        settings_report_checkpoint(1);
         native_profile_only = 1;
         run_scenes(frames, warmup);
         native_profile_only = 0;

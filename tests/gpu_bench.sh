@@ -56,12 +56,16 @@
 # measured/verification frames; earlier violations cannot hide behind a clean last frame.
 # Native draws are UI-only. Mesh/orb draws are separate and never subtracted.
 # steady_max also records instances, triangles, buffer uploads, copied pixels,
-# blur working pixels/taps, dependency pass area, and clipped quad coverage.
+# blur working pixels/taps, Gaussian requests, dependency pass area, and clipped quad coverage.
 # Output directory: $TESTLAB_OUT (when set by harness), else build/gpu-bench/out.
 # Files: gpu.json (renderer/vendor/version of the timed context), bench.json,
 # bench.log. Harness runs also enable gpu-batches.jsonl: up to three separate
 # diagnostic samples per scene, timestamped native draw batches and pass-begin/
 # clear spans in GPU ns. Locally, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
+# Frame records include Gaussian texture requests (sum of pass area times
+# active taps, not physical memory reads). On Mesa Intel, pipeline_statistics
+# reports per-context hardware vertex/fragment shader invocations, not shader
+# instructions. Unsupported devices report null and a reason in the metadata.
 # gpu-batches.jsonl retains a whole-record raw prefix within 5 MiB and reports
 # omitted frame/batch serialization counts. Query measurement continues.
 # Diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
