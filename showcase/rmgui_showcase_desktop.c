@@ -7,6 +7,7 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_desktop_shell.h"
 #include "rmgui_showcase_chrome.h"
+#include "target_clip.h"
 #include "target_source_internal.h"
 
 #include <stdio.h>
@@ -1998,14 +1999,23 @@ static void bevel(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rec
     fill(target, prepare, right, clip, br);
 }
 
-/* A shape the primitives cannot clip is drawn only when wholly inside. */
+/* A damage clip cuts the paint, not the geometry of the card's corners. */
 static void rounded(rmgui_target_t *target, int prepare, rmgui_rect_t r, int radius, rmgui_rect_t clip,
                     rmgui_color_t color)
 {
-    if (rect_inside(r, clip))
-        showcase_rmgui_draw_fill_rounded(target, prepare, r, radius, color);
-    else
-        fill(target, prepare, r, clip, color);
+    if (prepare) return;
+    if (rect_inside(r, clip)) {
+        showcase_rmgui_draw_fill_rounded(target, 0, r, radius, color);
+    } else if (target->kind == RMGUI_TARGET_CPU) {
+        rmgui__target_rounded_clip(target->destination.cpu, clip, r, radius, color, target->antialias);
+    } else {
+        rmgui_draw_stream_t *stream = target->destination.record;
+        size_t first = stream->command_count;
+        showcase_rmgui_draw_fill_rounded(target, 0, r, radius, color);
+        if (stream->command_count > first)
+            stream->commands[first].clip = rmgui_rect_intersect(stream->commands[first].clip,
+                show_scope_clip(target, clip));
+    }
 }
 
 static void label(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, const char *text,

@@ -1,4 +1,5 @@
 #include "rmgui_showcase_internal.h"
+#include "target_clip.h"
 #include <rmgui/combo.h>
 #include <rmgui/datepicker.h>
 #include <rmgui/colorpicker.h>
@@ -422,8 +423,7 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         if (styles()!=0) { note_diagnostic("Widgets extension resolution refused"); return; }
         paint_scroll_default(target,prepare,rmgui_layout_scroll_state(&g.kernel,widgets.scroll),clip,&g.style); return;
     }
-    /* Siblings share the viewport clip. Skip untouched cells before a
-     * direct layer can blend its rounded face over the retained pixels. */
+    /* Siblings share the viewport clip. Skip untouched cells. */
     rmgui_rect_t visible=rmgui_rect_intersect(r,clip);
     if (visible.w<=0 || visible.h<=0) return;
     if (cell>=FIRST_BUTTON && cell<FIRST_BUTTON+BUTTON_COUNT) {
@@ -514,9 +514,7 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
             } else {
                 rmgui_layer_target_t out;
                 if (rmgui_layer_begin(&widgets.preview,target->destination.cpu,card,clip,&transform,&shadow,&out)==0) {
-                    rmgui_target_t layer=rmgui_target_cpu(out.fb);
-                    layer.antialias=target->antialias;
-                    rmgui_draw_fill_rounded_to(&layer,out.rect,dpx(12),colour->rgba);
+                    rmgui__target_rounded_clip(out.fb,out.clip,out.rect,dpx(12),colour->rgba,target->antialias);
                     rmgui_layer_end(&widgets.preview);
                 }
             }
