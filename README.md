@@ -6,7 +6,7 @@ Build layouts that stay put, animate the parts that should move, composite 3D
 meshes inline with 2D controls, and keep full control over your own window,
 event loop, and memory.
 
-[Download v0.17.1 (ABI 17)](https://github.com/mindfather/rmgui/releases/tag/v0.17.1)
+[Download v0.18.1 (ABI 18)](https://github.com/mindfather/rmgui/releases/tag/v0.18.1)
 · [Quick Start](docs/guides/getting-started.md)
 · [C Examples](docs/guides/first-examples.md)
 · [Showcase Guide](docs/guides/showcase.md)
@@ -100,11 +100,11 @@ Desktop window builds are also available via `make showcase-x11`,
 ### Link a prebuilt static library
 
 Download an archive from
-[v0.17.1](https://github.com/mindfather/rmgui/releases/tag/v0.17.1), unpack it,
+[v0.18.1](https://github.com/mindfather/rmgui/releases/tag/v0.18.1), unpack it,
 and compile [docs/examples/meters.c](docs/examples/meters.c):
 
 ```sh
-package=/path/to/rmgui-0.17.1-native-46af0ed10557
+package=/path/to/rmgui-0.18.1-native-a804856f4e71
 cc -std=c11 -I"$package/include" docs/examples/meters.c \
     "$package/librmgui.a" "$package/libckdl.a" -lm -o meters
 ./meters > meters.rgba
