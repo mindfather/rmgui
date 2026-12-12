@@ -185,8 +185,12 @@ native_evidence()
           "synthetic/fill-\(.)@1x"]|sort) and
         all($fill[]; .status=="PASS" and .native.status=="PASS" and
           .native.check.status=="PASS" and .stream.commands==1 and
-          .native.steady_max.ui_draws==(if $root.changed_frames==true and
-            (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
+          # A lone opaque full-surface fill becomes the pass clear. The
+          # changed-frame marker still needs its own draw above that clear.
+          .native.steady_max.ui_draws==(
+            if .name=="synthetic/fill-solid@1x" and $root.changed_frames!=true then 0
+            elif $root.changed_frames==true and
+              (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
             then 2 else 1 end))) and
       (if .changed_frames==true then true else
         (["showcase/TEXT_FIELD@1x","showcase/TEXT_FIELD@2x"] +
@@ -364,6 +368,7 @@ if [ "${1:-}" = --self-test-native ]; then
       ((.name|startswith("showcase/Desktop-Environment")) and
        (.name|startswith("showcase/Desktop-Environment-lion-")|not)) as $taskbar |
       (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
+      (if .name=="synthetic/fill-solid@1x" then 0 else 1 end) as $draws |
       (.native.output_fingerprint // {algorithm:"fnv1a64",value:"0000000000000000",
         format:"RGBA8",row_order:"GL-bottom-up",region:[0,0,.width,.height]}) as $fingerprint |
       .native_retained=(if (.name|test("^showcase/TEXT_FIELD@[12]x$"))
@@ -384,7 +389,7 @@ if [ "${1:-}" = --self-test-native ]; then
       if .kind=="cpu_profile_only" then . else
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
         output_fingerprint:$fingerprint,check:{status:"PASS"},cpu_instructions:work,
-        counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
+        counters_steady:{draws:$draws,mesh_draws:0,cpu_fallbacks:0,
           readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0},cpu_fallbacks_observed:0,
         mesh:{insertions:(if $taskbar then 5 else 0 end),mesh_draws:(if $hover then 2 else 0 end),
           conversions:(if $hover then 1 else 0 end),uploads:0,
@@ -392,7 +397,7 @@ if [ "${1:-}" = --self-test-native ]; then
           check:(if $taskbar then "PASS" else null end),
           first_frame:{mesh_draws:(if $taskbar then 6 else 0 end),
             conversions:(if $taskbar then 5 else 0 end),uploads:(if $taskbar then 5 else 0 end)}},
-        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0,
+        steady_max:{ui_draws:$draws,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0,
           instances:2,triangles:0,buffer_upload_bytes:96,copied_pixels:0,
           vertex_upload_bytes:0,non_vertex_upload_bytes:96,
           quad_bbox_pixels:100000,dependency_pass_pixels:0,blur_working_pixels:0,blur_taps:0}} end)' \
@@ -441,7 +446,8 @@ if [ "${1:-}" = --self-test-native ]; then
     }
     echo 'NATIVE_ACCEPT_CONTROL PASS bounded_partial_production_probe'
     jq '.changed_frames=true | .scenes |= map(.native_retained=[] |
-      if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
+      if .name=="synthetic/fill-solid@1x" then .native.steady_max.ui_draws=1 | .native.counters_steady.draws=1
+      elif (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
       then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)' \
       "$fixture/good.json" > "$fixture/bench.json"
     native_evidence "$fixture" > "$fixture/control.log" 2>&1 || {
@@ -452,18 +458,24 @@ if [ "${1:-}" = --self-test-native ]; then
         echo 'FAIL native acceptance accepted changed-frame diagnostics' >&2; exit 1
     fi
     echo 'NATIVE_ACCEPT_CONTROL PASS rejected=changed_frame_workload'
+    mv "$fixture/bench.json" "$fixture/changed.json"
     for control in refused refused_page capacity_page missing_page median p95 raster_instructions bad_vertex_peak \
         counter_samples counter_profile draws dense_gpu_work glyph software missing missing_glass \
         fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh \
         mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_first \
         evidence_cpu_profile_pass evidence_cpu_profile_error evidence_cpu_profile_missing \
         evidence_cpu_profile_reason evidence_cpu_profile_pixels evidence_missing_fill evidence_failed_fill \
+        evidence_redundant_solid_draw evidence_changed_missing_marker \
         evidence_missing_fingerprint evidence_bad_fingerprint evidence_fingerprint_region \
         evidence_missing_retained evidence_missing_retained_fingerprints evidence_mismatched_retained \
         evidence_missing_primary evidence_primary_leave evidence_primary_union evidence_nonproduction_primary \
         evidence_missing_animated evidence_static_animated evidence_bad_production_probe \
         evidence_missing_production_probe evidence_production_probe_area evidence_changed_missing_fill \
         evidence_changed_draws; do
+        case $control in
+            evidence_changed_*) input=$fixture/changed.json ;;
+            *) input=$fixture/good.json ;;
+        esac
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="evidence_cpu_profile_pass" or $control=="evidence_cpu_profile_error" then
@@ -508,6 +520,10 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.first_frame.conversions=0 else . end)
           elif $control=="evidence_missing_fill" then .scenes |= map(select(.name!="synthetic/fill-solid@1x"))
           elif $control=="evidence_failed_fill" then .scenes |= map(if .name=="synthetic/fill-solid@1x" then .status="FAIL" else . end)
+          elif $control=="evidence_redundant_solid_draw" then .scenes |= map(
+            if .name=="synthetic/fill-solid@1x" then .native.steady_max.ui_draws=1 | .native.counters_steady.draws=1 else . end)
+          elif $control=="evidence_changed_missing_marker" then .scenes |= map(
+            if .name=="synthetic/fill-solid@1x" then .native.steady_max.ui_draws=0 | .native.counters_steady.draws=0 else . end)
           elif $control=="evidence_missing_fingerprint" then .scenes |= map(if .name=="showcase/BUTTON@1x" then del(.native.output_fingerprint) else . end)
           elif $control=="evidence_bad_fingerprint" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.output_fingerprint.value="not-a-hash" else . end)
           elif $control=="evidence_fingerprint_region" then .scenes |= map(if .name=="showcase/BUTTON@1x" then .native.output_fingerprint.region[2]+=1 else . end)
@@ -540,12 +556,10 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="evidence_production_probe_area" then .scenes |= map(
             if .name=="showcase/Desktop-Environment-experience-resize-live@1x"
             then .native_retained[0].production_damage_pixels -= 1 else . end)
-          elif $control=="evidence_changed_missing_fill" then .changed_frames=true | .scenes |= map(
-            select(.name!="synthetic/fill-solid@1x") | .native_retained=[] |
-            if (.name|test("^synthetic/fill-(blit|stretch|filtered-(up|down))@1x$"))
-            then .native.steady_max.ui_draws=2 | .native.counters_steady.draws=2 else . end)
-          elif $control=="evidence_changed_draws" then .changed_frames=true | .scenes |= map(.native_retained=[])
-          else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
+          elif $control=="evidence_changed_missing_fill" then .scenes |= map(select(.name!="synthetic/fill-solid@1x"))
+          elif $control=="evidence_changed_draws" then .scenes |= map(
+            if .name=="synthetic/fill-blit@1x" then .native.steady_max.ui_draws=1 | .native.counters_steady.draws=1 else . end)
+          else error("unknown control") end' "$input" > "$fixture/bench.json"
         if native_accept "$fixture" "$fixture/baseline.json" > "$fixture/control.log" 2>&1; then
             echo "FAIL native acceptance accepted $control" >&2; exit 1
         fi
