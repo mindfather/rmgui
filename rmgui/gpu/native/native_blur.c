@@ -27,8 +27,8 @@ typedef struct {
 } blur_plan_t;
 
 typedef struct {
-    sg_shader task_shader, surface_shader, multi_shader;
-    sg_pipeline task_pipeline, surface_pipelines[3], multi_pipeline;
+    sg_shader task_shader, short_shader, surface_shader, multi_shader;
+    sg_pipeline task_pipeline, short_pipeline, surface_pipelines[3], multi_pipeline;
     sg_buffer corners;
     sg_sampler nearest, linear;
 } blur_program_t;
@@ -796,13 +796,16 @@ rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *g)
     if (!b) return RMGUI_NATIVE_BACKEND;
     *rmgui__native_effect_state(g,1)=b;
     const sg_shader_desc *task=rmgui_native410_blur_shader_desc(sg_query_backend());
+    const sg_shader_desc *narrow=rmgui_native410_blur_short_shader_desc(sg_query_backend());
     const sg_shader_desc *surface=rmgui_native410_blur_surface_shader_desc(sg_query_backend());
     const sg_shader_desc *multi=rmgui_native410_blur_surface_multi_shader_desc(sg_query_backend());
-    if (!task || !surface || !multi) return RMGUI_NATIVE_BACKEND;
-    sg_shader_desc t=*task,s=*surface,m=*multi;
+    if (!task || !narrow || !surface || !multi) return RMGUI_NATIVE_BACKEND;
+    sg_shader_desc t=*task,n=*narrow,s=*surface,m=*multi;
     if (sg_query_backend()==SG_BACKEND_GLCORE) {
         t.vertex_func.source=(const char *)rmgui_native410_native_blur_vs_source_glsl330;
         t.fragment_func.source=(const char *)rmgui_native410_native_blur_fs_source_glsl330;
+        n.vertex_func.source=t.vertex_func.source;
+        n.fragment_func.source=(const char *)rmgui_native410_native_blur_short_fs_source_glsl330;
         s.vertex_func.source=(const char *)rmgui_native410_native_blur_surface_vs_source_glsl330;
         s.fragment_func.source=(const char *)rmgui_native410_native_blur_surface_fs_source_glsl330;
         m.vertex_func.source=(const char *)rmgui_native410_native_blur_surface_vs_source_glsl330;
@@ -810,6 +813,7 @@ rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *g)
     }
     b->task_shader=sg_make_shader(&t); b->surface_shader=sg_make_shader(&s);
     b->multi_shader=sg_make_shader(&m);
+    b->short_shader=sg_make_shader(&n);
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
     b->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     b->nearest=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,.mag_filter=SG_FILTER_NEAREST,
@@ -818,6 +822,8 @@ rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *g)
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     sg_pipeline_desc p=blur_pipeline(b->task_shader,RMGUI_NATIVE_BLEND_REPLACE,0);
     b->task_pipeline=sg_make_pipeline(&p);
+    p.shader=b->short_shader;
+    b->short_pipeline=sg_make_pipeline(&p);
     static const unsigned blends[3]={RMGUI_NATIVE_BLEND_REPLACE,RMGUI_NATIVE_BLEND_ADD,RMGUI_NATIVE_BLEND_PREMULTIPLIED};
     for (unsigned i=0;i<3;++i) {
         p=blur_pipeline(b->surface_shader,blends[i],1); b->surface_pipelines[i]=sg_make_pipeline(&p);
@@ -828,6 +834,7 @@ rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *g)
     b->multi_pipeline=sg_make_pipeline(&p);
     if (sg_query_pipeline_state(b->multi_pipeline)!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     return sg_query_pipeline_state(b->task_pipeline)==SG_RESOURCESTATE_VALID &&
+        sg_query_pipeline_state(b->short_pipeline)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(b->corners)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(b->nearest)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(b->linear)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
@@ -841,6 +848,8 @@ void rmgui__native_blur_program_release(rmgui_native_t *g)
     for (unsigned i=0;i<3;++i) if (b->surface_pipelines[i].id) sg_destroy_pipeline(b->surface_pipelines[i]);
     if (b->multi_pipeline.id) sg_destroy_pipeline(b->multi_pipeline);
     if (b->task_pipeline.id) sg_destroy_pipeline(b->task_pipeline);
+    if (b->short_pipeline.id) sg_destroy_pipeline(b->short_pipeline);
+    if (b->short_shader.id) sg_destroy_shader(b->short_shader);
     if (b->task_shader.id) sg_destroy_shader(b->task_shader);
     if (b->surface_shader.id) sg_destroy_shader(b->surface_shader);
     if (b->multi_shader.id) sg_destroy_shader(b->multi_shader);
@@ -862,7 +871,8 @@ static void blur_draw_task(rmgui_native_t *g,const rmgui__native_pass_t *pass,
         view.v_up ? 1.0f : 0.0f,view.representation==RMGUI_NATIVE_STRAIGHT_RGBA ? 1.0f : 0.0f,
         (float)pass->width,(float)pass->height};
     memcpy(fragment+8,rows,RMGUI_NATIVE_BLUR_ROWS*4*sizeof(float));
-    sg_apply_pipeline(b->task_pipeline);
+    int narrow=rows[2][0]==RMGUI_NATIVE_BLUR_GAUSSIAN && rows[3][2]<4;
+    sg_apply_pipeline(narrow ? b->short_pipeline : b->task_pipeline);
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_bindings bindings={.vertex_buffers={b->corners},.views={[0]=view.view},

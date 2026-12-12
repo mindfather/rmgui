@@ -47,8 +47,7 @@ void main() {
 }
 @end
 
-@fs native_blur_fs
-@include_block native_blur_distance
+@block native_blur_sampling
 layout(binding=1) uniform native_blur_fragment_params {
     vec4 source_extent;
     vec4 settings;
@@ -65,10 +64,29 @@ vec4 blur_fetch(vec2 pixel) {
     if (settings.x>0.0) uv.y=1.0-uv.y;
     return textureLod(sampler2D(blur_source,blur_sampler),uv,0.0);
 }
-vec4 blur_pair(vec2 pixel,vec2 axis,vec2 tap) {
-    vec2 offset=axis*tap.x;
-    return (blur_fetch(pixel-offset)+blur_fetch(pixel+offset))*tap.y;
+@end
+
+// The host dispatches zero to three pairs here. Keep the general task
+// program free of variable bounds and branches on the Gaussian tap count.
+@fs native_blur_short_fs
+@include_block native_blur_sampling
+void main() {
+    vec4 rect=task_rows[0],kernel=task_rows[2];
+    vec2 pixel=rect.xy+(floor(task_position*settings.zw)+vec2(0.5))*rect.zw/settings.zw;
+    frag_color=blur_fetch(pixel)*kernel.w;
+    int pairs=int(task_rows[3].z);
+    for (int pair=0;pair<3;++pair) {
+        if (pair>=pairs) break;
+        vec2 tap=task_rows[3+pair].xy;
+        vec2 offset=kernel.yz*tap.x;
+        frag_color+=(blur_fetch(pixel-offset)+blur_fetch(pixel+offset))*tap.y;
+    }
 }
+@end
+
+@fs native_blur_fs
+@include_block native_blur_distance
+@include_block native_blur_sampling
 vec4 blur_texel(ivec2 pixel) {
     if (settings.x>0.0) pixel.y=int(source_extent.y)-1-pixel.y;
     return texelFetch(sampler2D(blur_source,blur_sampler),pixel,0);
@@ -98,14 +116,10 @@ void main() {
         frag_color=vec4(kernel.z>0.0 && inside ? 0.0 : alpha);
     } else if (kernel.x==4.0) {
         frag_color=blur_fetch(pixel)*kernel.w;
-        int pairs=int(task_rows[3].z);
-        // Keep the common nine-sample kernel statically indexable.
-        if (pairs==4) {
-            for (int pair=0;pair<4;++pair)
-                frag_color+=blur_pair(pixel,kernel.yz,task_rows[3+pair].xy);
-        } else {
-            for (int pair=0;pair<3;++pair)
-                if (pair<pairs) frag_color+=blur_pair(pixel,kernel.yz,task_rows[3+pair].xy);
+        for (int pair=0;pair<4;++pair) {
+            vec2 tap=task_rows[3+pair].xy;
+            vec2 offset=kernel.yz*tap.x;
+            frag_color+=(blur_fetch(pixel-offset)+blur_fetch(pixel+offset))*tap.y;
         }
     } else if (kernel.x==5.0) {
         bool vertical=kernel.y>0.0;

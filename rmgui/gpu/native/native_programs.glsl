@@ -16,5 +16,6 @@
 @include native_effects.glsl
 @program effects native_effects_vs native_effects_fs
 @program blur native_blur_vs native_blur_fs
+@program blur_short native_blur_vs native_blur_short_fs
 @program blur_surface native_blur_surface_vs native_blur_surface_fs
 @program blur_surface_multi native_blur_surface_vs native_blur_surface_multi_fs
