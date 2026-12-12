@@ -87,37 +87,41 @@ typedef struct {
 } measure_t;
 typedef struct { size_t span, start; int width, height; unsigned initialized; } styled_cursor_t;
 _Static_assert(sizeof(styled_cursor_t)<=RMGUI_TEXT_PREFIX_CURSOR_BYTES,"styled prefix cursor");
-/* Completed spans are measured once. The shared font cursor incrementally
- * measures the current span; the breaker's alternate in-token scan resets it.
- * Segmentation is identical to painting: no kerning across styled spans. */
+/* A styled span is a kerning boundary. Keep the current span's uncommitted
+ * suffix in the font cursor and add completed spans only once. */
+static int measure_to(measure_t *m,styled_cursor_t *scan,size_t end,int *w,int *h)
+{
+    int64_t width=scan->width;
+    int height=scan->height;
+    while(scan->start<end&&scan->span<m->d->span_count){
+        const rmgui_richtext_span_t *s=m->d->spans+scan->span;
+        size_t limit=s->start+s->length,e=limit<end?limit:end;
+        int chunk=0,hh;
+        if(inline_span(s)){chunk=s->inline_width;hh=s->inline_height;}
+        else if(rmgui_font_measure_prefix(font_for(m->f,s->flags),m->d->text,m->d->length,
+            scan->start,e,px_for(s,m->st),m->font_cursor.bytes,&chunk,&hh))return -1;
+        if(hh>height)height=hh;
+        width=(int64_t)scan->width+chunk;if(width>INT_MAX)return -1;
+        if(e<limit)break;
+        scan->width=(int)width;scan->height=height;scan->start=e;scan->span++;
+        memset(&m->font_cursor,0,sizeof m->font_cursor);
+    }
+    *w=(int)width;*h=height;return 0;
+}
 static int prefix(const void *ud,const char *text,size_t n,size_t start,size_t end,int px,void *cursor,int *w,int *h)
 {
-    measure_t *m=(measure_t *)ud;styled_cursor_t local={0},scan;
-    int64_t width;int height;
+    measure_t *m=(measure_t *)ud;styled_cursor_t scan={0};
     (void)text;(void)n;(void)px;
-    if(cursor)memcpy(&scan,cursor,sizeof scan);else scan=local;
+    if(cursor)memcpy(&scan,cursor,sizeof scan);
     if(!scan.initialized){
         scan=(styled_cursor_t){span_at(m->d,start),start,0,rmgui_font_line_height(m->st->font_px),1};
         memset(&m->font_cursor,0,sizeof m->font_cursor);m->cursor_key=cursor;
     }else if(m->cursor_key!=cursor){
         memset(&m->font_cursor,0,sizeof m->font_cursor);m->cursor_key=cursor;
     }
-    width=scan.width;height=scan.height;
-    while(scan.start<end&&scan.span<m->d->span_count){
-        const rmgui_richtext_span_t *s=m->d->spans+scan.span;
-        size_t limit=s->start+s->length,e=limit<end?limit:end;
-        int chunk=0,hh;
-        if(inline_span(s)){chunk=s->inline_width;hh=s->inline_height;}
-        else if(rmgui_font_measure_prefix(font_for(m->f,s->flags),m->d->text,m->d->length,
-            scan.start,e,px_for(s,m->st),m->font_cursor.bytes,&chunk,&hh))return -1;
-        if(hh>height)height=hh;
-        width=(int64_t)scan.width+chunk;if(width>INT_MAX)return -1;
-        if(e<limit)break;
-        scan.width=(int)width;scan.height=height;scan.start=e;scan.span++;
-        memset(&m->font_cursor,0,sizeof m->font_cursor);
-    }
+    if(measure_to(m,&scan,end,w,h))return -1;
     if(cursor)memcpy(cursor,&scan,sizeof scan);
-    *w=(int)width;*h=height;return 0;
+    return 0;
 }
 static int flow(const measure_t *m,int width,rmgui_richtext_line_t *lines,size_t *count,int *height)
 {
@@ -310,17 +314,23 @@ int rmgui_richtext_hit(const rmgui_richtext_layout_t *l,int x,int y,rmgui_richte
     if(!l->count){*out=(rmgui_richtext_hit_t){.span=SIZE_MAX};return 0;}
     i=line_y(l,y);if(i==l->count)i--;
     if(l->text_options)return shaped_hit(l,i,x,y,out);
-    r=l->lines+i;p=r->start;
-    sp=span_at(l->document,p);
-    while(p<r->end){int w;q=step(l->document->text,l->document->length,p);w=range_width(l,r->start,q);
-        sp=span_at(l->document,p);
-        if(((int64_t)x-r->x)*2<(int64_t)last+w)break;
+    r=l->lines+i;p=r->start;sp=r->span;
+    const int64_t local=(int64_t)x-r->x;
+    measure_t m={.d=l->document,.f=&l->fonts,.st=&l->style};
+    styled_cursor_t scan={.span=sp,.start=p,.height=rmgui_font_line_height(l->style.font_px)};
+    while(p<r->end){
+        int w,h;
+        q=step(l->document->text,l->document->length,p);
+        /* The hit belongs to this scalar's span even when its caret is after it. */
+        sp=scan.span;
+        if(measure_to(&m,&scan,q,&w,&h))w=0;
+        if(local*2<(int64_t)last+w)break;
         p=q;
-        if((int64_t)x-r->x<w)break;
+        if(local<w)break;
         last=w;
     }
     v=(rmgui_richtext_hit_t){.offset=p,.span=sp,.line=i};
-    if(sp<l->document->span_count && x>=r->x && (int64_t)x<(int64_t)r->x+r->width && y>=r->y && (int64_t)y<(int64_t)r->y+r->height)v.link_id=l->document->spans[sp].link_id;
+    if(sp<l->document->span_count && local>=0 && local<r->width && y>=r->y && (int64_t)y<(int64_t)r->y+r->height)v.link_id=l->document->spans[sp].link_id;
     *out=v;return 0;
 }
 int rmgui_richtext_select(rmgui_richtext_t *s,size_t a,size_t c)

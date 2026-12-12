@@ -12,6 +12,9 @@ typedef struct {
     sg_buffer corners;
     sg_sampler atlas_sampler;
     sg_pipeline pipelines[5];
+    sg_image parameters;
+    float (*parameter_shadow)[4];
+    size_t parameter_count;
 } native_backend_t;
 
 static sg_pipeline_desc pipeline_desc(const native_backend_t *b, unsigned blend)
@@ -19,16 +22,14 @@ static sg_pipeline_desc pipeline_desc(const native_backend_t *b, unsigned blend)
     sg_pipeline_desc p={.shader=b->shader,.sample_count=1,
         .depth.pixel_format=SG_PIXELFORMAT_NONE,
         .layout={.buffers={ [0]={.stride=2*sizeof(float)},
-            [1]={.stride=sizeof(rmgui__native_instance_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
+            [1]={.stride=sizeof(rmgui__native_quad_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
             .attrs={
                 [0]={.buffer_index=0,.format=SG_VERTEXFORMAT_FLOAT2},
-                [1]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,rect),.format=SG_VERTEXFORMAT_FLOAT4},
-                [2]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
-                [3]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,uv),.format=SG_VERTEXFORMAT_FLOAT4},
-                [4]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,tint),.format=SG_VERTEXFORMAT_UBYTE4N},
-                [5]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,flags),.format=SG_VERTEXFORMAT_UINT},
-                [6]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,p0),.format=SG_VERTEXFORMAT_FLOAT4},
-                [7]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT}}},
+                [1]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,rect),.format=SG_VERTEXFORMAT_FLOAT4},
+                [2]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
+                [3]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,data),.format=SG_VERTEXFORMAT_FLOAT2},
+                [4]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,tint),.format=SG_VERTEXFORMAT_UBYTE4N},
+                [5]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,flags),.format=SG_VERTEXFORMAT_UINT}}},
         .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={
             .enabled=blend!=RMGUI_NATIVE_BLEND_REPLACE,
             .src_factor_rgb=blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_SRC_ALPHA,
@@ -51,6 +52,13 @@ rmgui_native_result_t rmgui__native_backend_create(rmgui_native_t *g)
     native_backend_t *b=calloc(1,sizeof *b);
     if (!b) return RMGUI_NATIVE_BACKEND;
     g->backend_state=b;
+    b->parameter_shadow=malloc(g->storage_layout.parameter_buffer_bytes);
+    if (!b->parameter_shadow) return RMGUI_NATIVE_BACKEND;
+    b->parameters=sg_make_image(&(sg_image_desc){.width=RMGUI_NATIVE_PARAMETER_WIDTH,
+        .height=(int)g->storage_layout.parameter_rows,
+        .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
+    g->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=b->parameters});
+    if (sg_query_view_state(g->parameter_view)!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     rmgui_native_result_t effects=rmgui__native_effects_state_create(g);
     if (effects!=RMGUI_NATIVE_OK) return effects;
     rmgui_native_result_t paint=rmgui__native_paint_program_create(g); if (paint!=RMGUI_NATIVE_OK) return paint;
@@ -93,6 +101,9 @@ void rmgui__native_backend_release(rmgui_native_t *g)
     if (!b) return;
     rmgui__native_field_program_release(g);
     rmgui__native_paint_program_release(g);
+    if (g->parameter_view.id) sg_destroy_view(g->parameter_view);
+    if (b->parameters.id) sg_destroy_image(b->parameters);
+    free(b->parameter_shadow);
     for (unsigned i=0;i<5;++i) if (b->pipelines[i].id) sg_destroy_pipeline(b->pipelines[i]);
     if (b->atlas_sampler.id) sg_destroy_sampler(b->atlas_sampler);
     if (b->corners.id) sg_destroy_buffer(b->corners);
@@ -100,31 +111,80 @@ void rmgui__native_backend_release(rmgui_native_t *g)
     free(b); g->backend_state=NULL;
 }
 
+/* Paint and field index identical float4 rows. Upload before any retained
+ * field draw; blur-only frames consume their rows as uniforms instead. */
+static void upload_parameters(rmgui_native_t *g)
+{
+    native_backend_t *b=g->backend_state;
+    size_t count=g->writer.parameter_count, bytes=count*sizeof *g->writer.parameters;
+    if (!count || (count==b->parameter_count &&
+        !rmgui__gpu_compare(g->store,b->parameter_shadow,g->writer.parameters,bytes))) return;
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data={g->writer.parameters,bytes},.dst.buffer=g->parameter_buffer});
+    size_t width=RMGUI_NATIVE_PARAMETER_WIDTH, rows=count/width, rem=count%width;
+    if (rows) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+        .src={.buffer=g->parameter_buffer,.bytes_per_row=(int)width*16,.bytes_per_slice=(int)(rows*width*16)},
+        .dst.image=b->parameters,.size={.width=(int)width,.height=(int)rows,.num_slices=1}});
+    if (rem) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+        .src={.buffer=g->parameter_buffer,.offset=rows*width*16,.bytes_per_row=(int)rem*16,.bytes_per_slice=(int)rem*16},
+        .dst={.image=b->parameters,.y=(int)rows},.size={.width=(int)rem,.height=1,.num_slices=1}});
+    g->pending_stats.staging_upload_bytes+=bytes;
+    memcpy(b->parameter_shadow,g->writer.parameters,bytes);
+    b->parameter_count=count;
+}
+
 rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *g)
 {
-    rmgui_native_result_t result=rmgui__native_field_program_upload(g); if (result!=RMGUI_NATIVE_OK) return result;
-    size_t vertex_bytes=g->writer.vertex_count*sizeof *g->writer.vertices;
-    size_t index_bytes=g->writer.index_count*sizeof *g->writer.indices;
-    if (vertex_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.vertices,vertex_bytes},.dst.buffer=g->vertex_buffer});
-    if (index_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.indices,index_bytes},.dst.buffer=g->index_buffer});
-    g->pending_stats.index_upload_bytes=index_bytes;
-    if (!g->plan_reused) g->plan_instances_valid=0;
-    g->instance_buffer=g->instance_transient;
-    size_t bytes=g->writer.instance_count*sizeof *g->writer.instances;
-    if (g->plan_reused && g->plan_instances_valid) bytes=0;
-    if (bytes) {
+    int field=0, paint=0;
+    for (size_t i=0;i<g->writer.run_count && !(field && paint);++i) {
+        field|=g->writer.runs[i].key.program==RMGUI_NATIVE_PROGRAM_FIELD;
+        paint|=g->writer.runs[i].key.program==RMGUI_NATIVE_PROGRAM_PAINT;
+    }
+    if (field || paint) upload_parameters(g);
+    if (field) {
+        rmgui_native_result_t result=rmgui__native_field_program_upload(g);
+        if (result!=RMGUI_NATIVE_OK) return result;
+    }
+    const rmgui__native_writer_t *w=&g->writer;
+    const rmgui_native_profile_t *p=&g->storage_layout.profile;
+    size_t bytes=rmgui__native_instance_bytes(w);
+    size_t vertices=w->vertex_count*sizeof *w->vertices;
+    size_t indices=w->index_count*sizeof *w->indices;
+    if (!g->plan_reused) g->plan_instances_valid=g->plan_polygons_valid=0;
+    int retain=g->plan_reused && bytes<=p->retained_vertex_bytes;
+    if (g->plan_polygons_valid) {
+        ++g->pending_stats.retained_geometry_hits;
+    } else if (vertices) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){
-            .src.data={g->writer.instances,bytes},.dst.buffer=g->instance_transient});
-        if (g->plan_reused) {
+            .src.data={w->vertices,vertices},.dst.buffer=g->vertex_buffer});
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data={w->indices,indices},.dst.buffer=g->index_buffer});
+        g->pending_stats.staging_upload_bytes+=vertices;
+        g->pending_stats.index_upload_bytes=indices;
+        if (retain && vertices<=p->retained_vertex_bytes-bytes && indices<=p->retained_index_bytes) {
+            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+                .src.buffer=g->vertex_buffer,.dst={.buffer=g->instance_retained,.offset=bytes},
+                .size=vertices});
+            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+                .src.buffer=g->index_buffer,.dst.buffer=g->index_retained,.size=indices});
+            g->plan_polygons_valid=1;
+        }
+    }
+    if (bytes && !g->plan_instances_valid) {
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data={w->instances,bytes},.dst.buffer=g->instance_transient});
+        if (retain) {
             sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
                 .src.buffer=g->instance_transient,.dst.buffer=g->instance_retained,.size=bytes});
             g->plan_instances_valid=1;
         }
+        g->pending_stats.instance_upload_bytes=bytes;
+    }
+    if (g->pending_stats.instance_upload_bytes || g->pending_stats.index_upload_bytes) {
         g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     }
-    if (g->plan_reused) g->instance_buffer=g->instance_retained;
-    g->pending_stats.instance_upload_bytes=bytes;
-    return rmgui__native_paint_program_upload(g);
+    g->instance_buffer=retain ? g->instance_retained : g->instance_transient;
+    return paint ? rmgui__native_paint_program_upload(g) : RMGUI_NATIVE_OK;
 }
 
 void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *pass)
@@ -151,15 +211,16 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
         if (run->key.program==RMGUI_NATIVE_PROGRAM_GEOMETRY || run->key.program==RMGUI_NATIVE_PROGRAM_POLYGON) { rmgui__native_geometry_program_draw(g,run,pass); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_EFFECTS) { rmgui__native_effects_program_draw(g,pass,run); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_BLUR) { rmgui__native_blur_program_draw_run(g,pass,run); pipeline=-1; continue; }
-        if (pipeline!=(int)run->key.blend) {
-            pipeline=(int)run->key.blend;
+        int selected=(int)run->key.blend;
+        if (pipeline!=selected) {
+            pipeline=selected;
             sg_apply_pipeline(b->pipelines[pipeline]);
             sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
             sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
             ++g->pending_stats.pipeline_changes;
         }
         sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
-            .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
+            .vertex_buffer_offsets[1]=run->instance_offset,
             .views[0]=atlas.view,.samplers[0]=b->atlas_sampler};
         sg_apply_bindings(&bindings);
         ++g->pending_stats.binding_changes;

@@ -87,7 +87,8 @@ static void ef_render(rmgui_native_t *native,uint8_t *pixels,int standalone)
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(traced_passes-passes==1 && ef_pipeline_creates==pipelines);
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 :
+        rmgui__native_instance_bytes(&native->writer)));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(stats.root_copies==0 && stats.readbacks==0);
     for (int y=0;y<height;++y)

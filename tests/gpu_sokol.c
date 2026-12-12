@@ -357,6 +357,43 @@ cleanup:
     rmgui_gpu_surface_destroy(s2); rmgui_gpu_surface_destroy(s); target_destroy(&t);
 }
 
+static void skinny_surface_case(void)
+{
+    enum { width = 29, height = 389 };
+    const rmgui_rect_t full = {0, 0, width, height};
+    const rmgui_rect_t dirty = {11, 5, 7, 379};
+    const pixel_t retained = {33, 126, 211, 255};
+    target_t t = {0};
+    rmgui_gpu_surface_t *s = NULL;
+    unsigned char pixels[width * height * 4];
+    rmgui_fb_t fb = {width, height, pixels};
+    if (!target_create(&t, width, height) ||
+        rmgui_gpu_surface_create(gpu, &s, width, height) != RMGUI_GPU_OK) {
+        result("skinny-surface-resources", 0); goto cleanup;
+    }
+    fill(pixels, width, height, retained);
+    code("skinny-surface-initial-write", rmgui_gpu_surface_write(s, &fb, full), RMGUI_GPU_OK);
+    sg_commit();
+
+    fill(pixels, width, height, (pixel_t){255, 0, 255, 255});
+    for (int y = dirty.y; y < dirty.y + dirty.h; ++y)
+        for (int x = dirty.x; x < dirty.x + dirty.w; ++x) {
+            pixel_t p = {(unsigned char)y, (unsigned char)(13 * x), (unsigned char)(x ^ y), 255};
+            memcpy(pixels + ((size_t)y * width + (size_t)x) * 4, &p, 4);
+        }
+    code("skinny-surface-dirty-write", rmgui_gpu_surface_write(s, &fb, dirty), RMGUI_GPU_OK);
+    target_begin(&t, clear_pixel); region_begin(&t);
+    code("skinny-surface-draw", rmgui_gpu_draw_surface(gpu, s, full, full), RMGUI_GPU_OK);
+    fill(t.expected, width, height, retained);
+    for (int y = dirty.y; y < dirty.y + dirty.h; ++y) {
+        size_t offset = ((size_t)y * width + (size_t)dirty.x) * 4;
+        memcpy(t.expected + offset, pixels + offset, (size_t)dirty.w * 4);
+    }
+    target_finish(&t, "skinny-dirty-rectangle-preserves-outside-pixels");
+cleanup:
+    rmgui_gpu_surface_destroy(s); target_destroy(&t);
+}
+
 static void fixture(unsigned char picture[256], unsigned char storage[256])
 {
     const pixel_t quadrants[] = {{255, 0, 0, 255}, {0, 255, 0, 255},
@@ -960,7 +997,8 @@ int main(int argc, char **argv)
             nearest_cases(); nearest_boundary_cases();
             nearest_product_guard_case();
         } else {
-            surface_cases(); external_cases(); nearest_cases(); nearest_boundary_cases();
+            surface_cases(); skinny_surface_case(); external_cases();
+            nearest_cases(); nearest_boundary_cases();
             nearest_product_guard_case();
             host_state_case(); invalid_cases(); large_case();
             if (showcase_dir) showcase_cases(showcase_dir);

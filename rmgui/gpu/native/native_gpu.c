@@ -34,6 +34,7 @@ static void release_stream(rmgui_draw_stream_t *s, unsigned depth)
 static void reset_writer(rmgui__native_writer_t *w, int counting)
 {
     w->instance_count=w->vertex_count=w->index_count=w->parameter_count=0;
+    w->compact_count=0;
     w->run_count=w->pass_count=w->dependency_count=0;
     w->run_boundary=0;
     w->counting=counting;
@@ -58,7 +59,16 @@ static rmgui_native_result_t reserve(size_t capacity, size_t *used,
         if (result==RMGUI_NATIVE_OK) *out=w->counting ? NULL : w->field+first; \
         return result; \
     }
-DEFINE_WRITER(instances,rmgui__native_instance_t,instances,instance_count,instance_capacity)
+rmgui_native_result_t rmgui__native_write_instances(rmgui__native_writer_t *w,
+    size_t count,rmgui__native_instance_t **out)
+{
+    if (!w || !out) return RMGUI_NATIVE_ARGS;
+    size_t first;
+    rmgui_native_result_t result=reserve(w->instance_capacity,&w->instance_count,count,&first);
+    if (result==RMGUI_NATIVE_OK)
+        *out=w->counting ? NULL : rmgui__native_data(w,rmgui__native_offset(w,first));
+    return result;
+}
 DEFINE_WRITER(vertices,rmgui__native_vertex_t,vertices,vertex_count,vertex_capacity)
 DEFINE_WRITER(indices,uint32_t,indices,index_count,index_capacity)
 #undef DEFINE_WRITER
@@ -79,7 +89,11 @@ rmgui_native_result_t rmgui__native_write_run(rmgui__native_writer_t *w,
     if (!w || !run) return RMGUI_NATIVE_ARGS;
     size_t first;
     rmgui_native_result_t result=reserve(w->run_capacity,&w->run_count,1,&first);
-    if (result==RMGUI_NATIVE_OK && !w->counting) w->runs[first]=*run;
+    if (result==RMGUI_NATIVE_OK && !w->counting) {
+        w->runs[first]=*run;
+        w->runs[first].instance_offset=rmgui__native_offset(w,run->first);
+        if (rmgui__native_compact(run->key.program)) w->compact_count+=run->count;
+    }
     return result;
 }
 
@@ -138,7 +152,7 @@ static int add_bytes(size_t *sum, size_t count, size_t stride)
 }
 
 static rmgui_native_result_t storage_layout(const rmgui_native_desc_t *d,
-    size_t limit, rmgui__native_storage_layout_t *out)
+    const rmgui_native_profile_t *profile, size_t limit, rmgui__native_storage_layout_t *out)
 {
     if (!d || !out || !capacities_valid(d)) return RMGUI_NATIVE_ARGS;
     rmgui__gpu_store_layout_t pools;
@@ -157,7 +171,13 @@ static rmgui_native_result_t storage_layout(const rmgui_native_desc_t *d,
     l.vertex_bytes=d->vertices*sizeof(rmgui__native_vertex_t);
     l.index_bytes=d->indices*sizeof(uint32_t);
     l.parameter_buffer_bytes=d->parameters*4*sizeof(float);
-    l.image_staging_bytes=pools.image_staging_bytes;
+    l.profile=profile ? *profile : (rmgui_native_profile_t){
+        .retained_vertex_bytes=l.instance_bytes,
+        .retained_index_bytes=l.index_bytes<4096 ? l.index_bytes : 4096};
+    if (l.profile.retained_vertex_bytes>INT_MAX || l.profile.retained_vertex_bytes%4 ||
+        l.profile.retained_index_bytes>INT_MAX || l.profile.retained_index_bytes%4)
+        return RMGUI_NATIVE_ARGS;
+    l.image_staging_bytes=l.profile.nearest_only ? 0 : pools.image_staging_bytes;
     if (!add_bytes(&l.parameter_bytes,l.parameter_rows,RMGUI_NATIVE_PARAMETER_WIDTH*4*sizeof(float)) ||
         !add_bytes(&l.ramp_bytes,l.ramp_rows,RMGUI_NATIVE_RAMP_WIDTH*4))
         return RMGUI_NATIVE_ARGS;
@@ -168,16 +188,18 @@ static rmgui_native_result_t storage_layout(const rmgui_native_desc_t *d,
         root_bytes>SIZE_MAX/4) return RMGUI_NATIVE_ARGS;
     root_bytes*=4;
     if (!add_bytes(&l.gpu_bytes[0],(size_t)d->storage.atlas_width,(size_t)d->storage.atlas_height) ||
-        !add_bytes(&l.gpu_bytes[1],pools.texels[0],12) ||
+        !add_bytes(&l.gpu_bytes[1],pools.texels[0],l.profile.nearest_only ? 4 : 12) ||
         !add_bytes(&l.gpu_bytes[2],pools.texels[1],1) ||
         !add_bytes(&l.gpu_bytes[5],pools.texels[2],4) ||
-        !add_bytes(geometry,l.instance_bytes,2) ||
+        !add_bytes(geometry,l.instance_bytes,1) ||
+        !add_bytes(geometry,l.profile.retained_vertex_bytes,1) ||
+        !add_bytes(geometry,l.profile.retained_index_bytes,1) ||
         !add_bytes(geometry,l.vertex_bytes,1) ||
         !add_bytes(geometry,l.index_bytes,1) ||
         !add_bytes(geometry,l.parameter_buffer_bytes,1) ||
         !add_bytes(geometry,d->storage.upload_bytes,2) ||
         !add_bytes(geometry,l.image_staging_bytes,1) ||
-        !add_bytes(geometry,l.parameter_bytes,3) ||
+        !add_bytes(geometry,l.parameter_bytes,1) ||
         !add_bytes(geometry,l.ramp_bytes,2) ||
         !add_bytes(geometry,root_bytes,1) ||
         !add_bytes(geometry,1,sizeof(rmgui__native_instance_t)) ||
@@ -193,9 +215,16 @@ static rmgui_native_result_t storage_layout(const rmgui_native_desc_t *d,
 rmgui_native_result_t rmgui_native_storage_bytes(const rmgui_native_desc_t *desc,
     size_t max_image_size_2d, size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES])
 {
+    return rmgui_native_storage_bytes_profile(desc,NULL,max_image_size_2d,out_bytes);
+}
+
+rmgui_native_result_t rmgui_native_storage_bytes_profile(const rmgui_native_desc_t *desc,
+    const rmgui_native_profile_t *profile, size_t max_image_size_2d,
+    size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES])
+{
     if (!out_bytes) return RMGUI_NATIVE_ARGS;
     rmgui__native_storage_layout_t layout;
-    rmgui_native_result_t result=storage_layout(desc,max_image_size_2d,&layout);
+    rmgui_native_result_t result=storage_layout(desc,profile,max_image_size_2d,&layout);
     if (result==RMGUI_NATIVE_OK) memcpy(out_bytes,layout.gpu_bytes,sizeof layout.gpu_bytes);
     return result;
 }
@@ -225,24 +254,33 @@ static rmgui_native_result_t allocate_arrays(rmgui_native_t *g)
 static rmgui_native_result_t create_buffers(rmgui_native_t *g)
 {
     const rmgui__native_storage_layout_t *l=&g->storage_layout;
-    g->instance_retained=sg_make_buffer(&(sg_buffer_desc){
-        .size=l->instance_bytes,
-        .usage={.vertex_buffer=true,.copy_dst=true}});
+    /* Index storage must stay separate on WebGL2. */
+    if (l->profile.retained_vertex_bytes) {
+        g->instance_retained=sg_make_buffer(&(sg_buffer_desc){
+            .size=l->profile.retained_vertex_bytes,.usage={.vertex_buffer=true,.copy_dst=true}});
+        if (sg_query_buffer_state(g->instance_retained)!=SG_RESOURCESTATE_VALID)
+            return RMGUI_NATIVE_BACKEND;
+    }
+    if (l->profile.retained_index_bytes) {
+        g->index_retained=sg_make_buffer(&(sg_buffer_desc){
+            .size=l->profile.retained_index_bytes,.usage={.index_buffer=true,.copy_dst=true}});
+        if (sg_query_buffer_state(g->index_retained)!=SG_RESOURCESTATE_VALID)
+            return RMGUI_NATIVE_BACKEND;
+    }
     g->instance_transient=sg_make_buffer(&(sg_buffer_desc){
         .size=l->instance_bytes,
         .usage={.vertex_buffer=true,.write_transient=true,.copy_src=true}});
     g->instance_buffer=g->instance_transient;
     g->vertex_buffer=sg_make_buffer(&(sg_buffer_desc){
         .size=l->vertex_bytes,
-        .usage={.vertex_buffer=true,.write_transient=true}});
+        .usage={.vertex_buffer=true,.write_transient=true,.copy_src=true}});
     g->index_buffer=sg_make_buffer(&(sg_buffer_desc){
         .size=l->index_bytes,
-        .usage={.index_buffer=true,.write_transient=true}});
+        .usage={.index_buffer=true,.write_transient=true,.copy_src=true}});
     g->parameter_buffer=sg_make_buffer(&(sg_buffer_desc){
         .size=l->parameter_buffer_bytes,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
     return sg_query_buffer_state(g->instance_buffer)==SG_RESOURCESTATE_VALID &&
-        sg_query_buffer_state(g->instance_retained)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->vertex_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->index_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->parameter_buffer)==SG_RESOURCESTATE_VALID ?
@@ -252,10 +290,16 @@ static rmgui_native_result_t create_buffers(rmgui_native_t *g)
 rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
     const rmgui_native_desc_t *desc)
 {
+    return rmgui_native_create_profile(out,desc,NULL);
+}
+
+rmgui_native_result_t rmgui_native_create_profile(rmgui_native_t **out,
+    const rmgui_native_desc_t *desc, const rmgui_native_profile_t *profile)
+{
     if (!out || !desc || !capacities_valid(desc)) return RMGUI_NATIVE_ARGS;
     if (!outside()) return RMGUI_NATIVE_STATE;
     rmgui__native_storage_layout_t layout;
-    rmgui_native_result_t result=storage_layout(desc,
+    rmgui_native_result_t result=storage_layout(desc,profile,
         (size_t)sg_query_limits().max_image_size_2d,&layout);
     if (result!=RMGUI_NATIVE_OK) return result;
     rmgui_native_t *g=calloc(1,sizeof *g);
@@ -296,6 +340,7 @@ void rmgui_native_release(rmgui_native_t *g)
     rmgui__native_backend_release(g);
     if (g->instance_transient.id) sg_destroy_buffer(g->instance_transient);
     if (g->instance_retained.id) sg_destroy_buffer(g->instance_retained);
+    if (g->index_retained.id) sg_destroy_buffer(g->index_retained);
     if (g->vertex_buffer.id) sg_destroy_buffer(g->vertex_buffer);
     if (g->index_buffer.id) sg_destroy_buffer(g->index_buffer);
     if (g->parameter_buffer.id) sg_destroy_buffer(g->parameter_buffer);
@@ -377,10 +422,31 @@ static rmgui_native_result_t preflight(rmgui_native_t *g,
     rmgui__native_stream_guard_t *guard=&g->stream_guards[guard_index];
     guard->map_first=first;
     guard->capture_dependent=guard->encoded=0;
+    /* Only flat, dependency-free plans are cached. Reuse their successful
+     * capacity preflight, not bindings: those still have to be resolved and
+     * checked against the plan before any encoded data can be reused. */
+    const rmgui__native_plan_key_t *plan=&g->plan_key;
+    int counted=!depth && g->plan_valid && !g->frame.initial.id &&
+        !g->frame.initial_view.id && !g->frame.external_resource_count &&
+        !g->frame.gpu_only_capture_count && plan->width==s->width && plan->height==s->height &&
+        plan->transparent_initial==g->frame.transparent_initial &&
+        plan->commands==guard->commands && plan->payload==guard->payload &&
+        plan->resources==guard->resources &&
+        plan->damage.x==g->damage.x && plan->damage.y==g->damage.y &&
+        plan->damage.w==g->damage.w && plan->damage.h==g->damage.h;
     for (size_t i=0;i<s->resource_count;++i) {
         g->resource_map[first+i]=RMGUI_GPU_SLOT_INVALID;
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA || r->kind==RMGUI_RESOURCE_SUBSTREAM ||
+            ((r->kind==RMGUI_RESOURCE_PINNED_RGBA || r->kind==RMGUI_RESOURCE_PINNED_MASK) &&
+             !r->stamp)) counted=0;
         if (s->resources[i].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
             s->resources[i].offset==SIZE_MAX) guard->capture_dependent=1;
+    }
+    if (counted) {
+        guard->subtree_end=g->stream_guard_count;
+        memcpy(g->pending_stats.commands,g->plan_stats.commands,sizeof g->pending_stats.commands);
+        return RMGUI_NATIVE_OK;
     }
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *command=&s->commands[i];
@@ -405,6 +471,14 @@ static rmgui_native_result_t preflight(rmgui_native_t *g,
         if (result!=RMGUI_NATIVE_OK) return result;
         if (g->stream_guards[child_index].capture_dependent)
             guard->capture_dependent=1;
+    }
+    /* Keep the full demand with the plan, even if its first prepare is
+     * cancelled and the next identical frame can skip counting. */
+    if (!depth) {
+        g->demand=(rmgui_native_high_water_t){.instances=g->writer.instance_count,
+            .vertices=g->writer.vertex_count,.indices=g->writer.index_count,
+            .parameters=g->writer.parameter_count,.runs=g->writer.run_count,
+            .passes=g->writer.pass_count,.dependencies=g->writer.dependency_count};
     }
     guard->subtree_end=g->stream_guard_count;
     return RMGUI_NATIVE_OK;
@@ -502,7 +576,6 @@ rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *g,
     g->stream=stream; g->frame=*frame;
     g->damage=frame->damage ? *frame->damage : (rmgui_rect_t){0,0,frame->width,frame->height};
     rmgui__gpu_store_begin(g->store);
-    rmgui__native_effects_frame_begin(g);
     rmgui__native_field_frame_begin(g);
     rmgui_native_result_t result=validate_stream(g,stream);
     if (result==RMGUI_NATIVE_OK && (stream->width!=frame->width || stream->height!=frame->height))
@@ -537,16 +610,16 @@ static size_t damaged_pixels(const rmgui_native_t *g)
 
 static void resource_stats(rmgui_native_t *g)
 {
-    rmgui__gpu_store_stats_t store=rmgui__gpu_store_stats(g->store);
+    const rmgui__gpu_store_t *store=g->store;
     rmgui_native_stats_t *s=&g->pending_stats;
-    s->hashed_bytes=store.hashed_bytes; s->compared_bytes=store.compared_bytes;
-    s->glyph_hits=store.glyph_hits; s->glyph_misses=store.glyph_misses;
-    s->image_hits=store.resident_hits; s->image_misses=store.resident_misses;
-    s->glyph_upload_bytes=store.glyph_upload_bytes;
-    s->image_upload_bytes+=store.image_upload_bytes;
-    s->staging_upload_bytes+=store.upload_bytes;
-    s->pool_slots=store.image_slots+store.mask_slots+store.surface_slots;
-    s->pool_slots_used=store.used_slots;
+    s->hashed_bytes=store->hashed_bytes; s->compared_bytes=store->compared_bytes;
+    s->glyph_hits=store->glyph_hits; s->glyph_misses=store->glyph_misses;
+    s->image_hits=store->resident_hits; s->image_misses=store->resident_misses;
+    s->glyph_upload_bytes=store->glyph_upload_bytes;
+    s->image_upload_bytes+=store->image_upload_bytes;
+    s->staging_upload_bytes+=store->upload_used;
+    s->pool_slots=store->slot_count;
+    s->pool_slots_used=store->used_slots;
     memcpy(s->gpu_bytes,g->storage_layout.gpu_bytes,sizeof s->gpu_bytes);
     rmgui__native_effects_resource_stats(g);
     for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
@@ -554,6 +627,37 @@ static void resource_stats(rmgui_native_t *g)
             s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];
     s->damage_pixels=damaged_pixels(g);
     s->dependency_pixels+=s->damage_pixels;
+}
+
+static void record_demand(rmgui_native_t *g)
+{
+    rmgui_native_high_water_t *peak=&g->high_water;
+    const rmgui__native_writer_t *w=&g->writer;
+#define PEAK(field, value) do { \
+    size_t n=(value); \
+    if (g->demand.field>n) n=g->demand.field; \
+    if (n>peak->field) peak->field=n; \
+} while (0)
+    PEAK(instances,w->instance_count);
+    PEAK(vertices,w->vertex_count);
+    PEAK(indices,w->index_count);
+    PEAK(parameters,w->parameter_count);
+    PEAK(runs,w->run_count);
+    PEAK(passes,w->pass_count);
+    PEAK(dependencies,w->dependency_count);
+    PEAK(resources,g->map_count);
+    PEAK(image_resources,g->store->texture_count-2);
+    PEAK(upload_bytes,g->store->upload_used);
+    if (g->plan_valid) {
+        PEAK(retained_vertex_bytes,rmgui__native_instance_bytes(w)+w->vertex_count*sizeof *w->vertices);
+        PEAK(retained_index_bytes,w->index_count*sizeof *w->indices);
+    }
+#undef PEAK
+}
+
+rmgui_native_high_water_t rmgui_native_high_water(const rmgui_native_t *g)
+{
+    return g ? g->high_water : (rmgui_native_high_water_t){0};
 }
 
 rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
@@ -567,6 +671,7 @@ rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
     rmgui__gpu_store_commit(g->store);
     rmgui__native_effects_publish(g);
     resource_stats(g);
+    record_demand(g);
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;
     g->stats=g->pending_stats;

@@ -1,6 +1,7 @@
 #include "native_frame.h"
 #include "native_blur.h"
 #include "native_image.h"
+#include <string.h>
 
 static int equal_key(const rmgui__native_run_key_t *a,
     const rmgui__native_run_key_t *b)
@@ -19,7 +20,8 @@ static int surface_composite(const rmgui__native_writer_t *w,
 {
     if (count!=1 || key->program!=RMGUI_NATIVE_PROGRAM_BLUR || key->mask!=RMGUI_GPU_SLOT_WHITE ||
         !w->instances || first>=w->instance_count) return 0;
-    unsigned kind=w->instances[first].flags&RMGUI_NATIVE_KIND_MASK;
+    const rmgui__native_instance_t *v=rmgui__native_data(w,rmgui__native_offset(w,first));
+    unsigned kind=v->flags&RMGUI_NATIVE_KIND_MASK;
     return kind==RMGUI_NATIVE_SURFACE_AFFINE || kind==RMGUI_NATIVE_SURFACE_SHADOW;
 }
 
@@ -59,19 +61,19 @@ static int paint_source(const rmgui__native_context_t *c,const rmgui__native_run
 /* Carry only bounded OVER spans through the adjacent shader. Painter order,
  * per-instance clip/coverage and fixed-function blending stay unchanged; large
  * cheap spans keep the smaller shader instead of paying the carrier's fill cost. */
-static int cheap_bridge(const rmgui__native_writer_t *w,size_t first,size_t count)
+static int cheap_bridge(const rmgui__native_quad_t *quads,size_t count)
 {
-    if (!w->instances || count>256 || first>w->instance_count ||
-        count>w->instance_count-first) return 0;
+    if (count>256) return 0;
     float area=0;
-    for (size_t i=first;i<first+count;++i) {
-        const rmgui__native_instance_t *v=&w->instances[i];
-        if ((v->flags&RMGUI_NATIVE_KIND_MASK)>RMGUI_NATIVE_QUAD_GLYPH) return 0;
-        float left=v->rect[0]>v->clip[0] ? v->rect[0] : v->clip[0];
-        float top=v->rect[1]>v->clip[1] ? v->rect[1] : v->clip[1];
-        float right=v->rect[0]+v->rect[2],bottom=v->rect[1]+v->rect[3];
-        if (right>v->clip[2]) right=v->clip[2];
-        if (bottom>v->clip[3]) bottom=v->clip[3];
+    for (size_t i=0;i<count;++i) {
+        if ((quads[i].flags&RMGUI_NATIVE_KIND_MASK)>RMGUI_NATIVE_QUAD_GLYPH) return 0;
+        const float *rect=quads[i].rect;
+        const float *clip=quads[i].clip;
+        float left=rect[0]>clip[0] ? rect[0] : clip[0];
+        float top=rect[1]>clip[1] ? rect[1] : clip[1];
+        float right=rect[0]+rect[2],bottom=rect[1]+rect[3];
+        if (right>clip[2]) right=clip[2];
+        if (bottom>clip[3]) bottom=clip[3];
         if (right>left && bottom>top) area+=(right-left)*(bottom-top);
         if (area>65536.0f) return 0;
     }
@@ -84,23 +86,25 @@ static int carries_cheap(rmgui__native_program_t program)
         program==RMGUI_NATIVE_PROGRAM_GEOMETRY;
 }
 
-static void promote_cheap(rmgui__native_writer_t *w,size_t first,size_t count,
-    rmgui__native_program_t program)
+/* Work backwards in the same reservation. Capacity is always checked at
+ * the general stride, so promotion to a carrier never splits a run. */
+static void promote_cheap(void *data,size_t count)
 {
-    for (size_t i=first;i<first+count;++i) {
-        rmgui__native_instance_t *v=&w->instances[i];
-        if (program==RMGUI_NATIVE_PROGRAM_PAINT) {
-            v->p0[1]=v->p0[0];
-            v->p0[0]=-(float)((v->flags&RMGUI_NATIVE_KIND_MASK)+1u);
-        } else {
-            v->flags=(v->flags&~255u)|((v->flags&255u)+8u);
-            v->p1[2]=v->rect[2]; v->p1[3]=v->rect[3];
-        }
+    const unsigned char *packed=data;
+    rmgui__native_instance_t *general=data;
+    while (count) {
+        --count;
+        rmgui__native_quad_t q;
+        memcpy(&q,packed+count*sizeof q,sizeof q);
+        rmgui__native_instance_t *v=&general[count];
+        *v=rmgui__native_expand_quad(q);
+        v->flags=(v->flags&~255u)|((v->flags&255u)+8u);
+        v->p1[2]=v->rect[2]; v->p1[3]=v->rect[3];
     }
 }
 
 rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
-    const rmgui__native_run_key_t *key, size_t first, size_t count, uint32_t classes)
+    const rmgui__native_run_key_t *key,size_t first,size_t count,uint32_t classes)
 {
     rmgui__native_writer_t *w=c->writer;
     if (!count) return RMGUI_NATIVE_OK;
@@ -108,17 +112,23 @@ rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
     rmgui__native_run_t *last=w->run_count ? &w->runs[w->run_count-1] : NULL;
     if (w->run_count<=w->run_boundary) last=NULL;
     rmgui__native_run_key_t effective=*key;
+    rmgui__native_instance_t *data=rmgui__native_data(w,rmgui__native_offset(w,first));
     if (last && last->first+last->count==first &&
         last->key.target==key->target && last->key.blend==RMGUI_NATIVE_BLEND_OVER &&
         key->blend==RMGUI_NATIVE_BLEND_OVER) {
         if (last->key.program==RMGUI_NATIVE_PROGRAM_CHEAP && carries_cheap(key->program) &&
-            cheap_bridge(w,last->first,last->count)) {
-            promote_cheap(w,last->first,last->count,key->program);
+            cheap_bridge(rmgui__native_data(w,last->instance_offset),last->count)) {
+            if (key->program!=RMGUI_NATIVE_PROGRAM_PAINT) {
+                rmgui__native_instance_t *base=rmgui__native_full(w,last);
+                memmove(base+last->count,data,count*sizeof *data);
+                promote_cheap(base,last->count);
+                w->compact_count-=last->count;
+            }
             last->key=*key;
             if (key->program==RMGUI_NATIVE_PROGRAM_PAINT) { last->source_count=1; last->sources[0]=key->source; }
         } else if (carries_cheap(last->key.program) && key->program==RMGUI_NATIVE_PROGRAM_CHEAP &&
-            cheap_bridge(w,first,count)) {
-            promote_cheap(w,first,count,last->key.program);
+            cheap_bridge((void *)data,count)) {
+            if (last->key.program!=RMGUI_NATIVE_PROGRAM_PAINT) promote_cheap(data,count);
             effective=last->key;
         }
     }
@@ -128,19 +138,22 @@ rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
         surface_composite(w,key,first,count) && equal_except_source(&last->key,key)) {
         int index=run_source(last,key,RMGUI_NATIVE_SURFACE_SOURCES);
         if (index>=0) {
-            w->instances[first].resource=(uint32_t)index;
+            data->resource=(uint32_t)index;
             last->count+=count; last->class_mask|=classes;
             return RMGUI_NATIVE_OK;
         }
     }
     if (last && last->first+last->count==first && equal_key(&last->key,key)) {
+        if (rmgui__native_compact(key->program)) w->compact_count+=count;
         last->count+=count; last->class_mask|=classes;
         return RMGUI_NATIVE_OK;
     }
     if (last && last->first+last->count==first && paint_source(c,last,key)) {
         int index=run_source(last,key,RMGUI_NATIVE_PAINT_SOURCES);
         if (index>=0) {
-            for (size_t i=first;i<first+count;++i) w->instances[i].resource=(uint32_t)index;
+            rmgui__native_quad_t *q=(void *)data;
+            for (size_t i=0;i<count;++i) q[i].flags|=(uint32_t)index<<RMGUI_NATIVE_PAINT_SOURCE_SHIFT;
+            w->compact_count+=count;
             last->count+=count; last->class_mask|=classes;
             return RMGUI_NATIVE_OK;
         }

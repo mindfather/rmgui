@@ -50,4 +50,31 @@ int rmgui_chart_flame_prepare(const rmgui_ui_t *ui, const rmgui_chart_flame_view
 int rmgui_chart_flame_draw(const rmgui_ui_t *ui, const rmgui_chart_flame_view_t *flame,
                            rmgui_rect_t rect);
 
+typedef struct {
+    rmgui_rect_t rect;
+    int depth;
+} rmgui_chart_flame_cell_t;
+
+typedef struct {
+    const rmgui_chart_frame_t *frames;
+    const rmgui_chart_flame_cell_t *cells;
+    size_t count;
+    int width, height;
+} rmgui_chart_flame_layout_t;
+
+int rmgui_chart_flame_layout_prepare(rmgui_chart_flame_layout_t *layout,
+    const rmgui_chart_flame_view_t *flame, int width, int height,
+    rmgui_chart_flame_cell_t *cells, size_t capacity);
+
+void rmgui_chart_flame_paint_prepared(rmgui_fb_t *fb, int x, int y, rmgui_rect_t clip,
+    const rmgui_style_resolved_t *rs, rmgui_font_t *font, int font_px,
+    const rmgui_chart_flame_layout_t *layout);
+
+void rmgui_chart_flame_paint_prepared_to(rmgui_target_t *target, int x, int y,
+    rmgui_rect_t clip, const rmgui_style_resolved_t *rs, rmgui_font_t *font, int font_px,
+    const rmgui_chart_flame_layout_t *layout);
+
+int rmgui_chart_flame_hit_prepared(const rmgui_chart_flame_layout_t *layout,
+    int x, int y, size_t *idx);
+
 #endif /* RMGUI_CHART_FLAME_H */

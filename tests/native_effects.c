@@ -1233,6 +1233,133 @@ static void effect_outside_damage(rmgui_native_t *native)
     }
 }
 
+static void effect_blur_pattern(void)
+{
+    effect_source=(rmgui_fb_t){effect_fixture.reference.width,
+        effect_fixture.reference.height,effect_source_pixels};
+    uint32_t value=UINT32_C(0x0d774ea5);
+    for (int i=0;i<effect_source.width*effect_source.height*4;++i) {
+        value=value*UINT32_C(1664525)+UINT32_C(1013904223);
+        effect_source_pixels[i]=(uint8_t)(value>>24);
+    }
+}
+
+static size_t effect_blur_pass_pixels(const rmgui_native_t *native,rmgui__native_pass_kind_t kind)
+{
+    size_t pixels=0;
+    for (size_t i=0;i<native->writer.pass_count;++i) {
+        const rmgui__native_pass_t *pass=&native->writer.passes[i];
+        if (pass->kind==kind) pixels+=(size_t)pass->region.w*(size_t)pass->region.h;
+    }
+    return pixels;
+}
+
+static void effect_blur_crop_frame(rmgui_native_t *native,float sigma,int backdrop,rmgui_rect_t clip)
+{
+    rmgui_target_t target=record_begin(&effect_record,effect_source.width,effect_source.height);
+    rmgui_blur_desc_t desc={.source_rect={6,7,49,43},.rect={-5,2,67,53},
+        .clip=clip,.mask={1,4,60,44},.radius=4,.sigma=sigma,.tint={247,201,223,237}};
+    if (backdrop) {
+        rmgui_fb_blit_to(&target,&effect_source,0,0);
+        CHECK(rmgui_backdrop_blur_to(&target,&desc,NULL,0)==0);
+    } else {
+        rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+        CHECK(rmgui_image_blur_to(&target,&source,&desc,NULL,0)==0);
+    }
+    CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+    effect_render(native);
+}
+
+static void effect_cropped_blur_work(rmgui_native_t *native)
+{
+    const struct { float sigma; size_t taps; } cases[]={
+        {0,0}, {0.01f,2}, {0.2f,6}, {1.1f,10}, {20,18}
+    };
+    const rmgui_rect_t all={0,0,64,56},crop={2,8,2,3};
+    for (int backdrop=0;backdrop<=1;++backdrop) for (size_t i=0;i<sizeof cases/sizeof cases[0];++i) {
+        effect_custom_begin(backdrop ? NATIVE_BACKDROP_BLUR : NATIVE_IMAGE_BLUR,1,0,0);
+        effect_blur_pattern();
+        effect_blur_crop_frame(native,cases[i].sigma,backdrop,all);
+        memcpy(effect_saved,effect_pixels,64*56*4);
+        size_t copies=effect_blur_pass_pixels(native,RMGUI_NATIVE_PASS_COPY);
+        size_t reductions=effect_blur_pass_pixels(native,RMGUI_NATIVE_PASS_DOWNSAMPLE);
+        rmgui_native_stats_t full=effect_stats;
+        for (int damage=0;damage<=1;++damage) {
+            effect_damage=damage ? &crop : NULL;
+            effect_blur_crop_frame(native,cases[i].sigma,backdrop,damage ? all : crop);
+            for (int y=0;y<56;++y) for (int x=0;x<64;++x) {
+                size_t p=4u*(y*64+x);
+                if (contains(crop,x,y)) CHECK(memcmp(effect_pixels+p,effect_saved+p,4)==0);
+                else if (damage) CHECK(memcmp(effect_pixels+p,effect_fixture.initial+p,4)==0);
+            }
+            CHECK(effect_blur_pass_pixels(native,RMGUI_NATIVE_PASS_COPY)<copies);
+            CHECK(effect_stats.blur_taps==cases[i].taps);
+            if (cases[i].sigma>0) {
+                CHECK(effect_stats.blur_working_pixels<full.blur_working_pixels);
+                CHECK(effect_stats.dependency_pixels<full.dependency_pixels);
+            }
+            if (reductions>0) {
+                size_t reduced=effect_blur_pass_pixels(native,RMGUI_NATIVE_PASS_DOWNSAMPLE);
+                CHECK(reduced>0 && reduced<reductions);
+            }
+        }
+        effect_damage=NULL;
+        ++effect_cases;
+        printf("PASS native-effects case=cropped-gaussian-work backdrop=%d sigma=%g taps=%zu\n",
+            backdrop,(double)cases[i].sigma,cases[i].taps);
+    }
+
+    /* A backdrop outside damage and all reads must not require an initial view. */
+    rmgui_rect_t outside={62,52,1,1};
+    effect_custom_begin(NATIVE_BACKDROP_BLUR,1,1,0);
+    effect_blur_pattern();
+    effect_damage=&outside; effect_no_initial=1;
+    effect_blur_crop_frame(native,20,1,all);
+    effect_damage=NULL; effect_no_initial=0;
+    CHECK(effect_stats.blur_chains==0 && effect_stats.dependency_pixels==1);
+    ++effect_cases;
+    printf("PASS native-effects case=unobserved-backdrop-does-not-require-initial-view\n");
+}
+
+static void effect_blur_frontier_frame(rmgui_native_t *native)
+{
+    const rmgui_rect_t all={0,0,64,56},far={40,28,19,21},near={3,5,18,14},late={48,38,8,8};
+    rmgui_target_t target=record_begin(&effect_record,64,56);
+    rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+    rmgui_blur_desc_t desc={.source_rect={6,7,49,43},.rect=far,.clip=all,.mask=far,
+        .sigma=0.2f,.tint={255,255,255,255}};
+    CHECK(rmgui_image_blur_to(&target,&source,&desc,NULL,0)==0);
+    desc.source_rect=(rmgui_rect_t){39,27,21,22}; desc.rect=desc.mask=near; desc.sigma=1.1f;
+    CHECK(rmgui_backdrop_blur_to(&target,&desc,NULL,0)==0);
+    rmgui_capture_to(&target,(rmgui_rect_t){42,30,16,16},&effect_capture);
+    desc.source_rect=(rmgui_rect_t){2,3,49,43}; desc.rect=desc.mask=late; desc.sigma=20;
+    CHECK(rmgui_image_blur_to(&target,&source,&desc,NULL,0)==0);
+    CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+    effect_render(native);
+}
+
+static void effect_blur_frontier(rmgui_native_t *native)
+{
+    const rmgui_rect_t damage={9,9,2,3};
+    effect_custom_begin(NATIVE_BACKDROP_BLUR,1,1,0);
+    effect_blur_pattern();
+    effect_blur_frontier_frame(native);
+    CHECK(effect_stats.blur_chains==3);
+    memcpy(effect_saved,effect_pixels,64*56*4);
+    memcpy(effect_capture_expected,effect_capture_pixels,sizeof effect_capture_expected);
+    effect_damage=&damage;
+    effect_blur_frontier_frame(native);
+    effect_damage=NULL;
+    CHECK(effect_stats.blur_chains==2 && effect_stats.readbacks==1);
+    CHECK(memcmp(effect_capture_expected,effect_capture_pixels,sizeof effect_capture_expected)==0);
+    for (int y=0;y<56;++y) for (int x=0;x<64;++x) {
+        size_t p=4u*(y*64+x);
+        CHECK(memcmp(effect_pixels+p,(contains(damage,x,y) ? effect_saved : effect_fixture.initial)+p,4)==0);
+    }
+    ++effect_cases;
+    printf("PASS native-effects case=ordered-gaussian-frontier-retains-earlier-input-and-capture\n");
+}
+
 static rmgui_fb_t effect_zero_capture;
 static int effect_zero_height;
 
@@ -1872,6 +1999,7 @@ int main(void)
     effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
+    effect_cropped_blur_work(native); effect_blur_frontier(native);
     effect_zero_captures(native); effect_capture_failures(native);
     effect_large_shadows(native);
     effect_frame_precision(native);

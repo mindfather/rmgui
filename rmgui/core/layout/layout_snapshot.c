@@ -191,13 +191,45 @@ static void damage_add(rmgui_layout_t *k, rmgui_rect_t rect)
     k->damage_collapsed = 1;
 }
 
+/* Compare relative order only for nodes that appear in both paint lists.
+ * A node may still have a visible snapshot entry when a clipped ancestor
+ * keeps its entire branch out of the paint list. */
+static int same_survivor_order(const rmgui_layout_t *k,
+                               const rmgui_layout_snapshot_t *next,
+                               const rmgui_layout_snapshot_t *previous)
+{
+    size_t a = 0, b = 0;
+    for (;;) {
+        while (a < previous->paint_count &&
+               !(k->nodes[previous->paint_order[a]].flags & RMGUI__LAYOUT_FLAG_PAINT_NEXT))
+            ++a;
+        while (b < next->paint_count &&
+               !(k->nodes[next->paint_order[b]].flags & RMGUI__LAYOUT_FLAG_PAINT_PREVIOUS))
+            ++b;
+        if (a == previous->paint_count || b == next->paint_count)
+            return a == previous->paint_count && b == next->paint_count;
+        if (previous->paint_order[a++] != next->paint_order[b++])
+            return 0;
+    }
+}
+
 static void publish_damage(rmgui_layout_t *k, const rmgui_layout_snapshot_t *next,
                             const rmgui_layout_snapshot_t *previous)
 {
+    const unsigned membership = RMGUI__LAYOUT_FLAG_PAINT_PREVIOUS | RMGUI__LAYOUT_FLAG_PAINT_NEXT;
+    const int rebuilt = k->order_dirty && !k->full_sync;
+    int full_damage = k->full_sync;
     size_t i;
     k->damage_count = 0;
     k->damage_collapsed = 0;
-    if (k->full_sync || k->order_dirty) {
+    if (rebuilt) {
+        for (i = 0; i < previous->paint_count; ++i)
+            k->nodes[previous->paint_order[i]].flags |= RMGUI__LAYOUT_FLAG_PAINT_PREVIOUS;
+        for (i = 0; i < next->paint_count; ++i)
+            k->nodes[next->paint_order[i]].flags |= RMGUI__LAYOUT_FLAG_PAINT_NEXT;
+        full_damage = !same_survivor_order(k, next, previous);
+    }
+    if (full_damage) {
         for (i = 0; i < previous->node_count; ++i)
             damage_add(k, previous->nodes[i].visual_bounds);
         for (i = 0; i < next->node_count; ++i)
@@ -207,11 +239,32 @@ static void publish_damage(rmgui_layout_t *k, const rmgui_layout_snapshot_t *nex
             size_t index = k->changed[i];
             const rmgui_layout_snapshot_node_t *old = &previous->nodes[index];
             const rmgui_layout_snapshot_node_t *node = &next->nodes[index];
-            if ((k->nodes[index].flags & RMGUI__LAYOUT_FLAG_DAMAGE) ||
+            unsigned flags = k->nodes[index].flags;
+            if (rebuilt && (flags & membership) != membership)
+                continue; /* paint list entries and exits are handled below */
+            if ((flags & RMGUI__LAYOUT_FLAG_DAMAGE) ||
                 memcmp(old, node, offsetof(rmgui_layout_snapshot_node_t, parent)) != 0) {
                 damage_add(k, old->visual_bounds);
                 damage_add(k, node->visual_bounds);
             }
+        }
+    }
+    if (rebuilt) {
+        for (i = 0; i < next->paint_count; ++i) {
+            size_t index = next->paint_order[i];
+            uint8_t *flags = &k->nodes[index].flags;
+            if ((*flags & membership) == RMGUI__LAYOUT_FLAG_PAINT_NEXT) {
+                if (!full_damage)
+                    damage_add(k, next->nodes[index].visual_bounds);
+                *flags &= (uint8_t)~membership;
+            }
+        }
+        for (i = 0; i < previous->paint_count; ++i) {
+            size_t index = previous->paint_order[i];
+            uint8_t *flags = &k->nodes[index].flags;
+            if (!full_damage && (*flags & membership) == RMGUI__LAYOUT_FLAG_PAINT_PREVIOUS)
+                damage_add(k, previous->nodes[index].visual_bounds);
+            *flags &= (uint8_t)~membership;
         }
     }
     for (i = 0; i < k->changed_count; ++i)

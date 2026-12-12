@@ -551,10 +551,16 @@ static void batch_trace_bindings(const sg_bindings *bindings, void *user)
     batch_first = SIZE_MAX;
     int offset = bindings->vertex_buffer_offsets[1];
     if (batch_native) {
-        if (bindings->vertex_buffers[1].id == batch_native->instance_buffer.id && offset >= 0 &&
-            (size_t)offset % sizeof(rmgui__native_instance_t) == 0 &&
-            (size_t)offset / sizeof(rmgui__native_instance_t) < batch_native->writer.instance_count)
-            batch_first = (size_t)offset / sizeof(rmgui__native_instance_t);
+        if (bindings->vertex_buffers[1].id == batch_native->instance_buffer.id && offset >= 0) {
+            const rmgui__native_writer_t *w=&batch_native->writer;
+            size_t lo=0,hi=w->run_count;
+            while (lo<hi) {
+                size_t mid=lo+(hi-lo)/2;
+                if (w->runs[mid].instance_offset<offset) lo=mid+1;
+                else hi=mid;
+            }
+            if (lo<w->run_count && w->runs[lo].instance_offset==offset) batch_first=w->runs[lo].first;
+        }
         return;
     }
 }
@@ -1500,6 +1506,7 @@ typedef struct {
     size_t cpu_fallbacks_observed, max_ui_draws, max_glyph_upload_bytes;
     size_t max_image_upload_bytes, max_readbacks;
     size_t max_instances, max_triangles, max_buffer_upload_bytes, max_copied_pixels;
+    size_t max_vertex_upload_bytes, max_non_vertex_upload_bytes;
     size_t max_blur_working_pixels, max_blur_taps;
     size_t max_quad_bbox_pixels, max_dependency_pass_pixels;
 } native_run_t;
@@ -2196,8 +2203,13 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         STEADY_MAX(max_readbacks, c.readbacks);
         STEADY_MAX(max_instances, c.instances);
         STEADY_MAX(max_triangles, c.triangles);
-        STEADY_MAX(max_buffer_upload_bytes,
-            c.staging_upload_bytes + c.instance_upload_bytes + c.index_upload_bytes);
+        size_t vertices=c.retained_geometry_hits ? 0 :
+            native->writer.vertex_count * sizeof *native->writer.vertices;
+        size_t total=c.staging_upload_bytes + c.instance_upload_bytes + c.index_upload_bytes;
+        FATAL(vertices<=c.staging_upload_bytes);
+        STEADY_MAX(max_vertex_upload_bytes, vertices);
+        STEADY_MAX(max_non_vertex_upload_bytes, total-vertices);
+        STEADY_MAX(max_buffer_upload_bytes, total);
         STEADY_MAX(max_copied_pixels, c.copied_pixels);
         STEADY_MAX(max_blur_working_pixels, c.blur_working_pixels);
         STEADY_MAX(max_blur_taps, c.blur_taps);
@@ -2988,6 +3000,45 @@ static const rmgui__native_run_t *batch_run(const rmgui_native_t *native,
     return NULL;
 }
 
+static rmgui__native_instance_t bench_instance(const rmgui__native_writer_t *w,
+    const rmgui__native_run_t *run,size_t index)
+{
+    FATAL(run && index>=run->first && index-run->first<run->count);
+    size_t local=index-run->first;
+    if (!rmgui__native_compact(run->key.program)) return rmgui__native_full(w,run)[local];
+    const rmgui__native_quad_t *quads=rmgui__native_data(w,run->instance_offset);
+    const rmgui__native_quad_t *q=&quads[local];
+    if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) {
+        if (!(q->flags&RMGUI_NATIVE_PAINT_IMAGE)) {
+            rmgui__native_instance_t v=rmgui__native_expand_quad(*q);
+            v.p0[1]=v.p0[0];
+            v.p0[0]=-(float)((v.flags&RMGUI_NATIVE_KIND_MASK)+1u);
+            return v;
+        }
+        rmgui__native_instance_t v={.tint=q->tint,.p0={(float)(q->flags&RMGUI_NATIVE_PAINT_ROW_MASK)},
+            .resource=(q->flags>>RMGUI_NATIVE_PAINT_SOURCE_SHIFT)&3u};
+        memcpy(v.rect,q->rect,sizeof v.rect);
+        memcpy(v.clip,q->clip,sizeof v.clip);
+        if (q->flags&RMGUI_NATIVE_PAINT_WIDE)
+            memcpy(v.uv,w->parameters[q->texels[0]],sizeof v.uv);
+        else for (int i=0;i<2;++i) {
+            v.uv[i]=(float)(q->texels[i]&65535u);
+            v.uv[i+2]=(float)(q->texels[i]>>16);
+        }
+        return v;
+    }
+    if ((q->flags&RMGUI_NATIVE_KIND_MASK)<=RMGUI_NATIVE_QUAD_GLYPH)
+        return rmgui__native_expand_quad(*q);
+    /* The other quad kinds use an already clipped rect. Preserve the
+     * entire payload in attribution fingerprints, not as clip coordinates. */
+    rmgui__native_instance_t v={.flags=q->flags,.tint=q->tint,
+        .clip={q->rect[0],q->rect[1],q->rect[0]+q->rect[2],q->rect[1]+q->rect[3]}};
+    memcpy(v.rect,q->rect,sizeof v.rect);
+    memcpy(v.p0,q->clip,sizeof v.p0);
+    memcpy(v.uv,q->data,sizeof q->data);
+    return v;
+}
+
 static int instance_has_clip(const rmgui__native_instance_t *v, const rmgui__native_run_t *run)
 {
     return !run || run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP ||
@@ -3030,8 +3081,10 @@ static native_draw_area_t native_draw_area(const rmgui_native_t *native)
             if (run->key.program == RMGUI_NATIVE_PROGRAM_GEOMETRY ||
                 run->key.program == RMGUI_NATIVE_PROGRAM_POLYGON) continue;
             FATAL(run->first <= w->instance_count && run->count <= w->instance_count - run->first);
-            for (size_t k = run->first; k < run->first + run->count; ++k)
-                area.quad_bbox_pixels += (size_t)instance_bbox(&w->instances[k], run, &pass->region);
+            for (size_t k = run->first; k < run->first + run->count; ++k) {
+                rmgui__native_instance_t v=bench_instance(w,run,k);
+                area.quad_bbox_pixels += (size_t)instance_bbox(&v, run, &pass->region);
+            }
         }
     }
     return area;
@@ -3085,7 +3138,8 @@ static void batch_attribution(const rmgui_native_t *native, const batch_timer_re
         run->key.program != RMGUI_NATIVE_PROGRAM_CHEAP)) return;
     int paint = run->key.program == RMGUI_NATIVE_PROGRAM_PAINT;
     for (size_t i = 0; paint && i < record->count; ++i) {
-        const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
+        rmgui__native_instance_t value=bench_instance(&native->writer,run,record->first+i);
+        const rmgui__native_instance_t *v=&value;
         double area = instance_bbox(v, run, NULL);
         int mode = 5, shade = 0, mask = 0, rounded = 0;
         if (v->p0[0] >= 0) {
@@ -3114,7 +3168,8 @@ static void batch_attribution(const rmgui_native_t *native, const batch_timer_re
     }
     fputs("],\"large\":[", json);
     for (size_t i = 0; i < record->count; ++i) {
-        const rmgui__native_instance_t *v = &native->writer.instances[record->first + i];
+        rmgui__native_instance_t value=bench_instance(&native->writer,run,record->first+i);
+        const rmgui__native_instance_t *v=&value;
         double area = instance_bbox(v, run, NULL);
         if (area < 65536 && run->key.blend != RMGUI_NATIVE_BLEND_REPLACE) continue;
         if (large >= 64) { ++omitted; continue; }
@@ -3187,7 +3242,8 @@ static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_n
                 double quad_pixels[256] = {0};
                 const rmgui__native_run_t *run = batch_run(native, record);
                 for (size_t j = 0; j < record->count; ++j) {
-                    const rmgui__native_instance_t *instance = &native->writer.instances[record->first + j];
+                    rmgui__native_instance_t value=bench_instance(&native->writer,run,record->first+j);
+                    const rmgui__native_instance_t *instance=&value;
                     unsigned kind = instance->flags & RMGUI_NATIVE_KIND_MASK;
                     ++kinds[kind];
                     quad_pixels[kind] += instance_bbox(instance, run, NULL);
@@ -3298,11 +3354,14 @@ static void json_native(const bench_scene_t *s)
     fprintf(json, ",\"cpu_fallbacks_observed\":%zu,\"steady_max\":{\"ui_draws\":%zu,"
         "\"glyph_upload_bytes\":%zu,\"image_upload_bytes\":%zu,\"readbacks\":%zu,"
         "\"instances\":%zu,\"triangles\":%zu,\"buffer_upload_bytes\":%zu,\"copied_pixels\":%zu,"
+        "\"vertex_upload_bytes\":%zu,\"non_vertex_upload_bytes\":%zu,"
         "\"blur_working_pixels\":%zu,\"blur_taps\":%zu,\"quad_bbox_pixels\":%zu,"
         "\"dependency_pass_pixels\":%zu}",
         r->cpu_fallbacks_observed, r->max_ui_draws, r->max_glyph_upload_bytes,
         r->max_image_upload_bytes, r->max_readbacks, r->max_instances, r->max_triangles,
-        r->max_buffer_upload_bytes, r->max_copied_pixels, r->max_blur_working_pixels, r->max_blur_taps,
+        r->max_buffer_upload_bytes, r->max_copied_pixels, r->max_vertex_upload_bytes,
+        r->max_non_vertex_upload_bytes,
+        r->max_blur_working_pixels, r->max_blur_taps,
         r->max_quad_bbox_pixels, r->max_dependency_pass_pixels);
     fprintf(json, ",\"mesh\":{\"insertions\":%zu,\"mesh_draws\":%zu,\"conversions\":%zu,"
         "\"uploads\":%zu,\"retained_hits\":%zu,\"cpu_rasterizations\":%zu,\"gpu_ms\":null,"

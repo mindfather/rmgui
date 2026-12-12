@@ -77,6 +77,16 @@ static rmgui_rect_t rect_of(size_t index)
     return s->rect;
 }
 
+static int damage_has_pixel(const rmgui_layout_t *k, int x, int y)
+{
+    for (size_t i = 0; i < k->damage_count; ++i) {
+        rmgui_rect_t hit = rmgui_rect_intersect(k->damage[i], (rmgui_rect_t){x, y, 1, 1});
+        if (hit.w && hit.h)
+            return 1;
+    }
+    return 0;
+}
+
 static int rect_is(rmgui_rect_t r, int x, int y, int w, int h);
 
 static void fresh(void)
@@ -237,6 +247,7 @@ static void test_scroll_offset_rearranges(void)
     uint64_t generation;
     assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(rect_of(row).y == 10);
+    assert(rmgui_layout_snapshot_node(&g_k, row)->visible);
     generation = rmgui_layout_snapshot(&g_k)->generation;
     s = rmgui_layout_scroll_state(&g_k, handle);
     assert(s != NULL && s->content_h == 200 && s->viewport_h == 100);
@@ -245,6 +256,10 @@ static void test_scroll_offset_rearranges(void)
     assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
     assert(rect_of(row).y == 10 - 40);
     assert(rect_is(rect_of(view), 0, 10, 100, 100));
+    assert(!rmgui_layout_snapshot_node(&g_k, row)->visible);
+    /* The cover of a scrolled row may extend above the viewport, but
+     * cannot reach the unchanged header pixel beyond the content width. */
+    assert(!damage_has_pixel(&g_k, 99, 1));
     s->offset_y = 1000;                                                /* clamped */
     assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(s->offset_y == 100 && rect_of(row).y == 10 - 100);
@@ -2055,6 +2070,60 @@ static void test_setters_and_damage(void)
     assert(k.damage_count == 0 && !k.damage_collapsed);
 }
 
+static void test_damage_paint_membership(void)
+{
+    unsigned char incremental_pixels[64 * 64 * 4] = {0}, full_pixels[64 * 64 * 4] = {0};
+    rmgui_fb_t incremental = {64, 64, incremental_pixels}, full = {64, 64, full_pixels};
+    rmgui_layout_node_t n;
+    rmgui_layout_visual_t raised = {0};
+    size_t root, branch, child, overlay;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 8, 8); n.kind = RMGUI_LAYOUT_NODE_KIND_LAYER;
+    n.mar_l = n.mar_t = 12;
+    n.overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
+    branch = add((int)root, &n);
+    n = fixed(3, 8, 8); n.mar_l = 12; n.mar_r = -20;
+    child = add((int)branch, &n);
+    n = fixed(4, 8, 8); n.mar_l = 28; n.mar_t = 12; add((int)root, &n);
+    n = fixed(5, 8, 8); n.mar_l = n.mar_t = 48; add((int)root, &n);
+    n = fixed(6, 8, 8); n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 12, 36);
+    n.visual.enabled = 1;
+    n.visual.transform = (rmgui_layer_transform_t)RMGUI_LAYER_IDENTITY;
+    n.visual.shadow.color.a = 100;
+    n.visual.shadow.offset_y = 4;
+    n.visual.shadow.blur_px = 4;
+    n.visual.shadow.mode = RMGUI_DRAW_MODE_OVER;
+    overlay = add((int)root, &n);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+
+    /* Zero width culls the branch from paint order even though its
+     * overflowing child keeps both its box and its visible flag. */
+    assert(rmgui_layout_set_preferred_size(&g_k, branch, 0, 8) == 0);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+    assert(!rmgui_layout_snapshot_node(&g_k, branch)->visible);
+    assert(rmgui_layout_snapshot_node(&g_k, child)->visible && rect_is(rect_of(child), 24, 12, 8, 8));
+    assert(!damage_has_pixel(&g_k, 49, 49));
+    assert(rmgui_layout_set_preferred_size(&g_k, branch, 8, 8) == 0);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+    assert(!damage_has_pixel(&g_k, 49, 49));
+
+    /* The raised branch's child changes overlap outside the branch's box. */
+    raised.raise = 1;
+    assert(rmgui_layout_set_visual(&g_k, branch, &raised) == 0);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+
+    n.hidden = 1;
+    assert(rmgui_layout_update(&g_k, overlay, &n) == 0);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+    assert(rmgui_layout_snapshot(&g_k)->overlay_count == 0);
+    assert(damage_has_pixel(&g_k, 16, 45) && !damage_has_pixel(&g_k, 49, 49));
+    assert(rmgui_layout_set_hidden(&g_k, overlay, 0) == 0);
+    check_damage_pixels(&g_k, root, &incremental, &full);
+    assert(rmgui_layout_snapshot(&g_k)->overlay_count == 1);
+    assert(damage_has_pixel(&g_k, 16, 45) && !damage_has_pixel(&g_k, 49, 49));
+}
+
 static void test_work_exhaustion_preserves_publication(void)
 {
     RMGUI_LAYOUT_STORAGE(local, 1, 0, 0, 0, 3, 0, 2);
@@ -2160,6 +2229,7 @@ int main(int argc, char **argv)
     test_caller_sized_depth();
     test_twenty_thousand_nodes();
     test_setters_and_damage();
+    test_damage_paint_membership();
     test_layout_determinism_and_hit();
     test_build_refusals();
     test_scroll_offset_rearranges();

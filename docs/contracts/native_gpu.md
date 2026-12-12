@@ -93,7 +93,7 @@ upload and readback; vertices/indices bound polygon tessellation;
 parameters counts float4 rows;
 runs/passes/dependencies bound scheduling. All capacities must be positive.
 Pool lists are borrowed only during create; no frame-time growth occurs.
-Native image paint additionally reserves one premultiplied RGBA16F base image
+By default native image paint reserves one premultiplied RGBA16F base image
 per image-pool slot, a parameter texture and bounded upload scratch. Nearest
 copy retains the original straight RGBA8 bytes. Isolated children use pooled
 transparent premultiplied RGBA8 targets; external reductions and effects
@@ -113,9 +113,9 @@ targets, external images or CPU arrays):
 - atlas: atlas_width*atlas_height R8 bytes;
 - image: 4-byte white texel plus 12*w*h per image slot (RGBA8 + RGBA16F);
 - mask: w*h per mask slot; layer: 4*w*h per surface slot;
-- geometry: 192*instances + 16*vertices + 4*indices + 16*parameters,
-  two upload_bytes staging buffers, image-copy staging (256-byte aligned
-  8*w rows, or 256 bytes for an empty image pool), three parameter payloads
+- geometry: 96*instances + 16*vertices + 4*indices + 16*parameters,
+  the two retention budgets below, two upload_bytes staging buffers,
+  image-copy staging (256-byte aligned 8*w rows for each image slot), one shared parameter texture
   of 4096*ceil(parameters/256), 8192*ramp_rows, a retained RGBA8 root
   (4*root_width*root_height), one 96-byte retained instance and six 48-byte
   corner buffers. resources/glyphs/runs/passes/dependencies add CPU storage
@@ -124,6 +124,31 @@ ramp_rows=min(parameters/2+1,max_image_size_2d,gradient_ramp_rows), omitting
 the final bound when zero. All are eager: lazily creating ramps, retained
 root, filtered image copies, parameter textures or surface targets would
 require changing the allocation-free prepare contract. No such growth occurs.
+
+## `rmgui_native_profile_t`
+
+Optional fixed budgets for a workload. NULL reserves 96*instances bytes for
+retained instances and polygon vertices, plus min(4096,4*indices) bytes for
+retained indices. Explicit retained_vertex_bytes and retained_index_bytes
+are multiples of four up to INT_MAX; zero disables that cache. A plan too
+large for a budget still draws from transient storage. Polygon reuse needs
+both buffers; instances can be retained without retaining polygons.
+
+nearest_only removes the RGBA16F copies and their staging, leaving 4*w*h
+bytes per image slot. Filtered paints of pooled RGBA sources then return
+RMGUI_NATIVE_REFUSED in preflight, even outside damage. No sampler is
+silently downgraded. External views and surface targets remain filterable.
+
+## `rmgui_native_high_water_t`, `rmgui_native_high_water`
+
+Lifetime maxima across successfully consumed frames, or zero for NULL.
+Writer counts include full-stream preflight as well as actual output;
+resources and image_resources count mapped entries and bound textures,
+upload_bytes counts source and atlas staging. Retained byte counts describe
+the space needed by eligible flat plans even with retention disabled. Use
+representative cold, changing and partial frames to choose budgets. Leave
+headroom for unseen frames; these are not minimum legal capacities or a
+prediction of future pool shapes, atlas packing or cache churn.
 
 ## `rmgui_native_prepare_desc_t`
 
@@ -152,6 +177,14 @@ lengths, not the prefix memcmp actually reads. Pointer-equality shortcuts
 and scalar key arithmetic/tests count no bytes; release pinned checks hash
 no bytes. Recorder-owned work before prepare, other renderers,
 backend/driver internals and copies are excluded.
+Total transient upload bytes are staging_upload_bytes (including polygon
+vertices), instance_upload_bytes and index_upload_bytes added together.
+Solid, rounded, glyph, HSV, two- and three-stop vertical gradient and black
+frame-shadow quads can share a 48-byte format with image paint. Other
+geometry and field batches use the general 96-byte format. Neither format
+changes painter order or the worst-case reservation. Reusing retained
+buffers contributes zero transient bytes. retained_geometry_hits counts
+flat plans that reused polygon vertices and indices without uploading them.
 Memory classes: atlas,image,mask,root,blur,layer,mesh,geometry;
 flush reasons: blend,texture,program,pass barrier,capacity.
 
@@ -174,6 +207,12 @@ Classes match stats; unused surfaces are layer, retained field root is geometry.
 Consume may reclassify surface bytes as root/blur without changing the sum.
 Staging is included: this is not resident VRAM or a promise about driver usage.
 
+## `rmgui_native_create_profile`, `rmgui_native_storage_bytes_profile`
+
+The same creation and sizing contracts with an explicit workload profile.
+Pass the same profile to both calls. The descriptor and profile can be
+released after creation. NULL selects the ordinary creation defaults.
+
 ## `rmgui_native_release`
 
 Release owned handles/storage outside passes; NULL is a no-op.
@@ -184,6 +223,11 @@ Validate the complete sealed tree and all native capabilities before GPU
 work. No silent fallback. Failure releases the stream and preserves capture
 outputs. Stream/source/table lifetimes extend through consume/cancel.
 Uploads/offscreen work require a host commit before another prepare.
+Damage limits encoding of bounded primitives, individual glyphs and split
+image cells. Ordered reads can expand the work region beyond damage. Capacity
+and capability checks still cover the full input. Filtered image conversion
+and upload cover the logical source plus at most one replicated texel at
+each padded right or bottom edge.
 
 ## `rmgui_native_consume`
 

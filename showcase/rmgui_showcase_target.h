@@ -1395,28 +1395,6 @@ static inline void showcase_rmgui_chart_bar_h(rmgui_target_t *target, int prepar
     rmgui_chart_bar_h_to(target, show_local_rect(target, row), show_scope_clip(target, clip), rs, value, v_max, fill);
 }
 
-/* Explicit destination; preparation captures glyphs without painting. */
-static inline void showcase_rmgui_chart_flame_paint(rmgui_target_t *target, int prepare,
-    rmgui_rect_t rect,
-    rmgui_rect_t clip,
-    const rmgui_style_resolved_t *rs,
-    rmgui_font_t *font,
-    int font_px,
-    const rmgui_chart_frame_t *frames,
-    size_t count,
-    int32_t total)
-{
-    if (prepare) {
-        size_t i;
-        for (i = 0; frames != NULL && i < count; ++i)
-            if (frames[i].text != NULL && rmgui_font_prepare_to(font, target, frames[i].text, frames[i].text_len, font_px) != 0) return;
-        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
-        return;
-    }
-    exhibit("rmgui_chart_flame_paint_to");
-    rmgui_chart_flame_paint_to(target, show_local_rect(target, rect), show_scope_clip(target, clip), rs, font, font_px, frames, count, total);
-}
-
 /* Straight RGBA source-over, with source coordinates unchanged by scopes. */
 static inline void showcase_rmgui_fb_composite(rmgui_target_t *target, int prepare,
     const rmgui_fb_t *source, rmgui_rect_t src_rect, rmgui_rect_t rect,

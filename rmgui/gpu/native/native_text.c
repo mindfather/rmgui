@@ -11,6 +11,12 @@ static void command_clip(const rmgui__native_context_t *c, int64_t clip[4])
     clip[0]=maximum(cmd->clip.x,0); clip[1]=maximum(cmd->clip.y,0);
     clip[2]=minimum((int64_t)cmd->clip.x+cmd->clip.w,c->width);
     clip[3]=minimum((int64_t)cmd->clip.y+cmd->clip.h,c->height);
+    if (c->region) {
+        clip[0]=maximum(clip[0],c->region->x);
+        clip[1]=maximum(clip[1],c->region->y);
+        clip[2]=minimum(clip[2],c->region->x+c->region->w);
+        clip[3]=minimum(clip[3],c->region->y+c->region->h);
+    }
 }
 
 /* Whether glyph `r` placed at (x, y) covers a pixel of `clip`. */
@@ -33,7 +39,7 @@ static int representable(int64_t x, int64_t y, int64_t w, int64_t h)
  * fractional placement keeps the complete linear-filter footprint. Integer
  * coverage centers coincide with the captured CPU bitmap's centers. */
 static rmgui_native_result_t place(const rmgui__native_context_t *c, uint32_t resource,
-    int64_t x, int64_t y, const int64_t clip[4], uint32_t tint, rmgui__native_instance_t *v)
+    int64_t x, int64_t y, const int64_t clip[4], uint32_t tint, rmgui__native_quad_t *v)
 {
     const rmgui_draw_resource_t *r=&c->stream->resources[resource];
     if (!representable(x,y,r->width,r->height)) return RMGUI_NATIVE_REFUSED;
@@ -43,14 +49,11 @@ static rmgui_native_result_t place(const rmgui__native_context_t *c, uint32_t re
     if (!c->resource_map || !rmgui__gpu_store_glyph_rect(c->store,
             c->resource_map[resource],&atlas) || atlas.w!=r->width ||
         atlas.h!=r->height || atlas.x<1 || atlas.y<1) return RMGUI_NATIVE_INVALID;
-    *v=(rmgui__native_instance_t){0};
     for (unsigned i=0;i<4;++i) { v->rect[i]=(float)box[i]; v->clip[i]=(float)clip[i]; }
-    v->uv[0]=(float)(atlas.x-1); v->uv[1]=(float)(atlas.y-1);
-    v->uv[2]=(float)box[2]; v->uv[3]=(float)box[3];
+    v->data[0]=(float)(atlas.x-1); v->data[1]=(float)(atlas.y-1);
     v->tint=tint;
     v->flags=RMGUI_NATIVE_QUAD_GLYPH | RMGUI_NATIVE_BLEND_OVER<<RMGUI_NATIVE_BLEND_SHIFT |
         RMGUI_NATIVE_LINEAR<<RMGUI_NATIVE_SAMPLER_SHIFT;
-    v->resource=RMGUI_GPU_SLOT_GLYPH;
     return RMGUI_NATIVE_OK;
 }
 
@@ -64,10 +67,12 @@ static uint32_t pack(rmgui_color_t color)
  * dedicated atlas sampler is linear independently of this run's image
  * sampler, so glyphs and straight-OVER solids have the identical run key. */
 static rmgui_native_result_t reserve(rmgui__native_context_t *c, size_t count,
-    size_t *first, rmgui__native_instance_t **v)
+    size_t *first, rmgui__native_quad_t **v)
 {
     *first=c->writer->instance_count;
-    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,count,v);
+    rmgui__native_instance_t *data=NULL;
+    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,count,&data);
+    *v=(void *)data;
     if (result!=RMGUI_NATIVE_OK) c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
     return result;
 }
@@ -99,7 +104,7 @@ static rmgui_native_result_t text(rmgui__native_context_t *c)
     rmgui_native_result_t result=place(c,cmd->resource,cmd->rect.x,cmd->rect.y,clip,0,NULL);
     if (result!=RMGUI_NATIVE_OK) return result;
     size_t first;
-    rmgui__native_instance_t *v=NULL;
+    rmgui__native_quad_t *v=NULL;
     result=reserve(c,1,&first,&v);
     if (result!=RMGUI_NATIVE_OK || !v) return result;
     rmgui_target_basic_args_t args;
@@ -148,7 +153,7 @@ static rmgui_native_result_t text_run(rmgui__native_context_t *c)
         c->native->pending_stats.culled_commands+=(size_t)args.count-count;
     if (!count) return RMGUI_NATIVE_OK;
     size_t first;
-    rmgui__native_instance_t *v=NULL;
+    rmgui__native_quad_t *v=NULL;
     rmgui_native_result_t result=reserve(c,count,&first,&v);
     if (result!=RMGUI_NATIVE_OK || !v) return result;
     uint32_t tint=pack(args.color);

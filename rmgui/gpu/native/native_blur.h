@@ -11,6 +11,7 @@
  * AREA axisX=0 integrates X, 1 integrates Y; axisY=1 converts each straight
  * sample to premultiplied, 2 keeps premultiplied samples. Integer source
  * texels are integrated directly over each destination footprint.
+ * GAUSSIAN stores its active positive/negative pair count in row 3.z.
  * LAYER_SHADOW axisX=blur px, axisY=integer hollow flag.
  * Every dependency has one distinct sampled source and destination target. */
 enum { RMGUI_NATIVE_BLUR_ROWS=9 };
@@ -47,13 +48,11 @@ rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t 
  * Zero returns zero; positive sigma returns ceil((sigma/(8/3))^2), increased
  * only if float-rounded stage support would exceed eight texels per side. */
 unsigned rmgui__native_blur_stage_count(float working_sigma);
-/* Blur a source ROI with explicit ROI-edge clamp. Result has the ROI's extent.
- * Finite sigma in [0,16384], support ceil(3*sigma), nine fetches per stage
- * axis; aligned ceil-sized reductions and reconstruction contribute their
- * variance before Gaussian stages are counted; zero sigma is a byte copy.
- * No GPU work or allocation occurs here. */
-rmgui_native_result_t rmgui__native_blur_source(rmgui__native_context_t *,
-    rmgui__gpu_slot_id,rmgui_rect_t,float,rmgui__gpu_slot_id *);
+/* The root planner walks immutable Gaussian commands in reverse painter order.
+ * Map future-device demand to this command's output and ordered backdrop read. */
+rmgui_native_result_t rmgui__native_blur_root_roi(const rmgui__native_context_t *,rmgui_rect_t,
+    rmgui_rect_t *,rmgui_rect_t *,int *);
+rmgui_rect_t rmgui__native_effect_blur_clip(rmgui__native_context_t *,rmgui_rect_t);
 /* Make the declared rounded layer-shadow mask with its signed-distance
  * quadratic B-spline falloff and 3*blur halo. Hollow clears the integer face
  * on the source grid before affine filtering. No convolution is scheduled. */

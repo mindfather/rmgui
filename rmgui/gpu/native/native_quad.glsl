@@ -3,34 +3,38 @@ layout(binding=0) uniform native_vertex_params { vec4 target; };
 in vec2 corner;
 in vec4 instance_rect;
 in vec4 instance_clip;
-in vec4 instance_uv;
+in vec2 instance_data;
 in vec4 instance_tint;
 in uint instance_flags;
-in vec4 instance_p0;
-in uint instance_resource;
 out vec2 device_position;
 flat out vec4 shape;
 flat out vec4 clip_rect;
-flat out vec4 glyph_uv;
+flat out vec2 data;
 flat out vec4 tint;
-flat out vec4 params;
-flat out uint quad_resource;
-flat out float kind;
+flat out uint flags;
+vec4 stop_tuple(float rgb,float row) {
+    uint bits=uint(rgb);
+    return vec4(vec3(uvec3(bits,bits>>8u,bits>>16u)&uvec3(255u))/255.0,row);
+}
 void main() {
-    vec2 lo,hi;
-    if ((instance_flags&255u)==4u) {
-        lo=instance_rect.xy; hi=instance_rect.xy+instance_rect.zw;
-    } else {
-        lo=max(instance_rect.xy,instance_clip.xy);
-        hi=min(instance_rect.xy+instance_rect.zw,instance_clip.zw);
+    flags=instance_flags;
+    uint kind=flags&255u;
+    vec2 lo=instance_rect.xy,hi=lo+instance_rect.zw;
+    if (kind<4u) {
+        lo=max(lo,instance_clip.xy);
+        hi=min(hi,instance_clip.zw);
     }
     vec2 p=mix(lo,max(lo,hi),corner);
-    if ((instance_flags&255u)==4u) device_position=p-instance_rect.xy;
-    else device_position=p;
-    shape=instance_rect; clip_rect=instance_clip;
-    glyph_uv=instance_uv; tint=instance_tint; params=instance_p0;
-    quad_resource=instance_resource;
-    kind=mod(float(instance_flags),256.0);
+    data=instance_data;
+    if (kind==4u) {
+        device_position=p-instance_rect.xy;
+        tint=stop_tuple(instance_clip.w,instance_clip.x);
+        shape=stop_tuple(instance_data.x,instance_clip.y);
+        clip_rect=stop_tuple(instance_data.y,instance_clip.z);
+    } else {
+        device_position=p;
+        shape=instance_rect; clip_rect=instance_clip; tint=instance_tint;
+    }
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
 }
 @end
@@ -42,25 +46,23 @@ layout(binding=0) uniform sampler glyph_sampler;
 in vec2 device_position;
 flat in vec4 shape;
 flat in vec4 clip_rect;
-flat in vec4 glyph_uv;
+flat in vec2 data;
 flat in vec4 tint;
-flat in vec4 params;
-flat in uint quad_resource;
-flat in float kind;
+flat in uint flags;
 out vec4 frag_color;
 @include_block native_cheap_coverage
 @include_block native_blur_distance
 vec4 cheap_stop_color(float position) {
-    vec4 stop=params;
+    vec4 stop=tint;
     float a=stop.w;
     vec4 color=vec4(stop.rgb,1.0);
     if (position<=a) return color;
-    float b=clip_rect.w;
-    vec4 secondColor=vec4(clip_rect.rgb,1.0);
+    float b=shape.w;
+    vec4 secondColor=vec4(shape.rgb,1.0);
     if (position<b) return mix(color,secondColor,clamp((position-a)/max(b-a,0.000000001),0.0,1.0));
-    if (quad_resource==2u) return secondColor;
-    float c=glyph_uv.w;
-    vec4 thirdColor=vec4(glyph_uv.rgb,1.0);
+    if ((flags>>16u)==2u) return secondColor;
+    float c=clip_rect.w;
+    vec4 thirdColor=vec4(clip_rect.rgb,1.0);
     if (position<c) return mix(secondColor,thirdColor,clamp((position-b)/max(c-b,0.000000001),0.0,1.0));
     return thirdColor;
 }
@@ -91,28 +93,26 @@ vec4 hsv_plane(vec2 local,vec4 offset_bits,vec2 extent_bits,uint hue) {
     return vec4(vec3(rgb)/255.0,1.0);
 }
 void main() {
-    if (kind==4.0) {
-        float position=device_position.y-0.5+0.0;
-        vec4 color=cheap_stop_color(position);
-        frag_color=vec4(color.rgb,1.0);
+    uint kind=flags&255u;
+    if (kind==4u) {
+        frag_color=cheap_stop_color(device_position.y-0.5);
         return;
     }
-    if (kind==5.0) {
+    if (kind==5u) {
         vec2 position=floor(device_position)+vec2(0.5);
-        float distance=blur_distance(position,params,vec4(glyph_uv.x));
-        bool filled=blur_frame_inside(position,params,glyph_uv.x);
-        vec4 color=vec4(filled ? 1.0 : blur_falloff(distance,float(quad_resource)));
-        float coverage=1.0,opacity=1.0;
-        frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
+        float distance=blur_distance(position,clip_rect,vec4(data.x));
+        bool filled=blur_frame_inside(position,clip_rect,data.x);
+        float alpha=filled ? 1.0 : blur_falloff(distance,data.y);
+        frag_color=vec4(0.0,0.0,0.0,alpha*tint.a);
         return;
     }
     vec2 p=device_position;
-    if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
-    if (kind==6.0) {
-        frag_color=hsv_plane(p-shape.xy,params,glyph_uv.xy,quad_resource);
+    if (kind==6u) {
+        frag_color=hsv_plane(p-shape.xy,clip_rect,data,flags>>16u);
         return;
     }
-    float coverage=cheap_coverage(p-shape.xy,shape.zw,glyph_uv,kind,params.x);
+    if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
+    float coverage=cheap_coverage(p-shape.xy,shape.zw,vec4(data,shape.zw),float(kind),data.x);
     frag_color=vec4(tint.rgb,tint.a*coverage);
 }
 @end

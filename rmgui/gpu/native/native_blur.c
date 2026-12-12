@@ -11,6 +11,20 @@
 
 #define BLUR_SIGMA_MAX 16384.0f
 #define BLUR_RESAMPLE 6
+enum { BLUR_MAX_LEVELS=12, BLUR_MAX_STAGES=4 };
+
+typedef struct {
+    int width,height;
+    rmgui_rect_t roi;
+} blur_level_t;
+
+typedef struct {
+    blur_level_t levels[BLUR_MAX_LEVELS+1];
+    rmgui_rect_t gaussian[2*BLUR_MAX_STAGES],output,source;
+    float sigma[2];
+    int radii[2],pad;
+    unsigned level_count,stages,factor;
+} blur_plan_t;
 
 typedef struct {
     sg_shader task_shader, surface_shader, multi_shader;
@@ -42,9 +56,15 @@ static int blur_sigma(float sigma)
     return isfinite(sigma) && sigma>=0 && sigma<=BLUR_SIGMA_MAX;
 }
 
+static int blur_nonempty(rmgui_rect_t r)
+{
+    return r.w>0 && r.h>0;
+}
+
 static rmgui_native_result_t blur_task_scissored(rmgui__native_context_t *c,
     rmgui__gpu_slot_id source,rmgui__gpu_slot_id target,int width,int height,
-    rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4],rmgui_rect_t draw_region)
+    rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4],
+    rmgui_rect_t draw_region,rmgui_rect_t read_region)
 {
     rmgui__native_writer_t *w=c->writer;
     if (width<=0 || height<=0 || (!w->counting && source==target))
@@ -56,8 +76,7 @@ static rmgui_native_result_t blur_task_scissored(rmgui__native_context_t *c,
     if (out) memcpy(out,rows,RMGUI_NATIVE_BLUR_ROWS*4*sizeof(float));
     rmgui__native_dependency_t d={.kind=RMGUI_NATIVE_DEP_SOURCE,.pass=kind,
         .source=source,.destination=target,
-        .source_region={(int)rows[0][0],(int)rows[0][1],(int)rows[0][2],(int)rows[0][3]},
-        .output_region={0,0,width,height},.scope=c->scope,.source_epoch=c->epoch,
+        .source_region=read_region,.output_region=draw_region,.scope=c->scope,.source_epoch=c->epoch,
         .after_run=w->run_count,.parameter=parameter};
     result=rmgui__native_enqueue_dependency(c,&d);
     if (result!=RMGUI_NATIVE_OK) return result;
@@ -77,7 +96,8 @@ static rmgui_native_result_t blur_task(rmgui__native_context_t *c,
     rmgui__native_pass_kind_t kind,float rows[RMGUI_NATIVE_BLUR_ROWS][4])
 {
     return blur_task_scissored(c,source,target,width,height,kind,rows,
-        (rmgui_rect_t){0,0,width,height});
+        (rmgui_rect_t){0,0,width,height},
+        (rmgui_rect_t){(int)rows[0][0],(int)rows[0][1],(int)rows[0][2],(int)rows[0][3]});
 }
 
 rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t *c,
@@ -94,7 +114,7 @@ rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t 
         blur_rect(rows[1],(rmgui_rect_t){0,0,view.width,view.height});
     }
     rows[2][0]=exact ? RMGUI_NATIVE_BLUR_EXACT : RMGUI_NATIVE_BLUR_CONVERT;
-    return blur_task_scissored(c,source,target,width,height,RMGUI_NATIVE_PASS_COPY,rows,draw_region);
+    return blur_task_scissored(c,source,target,width,height,RMGUI_NATIVE_PASS_COPY,rows,draw_region,region);
 }
 
 rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
@@ -107,28 +127,28 @@ rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
 
 /* The residual-variance stage precedes the widest supported stages, so later
  * low-pass stages attenuate earlier RGBA8 rounding errors. Each axis stage
- * still has one center and four adjacent positive/negative tap pairs. */
+ * has one center and up to four adjacent positive/negative tap pairs. */
 unsigned rmgui__native_blur_stage_count(float working_sigma)
 {
     if (!(working_sigma>0) || !isfinite(working_sigma) || working_sigma>4) return 0;
     double ratio=working_sigma/(8.0/3.0);
     unsigned stages=(unsigned)ceil(ratio*ratio);
-    for (;stages<4;++stages) {
+    for (;stages<BLUR_MAX_STAGES;++stages) {
         float sigma=working_sigma/(float)sqrt((double)stages);
         if (ceil(3.0*(double)sigma)<=8) return stages;
     }
     return stages;
 }
 
-static void blur_kernel(float rows[RMGUI_NATIVE_BLUR_ROWS][4],float sigma,int radius,int vertical)
+static int blur_kernel(float rows[RMGUI_NATIVE_BLUR_ROWS][4],float sigma,int radius)
 {
-    double total=1;
+    double total=1,variance=(double)sigma*sigma;
+    int pairs=(radius+1)/2;
     rows[2][0]=RMGUI_NATIVE_BLUR_GAUSSIAN;
-    rows[2][1]=vertical ? 0 : 1; rows[2][2]=vertical ? 1 : 0;
-    for (int pair=0;pair<4;++pair) {
+    for (int pair=0;pair<pairs;++pair) {
         double weight=0,moment=0;
         for (int i=1+pair*2;i<=radius && i<=2*(pair+1);++i) {
-            double value=exp(-0.5*(double)i*i/((double)sigma*sigma));
+            double value=exp(-0.5*(double)i*i/variance);
             weight+=value; moment+=i*value;
         }
         rows[3+pair][0]=weight>0 ? (float)(moment/weight) : 0;
@@ -136,177 +156,222 @@ static void blur_kernel(float rows[RMGUI_NATIVE_BLUR_ROWS][4],float sigma,int ra
         total+=2*weight;
     }
     rows[2][3]=(float)(1/total);
-    for (int pair=0;pair<4;++pair) rows[3+pair][1]/=(float)total;
+    for (int pair=0;pair<pairs;++pair) rows[3+pair][1]/=(float)total;
+    while (pairs && rows[2+pairs][1]==0) --pairs;
+    rows[3][2]=(float)pairs;
+    return 1+2*pairs;
 }
 
 static unsigned blur_factor(float sigma)
 {
     unsigned factor=sigma<=4 ? 1u : sigma<=12 ? 2u : 4u;
-    while (sigma/factor>4 && factor<16384u) factor*=2;
+    while (sigma/factor>4) factor*=2;
     return factor;
 }
 
-static rmgui_native_result_t blur_reduce(rmgui__native_context_t *c,
-    rmgui__gpu_slot_id source,int width,int height,int next_width,int next_height,
-    rmgui__gpu_slot_id *output)
+static int blur_clamp_index(int i,int extent)
 {
-    rmgui_native_result_t result=rmgui__native_effect_target(c,next_width,next_height,output);
-    if (result!=RMGUI_NATIVE_OK) return result;
-    float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
-    blur_rect(rows[0],(rmgui_rect_t){0,0,width!=next_width ? 2*next_width : width,
-        height!=next_height ? 2*next_height : height});
-    blur_rect(rows[1],(rmgui_rect_t){0,0,width,height});
-    rows[2][0]=RMGUI_NATIVE_BLUR_REDUCE;
-    result=blur_task(c,source,*output,next_width,next_height,RMGUI_NATIVE_PASS_DOWNSAMPLE,rows);
-    if (result==RMGUI_NATIVE_OK && !c->writer->counting) ++c->native->pending_stats.blur_levels;
-    return result;
+    return i<0 ? 0 : i>=extent ? extent-1 : i;
 }
 
-static rmgui_native_result_t blur_chain(rmgui__native_context_t *c,
-    rmgui__gpu_slot_id current,int expanded_w,int expanded_h,int pad,
-    int output_w,int output_h,float sigma,rmgui__gpu_slot_id *output)
+/* The masked composite samples nearest after mapping integer device offsets.
+ * Leave a guard for rounding when the shader's float products aren't exact. */
+static void blur_project_axis(int start,int count,int origin,int span,int extent,int *lo,int *size)
 {
-    int width=expanded_w,height=expanded_h;
-    unsigned factor=blur_factor(sigma);
-    float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
-    rmgui_native_result_t result;
-    if (!c->writer->counting) {
-        ++c->native->pending_stats.blur_chains;
-        c->native->pending_stats.dependency_pixels+=(size_t)width*(size_t)height;
+    int64_t first=(int64_t)start-origin,last=first+count-1;
+    int guard=(int64_t)span*extent>=(INT64_C(1)<<24);
+    int lower=blur_clamp_index((int)(first*extent/span)-guard,extent);
+    int upper=blur_clamp_index((int)(last*extent/span)+guard,extent);
+    *lo=lower; *size=upper-lower+1;
+}
+
+static rmgui_rect_t blur_project(rmgui_rect_t visible,rmgui_rect_t dst,rmgui_rect_t src)
+{
+    rmgui_rect_t output;
+    blur_project_axis(visible.x,visible.w,dst.x,dst.w,src.w,&output.x,&output.w);
+    blur_project_axis(visible.y,visible.h,dst.y,dst.h,src.h,&output.y,&output.h);
+    return output;
+}
+
+static void blur_reconstruct_axis(int start,int count,int pad,unsigned factor,int extent,int *lo,int *size)
+{
+    int64_t divisor=2*(int64_t)factor;
+    int first=(int)((2*((int64_t)start+pad)+1-factor)/divisor)-1;
+    int last=(int)((2*((int64_t)start+count-1+pad)+1-factor)/divisor)+2;
+    first=blur_clamp_index(first,extent);
+    last=blur_clamp_index(last,extent);
+    *lo=first; *size=last-first+1;
+}
+
+static void blur_reduce_axis(int start,int count,int extent,int reduced,int *lo,int *size)
+{
+    if (extent==reduced) {
+        *lo=start; *size=count;
+        return;
     }
-    /* [1,3,3,1]/8 preserves source first moments on the 2x lattice;
-     * ceil extents add only clamped edge texels, never rescale it. */
+    /* Texel centers are 2*i+1; the two linear samples are offset by .75,
+     * so their combined support is [2*i-1,2*i+2], clamped at odd edges. */
+    int first=blur_clamp_index(2*start-1,extent);
+    int last=blur_clamp_index(2*(start+count-1)+2,extent);
+    *lo=first; *size=last-first+1;
+}
+
+static void blur_plan(blur_plan_t *plan,rmgui_rect_t src,rmgui_rect_t output,float sigma)
+{
+    plan->output=output;
+    if (sigma==0) {
+        plan->source=(rmgui_rect_t){src.x+output.x,src.y+output.y,output.w,output.h};
+        return;
+    }
+    unsigned factor=plan->factor=blur_factor(sigma),level=0;
+    int pad=plan->pad=(int)ceil(3.0*(double)sigma)+2*(int)factor;
+    int width=src.w+2*pad,height=src.h+2*pad;
+    plan->levels[0].width=width;
+    plan->levels[0].height=height;
+    /* Ceil extents add only clamped edge texels, never rescale the lattice. */
     for (unsigned reduced=1;reduced<factor;reduced*=2) {
-        int nw=width/2+width%2,nh=height/2+height%2;
-        rmgui__gpu_slot_id next;
-        result=blur_reduce(c,current,width,height,nw,nh,&next);
-        if (result!=RMGUI_NATIVE_OK) return result;
-        rmgui__native_effect_target_release(c,current);
-        current=next; width=nw; height=nh;
+        width=width/2+width%2; height=height/2+height%2;
+        ++level;
+        plan->levels[level].width=width;
+        plan->levels[level].height=height;
     }
+    plan->level_count=level;
     /* Reduction contributes (factor^2-1)/4 variance. Reconstruction on
      * even-factor pixel centers contributes (2*factor^2+1)/12. */
-    double resample_variance=factor>1 ? (5.0*factor*factor-2.0)/12.0 : 0.0;
-    float working_sigma=(float)(sqrt((double)sigma*sigma-resample_variance)/factor);
-    unsigned stages=rmgui__native_blur_stage_count(working_sigma);
-    if (stages>4) return RMGUI_NATIVE_INVALID;
+    double variance=factor>1 ? (5.0*factor*factor-2.0)/12.0 : 0.0;
+    float working=(float)(sqrt((double)sigma*sigma-variance)/factor);
+    unsigned stages=plan->stages=rmgui__native_blur_stage_count(working);
     float maximum=nextafterf(8.0f/3.0f,0.0f);
-    float residual=stages>1 ? (float)sqrt(fmax(0.0,(double)working_sigma*working_sigma-
-        (stages-1)*(double)maximum*maximum)) : working_sigma;
-    int radii[2]={(int)ceil(3.0*(double)residual),
-        stages>1 ? (int)ceil(3.0*(double)maximum) : 0};
-    rmgui_rect_t regions[8];
-    int64_t lo_x=0,lo_y=0,hi_x=width-1,hi_y=height-1;
-    if (pad>0) {
-        int64_t divisor=2*(int64_t)factor;
-        lo_x=(2*(int64_t)pad+1-factor)/divisor-1;
-        lo_y=lo_x;
-        hi_x=(2*((int64_t)pad+output_w-1)+1-factor)/divisor+2;
-        hi_y=(2*((int64_t)pad+output_h-1)+1-factor)/divisor+2;
-        lo_x=lo_x<0 ? 0 : lo_x;
-        lo_y=lo_y<0 ? 0 : lo_y;
-        hi_x=hi_x>=width ? width-1 : hi_x;
-        hi_y=hi_y>=height ? height-1 : hi_y;
-    }
+    plan->sigma[0]=stages>1 ? (float)sqrt(fmax(0.0,(double)working*working-
+        (stages-1)*(double)maximum*maximum)) : working;
+    plan->sigma[1]=maximum;
+    plan->radii[0]=(int)ceil(3.0*(double)plan->sigma[0]);
+    plan->radii[1]=(int)ceil(3.0*(double)maximum);
+
+    rmgui_rect_t roi,extent={0,0,width,height};
+    blur_reconstruct_axis(output.x,output.w,pad,factor,width,&roi.x,&roi.w);
+    blur_reconstruct_axis(output.y,output.h,pad,factor,height,&roi.y,&roi.h);
     for (int vertical=1;vertical>=0;--vertical) {
         for (unsigned stage=stages;stage-- >0;) {
-            regions[vertical*stages+stage]=(rmgui_rect_t){
-                (int)lo_x,(int)lo_y,(int)(hi_x-lo_x+1),(int)(hi_y-lo_y+1)};
-            if (vertical || stage) {
-                int dx=vertical ? 1 : radii[stage>0]+2;
-                int dy=vertical ? radii[stage>0]+2 : 1;
-                lo_x=lo_x<dx ? 0 : lo_x-dx;
-                lo_y=lo_y<dy ? 0 : lo_y-dy;
-                hi_x=hi_x+dx>=width ? width-1 : hi_x+dx;
-                hi_y=hi_y+dy>=height ? height-1 : hi_y+dy;
-            }
+            plan->gaussian[vertical*stages+stage]=roi;
+            /* Guard linear addressing around paired taps and texel centers. */
+            int radius=plan->radii[stage>0]+2;
+            int dx=vertical ? 1 : radius,dy=vertical ? radius : 1;
+            roi=rmgui_rect_intersect(extent,
+                (rmgui_rect_t){roi.x-dx,roi.y-dy,roi.w+2*dx,roi.h+2*dy});
         }
     }
-    float kernels[2][2][RMGUI_NATIVE_BLUR_ROWS][4]={{{{0}}}};
-    for (int vertical=0;stages && vertical<2;++vertical) {
-        for (int broad=0;broad<(stages>1 ? 2 : 1);++broad) {
-            blur_rect(kernels[vertical][broad][0],(rmgui_rect_t){0,0,width,height});
-            memcpy(kernels[vertical][broad][1],kernels[vertical][broad][0],
-                sizeof kernels[vertical][broad][0]);
-            if (!c->writer->counting)
-                blur_kernel(kernels[vertical][broad],broad ? maximum : residual,radii[broad],vertical);
-            else kernels[vertical][broad][2][0]=RMGUI_NATIVE_BLUR_GAUSSIAN;
-        }
+    plan->levels[level].roi=roi;
+    for (;level>0;--level) {
+        blur_level_t *prev=&plan->levels[level-1],*next=&plan->levels[level];
+        blur_reduce_axis(roi.x,roi.w,prev->width,next->width,&roi.x,&roi.w);
+        blur_reduce_axis(roi.y,roi.h,prev->height,next->height,&roi.y,&roi.h);
+        prev->roi=roi;
     }
-    for (int vertical=0;vertical<2;++vertical) {
-        for (unsigned stage=0;stage<stages;++stage) {
-            rmgui__gpu_slot_id next;
-            result=rmgui__native_effect_target(c,width,height,&next);
-            if (result!=RMGUI_NATIVE_OK) return result;
-            rmgui_rect_t region=regions[vertical*stages+stage];
-            result=blur_task_scissored(c,current,next,width,height,
-                vertical ? RMGUI_NATIVE_PASS_BLUR_V : RMGUI_NATIVE_PASS_BLUR_H,
-                kernels[vertical][stage>0],region);
-            if (result!=RMGUI_NATIVE_OK) return result;
-            rmgui__native_effect_target_release(c,current); current=next;
-            if (!c->writer->counting) {
-                c->native->pending_stats.blur_taps+=9;
-                c->native->pending_stats.blur_working_pixels+=(size_t)region.w*(size_t)region.h;
-            }
-        }
-    }
-    if (!pad && width==output_w && height==output_h) {
-        *output=current;
-        return RMGUI_NATIVE_OK;
-    }
-    result=rmgui__native_effect_target(c,output_w,output_h,output);
-    if (result!=RMGUI_NATIVE_OK) return result;
-    memset(rows,0,sizeof rows);
-    rows[0][0]=(float)pad/factor;
-    rows[0][1]=(float)pad/factor;
-    rows[0][2]=(float)output_w/factor;
-    rows[0][3]=(float)output_h/factor;
-    blur_rect(rows[1],(rmgui_rect_t){0,0,width,height}); rows[2][0]=BLUR_RESAMPLE;
-    result=blur_task(c,current,*output,output_w,output_h,RMGUI_NATIVE_PASS_COPY,rows);
-    if (result==RMGUI_NATIVE_OK) rmgui__native_effect_target_release(c,current);
-    return result;
+    int x=blur_clamp_index(roi.x-pad,src.w),y=blur_clamp_index(roi.y-pad,src.h);
+    plan->source=(rmgui_rect_t){src.x+x,src.y+y,
+        blur_clamp_index(roi.x+roi.w-1-pad,src.w)-x+1,
+        blur_clamp_index(roi.y+roi.h-1-pad,src.h)-y+1};
 }
 
 static rmgui_native_result_t blur_source_as(rmgui__native_context_t *c,
-    rmgui__gpu_slot_id source,rmgui_rect_t region,float sigma,int alpha,
+    rmgui__gpu_slot_id source,rmgui_rect_t region,const blur_plan_t *plan,float sigma,int alpha,
     rmgui__gpu_slot_id *output)
 {
-    if (!output || !blur_sigma(sigma) || !blur_precise(region)) return RMGUI_NATIVE_REFUSED;
+    rmgui_rect_t clamp=region;
     if (!c->writer->counting) {
         rmgui__gpu_store_view_t view;
         if (!rmgui__gpu_store_view(c->store,source,&view)) return RMGUI_NATIVE_INVALID;
-        if (view.representation==RMGUI_NATIVE_R8) return RMGUI_NATIVE_REFUSED;
-        if (region.x<0 || region.y<0 || (int64_t)region.x+region.w>view.width ||
+        if (view.representation==RMGUI_NATIVE_R8 || (int64_t)region.x+region.w>view.width ||
             (int64_t)region.y+region.h>view.height) return RMGUI_NATIVE_REFUSED;
+        if (sigma==0) clamp=(rmgui_rect_t){0,0,view.width,view.height};
     }
+    float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
+    rmgui_native_result_t result;
     if (sigma==0) {
-        rmgui_native_result_t result=rmgui__native_effect_target(c,region.w,region.h,output);
-        if (result==RMGUI_NATIVE_OK)
-            result=rmgui__native_blur_copy(c,source,region,*output,region.w,region.h,1);
+        result=rmgui__native_effect_target(c,region.w,region.h,output);
+        if (result!=RMGUI_NATIVE_OK) return result;
+        blur_rect(rows[0],region); blur_rect(rows[1],clamp);
+        rows[2][0]=RMGUI_NATIVE_BLUR_EXACT;
+        result=blur_task_scissored(c,source,*output,region.w,region.h,
+            RMGUI_NATIVE_PASS_COPY,rows,plan->output,plan->source);
         if (result==RMGUI_NATIVE_OK && !c->writer->counting && alpha>=0)
             c->store->representations[*output]=(rmgui_native_alpha_t)alpha;
         return result;
     }
-    int pad=(int)ceil(3.0*(double)sigma)+2*(int)blur_factor(sigma);
-    int64_t expanded_w=(int64_t)region.w+2*pad,expanded_h=(int64_t)region.h+2*pad;
-    if (expanded_w>INT_MAX || expanded_h>INT_MAX) return RMGUI_NATIVE_REFUSED;
-    int width=(int)expanded_w,height=(int)expanded_h;
+    const blur_level_t *level=plan->levels;
+    int pad=plan->pad;
     rmgui__gpu_slot_id current;
-    rmgui_native_result_t result=rmgui__native_effect_target(c,width,height,&current);
+    result=rmgui__native_effect_target(c,level->width,level->height,&current);
     if (result!=RMGUI_NATIVE_OK) return result;
-    float rows[RMGUI_NATIVE_BLUR_ROWS][4]={{0}};
-    blur_rect(rows[0],(rmgui_rect_t){region.x-pad,region.y-pad,width,height});
+    blur_rect(rows[0],(rmgui_rect_t){region.x-pad,region.y-pad,level->width,level->height});
     blur_rect(rows[1],region); rows[2][0]=RMGUI_NATIVE_BLUR_CONVERT;
     rows[2][1]=alpha<0 ? 0 : alpha==RMGUI_NATIVE_STRAIGHT_RGBA ? 1.0f : 2.0f;
-    result=blur_task(c,source,current,width,height,RMGUI_NATIVE_PASS_COPY,rows);
+    result=blur_task_scissored(c,source,current,level->width,level->height,
+        RMGUI_NATIVE_PASS_COPY,rows,level->roi,plan->source);
     if (result!=RMGUI_NATIVE_OK) return result;
-    return blur_chain(c,current,width,height,pad,region.w,region.h,sigma,output);
-}
+    if (!c->writer->counting) {
+        ++c->native->pending_stats.blur_chains;
+        c->native->pending_stats.dependency_pixels+=(size_t)level->roi.w*(size_t)level->roi.h;
+    }
+    rows[2][0]=RMGUI_NATIVE_BLUR_REDUCE;
+    for (unsigned i=0;i<plan->level_count;++i,++level) {
+        const blur_level_t *next=level+1;
+        rmgui__gpu_slot_id target;
+        result=rmgui__native_effect_target(c,next->width,next->height,&target);
+        if (result!=RMGUI_NATIVE_OK) return result;
+        blur_rect(rows[0],(rmgui_rect_t){0,0,
+            level->width!=next->width ? 2*next->width : level->width,
+            level->height!=next->height ? 2*next->height : level->height});
+        blur_rect(rows[1],(rmgui_rect_t){0,0,level->width,level->height});
+        result=blur_task_scissored(c,current,target,next->width,next->height,
+            RMGUI_NATIVE_PASS_DOWNSAMPLE,rows,next->roi,level->roi);
+        if (result!=RMGUI_NATIVE_OK) return result;
+        rmgui__native_effect_target_release(c,current); current=target;
+        if (!c->writer->counting) ++c->native->pending_stats.blur_levels;
+    }
 
-rmgui_native_result_t rmgui__native_blur_source(rmgui__native_context_t *c,
-    rmgui__gpu_slot_id source,rmgui_rect_t region,float sigma,rmgui__gpu_slot_id *output)
-{
-    return blur_source_as(c,source,region,sigma,-1,output);
+    int width=level->width,height=level->height;
+    float kernels[2][RMGUI_NATIVE_BLUR_ROWS][4]={{{0}}};
+    int taps[2]={0,0};
+    for (unsigned broad=0;broad<1u+(plan->stages>1);++broad) {
+        blur_rect(kernels[broad][0],(rmgui_rect_t){0,0,width,height});
+        memcpy(kernels[broad][1],kernels[broad][0],sizeof kernels[broad][0]);
+        if (!c->writer->counting)
+            taps[broad]=blur_kernel(kernels[broad],plan->sigma[broad],plan->radii[broad]);
+    }
+    rmgui_rect_t input=level->roi;
+    for (int vertical=0;vertical<2;++vertical) {
+        for (unsigned stage=0;stage<plan->stages;++stage) {
+            unsigned broad=stage>0;
+            float (*kernel)[4]=kernels[broad];
+            kernel[2][1]=vertical ? 0 : 1; kernel[2][2]=vertical ? 1 : 0;
+            rmgui__gpu_slot_id next;
+            result=rmgui__native_effect_target(c,width,height,&next);
+            if (result!=RMGUI_NATIVE_OK) return result;
+            rmgui_rect_t draw=plan->gaussian[vertical*plan->stages+stage];
+            result=blur_task_scissored(c,current,next,width,height,
+                vertical ? RMGUI_NATIVE_PASS_BLUR_V : RMGUI_NATIVE_PASS_BLUR_H,kernel,draw,input);
+            if (result!=RMGUI_NATIVE_OK) return result;
+            rmgui__native_effect_target_release(c,current); current=next;
+            input=draw;
+            if (!c->writer->counting) {
+                c->native->pending_stats.blur_taps+=taps[broad];
+                c->native->pending_stats.blur_working_pixels+=(size_t)draw.w*(size_t)draw.h;
+            }
+        }
+    }
+    result=rmgui__native_effect_target(c,region.w,region.h,output);
+    if (result!=RMGUI_NATIVE_OK) return result;
+    rows[0][0]=(float)pad/plan->factor;
+    rows[0][1]=(float)pad/plan->factor;
+    rows[0][2]=(float)region.w/plan->factor;
+    rows[0][3]=(float)region.h/plan->factor;
+    blur_rect(rows[1],(rmgui_rect_t){0,0,width,height}); rows[2][0]=BLUR_RESAMPLE;
+    result=blur_task_scissored(c,current,*output,region.w,region.h,
+        RMGUI_NATIVE_PASS_COPY,rows,plan->output,input);
+    if (result==RMGUI_NATIVE_OK) rmgui__native_effect_target_release(c,current);
+    return result;
 }
 
 rmgui_native_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *c,
@@ -427,14 +492,6 @@ static rmgui_native_result_t blur_surface(rmgui__native_context_t *c,
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_BLUR,.blend=blend,
         .source=source,.mask=mask,.target=c->target,.sampler=sampler,
         .mask_sampler=RMGUI_NATIVE_NEAREST,.alpha=RMGUI_NATIVE_PREMULTIPLIED_RGBA};
-    if (out) {
-        *out=*instance;
-        blur_rect(out->rect,dst); blur_rect(out->uv,src); blur_rect(out->clip,clip);
-        out->clip[2]+=out->clip[0]; out->clip[3]+=out->clip[1]; out->tint=blur_color(tint);
-        rmgui__gpu_store_view_t view;
-        if (!rmgui__gpu_store_view(c->store,source,&view)) return RMGUI_NATIVE_INVALID;
-        key.alpha=view.representation;
-    }
     if (instance->flags==RMGUI_NATIVE_SURFACE_DISTANCE_FRAME &&
         blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED && tint.r==0 && tint.g==0 && tint.b==0) {
         key=(rmgui__native_run_key_t){.program=RMGUI_NATIVE_PROGRAM_CHEAP,
@@ -443,9 +500,21 @@ static rmgui_native_result_t blur_surface(rmgui__native_context_t *c,
             .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
             .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
         if (out) {
-            out->flags=RMGUI_NATIVE_QUAD_FRAME_SHADOW;
-            out->uv[0]=instance->p1[0];
+            rmgui__native_quad_t *q=(void *)out;
+            blur_rect(q->rect,visible);
+            memcpy(q->clip,instance->p0,sizeof q->clip);
+            q->data[0]=instance->p1[0]; q->data[1]=(float)instance->resource;
+            q->tint=blur_color(tint); q->flags=RMGUI_NATIVE_QUAD_FRAME_SHADOW;
         }
+        return rmgui__native_batch_append(c,&key,first,1,1u<<4);
+    }
+    if (out) {
+        *out=*instance;
+        blur_rect(out->rect,dst); blur_rect(out->uv,src); blur_rect(out->clip,clip);
+        out->clip[2]+=out->clip[0]; out->clip[3]+=out->clip[1]; out->tint=blur_color(tint);
+        rmgui__gpu_store_view_t view;
+        if (!rmgui__gpu_store_view(c->store,source,&view)) return RMGUI_NATIVE_INVALID;
+        key.alpha=view.representation;
     }
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
 }
@@ -589,11 +658,15 @@ static rmgui_native_result_t blur_legacy(rmgui__native_context_t *c)
         RMGUI_NATIVE_LINEAR,&instance);
 }
 
-static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
+typedef struct {
+    rmgui_target_blit_args_t blit;
+    rmgui_target_blur_args_t args;
+    rmgui_rect_t visible;
+} blur_command_t;
+
+static rmgui_native_result_t blur_command_data(const rmgui__native_context_t *c,blur_command_t *data)
 {
     const rmgui_draw_command_t *cmd=c->command;
-    if (cmd->op==RMGUI_CMD_GLOW_ROUNDED || cmd->op==RMGUI_CMD_FRAME_SHADOW) return blur_legacy(c);
-    if (cmd->op!=RMGUI_CMD_IMAGE_BLUR && cmd->op!=RMGUI_CMD_BACKDROP_BLUR) return RMGUI_NATIVE_REFUSED;
     rmgui_target_blit_args_t a;
     rmgui_target_blur_args_t args;
     memcpy(&a,cmd->data,sizeof a);
@@ -603,9 +676,8 @@ static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
     if (cmd->rect.w<=0 || cmd->rect.h<=0 || a.tint.a==0 || args.mask.w<=0 || args.mask.h<=0)
         return RMGUI_NATIVE_OK;
     if (!blur_precise(cmd->rect) || !blur_precise(args.mask)) return RMGUI_NATIVE_REFUSED;
-    int backdrop=cmd->op==RMGUI_CMD_BACKDROP_BLUR;
     int width=c->width,height=c->height;
-    if (!backdrop) {
+    if (cmd->op==RMGUI_CMD_IMAGE_BLUR) {
         if (cmd->resource>=c->stream->resource_count) return RMGUI_NATIVE_INVALID;
         const rmgui_draw_resource_t *r=&c->stream->resources[cmd->resource];
         if (r->kind!=RMGUI_RESOURCE_PINNED_RGBA && r->kind!=RMGUI_RESOURCE_SNAPSHOT_RGBA &&
@@ -627,27 +699,60 @@ static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
         clip=rmgui_rect_intersect(clip,args.shape_rect);
     }
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,c->width,c->height});
-    if (rmgui_rect_intersect(cmd->rect,clip).w<=0 || rmgui_rect_intersect(cmd->rect,clip).h<=0)
-        return RMGUI_NATIVE_OK;
+    *data=(blur_command_t){a,args,rmgui_rect_intersect(cmd->rect,clip)};
+    return RMGUI_NATIVE_OK;
+}
+
+rmgui_native_result_t rmgui__native_blur_root_roi(const rmgui__native_context_t *c,rmgui_rect_t demand,
+    rmgui_rect_t *visible,rmgui_rect_t *source,int *has_instance)
+{
+    blur_command_t data={0};
+    rmgui_native_result_t result=blur_command_data(c,&data);
+    if (result!=RMGUI_NATIVE_OK) return result;
+    *has_instance=blur_nonempty(data.visible);
+    *visible=rmgui_rect_intersect(data.visible,demand);
+    *source=(rmgui_rect_t){0};
+    if (c->command->op==RMGUI_CMD_BACKDROP_BLUR && blur_nonempty(*visible)) {
+        blur_plan_t plan;
+        blur_plan(&plan,data.blit.src,blur_project(*visible,c->command->rect,data.blit.src),data.args.sigma);
+        *source=plan.source;
+    }
+    return RMGUI_NATIVE_OK;
+}
+
+static rmgui_native_result_t blur_command(rmgui__native_context_t *c)
+{
+    const rmgui_draw_command_t *cmd=c->command;
+    if (cmd->op==RMGUI_CMD_GLOW_ROUNDED || cmd->op==RMGUI_CMD_FRAME_SHADOW) return blur_legacy(c);
+    if (cmd->op!=RMGUI_CMD_IMAGE_BLUR && cmd->op!=RMGUI_CMD_BACKDROP_BLUR) return RMGUI_NATIVE_REFUSED;
+    blur_command_t data={0};
+    rmgui_native_result_t result=blur_command_data(c,&data);
+    if (result!=RMGUI_NATIVE_OK || !blur_nonempty(data.visible)) return result;
+    rmgui_rect_t visible=rmgui__native_effect_blur_clip(c,data.visible);
+    if (!blur_nonempty(visible)) return RMGUI_NATIVE_OK;
+
+    rmgui_target_blit_args_t a=data.blit;
+    rmgui_target_blur_args_t args=data.args;
+    blur_plan_t plan;
+    blur_plan(&plan,a.src,blur_project(visible,cmd->rect,a.src),args.sigma);
+    int backdrop=cmd->op==RMGUI_CMD_BACKDROP_BLUR;
     rmgui__gpu_slot_id source=RMGUI_GPU_SLOT_WHITE,output;
-    rmgui_rect_t region=a.src;
-    rmgui_native_result_t result;
     if (backdrop) {
-        result=rmgui__native_effect_read(c,a.src);
+        result=rmgui__native_effect_read(c,plan.source);
         if (result!=RMGUI_NATIVE_OK) return result;
         source=c->target;
     } else if (!c->writer->counting) source=c->resource_map[cmd->resource];
     int straight_child=!backdrop &&
         (c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM ||
          c->stream->resources[cmd->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA);
-    result=blur_source_as(c,source,region,args.sigma,
+    result=blur_source_as(c,source,a.src,&plan,args.sigma,
         backdrop || straight_child ? RMGUI_NATIVE_STRAIGHT_RGBA : -1,&output);
     if (result!=RMGUI_NATIVE_OK) return result;
     rmgui__gpu_slot_id mask=RMGUI_GPU_SLOT_WHITE;
     if (!c->writer->counting && args.shape_resource!=UINT32_MAX) mask=c->resource_map[args.shape_resource];
     rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_MASKED,.resource=(uint32_t)args.radius};
     blur_rect(instance.p0,args.mask); blur_rect(instance.p1,args.shape_rect);
-    return blur_surface(c,output,mask,(rmgui_rect_t){0,0,a.src.w,a.src.h},cmd->rect,clip,a.tint,
+    return blur_surface(c,output,mask,(rmgui_rect_t){0,0,a.src.w,a.src.h},cmd->rect,visible,a.tint,
         RMGUI_NATIVE_BLEND_PREMULTIPLIED,RMGUI_NATIVE_NEAREST,&instance);
 }
 
@@ -804,7 +909,7 @@ void rmgui__native_blur_program_draw_run(rmgui_native_t *g,const rmgui__native_p
     sg_apply_pipeline(multi ? b->multi_pipeline : b->surface_pipelines[pipeline]);
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
-        .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
+        .vertex_buffer_offsets[1]=run->instance_offset,
         .views={[0]=source.view,[1]=mask.view},
         .samplers={[0]=run->key.sampler==RMGUI_NATIVE_NEAREST ? b->nearest : b->linear,[1]=b->nearest}};
     if (!multi) {

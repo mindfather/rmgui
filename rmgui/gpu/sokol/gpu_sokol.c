@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifndef RMGUI_GPU_SHADER_HEADER
 #define RMGUI_GPU_SHADER_HEADER "gpu_sokol_glsl430_300es.h"
@@ -192,6 +193,35 @@ fail:
     return RMGUI_GPU_E_BACKEND;
 }
 
+enum { SURFACE_STRIPE_BYTES = 4096 };
+
+static void write_surface_stripes(sg_buffer staging, const uint8_t *src,
+                                  size_t source_pitch, size_t row_bytes,
+                                  size_t pitch, size_t height)
+{
+    uint8_t stripe[SURFACE_STRIPE_BYTES];
+    size_t stripe_rows = sizeof stripe / pitch;
+    if (stripe_rows > height) stripe_rows = height;
+    /* Initialize only the inter-row padding, once for all stripes. */
+    if (pitch != row_bytes)
+        for (size_t y = 0; y + 1 < stripe_rows; ++y)
+            memset(stripe + y * pitch + row_bytes, 0, pitch - row_bytes);
+    for (size_t row = 0; row < height; row += stripe_rows) {
+        size_t rows = height - row;
+        if (rows > stripe_rows) rows = stripe_rows;
+        const uint8_t *data = src + row * source_pitch;
+        if (rows > 1) {
+            for (size_t y = 0; y < rows; ++y)
+                memcpy(stripe + y * pitch, data + y * source_pitch, row_bytes);
+            data = stripe;
+        }
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data = {data, (rows - 1) * pitch + row_bytes},
+            .dst = {.buffer = staging, .offset = row * pitch}
+        });
+    }
+}
+
 rmgui_gpu_result_t rmgui_gpu_surface_write(rmgui_gpu_surface_t *s,
                                            const rmgui_fb_t *fb,
                                            rmgui_rect_t dirty)
@@ -209,17 +239,22 @@ rmgui_gpu_result_t rmgui_gpu_surface_write(rmgui_gpu_surface_t *s,
     uint32_t frame = sg_query_stats().prev_frame.frame_index;
     if (s->written && s->write_frame == frame) return RMGUI_GPU_E_STATE;
     size_t source_pitch = (size_t)s->width * 4;
+    size_t row_bytes = (size_t)dirty.w * 4;
     size_t pitch = row_pitch(dirty.w, s->owner->align_rows);
     const uint8_t *src = fb->pixels + (size_t)dirty.y * source_pitch + (size_t)dirty.x * 4;
-    if (pitch == source_pitch && dirty.w == s->width) {
+    if (dirty.h == 1 || (pitch == source_pitch && dirty.w == s->width)) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){
-            .src.data = {src, pitch * (size_t)dirty.h},
+            .src.data = {src, row_bytes * (size_t)dirty.h},
             .dst.buffer = s->staging
         });
+    } else if (pitch <= SURFACE_STRIPE_BYTES / 16) {
+        // A full stripe replaces at least 16 staging writes. Leave wide rows unpacked.
+        write_surface_stripes(s->staging, src, source_pitch, row_bytes, pitch,
+                              (size_t)dirty.h);
     } else {
         for (int y = 0; y < dirty.h; ++y) {
             sg_write_buffer_transient(&(sg_write_buffer_desc){
-                .src.data = {src + (size_t)y * source_pitch, (size_t)dirty.w * 4},
+                .src.data = {src + (size_t)y * source_pitch, row_bytes},
                 .dst = { .buffer = s->staging, .offset = (size_t)y * pitch }
             });
         }

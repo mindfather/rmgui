@@ -34,7 +34,8 @@ static struct {
     rmgui_native_stats_t receipt_stats;
     int receipt_count, receipt_dirty, receipt_control, animated;
     size_t receipt_cpu_surfaces;
-    int output_valid, refused;
+    int output_valid, preserve_canvas, refused;
+    size_t present_pixels;
     unsigned refused_opcode;
     size_t refused_command;
     size_t asymmetric_command;
@@ -82,8 +83,10 @@ static void logger(const char *tag, uint32_t level, uint32_t item,
 static void trace_image(const sg_image_desc *desc, sg_image image, void *user)
 {
     (void)user;
-    size_t channels = desc->pixel_format == SG_PIXELFORMAT_R8 ? 1u : 4u;
-    size_t bytes = (size_t)desc->width * (size_t)desc->height * channels;
+    size_t texel = desc->pixel_format == SG_PIXELFORMAT_R8 ? 1u :
+        desc->pixel_format == SG_PIXELFORMAT_RGBA16F ? 8u :
+        desc->pixel_format == SG_PIXELFORMAT_RGBA32F ? 16u : 4u;
+    size_t bytes = (size_t)desc->width * (size_t)desc->height * texel;
     for (size_t i = 0; i < 512; ++i) if (!host.image_allocations[i].id) {
         host.image_allocations[i].id = image.id; host.image_allocations[i].bytes = bytes;
         host.image_bytes += bytes;
@@ -176,10 +179,10 @@ static int create_presenter(void)
         .depth.pixel_format = SG_PIXELFORMAT_DEPTH, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8});
     return !host.failed;
 }
-static void present_output(int width, int height)
+static void present_output(int width, int height, rmgui_rect_t region)
 {
     sg_apply_viewport(0, 0, width, height, true);
-    sg_apply_scissor_rect(0, 0, width, height, true);
+    sg_apply_scissor_rect(region.x, region.y, region.w, region.h, true);
     sg_apply_pipeline(host.copy_pipeline);
     sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = host.triangle,
         .views[0] = host.output_texture, .samplers[0] = host.sampler});
@@ -441,6 +444,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
     host.context = emscripten_webgl_create_context("#rmgui-canvas", &attr);
     if (host.context <= 0 || emscripten_webgl_make_context_current(host.context) != EMSCRIPTEN_RESULT_SUCCESS)
         { (void)fail("WebGL2 context creation failed"); return -2; }
+    host.preserve_canvas = emscripten_webgl_get_context_attributes(host.context, &attr) ==
+        EMSCRIPTEN_RESULT_SUCCESS && attr.preserveDrawingBuffer;
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
         .depth_format = SG_PIXELFORMAT_DEPTH, .sample_count = 1}, .logger.func = logger,
         .image_pool_size = 512, .view_pool_size = 1024, .buffer_pool_size = 128,
@@ -505,8 +510,10 @@ static int receipt(const receipt_item_t *items, int count, rmgui_native_stats_t 
     }
     n = snprintf(host.info + used, sizeof host.info - (size_t)used,
         "]},\"blurChains\":%zu,\"blurLevels\":%zu,\"blurTaps\":%zu,\"blurWorkingPixels\":%zu,"
+        "\"damagePixels\":%zu,\"presentPixels\":%zu,"
         "\"reference\":{\"pixels\":%u,\"width\":%d,\"height\":%d},\"mesh\":{\"preparations\":%zu,\"draws\":%zu,\"conversionDraws\":%zu,\"geometryUploads\":%zu,\"retainedHits\":%zu,\"cpuRasterizations\":%zu,\"prepareMs\":%.6f,\"drawSubmitMs\":%.6f,\"gpuMs\":%.6f}}",
         stats.blur_chains, stats.blur_levels, stats.blur_taps, stats.blur_working_pixels,
+        stats.damage_pixels, host.present_pixels,
         (unsigned)(uintptr_t)(host.provenance ? host.provenance->reference : NULL), host.width, host.height,
         host.native_mesh_stats.preparations, host.native_mesh_stats.draws, host.native_mesh_stats.conversion_draws,
         host.native_mesh_stats.geometry_uploads, host.native_mesh_stats.retained_hits,
@@ -584,6 +591,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         x = y = 0; w = width; h = height;
     }
     host.pool_prepare_ms = emscripten_get_now() - pool_start;
+    const rmgui_rect_t full = {0, 0, width, height};
+    rmgui_rect_t present = full;
     if (w > 0 && h > 0) {
         host.frame_draws = 0;
         if (host.stream.status != RMGUI_TARGET_OK || host.stream.phase != 1) {
@@ -603,7 +612,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         }
         host.control_applied = 0; host.control_command = host.control_second = -1;
         controls(&host.stream, 0);
-        rmgui_rect_t damage = {x, y, w, h};
+        rmgui_rect_t damage = rmgui_rect_intersect((rmgui_rect_t){x, y, w, h}, full);
         rmgui_rect_t moved = host.native_mesh_stats.damage;
         if (moved.w > 0 && moved.h > 0) {
             int left = damage.x < moved.x ? damage.x : moved.x;
@@ -617,6 +626,9 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         int retained = damage.x != 0 || damage.y != 0 || damage.w != width || damage.h != height;
         if (retained) retain_surface(width, height);
         if (retained && !host.output_valid) { damage = (rmgui_rect_t){0, 0, width, height}; }
+        /* The viewport and texture coordinates always span the full sheet.
+         * Only reuse pixels outside the scissor on a preserved, valid canvas. */
+        if (retained && host.output_valid && host.preserve_canvas) present = damage;
         size_t external_count = 0;
         const rmgui_native_external_t *external = rmgui_showcase_native_mesh_external(host.native_mesh, &external_count);
         rmgui_native_result_t result = rmgui_native_prepare(host.native, &host.stream,
@@ -663,6 +675,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         rmgui_showcase_presenter_retained(retained);
         ++host.frames;
         if (retained) ++host.frame_draws;
+        host.present_pixels = retained ? (size_t)present.w * present.h : 0;
         rmgui_native_stats_t stats = rmgui_native_stats(host.native);
         host.glyph_upload_bytes = stats.glyph_upload_bytes; host.cpu_fallbacks = stats.cpu_fallbacks;
         for (int i = 0; i < count; ++i) {
@@ -677,9 +690,10 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     if (!host.output_valid) { sg_commit(); return animated ? 1 : 0; }
     sg_begin_pass(&(sg_pass){.swapchain = {.width = width, .height = height, .sample_count = 1,
         .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH, .gl.framebuffer = 0},
-        .action = {.colors[0].load_action = SG_LOADACTION_DONTCARE,
+        .action = {.colors[0] = {.load_action = present.w == width && present.h == height ?
+            SG_LOADACTION_DONTCARE : SG_LOADACTION_LOAD, .store_action = SG_STOREACTION_STORE},
             .depth.load_action = SG_LOADACTION_DONTCARE}});
-    present_output(width, height); sg_end_pass(); sg_commit();
+    present_output(width, height, present); sg_end_pass(); sg_commit();
     if (host.failed) return -1;
     return animated ? 1 : 0;
 }

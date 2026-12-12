@@ -27,14 +27,13 @@ typedef struct {
 typedef struct {
     sg_shader shader;
     sg_pipeline pipelines[3];
-    sg_buffer corners, parameter_staging, ramp_staging;
-    sg_image parameters, ramps;
-    sg_view parameter_view, ramp_view;
+    sg_buffer corners, ramp_staging;
+    sg_image ramps;
+    sg_view ramp_view;
     sg_sampler point, linear, atlas_sampler;
-    float (*parameter_data)[4];
     unsigned char *ramp_data, *ramp_upload;
     field_cache_t *cache;
-    size_t rows, parameter_rows, populated, next, parameter_count;
+    size_t rows, populated, next;
     sg_shader retained_shader;
     sg_pipeline retained_pipeline;
     sg_buffer retained_instances;
@@ -58,7 +57,8 @@ static int field_box(const rmgui__native_context_t *c, int64_t box[4])
     box[3]=field_min(field_min((int64_t)cmd->rect.y+cmd->rect.h,
         (int64_t)cmd->clip.y+cmd->clip.h),c->height);
     return cmd->rect.w>0 && cmd->rect.h>0 && cmd->clip.w>0 && cmd->clip.h>0 &&
-        box[2]>box[0] && box[3]>box[1];
+        box[2]>box[0] && box[3]>box[1] &&
+        !rmgui__native_outside(c,box[0],box[1],box[2],box[3]);
 }
 
 static void field_color(float *out,rmgui_color_t color,int opaque)
@@ -147,16 +147,17 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
         rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&v);
         if (result!=RMGUI_NATIVE_OK) return result;
         if (v) {
-            *v=(rmgui__native_instance_t){.flags=RMGUI_NATIVE_QUAD_VGRAD,
-                .resource=(uint32_t)count};
-            v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
-            v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
-            float *tuples[3]={v->p0,v->clip,v->uv};
+            rmgui__native_quad_t *q=(void *)v;
+            *q=(rmgui__native_quad_t){.flags=RMGUI_NATIVE_QUAD_VGRAD |
+                (uint32_t)count<<RMGUI_NATIVE_QUAD_EXTRA_SHIFT,
+                .rect={(float)box[0],(float)box[1],(float)(box[2]-box[0]),(float)(box[3]-box[1])}};
             for (int i=0;i<count;++i) {
                 rmgui_draw_vgrad_stop_t stop;
                 memcpy(&stop,c->stream->payload+array.offset+(size_t)i*sizeof stop,sizeof stop);
-                field_color(tuples[i],stop.color,1);
-                tuples[i][3]=(float)((int64_t)stop.row+cmd->rect.y-box[1]);
+                q->clip[i]=(float)((int64_t)stop.row+cmd->rect.y-box[1]);
+                float rgb=(float)(stop.color.r | stop.color.g<<8 | stop.color.b<<16);
+                if (i==0) q->clip[3]=rgb;
+                else q->data[i-1]=rgb;
             }
         }
         rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,
@@ -257,8 +258,9 @@ static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
     rmgui__native_writer_t *w=c->writer;
     if (kind==3 && blend==RMGUI_NATIVE_BLEND_OVER && w->run_count>w->run_boundary && first) {
         rmgui__native_run_t *last=&w->runs[w->run_count-1];
-        rmgui__native_instance_t *previous=&w->instances[first-1];
-        if (last->key.program==key.program && last->key.target==key.target &&
+        rmgui__native_instance_t *previous=last->key.program==key.program ?
+            rmgui__native_full(w,last)+last->count-1 : NULL;
+        if (previous && last->key.target==key.target &&
             last->key.blend==key.blend && last->first+last->count==first &&
             previous->flags%256==3 && previous->tint &&
             !rmgui__gpu_compare(c->store,previous->rect,v->rect,sizeof v->rect)) {
@@ -287,12 +289,10 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     if (!p) return RMGUI_NATIVE_BACKEND;
     g->family_state[FIELD_STATE]=p;
     p->rows=g->storage_layout.ramp_rows;
-    p->parameter_rows=g->storage_layout.parameter_rows;
     if (sg_query_limits().max_vertex_attrs<9) return RMGUI_NATIVE_BACKEND;
     p->cache=calloc(p->rows,sizeof *p->cache);
     p->ramp_data=calloc(1,g->storage_layout.ramp_bytes);
     p->ramp_upload=calloc(1,g->storage_layout.ramp_bytes);
-    p->parameter_data=calloc(1,g->storage_layout.parameter_bytes);
     p->retained_width=g->storage_layout.root_width;
     p->retained_height=g->storage_layout.root_height;
     p->retained_run=SIZE_MAX;
@@ -303,7 +303,7 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     p->retained_attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=p->retained_image});
     p->retained_instances=sg_make_buffer(&(sg_buffer_desc){.size=sizeof(rmgui__native_instance_t),
         .usage={.vertex_buffer=true,.write_transient=true}});
-    if (!p->cache || !p->ramp_data || !p->ramp_upload || !p->parameter_data) return RMGUI_NATIVE_BACKEND;
+    if (!p->cache || !p->ramp_data || !p->ramp_upload) return RMGUI_NATIVE_BACKEND;
     const sg_shader_desc *reflection=rmgui_native410_field_shader_desc(sg_query_backend());
     if (!reflection) return RMGUI_NATIVE_BACKEND;
     sg_shader_desc shader=*reflection;
@@ -320,16 +320,10 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     p->retained_shader=sg_make_shader(&retained);
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
-    p->parameter_staging=sg_make_buffer(&(sg_buffer_desc){
-        .size=g->storage_layout.parameter_bytes,
-        .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
     p->ramp_staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.ramp_bytes,
         .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
-    p->parameters=sg_make_image(&(sg_image_desc){.width=RMGUI_NATIVE_PARAMETER_WIDTH,.height=(int)p->parameter_rows,
-        .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     p->ramps=sg_make_image(&(sg_image_desc){.width=FIELD_WIDTH,.height=(int)p->rows,
         .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.copy_dst=true});
-    p->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=p->parameters});
     p->ramp_view=sg_make_view(&(sg_view_desc){.texture.image=p->ramps});
     p->point=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,
         .mag_filter=SG_FILTER_NEAREST,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -375,9 +369,7 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         return RMGUI_NATIVE_BACKEND;
     return sg_query_shader_state(p->shader)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID &&
-        sg_query_buffer_state(p->parameter_staging)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(p->ramp_staging)==SG_RESOURCESTATE_VALID &&
-        sg_query_view_state(p->parameter_view)==SG_RESOURCESTATE_VALID &&
         sg_query_view_state(p->ramp_view)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->point)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID &&
@@ -395,18 +387,15 @@ void rmgui__native_field_program_release(rmgui_native_t *g)
     if (p->retained_view.id) sg_destroy_view(p->retained_view);
     if (p->retained_attachment.id) sg_destroy_view(p->retained_attachment);
     if (p->retained_image.id) sg_destroy_image(p->retained_image);
-    if (p->parameter_view.id) sg_destroy_view(p->parameter_view);
     if (p->ramp_view.id) sg_destroy_view(p->ramp_view);
-    if (p->parameters.id) sg_destroy_image(p->parameters);
     if (p->ramps.id) sg_destroy_image(p->ramps);
     if (p->point.id) sg_destroy_sampler(p->point);
     if (p->linear.id) sg_destroy_sampler(p->linear);
     if (p->atlas_sampler.id) sg_destroy_sampler(p->atlas_sampler);
     if (p->corners.id) sg_destroy_buffer(p->corners);
-    if (p->parameter_staging.id) sg_destroy_buffer(p->parameter_staging);
     if (p->ramp_staging.id) sg_destroy_buffer(p->ramp_staging);
     if (p->shader.id) sg_destroy_shader(p->shader);
-    free(p->parameter_data); free(p->ramp_data); free(p->ramp_upload); free(p->cache); free(p);
+    free(p->ramp_data); free(p->ramp_upload); free(p->cache); free(p);
     g->family_state[FIELD_STATE]=NULL;
 }
 
@@ -423,27 +412,25 @@ static int field_retained_source(rmgui_native_t *g,rmgui__gpu_slot_id source,
     field_retained_key_t *key,unsigned index)
 {
     if (source==RMGUI_GPU_SLOT_WHITE) return 1;
-    for (size_t i=0;i<g->store->surface_first;++i) {
-        const rmgui__gpu_pool_slot_t *slot=&g->store->slots[i];
-        if (slot->claim!=source) continue;
-        rmgui__gpu_store_view_t view;
-        if (!rmgui__gpu_store_view(g->store,source,&view)) return 0;
-        key->source_hash[index]=slot->content.hash;
-        key->source_version[index]=slot->content_version;
-        uint32_t *extent=key->source_extent[index];
-        extent[0]=view.image.id; extent[1]=(uint32_t)view.width;
-        extent[2]=(uint32_t)view.height; extent[3]=(uint32_t)view.allocated_width;
-        extent[4]=(uint32_t)view.allocated_height; extent[5]=(uint32_t)view.v_up;
-        return 1;
-    }
-    return 0;
+    rmgui__gpu_store_view_t view;
+    if (source<2 || !rmgui__gpu_store_view(g->store,source,&view)) return 0;
+    size_t i=g->store->texture_slots[source];
+    if (i>=g->store->surface_first) return 0;
+    const rmgui__gpu_pool_slot_t *slot=&g->store->slots[i];
+    key->source_hash[index]=slot->content.hash;
+    key->source_version[index]=slot->content_version;
+    uint32_t *extent=key->source_extent[index];
+    extent[0]=view.image.id; extent[1]=(uint32_t)view.width;
+    extent[2]=(uint32_t)view.height; extent[3]=(uint32_t)view.allocated_width;
+    extent[4]=(uint32_t)view.allocated_height; extent[5]=(uint32_t)view.v_up;
+    return 1;
 }
 
 static int field_retained_key(rmgui_native_t *g,const rmgui__native_run_t *run,
     field_retained_key_t *key)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
-    const rmgui__native_instance_t *instance=&g->writer.instances[run->first];
+    const rmgui__native_instance_t *instance=rmgui__native_full(&g->writer,run);
     unsigned kind=instance->flags&255u;
     if (run->count!=1 || run->key.blend!=RMGUI_NATIVE_BLEND_OVER ||
         kind<3 || kind>7 || !instance->tint ||
@@ -480,7 +467,7 @@ static void field_retain(rmgui_native_t *g)
         const rmgui__native_run_t *run=&g->writer.runs[i];
         if (run->key.program!=RMGUI_NATIVE_PROGRAM_FIELD ||
             !field_retained_key(g,run,&key)) continue;
-        const float *rect=g->writer.instances[run->first].rect;
+        const float *rect=key.instance.rect;
         float candidate=rect[2]*rect[3];
         if (candidate>area) { area=candidate; selected=i; }
     }
@@ -494,7 +481,7 @@ static void field_retain(rmgui_native_t *g)
     }
     p->retained_run=selected;
     if (p->retained_valid) return;
-    rmgui__native_instance_t instance=g->writer.instances[run->first];
+    rmgui__native_instance_t instance=*rmgui__native_full(&g->writer,run);
     instance.rect[0]=instance.rect[1]=0;
     sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data={&instance,sizeof instance},.dst.buffer=p->retained_instances});
@@ -508,24 +495,6 @@ rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
     p->retained_run=SIZE_MAX;
-    int used=0;
-    for (size_t i=0;i<g->writer.run_count;++i)
-        if (g->writer.runs[i].key.program==RMGUI_NATIVE_PROGRAM_FIELD) used=1;
-    if (!used) return RMGUI_NATIVE_OK;
-    size_t parameter_bytes=g->writer.parameter_count*sizeof *g->writer.parameters;
-    size_t parameter_height=(g->writer.parameter_count+255)/256;
-    if (parameter_bytes && (p->parameter_count!=g->writer.parameter_count ||
-        rmgui__gpu_compare(g->store,p->parameter_data,g->writer.parameters,parameter_bytes))) {
-        memcpy(p->parameter_data,g->writer.parameters,parameter_bytes);
-        size_t bytes=parameter_height*256*sizeof *p->parameter_data;
-        sg_write_buffer_transient(&(sg_write_buffer_desc){
-            .src.data={p->parameter_data,bytes},.dst.buffer=p->parameter_staging});
-        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
-            .src={.buffer=p->parameter_staging,.bytes_per_row=4096,.bytes_per_slice=(int)bytes},
-            .dst.image=p->parameters,.size={.width=256,.height=(int)parameter_height,.num_slices=1}});
-        g->pending_stats.staging_upload_bytes+=bytes;
-        p->parameter_count=g->writer.parameter_count;
-    }
     size_t dirty=0;
     for (size_t i=0;i<p->populated;++i) if (p->cache[i].dirty)
         memcpy(p->ramp_upload+dirty++*FIELD_WIDTH*4,p->ramp_data+i*FIELD_WIDTH*4,FIELD_WIDTH*4);
@@ -548,7 +517,7 @@ rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
 }
 
 static void field_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
-    const rmgui__native_run_t *run,sg_buffer instances,size_t first)
+    const rmgui__native_run_t *run,sg_buffer instances,size_t offset)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
     float vertex[4]={(float)pass->width,(float)pass->height,
@@ -565,8 +534,8 @@ static void field_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_apply_bindings(&(sg_bindings){.vertex_buffers={p->corners,instances},
-        .vertex_buffer_offsets[1]=(int)(first*sizeof(rmgui__native_instance_t)),
-        .views={atlas.view,p->parameter_view,p->ramp_view,tile0.view,tile1.view},
+        .vertex_buffer_offsets[1]=(int)offset,
+        .views={atlas.view,g->parameter_view,p->ramp_view,tile0.view,tile1.view},
         .samplers={p->atlas_sampler,p->point,p->linear}});
     sg_draw(0,6,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;
@@ -578,7 +547,7 @@ void rmgui__native_field_program_draw(rmgui_native_t *g,
 {
     field_program_t *p=g->family_state[FIELD_STATE];
     if (p->retained_run!=(size_t)(run-g->writer.runs)) {
-        field_draw(g,pass,run,g->instance_buffer,run->first);
+        field_draw(g,pass,run,g->instance_buffer,(size_t)run->instance_offset);
         return;
     }
     float vertex[4]={(float)pass->width,(float)pass->height,
@@ -589,7 +558,7 @@ void rmgui__native_field_program_draw(rmgui_native_t *g,
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_apply_bindings(&(sg_bindings){.vertex_buffers={p->corners,g->instance_buffer},
-        .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
+        .vertex_buffer_offsets[1]=run->instance_offset,
         .views={p->retained_view},.samplers={p->point}});
     sg_draw(0,6,1);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;

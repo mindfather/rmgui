@@ -1,5 +1,5 @@
 #include "gpu_harness.c"
-#include "native_internal.h"
+#include "native_frame.h"
 #include "native_image.h"
 #include "../showcase/gpu/rmgui_showcase_gpu_pools.h"
 
@@ -609,7 +609,9 @@ static void plan_keys(rmgui_native_t *native)
         rmgui_native_prepare_desc_t desc={.width=W,.height=H};
         CHECK(rmgui_native_prepare(native,&native_record.stream,&desc)==RMGUI_NATIVE_OK);
         if (frame) CHECK(!native->plan_reused);
-        CHECK(native->writer.instances[0].rect[0]==native_record.commands[0].rect.x);
+        const rmgui__native_quad_t *q=rmgui__native_data(&native->writer,0);
+        CHECK(native->writer.runs[0].key.program==RMGUI_NATIVE_PROGRAM_CHEAP &&
+            q->rect[0]==native_record.commands[0].rect.x);
         begin_output();
         CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
         sg_end_pass(); sg_commit();
@@ -624,21 +626,29 @@ static void parameter_upload_keys(rmgui_native_t *native)
     native->plan_valid=0;
     native->writer.run_count=1;
     native->writer.instance_count=0;
+    native->writer.compact_count=0;
     memset(native->writer.parameters,0,2*sizeof *native->writer.parameters);
-    for (unsigned field=0;field<2;++field) for (unsigned frame=0;frame<6;++frame) {
-        native->writer.runs[0]=(rmgui__native_run_t){.key.program=field ?
-            RMGUI_NATIVE_PROGRAM_FIELD : RMGUI_NATIVE_PROGRAM_CHEAP};
+    for (unsigned frame=0;frame<6;++frame) {
+        native->writer.runs[0]=(rmgui__native_run_t){.key.program=frame==1 ?
+            RMGUI_NATIVE_PROGRAM_FIELD : RMGUI_NATIVE_PROGRAM_PAINT};
+        native->writer.runs[1]=(rmgui__native_run_t){.key.program=RMGUI_NATIVE_PROGRAM_FIELD};
+        native->writer.run_count=frame==2 ? 2 : 1;
         native->writer.parameter_count=frame<3 || frame==5 ? 1 : 2;
         native->writer.parameters[0][0]=frame<2 ? 13.0f : 29.0f;
         memset(&native->pending_stats,0,sizeof native->pending_stats);
         size_t compared=native->store->compared_bytes;
-        CHECK((field ? rmgui__native_field_program_upload(native) :
-            rmgui__native_paint_program_upload(native))==RMGUI_NATIVE_OK);
-        CHECK((native->pending_stats.staging_upload_bytes!=0)==(frame!=1 && frame!=4));
+        CHECK(rmgui__native_backend_upload(native)==RMGUI_NATIVE_OK);
+        CHECK(native->pending_stats.staging_upload_bytes==
+            (frame==1 || frame==4 ? 0 : native->writer.parameter_count*16));
         CHECK(native->store->compared_bytes-compared==
             (frame==1 || frame==2 ? 16u : frame==4 ? 32u : 0u));
         sg_commit();
     }
+    native->writer.runs[0].key.program=RMGUI_NATIVE_PROGRAM_BLUR;
+    native->writer.parameters[0][0]+=1.0f;
+    native->pending_stats.staging_upload_bytes=0;
+    CHECK(rmgui__native_backend_upload(native)==RMGUI_NATIVE_OK);
+    CHECK(!native->pending_stats.staging_upload_bytes);
     rmgui__gpu_store_cancel(native->store);
     result("native-paint-and-field-parameter-byte-and-length-keys",1);
 }
@@ -791,7 +801,8 @@ static void byte_stats_resources(const rmgui_native_desc_t *desc)
         pinned=2*(3*60+56+21);
 #endif
         CHECK(stats.hashed_bytes==2*(sizeof(rmgui_draw_command_t)+
-            6*sizeof(rmgui_draw_resource_t)+15)+2*15+6*12*sizeof(uint64_t)+pinned+failed_hashes);
+            6*sizeof(rmgui_draw_resource_t)+15)+(iteration ? 15u : 30u)+
+            6*12*sizeof(uint64_t)+pinned+failed_hashes);
         /* Cold equal-address pending source skips memcmp; warm shadow does not. */
         CHECK(stats.compared_bytes==(1+failed_headers)*sizeof(rmgui_draw_stream_t)+
             (iteration ? 3*60+56+21+sizeof(rmgui__native_plan_key_t) : 60));
@@ -980,27 +991,38 @@ static void storage_query_errors(const rmgui_native_desc_t *desc)
     CHECK(rmgui_native_storage_bytes(&invalid,16384,bytes)==RMGUI_NATIVE_ARGS);
     invalid=*desc; invalid.storage.image_pool_count=1; invalid.storage.image_pools=NULL;
     CHECK(rmgui_native_storage_bytes(&invalid,16384,bytes)==RMGUI_NATIVE_ARGS);
+    rmgui_native_profile_t invalid_profile={.retained_vertex_bytes=3};
+    CHECK(rmgui_native_storage_bytes_profile(desc,&invalid_profile,16384,bytes)==RMGUI_NATIVE_ARGS);
+    invalid_profile=(rmgui_native_profile_t){.retained_index_bytes=SIZE_MAX};
+    CHECK(rmgui_native_storage_bytes_profile(desc,&invalid_profile,16384,bytes)==RMGUI_NATIVE_ARGS);
     CHECK(!memcmp(bytes,saved,sizeof bytes));
 }
 static void storage_properties(const rmgui_native_desc_t *base)
 {
     const size_t budgets[]={1024,16384,132096};
-    for (unsigned c=0;c<9;++c) {
+    for (unsigned c=0;c<11;++c) {
         rmgui_native_desc_t desc=c<6 ? storage_scenario(budgets[c/2],c%2 ? 64 : 0) : *base;
         static const rmgui_native_pool_t empty={1,1,0},mask_tiers[]={{17,11,3},{23,7,1}};
         if (c==6) desc.parameters=257;
-        if (c>=7) {
+        if (c==7 || c==8) {
             desc.storage.image_pools=&empty; desc.storage.image_pool_count=1;
             desc.storage.mask_pools=mask_tiers; desc.storage.mask_pool_count=2;
             desc.storage.gradient_ramp_rows=c==7 ? 1 : SIZE_MAX;
         }
         size_t bytes[RMGUI_NATIVE_MEMORY_CLASSES];
         CHECK(rmgui_native_storage_bytes(&desc,(size_t)sg_query_limits().max_image_size_2d,bytes)==RMGUI_NATIVE_OK);
+        rmgui_native_profile_t profile={.nearest_only=c==9,.retained_vertex_bytes=c==10 ? 48u : 0u};
+        if (c>=9) {
+            size_t full=storage_sum(bytes);
+            CHECK(rmgui_native_storage_bytes_profile(&desc,&profile,
+                (size_t)sg_query_limits().max_image_size_2d,bytes)==RMGUI_NATIVE_OK);
+            CHECK(storage_sum(bytes)<full);
+        }
         sg_trace_hooks saved=sg_install_trace_hooks(&(sg_trace_hooks){
             .make_buffer=storage_trace_buffer,.make_image=storage_trace_image});
         storage_texture_bytes=storage_buffer_bytes=0;
         rmgui_native_t *native=NULL;
-        CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+        CHECK(rmgui_native_create_profile(&native,&desc,c>=9 ? &profile : NULL)==RMGUI_NATIVE_OK);
         (void)sg_install_trace_hooks(&saved);
         CHECK(storage_sum(bytes)==storage_texture_bytes+storage_buffer_bytes);
         rmgui_target_t target=reset(&native_record,W,H);
@@ -1015,6 +1037,9 @@ static void storage_properties(const rmgui_native_desc_t *base)
         guard(0);
         sg_end_pass(); sg_commit();
         rmgui_native_stats_t stats=rmgui_native_stats(native);
+        rmgui_native_high_water_t peak=rmgui_native_high_water(native);
+        CHECK(peak.instances==1 && peak.runs==1 && peak.passes==1);
+        CHECK(peak.retained_vertex_bytes==48 && peak.retained_index_bytes==0);
         CHECK(storage_sum(stats.gpu_bytes)==storage_sum(bytes));
         CHECK(!memcmp(stats.gpu_bytes,bytes,sizeof bytes));
         CHECK(!memcmp(stats.peak_gpu_bytes,bytes,sizeof bytes));
@@ -1030,6 +1055,57 @@ static void storage_properties(const rmgui_native_desc_t *base)
     }
     result("native-storage-pure-query-handle-tally-and-consumed-class-property",1);
 }
+static void storage_nearest_profile(void)
+{
+    rmgui_native_desc_t desc=storage_scenario(1024,64);
+    rmgui_native_profile_t profile={.nearest_only=1};
+    size_t full[RMGUI_NATIVE_MEMORY_CLASSES],lean[RMGUI_NATIVE_MEMORY_CLASSES];
+    CHECK(rmgui_native_storage_bytes(&desc,16384,full)==RMGUI_NATIVE_OK);
+    CHECK(rmgui_native_storage_bytes_profile(&desc,&profile,16384,lean)==RMGUI_NATIVE_OK);
+    CHECK(full[1]-lean[1]==8*256*256*8);
+    CHECK(full[7]-lean[7]==8*256*256*8+1024*96+4096);
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create_profile(&native,&desc,&profile)==RMGUI_NATIVE_OK);
+    uint8_t pixel[]={31,63,127,255};
+    rmgui_fb_t source={1,1,pixel};
+    rmgui_rect_t damage={2,3,1,1};
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H,.damage=&damage,.transparent_initial=1};
+    for (int i=0;i<4;++i) {
+        rmgui_target_t target=reset(&native_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){10,10,10,10},color);
+        rmgui_fb_blit_to(&target,&source,2,3);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+        if (!i) {
+            rmgui_native_cancel(native);
+            CHECK(!rmgui_native_high_water(native).instances);
+        } else {
+            sg_begin_pass(&(sg_pass){.attachments.colors[0]=output_attachment,
+                .action.colors[0].load_action=SG_LOADACTION_CLEAR});
+            CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+            uint8_t result[4];
+            glReadPixels(2,H-4,1,1,GL_RGBA,GL_UNSIGNED_BYTE,result);
+            CHECK(!memcmp(result,pixel,4));
+            sg_end_pass();
+            CHECK(rmgui_native_stats(native).instance_upload_bytes==48);
+            rmgui_native_high_water_t peak=rmgui_native_high_water(native);
+            CHECK(peak.instances==2 && peak.resources==1 && peak.image_resources==1);
+            CHECK(peak.parameters==3 && peak.retained_vertex_bytes==48);
+        }
+        sg_commit();
+    }
+    rmgui_target_t target=reset(&native_record,W,H);
+    rmgui_fb_blit_filtered_to(&target,&source,(rmgui_rect_t){0,0,1,1},
+        (rmgui_rect_t){9,9,5,5},(rmgui_rect_t){0,0,W,H});
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    size_t copies=traced_upload_copies;
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_BLIT_FILTERED && copies==traced_upload_copies);
+    CHECK(rmgui_native_high_water(native).instances==2);
+    rmgui_native_release(native);
+    result("native-storage-nearest-only-no-retention-and-damage-high-water",1);
+}
+
 static void storage_ramp_bound(const rmgui_native_desc_t *base)
 {
     rmgui_native_desc_t desc=*base;
@@ -1119,6 +1195,7 @@ int main(void)
     byte_stats_resources(&desc);
     byte_stats_external(&desc);
     storage_properties(&desc);
+    storage_nearest_profile();
     storage_ramp_bound(&desc);
     storage_showcase_ramps();
     rmgui_native_release(NULL);

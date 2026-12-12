@@ -22,6 +22,16 @@ _Static_assert(_Alignof(rmgui__native_instance_t) == _Alignof(float), "native in
 _Static_assert(offsetof(rmgui__native_instance_t, p0) == 56, "native p0 offset");
 _Static_assert(offsetof(rmgui__native_instance_t, resource) == 88, "native resource offset");
 
+/* CHEAP and PAINT share one stride. Device coordinates keep full precision;
+ * PAINT image texels occupy the same eight bytes as CHEAP's two floats. */
+typedef struct {
+    float rect[4], clip[4];
+    union { float data[2]; uint32_t texels[2]; };
+    uint32_t tint, flags;
+} rmgui__native_quad_t;
+_Static_assert(sizeof(rmgui__native_quad_t)*2==sizeof(rmgui__native_instance_t),
+    "compact quad is half a general instance");
+
 typedef enum {
     RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_PROGRAM_PAINT,
     RMGUI_NATIVE_PROGRAM_POLYGON, RMGUI_NATIVE_PROGRAM_BLUR,
@@ -29,6 +39,10 @@ typedef enum {
     RMGUI_NATIVE_PROGRAM_GEOMETRY, RMGUI_NATIVE_PROGRAM_EFFECTS,
     RMGUI_NATIVE_PROGRAM_COUNT
 } rmgui__native_program_t;
+static inline int rmgui__native_compact(rmgui__native_program_t program)
+{
+    return program==RMGUI_NATIVE_PROGRAM_CHEAP || program==RMGUI_NATIVE_PROGRAM_PAINT;
+}
 typedef enum {
     RMGUI_NATIVE_BLEND_REPLACE, RMGUI_NATIVE_BLEND_OVER,
     RMGUI_NATIVE_BLEND_ADD, RMGUI_NATIVE_BLEND_PREMULTIPLIED,
@@ -55,13 +69,14 @@ typedef struct {
 } rmgui__native_run_key_t;
 /* A layer-composite run may sample up to RMGUI_NATIVE_SURFACE_SOURCES distinct
  * surfaces and a paint run up to RMGUI_NATIVE_PAINT_SOURCES images (each
- * filtered source needs two texture units): sources[0] is key.source and each
- * instance's `resource` field selects its source. source_count is 0 for
+ * filtered source needs two texture units): sources[0] is key.source. The
+ * source index lives in resource for surfaces or flags for paint. source_count is 0 for
  * every other run. */
 enum { RMGUI_NATIVE_SURFACE_SOURCES = 8, RMGUI_NATIVE_PAINT_SOURCES = 4 };
 typedef struct {
     rmgui__native_run_key_t key;
     size_t first, count, first_index, index_count;
+    int instance_offset;
     uint32_t class_mask;
     uint32_t source_count;
     rmgui__gpu_slot_id sources[RMGUI_NATIVE_SURFACE_SOURCES];
@@ -94,10 +109,10 @@ typedef struct {
     uint32_t scope;
     int width, height, load;
 } rmgui__native_pass_t;
-/* Bounded writer is object-owned. Preflight uses count-only reservations;
- * encode resets counts and writes exactly the declared prefix. Reservation
- * failure changes no count and returns STORAGE_EXHAUSTED. Returned pointers
- * live until cancel/consume, cannot be retained by a family beyond that frame. */
+/* Reserve for the worst case (all general records). `first` and capacity
+ * count logical instances. Runs bind byte offsets in one packed prefix.
+ * Reservations may expand when appended to an adjacent, richer run, so
+ * encoders finish writing before append and never retain the pointer. */
 typedef struct {
     rmgui__native_instance_t *instances;
     rmgui__native_vertex_t *vertices;
@@ -107,12 +122,36 @@ typedef struct {
     rmgui__native_pass_t *passes;
     rmgui__native_dependency_t *dependencies;
     size_t instance_count, vertex_count, index_count, parameter_count;
+    size_t compact_count;
     size_t run_count, pass_count, dependency_count;
     size_t instance_capacity, vertex_capacity, index_capacity, parameter_capacity;
     size_t run_capacity, pass_capacity, dependency_capacity;
     size_t run_boundary;
     int counting;
 } rmgui__native_writer_t;
+
+static inline size_t rmgui__native_instance_bytes(const rmgui__native_writer_t *w)
+{
+    return w->instance_count*sizeof(rmgui__native_instance_t)-
+        w->compact_count*sizeof(rmgui__native_quad_t);
+}
+
+/* For the next reservation, before its compact records have been counted. */
+static inline int rmgui__native_offset(const rmgui__native_writer_t *w,size_t first)
+{
+    return (int)(first*sizeof(rmgui__native_instance_t)-w->compact_count*sizeof(rmgui__native_quad_t));
+}
+
+static inline void *rmgui__native_data(const rmgui__native_writer_t *w,int offset)
+{
+    return (unsigned char *)w->instances+offset;
+}
+
+static inline rmgui__native_instance_t *rmgui__native_full(const rmgui__native_writer_t *w,
+    const rmgui__native_run_t *run)
+{
+    return rmgui__native_data(w,run->instance_offset);
+}
 /* One command context. resource_map[command resource] is a frame-local store
  * slot, except glyph entries which are placement indices for glyph_rect().
  * SUBSTREAM maps to the isolated surface reserved for that resource. */
@@ -127,7 +166,18 @@ typedef struct {
     uint32_t scope, epoch;
     rmgui__gpu_slot_id target;
     int width, height;
+    /* Only during encoding of a partial root. Includes ordered read support. */
+    const rmgui_rect_t *region;
 } rmgui__native_context_t;
+
+static inline int rmgui__native_outside(const rmgui__native_context_t *c,
+    double left, double top, double right, double bottom)
+{
+    const rmgui_rect_t *r=c->region;
+    return r && (!r->w || !r->h || right<=r->x || bottom<=r->y ||
+        left>=r->x+r->w || top>=r->y+r->h);
+}
+
 typedef rmgui_native_result_t (*rmgui__native_command_fn)(rmgui__native_context_t *);
 typedef struct {
     const char *name;
@@ -199,6 +249,7 @@ typedef struct {
     size_t ramp_rows, ramp_bytes, parameter_rows, parameter_bytes;
     size_t image_staging_bytes;
     size_t instance_bytes, vertex_bytes, index_bytes, parameter_buffer_bytes;
+    rmgui_native_profile_t profile;
     int root_width, root_height;
 } rmgui__native_storage_layout_t;
 
@@ -217,15 +268,17 @@ struct rmgui_native {
     rmgui_draw_stream_t *stream;
     rmgui_rect_t damage;
     rmgui_native_stats_t stats, pending_stats;
+    rmgui_native_high_water_t high_water, demand;
     rmgui_native_status_t status;
     rmgui__native_stream_guard_t *stream_guards;
     size_t stream_guard_count;
     rmgui__native_plan_key_t plan_key;
     rmgui__native_writer_t plan_writer;
     rmgui_native_stats_t plan_stats;
-    int plan_valid, plan_reused, plan_instances_valid;
+    int plan_valid, plan_reused, plan_instances_valid, plan_polygons_valid;
     sg_buffer instance_buffer, instance_transient, instance_retained;
-    sg_buffer vertex_buffer, index_buffer, parameter_buffer;
+    sg_buffer vertex_buffer, index_buffer, index_retained, parameter_buffer;
+    sg_view parameter_view;
     uint32_t bound_frame;
     int ready, bound_once;
     void *backend_state;

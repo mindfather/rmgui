@@ -294,7 +294,13 @@ static void image_multiple_filtered(rmgui_native_t *native)
         CHECK(stats.instances==2 && stats.runs==1);
         CHECK(native->writer.parameter_count==6);
         if (frame) CHECK(stats.image_upload_bytes==0);
-        else CHECK(stats.image_upload_bytes>0);
+        else {
+            /* Two logical RGBA8 sources and their guarded half-float copies,
+             * never the entire backing slots. */
+            size_t straight=sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row ?
+                (18*18+13*9)*4 : (18+9)*256;
+            CHECK(stats.image_upload_bytes==straight+(19+10)*256);
+        }
         native_image candidate={image_pixels,64,56,64*4};
         for (size_t i=0;i<2;++i) {
             rmgui_rect_t dst=destinations[i];

@@ -36,9 +36,13 @@ Exact GPU replay refuses these new opcodes before uploads/draws.
 
 ## `rmgui_blur_scratch_size`
 
-Required CPU work bytes for a nonempty width*height ROI: sigma=0 needs 4*N;
-otherwise N*(4+4*sizeof(double)) + sizeof(double)*(ceil(3*sigma)+1). SIZE_MAX
-means invalid dimensions, sigma/support overflow or size overflow. No alignment required.
+Required CPU work bytes for a nonempty width*height ROI. With sigma=0 the
+requirement is 4 bytes per source pixel. With positive sigma, the bound
+includes that same output staging space, a rolling intermediate of up to
+32 columns by min(height, 2*support+1) rows of four doubles, kernel weights,
+and an optional lookup table. Use the query for the exact capacity.
+SIZE_MAX means invalid dimensions, sigma/support overflow or size overflow.
+No alignment required.
 Scratch must be disjoint from destination/source pixels and headers, shape
 bytes/header, descriptor and target. No allocation or retained scratch.
 

@@ -48,6 +48,11 @@ static rmgui_native_result_t instance(rmgui__native_context_t *c,
     if (!color.a || box[2]<=box[0] || box[3]<=box[1] ||
         lesser(box[2],value->clip[2])<=greater(box[0],value->clip[0]) ||
         lesser(box[3],value->clip[3])<=greater(box[1],value->clip[1])) return RMGUI_NATIVE_OK;
+    if (rmgui__native_outside(c,greater(box[0],value->clip[0]),greater(box[1],value->clip[1]),
+            lesser(box[2],value->clip[2]),lesser(box[3],value->clip[3]))) {
+        ++c->native->pending_stats.culled_commands;
+        return RMGUI_NATIVE_OK;
+    }
     for (unsigned i=0;i<4;++i)
         if (fabs(box[i])>8388608.0) return RMGUI_NATIVE_REFUSED;
     size_t first=c->writer->instance_count;
@@ -97,6 +102,21 @@ static rmgui_native_result_t polygon(rmgui__native_context_t *c)
     const rmgui_draw_point_t *p=(const void *)(c->stream->payload+a.offset);
     size_t end=(size_t)a.count,n=0;
     if (end<3 || !a.color.a) return RMGUI_NATIVE_OK;
+    if (c->region) {
+        /* The fringe miter is capped at four pixels. Preflight has already
+         * validated convexity; reject before repeating the angle walk. */
+        rmgui_rect_t r=rmgui_rect_intersect(*c->region,c->command->clip);
+        unsigned outside=15;
+        for (size_t i=0;outside && r.w>0 && r.h>0 && i<end;++i) {
+            double x=q8(p[i].x_q16),y=q8(p[i].y_q16);
+            outside&=(x+4<=r.x) | ((y+4<=r.y)<<1) |
+                ((x-4>=r.x+r.w)<<2) | ((y-4>=r.y+r.h)<<3);
+        }
+        if (outside) {
+            ++c->native->pending_stats.culled_commands;
+            return RMGUI_NATIVE_OK;
+        }
+    }
     while (end>1 && same_point(p,0,end-1)) --end;
     double area=0,turn=0;
     int orientation=0;
@@ -389,8 +409,15 @@ void rmgui__native_geometry_program_draw(rmgui_native_t *g,const rmgui__native_r
     sg_apply_uniforms(0,&(sg_range){target,sizeof target});
     sg_bindings bindings={0};
     if (mesh) {
-        bindings.vertex_buffers[0]=g->vertex_buffer; bindings.index_buffer=g->index_buffer;
-        sg_apply_uniforms(1,&(sg_range){g->writer.instances[run->first].clip,4*sizeof(float)});
+        if (g->plan_polygons_valid) {
+            bindings.vertex_buffers[0]=g->instance_retained;
+            bindings.vertex_buffer_offsets[0]=(int)rmgui__native_instance_bytes(&g->writer);
+            bindings.index_buffer=g->index_retained;
+        } else {
+            bindings.vertex_buffers[0]=g->vertex_buffer;
+            bindings.index_buffer=g->index_buffer;
+        }
+        sg_apply_uniforms(1,&(sg_range){rmgui__native_full(&g->writer,run)->clip,4*sizeof(float)});
     } else {
         rmgui__gpu_store_view_t atlas;
         if (!rmgui__gpu_store_view(g->store,RMGUI_GPU_SLOT_GLYPH,&atlas)) return;
@@ -398,7 +425,7 @@ void rmgui__native_geometry_program_draw(rmgui_native_t *g,const rmgui__native_r
         sg_apply_uniforms(1,&(sg_range){extent,sizeof extent});
         bindings.views[0]=atlas.view; bindings.samplers[0]=p->atlas_sampler;
         bindings.vertex_buffers[0]=p->corners; bindings.vertex_buffers[1]=g->instance_buffer;
-        bindings.vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t));
+        bindings.vertex_buffer_offsets[1]=run->instance_offset;
     }
     sg_apply_bindings(&bindings);
     sg_draw(mesh ? (int)run->first_index : 0,mesh ? (int)run->index_count : 6,mesh ? 1 : (int)run->count);

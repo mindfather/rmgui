@@ -84,7 +84,8 @@ static void field_render(rmgui_native_t *native)
     CHECK((field_last_passes==1 || (field_allow_retained_pass && field_last_passes==2)) &&
         field_pipeline_creates==pipelines);
     CHECK(stats.draws-before.draws==traced_draws-before_draws);
-    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 :
+        rmgui__native_instance_bytes(&native->writer)));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     for (int y=0;y<height;++y)
         memcpy(field_pixels+row*(size_t)y,field_readback+row*(size_t)(height-1-y),row);

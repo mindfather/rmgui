@@ -11,6 +11,7 @@
 
 #include "draw_math.h"
 #include "mask.h"
+#include "mask_sampler.h"
 
 /* Index scale of the radial field: 4096 = squared distance radius^2. */
 #define RADIAL_STEPS 4096
@@ -815,13 +816,18 @@ void rmgui__backdrop_tile_shaped_clipped(rmgui_fb_t *fb, rmgui_rect_t rect,
         !clip_to_fb(fb, rmgui_rect_intersect(rect, clip), &x0, &x1, &y0, &y1))
         return;
     int first = (int)floor_mod((int64_t)x0 - rect.x + offset_x, tile->width);
+    mask_axis_t first_mask_col = mask_axis_start(shape->width, rect.w, (int64_t)x0 - rect.x);
+    mask_axis_t mask_rows = mask_axis_start(shape->height, rect.h, (int64_t)y0 - rect.y);
     for (int y = y0; y < y1; ++y) {
         int64_t ty = floor_mod((int64_t)y - rect.y + offset_y, tile->height);
         const uint8_t *src = row_at(tile, (int)ty);
         uint8_t *dst = row_at(fb, y) + (size_t)x0 * RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *mask_row = shape->coverage +
+            (size_t)mask_axis_next(&mask_rows) * (size_t)shape->width;
+        mask_axis_t mask_cols = first_mask_col;
         int tx = first;
         for (int x = x0; x < x1; ++x, dst += RMGUI_FB_BYTES_PER_PIXEL) {
-            unsigned coverage = rmgui_mask_sample(shape, rect, x, y);
+            unsigned coverage = mask_row[mask_axis_next(&mask_cols)];
             uint32_t s = pixel_load(src + (size_t)tx * RMGUI_FB_BYTES_PER_PIXEL);
             if (++tx == tile->width)
                 tx = 0;

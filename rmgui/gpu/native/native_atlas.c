@@ -38,7 +38,8 @@ struct rmgui__gpu_atlas {
     atlas_shelf_t *shelves;
     size_t glyphs, table_mask, free_count, shelf_count, shelf_capacity;
     uint32_t oldest, newest;
-    int width, height, valid, changed;
+    size_t touched;
+    int width, height, valid;
 };
 
 struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_native_storage_desc_t *d)
@@ -350,7 +351,6 @@ static void rebuild(const rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a)
     }
     for (size_t i = 0; i < a->shelf_count; ++i) shelf_refresh(a, &a->shelves[i]);
     a->valid = 1;
-    a->changed = 0;
 }
 
 static struct rmgui__gpu_atlas *index_of(const rmgui__gpu_store_t *g)
@@ -360,29 +360,52 @@ static struct rmgui__gpu_atlas *index_of(const rmgui__gpu_store_t *g)
     return a;
 }
 
+/* Rebuild scratch is idle while the index is valid. Use its slot column
+ * as the transaction journal. A pin lasts until commit/restore, even if an
+ * evicted slot is put on the free list and reassigned in this transaction. */
+static void journal(rmgui__gpu_glyph_t *e, struct rmgui__gpu_atlas *a, uint32_t slot)
+{
+    if (e->pinned) return;
+    a->order[a->touched++].slot = slot;
+    e->pinned = 1;
+}
+
 void rmgui__gpu_atlas_restore(rmgui__gpu_store_t *g)
 {
-    if (g->glyphs && g->resident_glyphs)
-        memcpy(g->glyphs, g->resident_glyphs, g->desc.glyphs * sizeof *g->glyphs);
     struct rmgui__gpu_atlas *a = g->atlas_index;
-    if (a && a->changed) a->valid = a->changed = 0;
+    if (!a || !a->touched) return;
+    while (a->touched) {
+        uint32_t slot = a->order[--a->touched].slot;
+        g->glyphs[slot] = g->resident_glyphs[slot];
+    }
+    a->valid = 0;
 }
 
 void rmgui__gpu_atlas_commit(rmgui__gpu_store_t *g)
 {
-    g->atlas_index->changed = 0;
+    struct rmgui__gpu_atlas *a = g->atlas_index;
+    while (a->touched) {
+        uint32_t slot = a->order[--a->touched].slot;
+        rmgui__gpu_glyph_t *e = &g->glyphs[slot];
+        e->pinned = 0;
+        if (e->occupied == 1) {
+            /* A hit advances only the recency generation. */
+            g->resident_glyphs[slot].age = e->age;
+        } else {
+            if (e->occupied == 2) e->occupied = 1;
+            g->resident_glyphs[slot] = *e;
+        }
+    }
 }
 
 static void touch(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     rmgui__gpu_glyph_t *e = &g->glyphs[slot];
-    if (!e->pinned) {
-        e->pinned = 1;
-        recency_unlink(a, slot);
-        recency_append(a, slot);
-    }
+    if (e->pinned) return;
+    journal(e, a, slot);
+    recency_unlink(a, slot);
+    recency_append(a, slot);
     e->age = g->atlas_age + 1;
-    a->changed = 1;
 }
 
 static void evict(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
@@ -390,9 +413,9 @@ static void evict(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t sl
     table_remove(g, a, slot);
     recency_unlink(a, slot);
     shelf_release(a, slot);
+    journal(&g->glyphs[slot], a, slot);
     g->glyphs[slot].occupied = 0;
     a->free_slots[a->free_count++] = slot;
-    a->changed = 1;
 }
 
 static uint64_t coverage_hash(rmgui__gpu_store_t *g,
@@ -401,24 +424,18 @@ static uint64_t coverage_hash(rmgui__gpu_store_t *g,
     return rmgui__gpu_hash(g,s->payload + r->offset,r->bytes);
 }
 
-static void pin_stream(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a,
-    const rmgui_draw_stream_t *s, unsigned depth)
+void rmgui__gpu_store_pin(rmgui__gpu_store_t *g, const rmgui_draw_stream_t *s,
+    rmgui__gpu_slot_id *map)
 {
-    if (depth == 32) return;
     for (size_t i = 0; i < s->resource_count; ++i) {
         const rmgui_draw_resource_t *r = &s->resources[i];
-        if (r->kind == RMGUI_RESOURCE_SUBSTREAM && r->borrowed)
-            pin_stream(g, a, r->borrowed, depth + 1);
         if (r->kind != RMGUI_RESOURCE_GLYPH || !r->bytes) continue;
+        struct rmgui__gpu_atlas *a = index_of(g);
         uint32_t slot = lookup(g, a, r, coverage_hash(g, s, r));
-        if (slot != NONE) touch(g, a, slot);
+        if (slot == NONE) continue;
+        touch(g, a, slot);
+        map[i] = 0x80000000u | slot;
     }
-}
-
-void rmgui__gpu_store_pin(rmgui__gpu_store_t *g, const rmgui_draw_stream_t *s)
-{
-    if (!g || !s) return;
-    pin_stream(g, index_of(g), s, 0);
 }
 
 /* Plans validated, tightly packed glyph coverage in working metadata and staging.
@@ -450,7 +467,6 @@ rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
         evict(g, a, a->oldest);
     }
     slot = a->free_slots[--a->free_count];
-    a->changed = 1;
     int width = r->width + 2, height = r->height + 2;
     while (!allocate(a, slot, width, height)) {
         if (a->oldest == NONE || g->glyphs[a->oldest].pinned) {
@@ -470,6 +486,7 @@ rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
     for (int row = 0; row < r->height; ++row)
         memcpy(g->upload + upload->offset + (size_t)(row + 1) * upload->pitch + 1,
             s->payload + r->offset + (size_t)row * (size_t)r->width, (size_t)r->width);
+    journal(&g->glyphs[slot], a, slot);
     g->glyphs[slot] = (rmgui__gpu_glyph_t){
         .identity = r->identity, .hash = hash, .age = g->atlas_age + 1,
         .glyph = r->glyph, .size = r->pixel_size,

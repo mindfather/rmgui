@@ -150,6 +150,8 @@ static const struct {
 #define FRAME_TOTAL 100
 static char FLAME_TEXT[FRAMES_N][24];
 static rmgui_chart_frame_t FRAMES[FRAMES_N];
+static const rmgui_chart_flame_view_t FLAME_VIEW = {FRAMES, FRAMES_N, FRAME_TOTAL};
+static const rmgui_chart_flame_view_t FLAME_ROOT = {FRAMES, 1, FRAME_TOTAL};
 
 /* The bars: six stacked groups of two series, and the cap. */
 static const int32_t BAR_VALUES[12] = {5, 3, 8, 2, 4, 6, 9, 1, 6, 4, 3, 7};
@@ -183,6 +185,8 @@ static struct {
     uint32_t hit_t;
     int32_t hit_v;
     int flame; /* the flame frame under the pointer, or -1 */
+    rmgui_chart_flame_layout_t flame_layout;
+    rmgui_chart_flame_cell_t flame_cells[FRAMES_N];
     /* The live series and the candle walk run only while the Run toggle
      * is on, so the page rests (wake 0) like every other page at boot. */
     rmgui_button_t run_button;
@@ -279,66 +283,24 @@ static void candle_view(rmgui_chart_view_t *view)
     view->t1 = view->t0 + CANDLE_VISIBLE * CANDLE_MS;
 }
 
-/* The deepest valid fixture depth, for the row split. */
-static int fixture_rows(void)
+/* Paint, hover and hotspots share one layout until the chart is resized. */
+static int fixture_layout(rmgui_rect_t rect)
 {
-    int rows = 0;
-    size_t i;
-    for (i = 0; i < FRAMES_N; ++i) {
-        int d = 0;
-        int32_t p = FRAMES[i].parent;
-        while (p >= 0) {
-            p = FRAMES[p].parent;
-            d++;
-        }
-        if (d > rows)
-            rows = d;
-    }
-    return rows;
+    if (rect.w == ct.flame_layout.width && rect.h == ct.flame_layout.height &&
+        ct.flame_layout.count != 0)
+        return 0;
+    return SHOW(rmgui_chart_flame_layout_prepare)(&ct.flame_layout, &FLAME_VIEW,
+        rect.w, rect.h, ct.flame_cells, FRAMES_N);
 }
 
-/* The cell of fixture frame `i` over `rect` by the painted layout's rule:
- * the ancestor chain root first, each link narrowing the span by the
- * frame's sibling offset and clamped value against its parent's span; row
- * d of the rect split into (deepest depth + 1) rows. 0, or -1 when the
- * frame is dropped by the layout. */
+/* Translate a prepared fixture cell to sheet coordinates. */
 static int fixture_cell(size_t i, rmgui_rect_t rect, rmgui_rect_t *out)
 {
-    size_t path[4];
-    int depth = 0;
-    int rows = fixture_rows();
-    int64_t x0 = rect.x, x1 = rect.x + rect.w, pval = FRAME_TOTAL;
-    int k;
-    path[depth++] = i;
-    while (FRAMES[path[depth - 1]].parent >= 0) {
-        if (depth >= 4)
-            return -1;
-        path[depth] = (size_t)FRAMES[path[depth - 1]].parent;
-        depth++;
-    }
-    for (k = depth - 1; k >= 0; --k) {
-        size_t f = path[k];
-        int32_t parent = FRAMES[f].parent;
-        int64_t off = 0, hi, nx0, nx1;
-        size_t j;
-        if (FRAMES[f].value <= 0 || pval <= 0)
-            return -1;
-        for (j = 0; j < f; ++j)
-            if (FRAMES[j].parent == parent)
-                off += FRAMES[j].value > 0 ? FRAMES[j].value : 0;
-        if (off > pval)
-            off = pval;
-        hi = off + FRAMES[f].value > pval ? pval : off + FRAMES[f].value;
-        nx0 = x0 + off * (x1 - x0) / pval;
-        nx1 = x0 + hi * (x1 - x0) / pval;
-        x0 = nx0;
-        x1 = nx1;
-        pval = FRAMES[f].value;
-    }
-    out->x = (int)x0;
-    out->w = (int)(x1 - x0);
-    out->y = (int)(rect.y + (int64_t)(depth - 1) * rect.h / (rows + 1));
-    out->h = (int)(rect.h / (rows + 1));
+    if (fixture_layout(rect) != 0)
+        return -1;
+    *out = ct.flame_cells[i].rect;
+    out->x += rect.x;
+    out->y += rect.y;
     return 0;
 }
 
@@ -709,31 +671,37 @@ static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_s
 static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    static const rmgui_chart_flame_view_t flame = {FRAMES, FRAMES_N, FRAME_TOTAL};
 
-    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (fixture_layout(node->rect) != 0 ||
+        resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     rmgui_ui_t ui = chart_ui(target, node->clip);
     if ((prepare || target->kind == RMGUI_TARGET_CPU) &&
-        SHOW(rmgui_chart_flame_prepare)(&ui, &flame) != 0)
+        SHOW(rmgui_chart_flame_prepare)(&ui, &FLAME_VIEW) != 0)
         return;
     if (!prepare) {
-        int rows = fixture_rows();
-        /* The root uses the theme's first series colour. The descendants
-         * use custom shades of it, painted through the same flame layout. */
-        for (int depth = 0; depth <= rows; ++depth) {
-            rmgui_rect_t band = node->rect;
-            band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
-            band.h = node->rect.y +
-                     (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
-            rmgui_rect_t clip = rmgui_rect_intersect(band, node->clip);
-            if (depth == 0) {
-                ui.clip = show_scope_clip(target, clip);
-                chart_draw_result(target, SHOW(rmgui_chart_flame_draw)(&ui, &flame,
-                                  show_local_rect(target, node->rect)));
+        rmgui_rect_t local = show_local_rect(target, node->rect);
+        /* The root demonstrates direct draw; the custom shades below it
+         * reuse the prepared layout with a different clip and style. */
+        rmgui_rect_t root = ct.flame_cells[0].rect;
+        root.x += node->rect.x;
+        root.y += node->rect.y;
+        ui.clip = show_scope_clip(target, rmgui_rect_intersect(root, node->clip));
+        (void)SHOW(rmgui_chart_flame_paint);
+        exhibit("rmgui_chart_flame_paint_to");
+        chart_draw_result(target, SHOW(rmgui_chart_flame_draw)(&ui, &FLAME_ROOT,
+                          show_local_rect(target, root)));
+        int last_depth = 0;
+        for (size_t i = 1; i < FRAMES_N; ++i) {
+            int depth = ct.flame_cells[i].depth;
+            if (depth <= last_depth)
                 continue;
-            }
+            last_depth = depth;
+            rmgui_rect_t band = node->rect;
+            band.y += ct.flame_cells[i].rect.y;
+            band.h = ct.flame_cells[i].rect.h;
+            rmgui_rect_t clip = show_scope_clip(target, rmgui_rect_intersect(band, node->clip));
             rmgui_color_t original = rs.series[depth % 6];
             rmgui_color_t c = rs.series[0];
             for (int step = 0; step < depth * FLAME_DEPTH_STEP; ++step) {
@@ -743,9 +711,13 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
             }
             c.a = 255;
             rs.series[depth % 6] = c;
-            ((void)SHOW(rmgui_chart_flame_paint), showcase_rmgui_chart_flame_paint)(
-                target, prepare, node->rect, clip, &rs, &g.font, rs.font_px,
-                FRAMES, FRAMES_N, FRAME_TOTAL);
+            exhibit("rmgui_chart_flame_paint_prepared_to");
+            if (target->kind == RMGUI_TARGET_CPU)
+                SHOW(rmgui_chart_flame_paint_prepared)(target->destination.cpu, local.x, local.y,
+                    clip, &rs, &g.font, rs.font_px, &ct.flame_layout);
+            else
+                rmgui_chart_flame_paint_prepared_to(target, local.x, local.y, clip, &rs,
+                    &g.font, rs.font_px, &ct.flame_layout);
             rs.series[depth % 6] = original;
         }
     }
@@ -993,12 +965,19 @@ static void flame_note(int x, int y)
 {
     size_t idx;
     rmgui_rect_t flame = cell_rect(CELL_FLAME);
-    if (SHOW(rmgui_chart_flame_hit)(&flame, FRAMES, FRAMES_N,
-                                    FRAME_TOTAL, x, y, &idx) != 0) {
+    if (fixture_layout(flame) != 0) {
         ct.flame = -1;
         return;
     }
-    ct.flame = (int)idx;
+    int row = y - flame.y;
+    if (row < ct.flame_cells[0].rect.h) {
+        flame.h = ct.flame_cells[0].rect.h;
+        ct.flame = SHOW(rmgui_chart_flame_hit)(&flame, FRAMES, FLAME_ROOT.count,
+            FRAME_TOTAL, x, y, &idx) == 0 ? (int)idx : -1;
+        return;
+    }
+    int hit = SHOW(rmgui_chart_flame_hit_prepared)(&ct.flame_layout, x - flame.x, row, &idx);
+    ct.flame = hit == 0 ? (int)idx : -1;
 }
 
 static int event_charts(size_t index, int cell, const rmgui_input_t *in)

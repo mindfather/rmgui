@@ -5,9 +5,9 @@ layout(binding=3) uniform sampler parameter_sampler;
 in vec2 corner;
 in vec4 instance_rect;
 in vec4 instance_clip;
-in vec4 instance_uv;
+in uvec2 instance_data;
 in vec4 instance_tint;
-in vec4 instance_p0;
+in uint instance_flags;
 out vec2 device_position;
 flat out vec4 shape;
 flat out vec4 source_rect;
@@ -22,9 +22,11 @@ flat out vec4 options;
 flat out vec4 shade_low;
 flat out vec4 shade_middle;
 flat out vec4 shade_high;
-vec4 parameter(float row) {
-    float index=instance_p0.x+row;
+vec4 parameter_at(float index) {
     return texelFetch(sampler2D(paint_parameters,parameter_sampler),ivec2(mod(index,target.w),floor(index/target.w)),0);
+}
+vec4 parameter(float row) {
+    return parameter_at(float(instance_flags&0x0fffffffu)+row);
 }
 @end
 
@@ -32,14 +34,18 @@ vec4 parameter(float row) {
     vec2 lo=max(instance_rect.xy,instance_clip.xy);
     vec2 hi=min(instance_rect.xy+instance_rect.zw,instance_clip.zw);
     vec2 p=mix(lo,max(lo,hi),corner);
-    device_position=p; shape=instance_rect; source_rect=instance_uv;
+    device_position=p; shape=instance_rect;
     tint=instance_tint;
-    control=vec4(instance_p0.xy,0.0,0.0);
+    vec2 data=uintBitsToFloat(instance_data);
+    source_rect=vec4(data,shape.zw);
+    control=vec4(-float((instance_flags&255u)+1u),data.x,0.0,0.0);
     rounded=vec4(0.0); mask_rect=vec4(0.0);
     borders=vec4(0.0); destination_borders=vec4(0.0);
     tile=vec4(0.0); options=vec4(0.0);
     shade_low=vec4(0.0); shade_middle=vec4(0.0); shade_high=vec4(0.0);
-    if (instance_p0.x>=0.0) {
+    if ((instance_flags&0x80000000u)!=0u) {
+        source_rect=(instance_flags&0x10000000u)!=0u ? parameter_at(float(instance_data.x)) :
+            vec4(instance_data&65535u,instance_data>>16u);
         control=parameter(0.0);
         if (control.y>0.0) rounded=parameter(1.0);
         if (control.z>0.0) mask_rect=parameter(2.0);
@@ -63,11 +69,10 @@ void main() {
 
 @vs native_image_multi_vs
 @include_block native_image_vs_inputs
-in uint instance_resource;
 flat out uint source_slot;
 void main() {
 @include_block native_image_vs_body
-    source_slot=instance_resource;
+    source_slot=(instance_flags>>29u)&3u;
 }
 @end
 

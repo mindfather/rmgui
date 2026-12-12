@@ -846,6 +846,16 @@ static void ordering_case(void)
     result("ordering-counterfactual", cpu_paint(&t, instance, &camera, &style));
     feature_compare(&t, "reject-reversed-transparent-order", correct, t.cpu.pixels);
     free(correct);
+    /* Match the depths exactly: blue was collected second and must still
+     * blend over red when the sort keys tie. */
+    instance->world[1][14] = 0.2f;
+    instance->world[0][14] = 0;
+    target_begin(&t);
+    rmgui_gpu_mesh_begin(gpu, &(rmgui_gpu_frame_t){64,64});
+    code("ordering-tied-depth-gpu", draw(gpu, instance, &t, &camera, &style), RMGUI_GPU_OK);
+    rmgui_gpu_mesh_end(gpu); target_finish(&t);
+    const unsigned char *center = t.gpu + (32 * 64 + 32) * 4;
+    result("ordering-tied-depth-stays-in-model-order", center[2] > center[0] && center[0] > 0);
     projection_cases(gpu, instance);
 done:
     target_destroy(&t); rmgui_gpu_mesh_destroy(gpu);
@@ -1407,6 +1417,18 @@ static void raster_contract_cases(raster_asset_t *a, const rmgui_mesh_camera_t *
     code("raster-refuse-supersample-over-desc", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 64, 64, clip, camera, &samples, &rendered), RMGUI_GPU_E_ARGS);
     code("raster-refuse-camera", rmgui_gpu_mesh_raster_prepare(a->raster, a->instance, 64, 64, clip, &bad_camera, &style, &rendered), RMGUI_GPU_E_ARGS);
     code("raster-refuse-null", rmgui_gpu_mesh_raster_prepare(a->raster, NULL, 64, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    rmgui_mesh_large_instance_t different_model = *a->instance;
+    different_model.model = NULL;
+    code("raster-refuse-model-at-retained-size", rmgui_gpu_mesh_raster_prepare(a->raster,
+        &different_model, 64, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    float saved = a->instance->world[0][0];
+    a->instance->world[0][0] = NAN;
+    code("raster-refuse-invalid-dirty-pose", rmgui_gpu_mesh_raster_prepare(a->raster,
+        a->instance, 64, 64, clip, camera, &style, &rendered), RMGUI_GPU_E_ARGS);
+    a->instance->world[0][0] = saved;
+    code("raster-previous-pose-still-retained", rmgui_gpu_mesh_raster_prepare(a->raster,
+        a->instance, 64, 64, clip, camera, &style, &rendered), RMGUI_GPU_OK);
+    result("raster-restored-pose-not-redrawn", rendered == 0);
     code("raster-tile-after-refusals", rmgui_gpu_mesh_raster_tile(a->raster, &tile), RMGUI_GPU_OK);
     raster_readback(&tile, after);
     result("raster-refusals-preserve-previous-tile", !memcmp(before, after, sizeof before));

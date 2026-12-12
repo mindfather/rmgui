@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "draw_math.h"
+#include "mask_sampler.h"
 
 static int allocated(const rmgui_mask_t *mask)
 {
@@ -177,11 +178,16 @@ void rmgui_mask_fill(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
         !clip_span(top, bottom_rect < bottom_clip ? bottom_rect : bottom_clip, fb->height, &r0,
                    &r1))
         return;
+    mask_axis_t first_mask_col = mask_axis_start(shape->width, rect.w, (int64_t)c0 - rect.x);
+    mask_axis_t mask_rows = mask_axis_start(shape->height, rect.h, (int64_t)r0 - rect.y);
     for (int y = r0; y < r1; ++y) {
+        const uint8_t *mask_row = shape->coverage +
+            (size_t)mask_axis_next(&mask_rows) * (size_t)shape->width;
+        mask_axis_t mask_cols = first_mask_col;
         uint8_t *px = fb->pixels +
                       ((size_t)y * (size_t)fb->width + (size_t)c0) * RMGUI_FB_BYTES_PER_PIXEL;
         for (int x = c0; x < c1; ++x, px += RMGUI_FB_BYTES_PER_PIXEL) {
-            unsigned alpha = divide_255((unsigned)color.a * rmgui_mask_sample(shape, rect, x, y));
+            unsigned alpha = divide_255((unsigned)color.a * mask_row[mask_axis_next(&mask_cols)]);
             if (alpha != 0)
                 blend_over(px, color.r, color.g, color.b, (uint8_t)alpha);
         }

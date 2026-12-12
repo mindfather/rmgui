@@ -12,6 +12,7 @@
 #include "rmgui/rmgui.h"
 #include "rmgui/pattern.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -471,6 +472,76 @@ static void check_nearest_stretch(void)
     rmgui_fb_free(&tile);
 }
 
+static int contains(rmgui_rect_t rect, int x, int y)
+{
+    int64_t dx = (int64_t)x - rect.x, dy = (int64_t)y - rect.y;
+    return dx >= 0 && dx < rect.w && dy >= 0 && dy < rect.h;
+}
+
+/* Compare each pixel to the floor rule at the original origin. Splitting
+ * the clip leaves holes, and the widest span crosses the blit's column
+ * window. The huge rect crosses a mask boundary inside the small fb. */
+static void check_clipped_sampling(void)
+{
+    enum { W = 97, H = 11, MW = 7, MH = 9 };
+    static const struct {
+        rmgui_rect_t rect, spans[2];
+    } cases[] = {
+        {{-11, -2, 111, 7}, {{2, 0, 17, H}, {27, 1, 69, H}}},
+        {{-1, -2, 6, 7}, {{0, 1, 5, 2}, {1, 4, 3, 1}}},
+        {{-(INT_MAX / MW) * 3, -(INT_MAX / MH) * 4, INT_MAX, INT_MAX},
+         {{0, 0, 23, H}, {41, 0, W - 41, H}}},
+        {{3, 2, INT_MAX, INT_MAX}, {{0, 0, W, H}, {INT_MAX, 2, INT_MAX, H}}},
+        {{INT_MIN, INT_MIN, INT_MAX, INT_MAX}, {{0, 0, W, H}, {1, 2, 3, 4}}},
+    };
+    static const char *const names[] = {"blit", "fill", "tile"};
+    const rmgui_color_t white = {255, 255, 255, 255};
+    rmgui_mask_t mask = mask_make(MW, MH, 0);
+    rmgui_fb_t fb = fb_make(W, H), ink = fb_make(1, 1);
+    fb_flat(&ink, white);
+    for (int i = 0; i < MW * MH; ++i)
+        mask.coverage[i] = (uint8_t)(i % 6 == 0 ? 0 : 3 + i * 4);
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        rmgui_rect_t rect = cases[i].rect;
+        const rmgui_rect_t *spans = cases[i].spans;
+        for (int painter = 0; painter < 3; ++painter) {
+            fb_flat(&fb, (rmgui_color_t){0, 0, 0, 0});
+            if (painter == 2) {
+                rmgui_backdrop_tile_shaped(&fb, rect, &ink, INT_MAX, INT_MIN, &mask,
+                                           RMGUI_DRAW_MODE_OVER);
+            } else {
+                for (int s = 0; s < 2; ++s)
+                    if (painter == 0)
+                        rmgui_fb_blit_shaped(&fb, &ink, (rmgui_rect_t){0, 0, 1, 1},
+                                             rect, spans[s], &mask, white);
+                    else
+                        rmgui_mask_fill(&fb, rect, spans[s], &mask, white);
+            }
+            int ok = 1;
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    uint8_t a = 0;
+                    if (contains(rect, x, y) &&
+                        (painter == 2 || contains(spans[0], x, y) || contains(spans[1], x, y))) {
+                        int64_t mx = ((int64_t)x - rect.x) * MW / rect.w;
+                        int64_t my = ((int64_t)y - rect.y) * MH / rect.h;
+                        a = mask.coverage[my * MW + mx];
+                    }
+                    const uint8_t want[] = {a, a, a, a};
+                    ok &= memcmp(fb_px(&fb, x, y), want, BPP) == 0;
+                }
+            }
+            char detail[32];
+            snprintf(detail, sizeof detail, "%s, case %zu", names[painter], i);
+            expect(ok, "clipped mask positions follow the exact floor ratio", detail);
+        }
+    }
+    rmgui_fb_free(&ink);
+    rmgui_fb_free(&fb);
+    rmgui_mask_free(&mask);
+}
+
 /* ------------------------------------------------------------ clipping */
 
 /* A rect hanging off the fb paints the same bytes as the same call on a
@@ -770,6 +841,7 @@ int main(int argc, char **argv)
     check_ramp_blit();
     check_ramp_tile();
     check_nearest_stretch();
+    check_clipped_sampling();
     check_fb_edge();
     check_clip();
     check_refusals();

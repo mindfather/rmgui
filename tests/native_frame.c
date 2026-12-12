@@ -84,7 +84,13 @@ static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
     CHECK(nf_pipeline_creates==pipelines);
     CHECK(nf_buffer_writes-writes==(stats.instance_upload_bytes ? 1u : 0u));
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
+    size_t expected_bytes=0;
+    for (size_t i=0;i<native->writer.run_count;++i) {
+        const rmgui__native_run_t *run=&native->writer.runs[i];
+        CHECK(run->instance_offset==(int)expected_bytes);
+        expected_bytes+=run->count*(rmgui__native_compact(run->key.program) ? 48 : 96);
+    }
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : expected_bytes));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(stats.scissor_changes==(stats.instances ? 1u : 0u));
     for (int y=0;y<height;++y)
@@ -446,12 +452,13 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
     CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
     nf_render_tiles(native);
     CHECK(rmgui_native_stats(native).runs==1);
+    CHECK(rmgui_native_stats(native).instance_upload_bytes==native->writer.instance_count*48);
     nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
     native_report report;
     CHECK(nf_compare(nf_pixels,NULL,&report));
-    rmgui__native_instance_t instances[2]={
-        {.rect={0,0,512,512},.clip={0,0,512,512}},
-        {.rect={0,0,2,2},.clip={0,0,512,512}}};
+    rmgui__native_instance_t instances[2]={0};
+    rmgui__native_quad_t large={.rect={0,0,512,512},.clip={0,0,512,512}};
+    memcpy(instances,&large,sizeof large);
     rmgui__native_run_t runs[2];
     rmgui__native_writer_t writer={.instances=instances,.instance_count=2,.runs=runs,.run_capacity=2};
     rmgui__native_context_t context={.native=native,.writer=&writer};
@@ -459,23 +466,27 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
     CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_NATIVE_OK);
     key.program=RMGUI_NATIVE_PROGRAM_PAINT;
     CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_NATIVE_OK);
-    CHECK(writer.run_count==2 && instances[0].p0[0]==0);
+    CHECK(writer.run_count==2 && runs[1].instance_offset==48);
     const rmgui__native_program_t carriers[]={RMGUI_NATIVE_PROGRAM_FIELD,RMGUI_NATIVE_PROGRAM_GEOMETRY};
     for (size_t carrier=0;carrier<sizeof carriers/sizeof carriers[0];++carrier) {
-        rmgui__native_instance_t cheap[3]={
-            {.rect={0,0,2,3},.clip={0,0,64,64},.flags=3},
-            {.rect={4,0,2,3},.clip={0,0,64,64}},
-            {.rect={8,0,2,3},.clip={0,0,64,64},.flags=2}};
+        rmgui__native_instance_t cheap[3]={0};
+        rmgui__native_quad_t glyph={.rect={0,0,2,3},.clip={0,0,64,64},.flags=3};
+        rmgui__native_quad_t rounded={.rect={8,0,2,3},.clip={0,0,64,64},.flags=2};
+        rmgui__native_instance_t rich={.rect={4,0,2,3},.clip={0,0,64,64}};
+        memcpy(cheap,&glyph,sizeof glyph);
+        memcpy((unsigned char *)cheap+sizeof glyph,&rich,sizeof rich);
         writer=(rmgui__native_writer_t){.instances=cheap,.instance_count=3,.runs=runs,.run_capacity=2};
         context.writer=&writer;
         key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
         CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_NATIVE_OK);
         key.program=carriers[carrier];
         CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_NATIVE_OK);
+        memcpy(&cheap[2],&rounded,sizeof rounded);
         key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
         CHECK(rmgui__native_batch_append(&context,&key,2,1,1)==RMGUI_NATIVE_OK);
         CHECK(writer.run_count==1 && runs[0].count==3 && runs[0].key.program==carriers[carrier]);
         CHECK(cheap[0].flags==11 && cheap[2].flags==10);
+        CHECK(cheap[1].rect[0]==4 && writer.compact_count==0);
         CHECK(cheap[0].p1[2]==2 && cheap[0].p1[3]==3);
     }
     rmgui_native_release(native);
@@ -575,7 +586,10 @@ static void nf_boundaries(rmgui_native_t *native)
 static void nf_batch_contract(rmgui_native_t *native)
 {
     rmgui__native_run_t runs[16];
-    rmgui__native_writer_t writer={.runs=runs,.run_capacity=16};
+    rmgui__native_instance_t instances[10]={0};
+    rmgui__native_quad_t large={.rect={0,0,512,512},.clip={0,0,512,512}};
+    memcpy(instances,&large,sizeof large);
+    rmgui__native_writer_t writer={.runs=runs,.run_capacity=16,.instances=instances};
     rmgui__native_context_t context={.native=native,.writer=&writer};
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,
         .blend=RMGUI_NATIVE_BLEND_OVER,.target=RMGUI_GPU_SLOT_INVALID,
@@ -908,6 +922,24 @@ static void nf_blur_scissors(const rmgui_native_desc_t *desc)
         cases,reduced,controls);
 }
 
+static void nf_damage_encoding(rmgui_native_t *native)
+{
+    const rmgui_rect_t damage[]={{17,2,1,1},{64,0,1,2},{0,0,64,8}};
+    for (size_t i=0;i<3;++i) {
+        rmgui_target_t t=record_begin(&nf_record,64,8);
+        for (int x=0;x<64;++x)
+            rmgui_draw_fill_rect_to(&t,(rmgui_rect_t){x,0,1,8},(rmgui_color_t){211,71,9,255});
+        CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+        CHECK(rmgui_native_prepare(native,&nf_record.stream,&(rmgui_native_prepare_desc_t){
+            .width=64,.height=8,.damage=damage+i,.transparent_initial=1})==RMGUI_NATIVE_OK);
+        size_t visible=i==0 ? 1 : i==1 ? 0 : 64;
+        CHECK(native->writer.instance_count==visible && native->pending_stats.culled_commands==64-visible);
+        CHECK(native->pending_stats.instance_upload_bytes==visible*48);
+        rmgui_native_cancel(native);
+        sg_commit();
+    }
+}
+
 #include "native_surfaces.c"
 
 int main(void)
@@ -926,6 +958,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+    nf_damage_encoding(native);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);

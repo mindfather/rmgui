@@ -33,6 +33,9 @@
 #define RMGUI__LAYOUT_FLAG_QUEUED 8u
 #define RMGUI__LAYOUT_FLAG_DAMAGE 16u
 #define RMGUI__LAYOUT_FLAG_DIRTY_LINK 32u
+/* Temporary membership marks while comparing rebuilt paint lists. */
+#define RMGUI__LAYOUT_FLAG_PAINT_PREVIOUS 64u
+#define RMGUI__LAYOUT_FLAG_PAINT_NEXT 128u
 
 #define RMGUI__LAYOUT_NO_KEY INT32_MIN
 

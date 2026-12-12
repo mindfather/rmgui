@@ -14,6 +14,7 @@ typedef struct {
     rmgui__native_scope_state_t scopes[RMGUI_TARGET_LAYER_DEPTH_MAX];
     size_t depth, capture_count, capture_bytes, preflight_capture_bytes;
     size_t ordered_command;
+    size_t next_blur_clip;
     native_capture *captures;
     unsigned char *capture_pixels;
     unsigned char *surface_class;
@@ -76,6 +77,7 @@ void rmgui__native_effects_frame_begin(rmgui_native_t *g)
     s->depth=s->capture_count=s->capture_bytes=s->preflight_capture_bytes=0;
     s->counting_target=2; s->root=RMGUI_GPU_SLOT_INVALID;
     s->ordered_command=SIZE_MAX;
+    s->next_blur_clip=SIZE_MAX;
     s->root_region=(rmgui_rect_t){0};
     if (s->surface_class) memset(s->surface_class,0,g->store->slot_count);
 }
@@ -262,22 +264,73 @@ rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *g)
 rmgui_rect_t rmgui__native_root_region(rmgui_native_t *g)
 { return state(g)->root_region; }
 
+/* Root commands replay into one bounding rectangle. Each Gaussian only needs
+ * to draw where damage or a later ordered read observes its result, not where
+ * an earlier read needed the previous contents. */
+static rmgui_native_result_t root_blur_plan(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    s->root_region=g->damage.w>0 && g->damage.h>0 ? g->damage : (rmgui_rect_t){0};
+    if (g->damage.w==g->frame.width && g->damage.h==g->frame.height) return RMGUI_NATIVE_OK;
+    /* The instance tail belongs to this plan, not a retained earlier one. */
+    g->plan_valid=0;
+    s->ordered_command=SIZE_MAX;
+    rmgui__native_writer_t *w=&g->writer;
+    size_t next=w->instance_capacity;
+    rmgui__native_context_t c={.native=g,.stream=g->stream,.width=g->frame.width,.height=g->frame.height};
+    for (size_t i=g->stream->command_count;i-- >0;) {
+        const rmgui_draw_command_t *cmd=c.command=&g->stream->commands[i];
+        if (cmd->op==RMGUI_CMD_CAPTURE && cmd->rect.w>0 && cmd->rect.h>0) {
+            root_include(s,cmd->rect,c.width,c.height);
+            s->ordered_command=i;
+        } else if (cmd->op==RMGUI_CMD_IMAGE_BLUR || cmd->op==RMGUI_CMD_BACKDROP_BLUR) {
+            rmgui_rect_t visible,read;
+            int has_instance;
+            rmgui_native_result_t result=rmgui__native_blur_root_roi(&c,s->root_region,&visible,&read,&has_instance);
+            if (result!=RMGUI_NATIVE_OK) return result;
+            if (has_instance) {
+                /* Preflight reserved one instance per candidate. Encode writes
+                 * the array from the front and reads these tail entries in
+                 * painter order before emitting each corresponding instance. */
+                memcpy(&w->instances[--next],&visible,sizeof visible);
+            }
+            if (read.w>0 && read.h>0) {
+                root_include(s,read,c.width,c.height);
+                s->ordered_command=i;
+            }
+        }
+    }
+    s->next_blur_clip=next;
+    return RMGUI_NATIVE_OK;
+}
+
+rmgui_rect_t rmgui__native_effect_blur_clip(rmgui__native_context_t *c,rmgui_rect_t visible)
+{
+    if (c->writer->counting || c->scope!=0) return visible;
+    if (c->target==RMGUI_GPU_SLOT_INVALID) return rmgui_rect_intersect(visible,c->native->damage);
+    native_effect_state *s=state(c->native);
+    if (s->next_blur_clip!=SIZE_MAX)
+        memcpy(&visible,&c->writer->instances[s->next_blur_clip++],sizeof visible);
+    return visible;
+}
+
 rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *g)
 {
+    if (state(g)->ordered_command==SIZE_MAX) return RMGUI_NATIVE_OK;
+    rmgui_native_result_t result=root_blur_plan(g);
+    if (result!=RMGUI_NATIVE_OK) return result;
     size_t ordered=state(g)->ordered_command;
     if (ordered==SIZE_MAX) return RMGUI_NATIVE_OK;
     g->status.opcode=g->stream->commands[ordered].op;
     g->status.command_index=ordered;
     if (!g->frame.initial_view.id && !g->frame.transparent_initial) return RMGUI_NATIVE_REFUSED;
-    root_include(state(g),g->damage,g->frame.width,g->frame.height);
     rmgui_rect_t region=state(g)->root_region;
     g->pending_stats.dependency_pixels+=(size_t)region.w*(size_t)region.h;
     rmgui__native_context_t c={.native=g,.store=g->store,.writer=&g->writer,
         .stream=g->stream,.width=g->frame.width,.height=g->frame.height};
-    rmgui_native_result_t result=rmgui__native_effect_target(&c,c.width,c.height,&state(g)->root);
+    result=rmgui__native_effect_target(&c,c.width,c.height,&state(g)->root);
     if (result==RMGUI_NATIVE_OK)
-        for (size_t i=g->store->surface_first;i<g->store->slot_count;++i)
-            if (g->store->slots[i].claim==state(g)->root) state(g)->surface_class[i]=3;
+        state(g)->surface_class[g->store->texture_slots[state(g)->root]]=3;
     if (result!=RMGUI_NATIVE_OK || !g->frame.initial_view.id) return result;
     rmgui_fb_t source={c.width,c.height,NULL};
     rmgui_native_external_t external={.binding={.source=&source,.image=g->frame.initial,
@@ -294,11 +347,8 @@ void rmgui__native_effects_resource_stats(rmgui_native_t *g)
 {
     native_effect_state *s=state(g);
     g->pending_stats.gpu_bytes[3]=g->pending_stats.gpu_bytes[4]=g->pending_stats.gpu_bytes[5]=0;
-    g->pending_stats.pool_slots_used=0;
-    for (size_t i=0;i<g->store->slot_count;++i) {
+    for (size_t i=g->store->surface_first;i<g->store->slot_count;++i) {
         const rmgui__gpu_pool_slot_t *slot=&g->store->slots[i];
-        g->pending_stats.pool_slots_used+=slot->used==g->store->serial;
-        if (i<g->store->surface_first) continue;
         unsigned role=s->surface_class[i] ? s->surface_class[i] :
             slot->retained && slot->retained_key.word[0]==2 ? 4 : 5;
         const rmgui__gpu_texture_t *t=&slot->texture;

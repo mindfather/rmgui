@@ -1,4 +1,4 @@
-#include "gpu_mesh.h"
+#include "gpu_mesh_internal.h"
 #include "mesh_render.h"
 
 #include <float.h>
@@ -40,6 +40,7 @@ typedef struct {
     mesh_vertex_params_t v;
     mesh_fragment_params_t f;
     uint8_t outline_alpha;
+    int opaque_count, blend_first;
 } mesh_plan_t;
 
 struct rmgui_gpu_mesh {
@@ -54,7 +55,6 @@ struct rmgui_gpu_mesh {
     sg_shader shader;
     sg_pipeline pipelines[5];
     sg_pipeline surface_pipelines[2];
-    rmgui_gpu_mesh_raster_t *raster;
     sg_buffer vertices, indices;
     sg_image atlas;
     sg_view atlas_view;
@@ -63,7 +63,7 @@ struct rmgui_gpu_mesh {
     float (*normals)[9];
     float (*uv_translation)[2];
     mesh_draw_t *draws;
-    int draw_count, active, encode_output, surface_mode;
+    int active, encode_output;
 };
 
 static const rmgui_mesh_material_t mesh_white = {{1, 1, 1, 1}, 0, 0, 0};
@@ -226,24 +226,20 @@ void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g)
     free(g);
 }
 
-/* Private retained-mesh surface output: 0 restores color, 1 writes normal/material,
- * 2 depth/slopes. Material tags occupy exact binary32 integers, so this private
- * surface format accepts at most 2^24 - 2 materials. Called outside passes. */
-int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *g, int mode)
+/* RGBA32F material tags occupy exact binary32 integers. The private
+ * normal/material format allows at most 2^24 - 2 materials. */
+static int mesh_surface_pipelines(rmgui_gpu_mesh_t *g)
 {
-    if (!g || mode < 0 || mode > 2 || sg_query_pass_state() != SG_PASSSTATE_NONE ||
-        (mode && g->model->material_count > 16777214u)) return -1;
-    if (mode)
-        for (int i = 0; i < 2; ++i) {
-            if (!g->surface_pipelines[i].id) {
-                sg_pipeline_desc p = sg_query_pipeline_desc(g->pipelines[i]);
-                p.colors[0].pixel_format = SG_PIXELFORMAT_RGBA32F;
-                g->surface_pipelines[i] = sg_make_pipeline(&p);
-            }
-            if (sg_query_pipeline_state(g->surface_pipelines[i]) != SG_RESOURCESTATE_VALID) return -1;
+    if (g->model->material_count > 16777214u) return 0;
+    for (int i = 0; i < 2; ++i) {
+        if (!g->surface_pipelines[i].id) {
+            sg_pipeline_desc p = sg_query_pipeline_desc(g->pipelines[i]);
+            p.colors[0].pixel_format = SG_PIXELFORMAT_RGBA32F;
+            g->surface_pipelines[i] = sg_make_pipeline(&p);
         }
-    g->surface_mode = mode;
-    return 0;
+        if (sg_query_pipeline_state(g->surface_pipelines[i]) != SG_RESOURCESTATE_VALID) return 0;
+    }
+    return 1;
 }
 
 static sg_pipeline mesh_make_pipeline(const rmgui_gpu_mesh_t *g, int i,
@@ -578,9 +574,10 @@ static int mesh_range_depths(rmgui_gpu_mesh_t *g, const float *pose,
 }
 
 static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
-                        mesh_vertex_params_t *v)
+                        mesh_plan_t *plan)
 {
     const rmgui_mesh_render_model_t *m = g->model;
+    const mesh_vertex_params_t *v = &plan->v;
     if (instance->uv)
         for (uint32_t i = 0; i < m->vertex_count; ++i)
             if (!mesh_finite(instance->uv[i], 2)) return 0;
@@ -616,8 +613,10 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
         }
     }
     float maximum_depth = 0;
-    g->draw_count = 0;
+    plan->opaque_count = 0;
+    plan->blend_first = (int)m->draw_count;
     for (uint32_t node = 0; node < m->node_count; ++node) {
+        if (m->nodes[node].mesh < 0) continue;
         int visible = mesh_visible(g, instance, (int)node);
         int bounded=mesh_projection_bounded(g,(int)node,instance,v);
         int ranged = bounded && g->depths;
@@ -629,7 +628,7 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
             const rmgui_mesh_primitive_t *primitive = &m->primitives[p];
             if (primitive->mesh != m->nodes[node].mesh) continue;
             float mean = 0;
-            int needs_mean = !m->large || mesh_material(m, (int)p)->blend;
+            int needs_mean = visible && mesh_material(m, (int)p)->blend;
             if (ranged) {
                 /* Every depth once per vertex; a primitive covering its range
                  * without a mean needs no index walk, others validate and
@@ -665,12 +664,12 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
             }
             if (!isfinite(mean)) return 0;
             if (!visible || !primitive->index_count) continue;
-            if ((uint32_t)g->draw_count >= m->draw_count) return 0;
-            mesh_draw_t *draw = &g->draws[g->draw_count++];
-            *draw = (mesh_draw_t){(int)node, (int)p, mean};
+            if (plan->opaque_count >= plan->blend_first) return 0;
+            int slot = needs_mean ? --plan->blend_first : plan->opaque_count++;
+            g->draws[slot] = (mesh_draw_t){(int)node, (int)p, mean};
         }
     }
-    v->projection[1] = maximum_depth > 0 ? 0.99f / maximum_depth : 1;
+    plan->v.projection[1] = maximum_depth > 0 ? 0.99f / maximum_depth : 1;
     return isfinite(v->projection[1]) && v->projection[1] > 0 &&
            isfinite(maximum_depth * v->projection[1]);
 }
@@ -704,14 +703,17 @@ static void mesh_style_params(const rmgui_gpu_mesh_t *g, const rmgui_mesh_style_
         8 * !!g->model->large);
 }
 
-static void raster_submit(rmgui_gpu_mesh_raster_t *r, const mesh_draw_t *draw, int blend,
-                          const rmgui_mesh_primitive_t *primitive,
+static void raster_submit(rmgui_gpu_mesh_raster_t *r, int mode, const mesh_draw_t *draw,
+                          int blend, const rmgui_mesh_primitive_t *primitive,
                           mesh_vertex_params_t *v, mesh_fragment_params_t *f);
 
 static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
-                        const mesh_draw_t *draw, int hull, int width,
-                        mesh_vertex_params_t *v, mesh_fragment_params_t *f)
+                        const mesh_draw_t *draw, int width, mesh_plan_t *plan,
+                        rmgui_gpu_mesh_raster_t *raster, int mode)
 {
+    mesh_vertex_params_t *v = &plan->v;
+    mesh_fragment_params_t *f = &plan->f;
+    int hull = width > 0;
     const rmgui_mesh_material_t *material = mesh_material(g->model, draw->primitive);
     const rmgui_mesh_primitive_t *primitive = &g->model->primitives[draw->primitive];
     memcpy(v->world, instance->world[draw->node], sizeof v->world);
@@ -721,27 +723,27 @@ static void mesh_submit(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
             v->normal_world[col * 4 + row] = g->normals[draw->node][col * 3 + row];
     v->normal_world[15] = 1;
     memcpy(v->uv_translation, g->uv_translation[draw->primitive], sizeof(float) * 2);
-    v->projection[2] = hull ? (float)width : 0;
+    v->projection[2] = (float)width;
     memcpy(f->material, material->color, sizeof f->material);
     f->flags[0] = material->textured ? (g->model->large ? 2.0f : 1.0f) : 0.0f;
     f->flags[1] = (float)!!material->blend;
     f->flags[2] = (float)hull;
-    if (!g->raster && g->surface_mode) {
-        f->flags[3] = (float)(g->surface_mode + 1);
+    if (!raster && mode) {
+        f->flags[3] = (float)(mode + 1);
         f->outline[0] = (float)primitive->material + 2.0f;
     }
     const char *name = g->model->nodes[draw->node].name;
     f->atlas_step[2] = material->textured && material->blend &&
         (!strcmp(name, "BadgeDigitOnes") || !strcmp(name, "BadgeDigitTens"));
-    if (g->raster) {
+    if (raster) {
         v->uv_translation[2] = material->double_sided ? 1.0f : 0.0f;
         f->outline[0] = (float)(primitive->material + 2) *
             (material->textured && material->blend ? -1.0f : 1.0f);
-        raster_submit(g->raster, draw, !!material->blend, primitive, v, f);
+        raster_submit(raster, mode, draw, !!material->blend, primitive, v, f);
         return;
     }
     int pipeline = hull ? 4 : (!!material->blend * 2 + !!material->double_sided);
-    sg_apply_pipeline(g->surface_mode ? g->surface_pipelines[pipeline] : g->pipelines[pipeline]);
+    sg_apply_pipeline(mode ? g->surface_pipelines[pipeline] : g->pipelines[pipeline]);
     sg_apply_bindings(&(sg_bindings){
         .vertex_buffers[0] = g->vertices, .index_buffer = g->indices,
         .views[0] = g->atlas_view, .samplers[0] = g->sampler
@@ -771,7 +773,8 @@ static rmgui_rect_t mesh_clip(rmgui_rect_t dst, rmgui_rect_t clip,
  * touched, so a refusal here leaves every destination as it was. */
 static rmgui_gpu_result_t mesh_plan(rmgui_gpu_mesh_t *g,
                                     const rmgui_mesh_render_instance_t *instance,
-                                    rmgui_rect_t dst, int fade_width, int fade_height,
+                                    const rmgui_gpu_frame_t *frame, rmgui_rect_t dst,
+                                    int fade_width, int fade_height,
                                     const rmgui_mesh_camera_t *camera,
                                     const rmgui_mesh_style_t *style, mesh_plan_t *plan)
 {
@@ -785,43 +788,62 @@ static rmgui_gpu_result_t mesh_plan(rmgui_gpu_mesh_t *g,
     v->destination[1] = (float)dst.y;
     v->destination[2] = (float)dst.w;
     v->destination[3] = (float)dst.h;
-    v->target[0] = (float)g->frame.pass_w;
-    v->target[1] = (float)g->frame.pass_h;
+    v->target[0] = (float)frame->pass_w;
+    v->target[1] = (float)frame->pass_h;
     v->projection[0] = (float)dst.h / camera->scale;
     v->projection[2] = plan->outline_alpha ? (float)style->outline_width : 0;
-    if (!isfinite(v->projection[0]) || v->projection[0] <= 0 || !mesh_collect(g, instance, v))
+    if (!isfinite(v->projection[0]) || v->projection[0] <= 0 || !mesh_collect(g, instance, plan))
         return RMGUI_GPU_E_ARGS;
     mesh_style_params(g, style, f);
     f->outline[3] = (float)plan->outline_alpha / 255.0f;
     return RMGUI_GPU_OK;
 }
 
-/* Opaque primitives, then the outline hulls (host passes only), then blended
- * primitives farthest first. Surface and raster surface passes draw only
- * opaque primitives. */
-static void mesh_submit_plan(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
-                             const rmgui_mesh_style_t *style, mesh_plan_t *plan)
+/* Blended draws grow inward from the back of the scratch array, so both the
+ * stable sort and farthest-first submission read that span back to front. */
+static void mesh_sort_blended(rmgui_gpu_mesh_t *g, const mesh_plan_t *plan)
 {
-    int host_surface = g->surface_mode;
-    for (int i = 0; i < g->draw_count; ++i)
-        if (!mesh_material(g->model, g->draws[i].primitive)->blend)
-            mesh_submit(g, instance, &g->draws[i], 0, 0, &plan->v, &plan->f);
-    if (!host_surface && !g->raster && style->outline_width && plan->outline_alpha)
-        for (int i = 0; i < g->draw_count; ++i)
-            if (!mesh_material(g->model, g->draws[i].primitive)->blend)
-                mesh_submit(g, instance, &g->draws[i], 1, style->outline_width, &plan->v, &plan->f);
-    for (int i = 1; i < g->draw_count; ++i) {
+    int last = (int)g->model->draw_count - 1;
+    for (int i = last - 1; i >= plan->blend_first; --i) {
         mesh_draw_t draw = g->draws[i];
         int j = i;
-        while (j > 0 && g->draws[j - 1].depth < draw.depth) {
-            g->draws[j] = g->draws[j - 1];
-            --j;
+        while (j < last && g->draws[j + 1].depth < draw.depth) {
+            g->draws[j] = g->draws[j + 1];
+            ++j;
         }
         g->draws[j] = draw;
     }
-    for (int i = 0; i < g->draw_count; ++i)
-        if (!host_surface && mesh_material(g->model, g->draws[i].primitive)->blend)
-            mesh_submit(g, instance, &g->draws[i], 0, 0, &plan->v, &plan->f);
+}
+
+/* Opaque primitives, then host outline hulls, then farthest-first blends.
+ * Showcase auxiliary passes stop after opaque. Retained raster auxiliary
+ * passes also write blended fragments, with the same ordering as color. */
+static void mesh_submit_plan(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
+                             const rmgui_mesh_style_t *style, mesh_plan_t *plan,
+                             rmgui_gpu_mesh_raster_t *raster, int mode)
+{
+    for (int i = 0; i < plan->opaque_count; ++i)
+        mesh_submit(g, instance, &g->draws[i], 0, plan, raster, mode);
+    if (mode && !raster) return;
+    if (!raster && style->outline_width && plan->outline_alpha)
+        for (int i = 0; i < plan->opaque_count; ++i)
+            mesh_submit(g, instance, &g->draws[i], style->outline_width, plan, NULL, 0);
+    for (int i = (int)g->model->draw_count - 1; i >= plan->blend_first; --i)
+        mesh_submit(g, instance, &g->draws[i], 0, plan, raster, mode);
+}
+
+static void mesh_host_viewport(const rmgui_gpu_frame_t *frame, rmgui_rect_t visible)
+{
+    sg_apply_viewport(0, 0, frame->pass_w, frame->pass_h, true);
+    sg_apply_scissor_rect(visible.x, visible.y, visible.w, visible.h, true);
+}
+
+static void mesh_begin_target(sg_view color, sg_view depth)
+{
+    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = color,
+        .depth_stencil = depth}, .action = {.colors[0] = {
+            .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
 }
 
 static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
@@ -839,13 +861,14 @@ static rmgui_gpu_result_t mesh_draw(rmgui_gpu_mesh_t *g,
         return RMGUI_GPU_E_LIMIT;
     if (!mesh_resources_valid(g)) return RMGUI_GPU_E_BACKEND;
     mesh_plan_t plan;
-    rmgui_gpu_result_t planned = mesh_plan(g, instance, dst, dst.w, dst.h, camera, style, &plan);
+    rmgui_gpu_result_t planned = mesh_plan(g, instance, &g->frame, dst, dst.w, dst.h,
+                                           camera, style, &plan);
     if (planned != RMGUI_GPU_OK) return planned;
     rmgui_rect_t visible = mesh_clip(dst, clip, &g->frame);
     if (visible.w <= 0 || visible.h <= 0) return RMGUI_GPU_OK;
-    sg_apply_viewport(0, 0, g->frame.pass_w, g->frame.pass_h, true);
-    sg_apply_scissor_rect(visible.x, visible.y, visible.w, visible.h, true);
-    mesh_submit_plan(g, instance, style, &plan);
+    mesh_sort_blended(g, &plan);
+    mesh_host_viewport(&g->frame, visible);
+    mesh_submit_plan(g, instance, style, &plan, NULL, 0);
     return RMGUI_GPU_OK;
 }
 
@@ -864,19 +887,67 @@ rmgui_gpu_result_t rmgui_gpu_mesh_draw(rmgui_gpu_mesh_t *g,
     return mesh_draw(g, &pose, dst, clip, camera, style);
 }
 
+static int mesh_large_instance_matches(const rmgui_gpu_mesh_t *g,
+                                       const rmgui_mesh_large_instance_t *instance)
+{
+    return g && g->model->large && instance && instance->model == g->model->owner &&
+        instance->world && instance->visible && (instance->uv_offset || !g->model->primitive_count);
+}
+
+static rmgui_mesh_render_instance_t mesh_large_pose(const rmgui_mesh_large_instance_t *instance)
+{
+    return (rmgui_mesh_render_instance_t){
+        .world = (const float (*)[16])instance->world, .uv_offset = (const float (*)[2])instance->uv_offset,
+        .visible = instance->visible, .owner = instance, .owner_size = instance->storage_size
+    };
+}
+
 rmgui_gpu_result_t rmgui_gpu_mesh_large_draw(rmgui_gpu_mesh_t *g,
                                              const rmgui_mesh_large_instance_t *instance,
                                              rmgui_rect_t dst, rmgui_rect_t clip,
                                              const rmgui_mesh_camera_t *camera,
                                              const rmgui_mesh_style_t *style)
 {
-    if (!g || !instance || !g->model->large || instance->model != g->model->owner)
-        return RMGUI_GPU_E_ARGS;
-    rmgui_mesh_render_instance_t pose = {
-        .world = (const float (*)[16])instance->world, .uv_offset = (const float (*)[2])instance->uv_offset,
-        .visible = instance->visible, .owner = instance, .owner_size = instance->storage_size
-    };
+    if (!mesh_large_instance_matches(g, instance)) return RMGUI_GPU_E_ARGS;
+    rmgui_mesh_render_instance_t pose = mesh_large_pose(instance);
     return mesh_draw(g, &pose, dst, clip, camera, style);
+}
+
+rmgui_gpu_result_t rmgui__gpu_mesh_large_render_targets(rmgui_gpu_mesh_t *g,
+    const rmgui_mesh_large_instance_t *instance, const rmgui_gpu_frame_t *frame,
+    rmgui_rect_t dst, const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    sg_view color, sg_view depth, const sg_view surfaces[2])
+{
+    if (!mesh_large_instance_matches(g, instance) || !frame ||
+        frame->pass_w <= 0 || frame->pass_h <= 0 || !camera || !style ||
+        dst.w <= 0 || dst.h <= 0 || !mesh_style_valid(style)) return RMGUI_GPU_E_ARGS;
+    if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE) return RMGUI_GPU_E_STATE;
+    int dimension = sg_query_limits().max_image_size_2d;
+    if (dst.w > dimension || dst.h > dimension) return RMGUI_GPU_E_LIMIT;
+    if (!mesh_resources_valid(g) || sg_query_view_state(color) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(depth) != SG_RESOURCESTATE_VALID ||
+        (surfaces && (sg_query_view_state(surfaces[0]) != SG_RESOURCESTATE_VALID ||
+                      sg_query_view_state(surfaces[1]) != SG_RESOURCESTATE_VALID)))
+        return RMGUI_GPU_E_BACKEND;
+
+    rmgui_mesh_render_instance_t pose = mesh_large_pose(instance);
+    mesh_plan_t plan;
+    rmgui_gpu_result_t planned = mesh_plan(g, &pose, frame, dst, dst.w, dst.h,
+                                           camera, style, &plan);
+    if (planned != RMGUI_GPU_OK) return planned;
+    if (surfaces && !mesh_surface_pipelines(g)) return RMGUI_GPU_E_BACKEND;
+
+    rmgui_rect_t visible = mesh_clip(dst, dst, frame);
+    if (visible.w) mesh_sort_blended(g, &plan);
+    for (int mode = 0; mode < (surfaces ? 3 : 1); ++mode) {
+        mesh_begin_target(mode ? surfaces[mode - 1] : color, depth);
+        if (visible.w) {
+            mesh_host_viewport(frame, visible);
+            mesh_submit_plan(g, &pose, style, &plan, NULL, mode);
+        }
+        sg_end_pass();
+    }
+    return RMGUI_GPU_OK;
 }
 
 void rmgui_gpu_mesh_end(rmgui_gpu_mesh_t *g)
@@ -896,7 +967,7 @@ void rmgui_gpu_mesh_end(rmgui_gpu_mesh_t *g)
 struct rmgui_gpu_mesh_raster {
     rmgui_gpu_mesh_t *mesh;
     rmgui_gpu_mesh_raster_desc_t desc;
-    int outline, mode;
+    int outline;
     sg_image color, depth, normal, slope, seeds, tile, lut;
     sg_view color_attachment, color_texture, depth_attachment;
     sg_view normal_attachment, normal_texture, slope_attachment, slope_texture;
@@ -1454,13 +1525,13 @@ static int raster_resources_valid(const rmgui_gpu_mesh_raster_t *r)
            mesh_resources_valid(r->mesh);
 }
 
-static void raster_submit(rmgui_gpu_mesh_raster_t *r, const mesh_draw_t *draw, int blend,
-                          const rmgui_mesh_primitive_t *primitive,
+static void raster_submit(rmgui_gpu_mesh_raster_t *r, int mode, const mesh_draw_t *draw,
+                          int blend, const rmgui_mesh_primitive_t *primitive,
                           mesh_vertex_params_t *v, mesh_fragment_params_t *f)
 {
     rmgui_gpu_mesh_t *g = r->mesh;
-    f->flags[3] = (float)r->mode;
-    sg_apply_pipeline(r->scene_pipelines[r->mode == 1 ? !!blend : 2]);
+    f->flags[3] = (float)(mode + 1);
+    sg_apply_pipeline(r->scene_pipelines[mode ? 2 : !!blend]);
     sg_apply_bindings(&(sg_bindings){
         .vertex_buffers[0] = r->instances,
         .vertex_buffer_offsets[0] = (int)(r->first[draw->primitive] * 96u),
@@ -1483,27 +1554,20 @@ static int raster_unchanged(const rmgui_gpu_mesh_raster_t *r,
         !memcmp(&r->style, style, sizeof *style) &&
         !memcmp(r->world, instance->world, (size_t)m->node_count * sizeof *r->world) &&
         !memcmp(r->visible, instance->visible, m->node_count) &&
-        !memcmp(r->uv_offset, instance->uv_offset,
-                (size_t)m->primitive_count * sizeof *r->uv_offset);
+        (!m->primitive_count || !memcmp(r->uv_offset, instance->uv_offset,
+                                       (size_t)m->primitive_count * sizeof *r->uv_offset));
 }
 
 static void raster_pass(rmgui_gpu_mesh_raster_t *r, int mode, int ws, int hs,
                         const rmgui_mesh_render_instance_t *pose,
                         const rmgui_mesh_style_t *style, mesh_plan_t *plan)
 {
-    rmgui_gpu_mesh_t *g = r->mesh;
-    sg_view target = mode == 1 ? r->color_attachment :
-                     mode == 2 ? r->normal_attachment : r->slope_attachment;
-    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = target,
-        .depth_stencil = r->depth_attachment}, .action = {.colors[0] = {
-            .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
-            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
+    sg_view target = mode == 0 ? r->color_attachment :
+                     mode == 1 ? r->normal_attachment : r->slope_attachment;
+    mesh_begin_target(target, r->depth_attachment);
     sg_apply_viewport(0, 0, ws, hs, false);
     sg_apply_scissor_rect(0, 0, ws, hs, false);
-    g->raster = r;
-    r->mode = mode;
-    mesh_submit_plan(g, pose, style, plan);
-    g->raster = NULL;
+    mesh_submit_plan(r->mesh, pose, style, plan, r, mode);
     sg_end_pass();
 }
 
@@ -1531,39 +1595,35 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_prepare(rmgui_gpu_mesh_raster_t *r,
                                                  const rmgui_mesh_style_t *style,
                                                  int *rendered)
 {
-    if (!r || !instance || !camera || !style || !rendered || width <= 0 || height <= 0 ||
+    if (!r || !camera || !style || !rendered || width <= 0 || height <= 0 ||
         width > r->desc.max_width || height > r->desc.max_height ||
-        instance->model != r->mesh->model->owner || !mesh_style_valid(style) ||
+        !mesh_large_instance_matches(r->mesh, instance) || !mesh_style_valid(style) ||
         style->supersample > r->desc.max_supersample) return RMGUI_GPU_E_ARGS;
     *rendered = 0;
     if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE) return RMGUI_GPU_E_STATE;
     if (!raster_resources_valid(r)) return RMGUI_GPU_E_BACKEND;
+    /* The mesh owns the immutable geometry upload; the remaining inputs must
+     * match the snapshot of a successfully validated and rendered tile. */
+    if (raster_unchanged(r, instance, width, height, clip, camera, style)) return RMGUI_GPU_OK;
     rmgui_gpu_mesh_t *g = r->mesh;
     int ws = width * style->supersample, hs = height * style->supersample;
-    rmgui_mesh_render_instance_t pose = {
-        .world = (const float (*)[16])instance->world,
-        .uv_offset = (const float (*)[2])instance->uv_offset,
-        .visible = instance->visible, .owner = instance, .owner_size = instance->storage_size
-    };
-    g->frame = (rmgui_gpu_frame_t){ws, hs};
+    rmgui_mesh_render_instance_t pose = mesh_large_pose(instance);
+    rmgui_gpu_frame_t frame = {ws, hs};
     mesh_plan_t plan;
-    rmgui_gpu_result_t planned = mesh_plan(g, &pose, (rmgui_rect_t){0, 0, ws, hs}, width, height,
-                                           camera, style, &plan);
+    rmgui_gpu_result_t planned = mesh_plan(g, &pose, &frame, (rmgui_rect_t){0, 0, ws, hs},
+                                           width, height, camera, style, &plan);
     if (planned != RMGUI_GPU_OK) return planned;
     plan.f.light[3] = (float)hs;
     int outline = style->outline_width > 0 && plan.outline_alpha > 0;
     if (outline && (!r->outline || style->outline_width > r->desc.max_outline_width))
         return RMGUI_GPU_E_ARGS;
-    if (raster_unchanged(r, instance, width, height, clip, camera, style)) return RMGUI_GPU_OK;
-    g->active = 1;
-    raster_pass(r, 1, ws, hs, &pose, style, &plan);
+    mesh_sort_blended(g, &plan);
+    raster_pass(r, 0, ws, hs, &pose, style, &plan);
     if (outline) {
+        raster_pass(r, 1, ws, hs, &pose, style, &plan);
         raster_pass(r, 2, ws, hs, &pose, style, &plan);
-        raster_pass(r, 3, ws, hs, &pose, style, &plan);
     }
-    g->active = 0;
-    float projection = (float)hs / camera->scale;
-    float tolerance = fmaxf(camera->scale * 0.002f, 1.5f / projection);
+    float tolerance = fmaxf(camera->scale * 0.002f, 1.5f / plan.v.projection[0]);
     int interior = width >= 48 && height >= 48;
     if (outline) {
         float uniforms[8] = {(float)ws, (float)hs, (float)style->supersample, 0,
@@ -1590,7 +1650,8 @@ rmgui_gpu_result_t rmgui_gpu_mesh_raster_prepare(rmgui_gpu_mesh_raster_t *r,
     const rmgui_mesh_render_model_t *m = g->model;
     memcpy(r->world, instance->world, (size_t)m->node_count * sizeof *r->world);
     memcpy(r->visible, instance->visible, m->node_count);
-    memcpy(r->uv_offset, instance->uv_offset, (size_t)m->primitive_count * sizeof *r->uv_offset);
+    if (m->primitive_count)
+        memcpy(r->uv_offset, instance->uv_offset, (size_t)m->primitive_count * sizeof *r->uv_offset);
     r->camera = *camera; r->style = *style; r->clip = clip;
     r->width = width; r->height = height; r->valid = 1;
     *rendered = 1;

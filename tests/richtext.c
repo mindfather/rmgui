@@ -142,6 +142,88 @@ static void layout_input(void)
     }
     CHECK(rmgui_richtext_layout(NULL,NULL,&f,&st,10,&l)==-1);CHECK(rmgui_richtext_select(NULL,0,0)==-1);
 }
+static int hit_advance(void *user,uint32_t cp)
+{
+    if(cp==0x2192)++*(unsigned *)user;
+    return 8;
+}
+static int hit_kern(void *user,uint32_t left,uint32_t right)
+{
+    (void)user;
+    return left=='A'&&right=='V'?-2:0;
+}
+static int hit_box(void *user,uint32_t cp,int px,int *x0,int *y0,int *x1,int *y1)
+{
+    (void)user;(void)cp;
+    *x0=*y1=0;*y0=-px/2;*x1=px/2;
+    return 1;
+}
+static int hit_render(void *user,uint32_t cp,int px,unsigned char *out,int w,int h,int stride)
+{
+    (void)user;(void)cp;(void)px;
+    for(int y=0;y<h;y++)memset(out+(size_t)y*stride,255,(size_t)w);
+    return 1;
+}
+static void hit_testing(void)
+{
+    static rmgui_font_t font;
+    static const rmgui_font_provider_t provider={12,-4,hit_advance,hit_kern,hit_box,hit_render};
+    unsigned advances=0;
+    CHECK(!rmgui_font_init_provider(&font,&provider,&advances));
+    const rmgui_richtext_fonts_t f={.regular=&font};
+    rmgui_richtext_style_t st=style();
+    rmgui_richtext_line_t lines[2];
+    rmgui_richtext_layout_t l={.lines=lines,.capacity=2};
+    rmgui_richtext_hit_t h;
+
+    const char text[]="A\nAV\xc3\xa9\xe2\x80\x8d" "AV\xef\xbf\xbc" "AV";
+    const rmgui_richtext_span_t spans[]={
+        {.length=10,.link_id=1},
+        {.start=10,.length=1,.font_px=24,.link_id=2},
+        {.start=11,.length=3,.inline_width=10,.inline_height=24,.link_id=3},
+        {.start=14,.length=2}
+    };
+    const rmgui_richtext_paragraph_t paragraphs[]={{.end=2},{.start=2,.end=16,.indent=5}};
+    rmgui_richtext_document_t d={text,sizeof text-1,spans,4,paragraphs,2};
+    /* Unkerned at each prefix end, kerned within (but never across) spans. */
+    const struct {size_t end,span;int right;} edges[]={
+        {3,0,8},{4,0,14},{6,0,22},{9,0,22},{10,0,30},{11,1,42},
+        {14,2,52},{15,3,60},{16,3,66}
+    };
+    CHECK(!rmgui_richtext_layout(NULL,&d,&f,&st,100,&l));
+    CHECK(l.count==2&&lines[1].width==66);
+    size_t j=0;
+    for(int x=-1;x<=67;x++){
+        while(j+1<sizeof edges/sizeof *edges&&x>=edges[j].right)j++;
+        int left=j?edges[j-1].right:0;
+        size_t offset=2*x<left+edges[j].right?(j?edges[j-1].end:2):edges[j].end;
+        int link=x>=0&&x<66?spans[edges[j].span].link_id:0;
+        CHECK(!rmgui_richtext_hit(&l,lines[1].x+x,lines[1].y,&h));
+        CHECK(h.line==1&&h.offset==offset&&h.span==edges[j].span&&h.link_id==link&&
+            h.affinity==RMGUI_TEXT_AFFINITY_AFTER);
+    }
+    CHECK(!rmgui_richtext_hit(&l,lines[1].x+47,lines[1].y+lines[1].height,&h));
+    CHECK(h.offset==14&&h.span==2&&!h.link_id);
+
+    /* The arrow is outside the font's fixed glyph slots, making its
+     * advance callback a deterministic measure of real glyph work. */
+    enum { RUNS=16, RUN_LENGTH=64, GLYPHS=RUNS*RUN_LENGTH };
+    char long_text[3*GLYPHS];
+    rmgui_richtext_span_t long_spans[RUNS];
+    for(size_t i=0;i<GLYPHS;i++)memcpy(long_text+3*i,"\xe2\x86\x92",3);
+    for(size_t i=0;i<RUNS;i++)
+        long_spans[i]=(rmgui_richtext_span_t){.start=3*i*RUN_LENGTH,.length=3*RUN_LENGTH,
+            .link_id=(int)i+1};
+    const rmgui_richtext_paragraph_t para={.end=sizeof long_text};
+    d=(rmgui_richtext_document_t){long_text,sizeof long_text,long_spans,RUNS,&para,1};
+    CHECK(!rmgui_richtext_layout(NULL,&d,&f,&st,8*GLYPHS+1,&l));
+    CHECK(l.count==1&&lines[0].width==8*GLYPHS);
+    advances=0;
+    CHECK(!rmgui_richtext_hit(&l,8*GLYPHS-1,0,&h));
+    CHECK(h.offset==sizeof long_text&&h.span==RUNS-1&&h.link_id==RUNS);
+    CHECK(advances<=3*GLYPHS);
+    rmgui_font_fini(&font);
+}
 static int hooks;
 static void inline_paint(void *ud,rmgui_target_t *t,rmgui_rect_t r,rmgui_rect_t clip,unsigned glyph)
 {CHECK(ud==&hooks&&glyph==7);hooks++;rmgui_draw_fill_rect_to(t,rmgui_rect_intersect(r,clip),(rmgui_color_t){200,40,80,255});}
@@ -439,7 +521,7 @@ int main(int argc,char **argv)
 {
     int only=argc>1&&!strcmp(argv[1],"--digest");const char *path=argc>1+only?argv[1+only]:"assets/fonts/NotoSans-Regular.ttf";
     load(&regular,path,0);load(&bold,"assets/fonts/NotoSans-Bold.ttf",1);load(&italic,"assets/fonts/NotoSans-Italic.ttf",2);load(&mono,"assets/fonts/NotoSansMono-Regular.ttf",3);
-    parser();parser_map();parser_options();chat_differential();chat_differences();styling();layout_input();painting();
+    parser();parser_map();parser_options();chat_differential();chat_differences();styling();layout_input();hit_testing();painting();
     if(!strcmp(path,"assets/fonts/NotoSans-Regular.ttf"))CHECK(digest==UINT64_C(0x07ba7244f7c0ab5e));
     rmgui_font_fini(&regular);rmgui_font_fini(&bold);rmgui_font_fini(&italic);rmgui_font_fini(&mono);for(int i=0;i<4;i++)free(font_bytes[i]);
     if(only)printf("richtext %016llx\n",(unsigned long long)digest);else puts("richtext: parser/layout/selection/input/a11y/target parity passed");return 0;

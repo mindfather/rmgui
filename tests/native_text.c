@@ -49,35 +49,53 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
             CHECK(native->writer.runs[0].key.sampler==text_sampling_sampler);
         size_t glyphs=0;
         for (size_t i=0;i<native->writer.instance_count;++i) {
-            const rmgui__native_instance_t *v=&native->writer.instances[i];
+            const rmgui__native_run_t *run=&native->writer.runs[0];
+            const rmgui__native_quad_t *q=(void *)native->writer.instances;
+            if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT && (q[i].flags&RMGUI_NATIVE_PAINT_IMAGE)) continue;
+            rmgui__native_instance_t value=rmgui__native_compact(run->key.program) ? rmgui__native_expand_quad(q[i]) :
+                native->writer.instances[i];
+            const rmgui__native_instance_t *v=&value;
             unsigned kind=v->flags&RMGUI_NATIVE_KIND_MASK;
             if (text_sampling_program==RMGUI_NATIVE_PROGRAM_FIELD ||
                 text_sampling_program==RMGUI_NATIVE_PROGRAM_GEOMETRY)
                 glyphs+=kind==RMGUI_NATIVE_QUAD_GLYPH+8;
             else if (kind==RMGUI_NATIVE_QUAD_GLYPH) {
-                if (text_sampling_program==RMGUI_NATIVE_PROGRAM_PAINT) CHECK(v->p0[0]==-4);
                 ++glyphs;
             }
         }
         CHECK(glyphs==2);
     }
     if (fault || dx || dy) {
-        rmgui__native_instance_t *first=NULL,*second=NULL;
-        for (size_t i=0;i<native->writer.instance_count;++i) {
-            rmgui__native_instance_t *v=&native->writer.instances[i];
-            unsigned kind=v->flags&RMGUI_NATIVE_KIND_MASK;
-            if (kind!=RMGUI_NATIVE_QUAD_GLYPH &&
-                !(text_sampling_active && kind==RMGUI_NATIVE_QUAD_GLYPH+8)) continue;
-            v->rect[0]+=dx; v->rect[1]+=dy;
-            if (!first) first=v; else if (!second) second=v;
+        unsigned glyphs=0;
+        float *first_uv=NULL;
+        for (size_t r=0;r<native->writer.run_count;++r) {
+            const rmgui__native_run_t *run=&native->writer.runs[r];
+            int compact=rmgui__native_compact(run->key.program);
+            rmgui__native_quad_t *q=rmgui__native_data(&native->writer,run->instance_offset);
+            rmgui__native_instance_t *v=rmgui__native_full(&native->writer,run);
+            for (size_t i=0;i<run->count;++i) {
+                if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT && (q[i].flags&RMGUI_NATIVE_PAINT_IMAGE)) continue;
+                unsigned kind=(compact ? q[i].flags : v[i].flags)&RMGUI_NATIVE_KIND_MASK;
+                if (kind!=RMGUI_NATIVE_QUAD_GLYPH &&
+                    !(text_sampling_active && kind==RMGUI_NATIVE_QUAD_GLYPH+8)) continue;
+                float *rect=compact ? q[i].rect : v[i].rect;
+                float *uv=compact ? q[i].data : v[i].uv;
+                rect[0]+=dx; rect[1]+=dy;
+                if (!glyphs) {
+                    first_uv=uv;
+                    if (fault==1) {
+                        if (compact) q[i].tint=0;
+                        else v[i].tint=0;
+                    }
+                } else if (glyphs==1 && fault==2) memcpy(first_uv,uv,2*sizeof(float));
+                ++glyphs;
+            }
         }
-        CHECK(first && second);
-        if (fault==1) first->tint=0;
-        if (fault==2) memcpy(first->uv,second->uv,sizeof first->uv);
+        CHECK(glyphs>=2);
         native->plan_valid=0;
         native->plan_reused=0;
         native->instance_buffer=native->instance_retained;
-        size_t bytes=native->writer.instance_count*sizeof *native->writer.instances;
+        size_t bytes=rmgui__native_instance_bytes(&native->writer);
         sg_write_buffer_transient(&(sg_write_buffer_desc){
             .src.data={native->writer.instances,bytes},.dst.buffer=control});
         sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
@@ -97,7 +115,8 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(traced_passes-pass_start==1 && traced_draws-draws==stats.runs);
-    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 :
+        rmgui__native_instance_bytes(&native->writer)));
     ++text_frames; text_instances+=stats.instances; text_draws+=stats.runs;
     sg_commit(); sg_destroy_view(attachment); sg_destroy_image(image);
     if (control.id) sg_destroy_buffer(control);
@@ -180,6 +199,8 @@ static void text_dense_matrix(rmgui_native_t *native)
                 text_render(native,0,0,0);
                 rmgui_native_stats_t stats=rmgui_native_stats(native);
                 CHECK(stats.instances==visible && stats.runs==1);
+                CHECK(native->writer.compact_count==visible);
+                if (!frame) CHECK(stats.instance_upload_bytes==visible*48);
                 CHECK(stats.commands[RMGUI_CMD_GLYPH_RUN]>2 && stats.commands[RMGUI_CMD_GLYPH]==0);
                 if (!frame) upload=stats.glyph_upload_bytes;
                 else CHECK(stats.glyph_upload_bytes==0 && stats.glyph_misses==0);

@@ -67,6 +67,15 @@ typedef struct {
     size_t vertices, indices, parameters, runs, passes, dependencies;
 } rmgui_native_desc_t;
 typedef struct {
+    size_t retained_vertex_bytes, retained_index_bytes;
+    int nearest_only;
+} rmgui_native_profile_t;
+typedef struct {
+    size_t instances, vertices, indices, parameters, runs, passes, dependencies;
+    size_t resources, image_resources, upload_bytes;
+    size_t retained_vertex_bytes, retained_index_bytes;
+} rmgui_native_high_water_t;
+typedef struct {
     int width, height;
     const rmgui_rect_t *damage;
     sg_image initial;
@@ -100,6 +109,12 @@ rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
     const rmgui_native_desc_t *desc);
 rmgui_native_result_t rmgui_native_storage_bytes(const rmgui_native_desc_t *desc,
     size_t max_image_size_2d, size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES]);
+rmgui_native_result_t rmgui_native_create_profile(rmgui_native_t **out,
+    const rmgui_native_desc_t *desc, const rmgui_native_profile_t *profile);
+rmgui_native_result_t rmgui_native_storage_bytes_profile(const rmgui_native_desc_t *desc,
+    const rmgui_native_profile_t *profile, size_t max_image_size_2d,
+    size_t out_bytes[RMGUI_NATIVE_MEMORY_CLASSES]);
+rmgui_native_high_water_t rmgui_native_high_water(const rmgui_native_t *native);
 void rmgui_native_release(rmgui_native_t *native);
 rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *native,
     rmgui_draw_stream_t *stream, const rmgui_native_prepare_desc_t *desc);

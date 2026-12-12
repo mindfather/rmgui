@@ -11,5 +11,6 @@ RMGUI_MOD_base_HEADERS = \
     rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw/draw.h \
     rmgui/core/draw/mask.h rmgui/core/draw/gradient.h rmgui/core/draw/rounded.h
 RMGUI_MOD_base_PRIVATE = \
-    rmgui/core/fb_internal.h rmgui/core/draw/draw_math.h rmgui/core/draw/draw_internal.h
+    rmgui/core/fb_internal.h rmgui/core/draw/draw_math.h rmgui/core/draw/draw_internal.h \
+    rmgui/core/draw/mask_sampler.h
 RMGUI_MOD_base_DEPS =

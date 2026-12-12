@@ -20,7 +20,9 @@ static int solid_box(const rmgui__native_context_t *c, int64_t box[4], int64_t c
     clip[3]=minimum((int64_t)cmd->clip.y+cmd->clip.h,c->height);
     return box[2]>0 && box[3]>0 && clip[2]>clip[0] && clip[3]>clip[1] &&
         minimum(box[0]+box[2],clip[2])>maximum(box[0],clip[0]) &&
-        minimum(box[1]+box[3],clip[3])>maximum(box[1],clip[1]);
+        minimum(box[1]+box[3],clip[3])>maximum(box[1],clip[1]) &&
+        !rmgui__native_outside(c,maximum(box[0],clip[0]),maximum(box[1],clip[1]),
+            minimum(box[0]+box[2],clip[2]),minimum(box[1]+box[3],clip[3]));
 }
 
 static rmgui_native_result_t solid(rmgui__native_context_t *c)
@@ -66,6 +68,12 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
             memcpy(pieces[3],pieces[2],sizeof pieces[2]);
             pieces[3][0]+=box[2]-1;
         }
+        if (c->region) {
+            clip[0]=maximum(clip[0],c->region->x);
+            clip[1]=maximum(clip[1],c->region->y);
+            clip[2]=minimum(clip[2],c->region->x+c->region->w);
+            clip[3]=minimum(clip[3],c->region->y+c->region->h);
+        }
         size_t visible=0;
         for (size_t i=0;i<count;++i) {
             if (minimum(pieces[i][0]+pieces[i][2],clip[2])<=maximum(pieces[i][0],clip[0]) ||
@@ -107,20 +115,26 @@ static rmgui_native_result_t solid(rmgui__native_context_t *c)
     uint32_t tint=hsv || cmd->op==RMGUI_CMD_INVERT ? UINT32_MAX :
         (uint32_t)args.color.r | (uint32_t)args.color.g<<8 |
         (uint32_t)args.color.b<<16 | (uint32_t)args.color.a<<24;
-    for (size_t j=0;j<count;++j) {
-        v[j]=(rmgui__native_instance_t){0};
-        for (unsigned i=0;i<4;++i) { v[j].rect[i]=(float)pieces[j][i]; v[j].clip[i]=(float)clip[i]; }
-        v[j].tint=tint;
-        v[j].flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
-        if (hsv) {
-            for (unsigned i=0;i<2;++i) {
-                v[j].p0[i]=(float)(offset[i]&65535u);
-                v[j].p0[i+2]=(float)(offset[i]>>16);
-            }
-            v[j].uv[0]=(float)(extent&65535u);
-            v[j].uv[1]=(float)(extent>>16);
-            v[j].resource=(uint32_t)args.values[0];
-        } else v[j].p0[0]=smooth ? smooth_radius : (float)radius;
+    rmgui__native_quad_t *q=(void *)v;
+    if (!hsv) {
+        float r=smooth ? smooth_radius : (float)radius;
+        for (size_t j=0;j<count;++j) {
+            for (unsigned i=0;i<4;++i) { q[j].rect[i]=(float)pieces[j][i]; q[j].clip[i]=(float)clip[i]; }
+            q[j].tint=tint;
+            q[j].flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT;
+            q[j].data[0]=r; q[j].data[1]=0;
+        }
+    } else {
+        q->flags=kind | (unsigned)blend<<RMGUI_NATIVE_BLEND_SHIFT |
+            (uint32_t)args.values[0]<<RMGUI_NATIVE_QUAD_EXTRA_SHIFT;
+        q->tint=tint;
+        for (unsigned i=0;i<4;++i) q->rect[i]=(float)box[i];
+        for (unsigned i=0;i<2;++i) {
+            q->clip[i]=(float)(offset[i]&65535u);
+            q->clip[i+2]=(float)(offset[i]>>16);
+        }
+        q->data[0]=(float)(extent&65535u);
+        q->data[1]=(float)(extent>>16);
     }
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=blend,
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
@@ -151,8 +165,13 @@ static int child_key(rmgui_native_t *g, size_t index, rmgui__gpu_surface_key_t *
     uint64_t descendants=UINT64_C(14695981039346656037);
     for (size_t i=index;i<guard->subtree_end;++i) {
         const rmgui__native_stream_guard_t *v=&g->stream_guards[i];
-        for (size_t r=0;r<v->header.resource_count;++r)
-            if (v->source->resources[r].kind==RMGUI_RESOURCE_CAPTURE_RGBA) return 0;
+        for (size_t r=0;r<v->header.resource_count;++r) {
+            const rmgui_draw_resource_t *source=&v->source->resources[r];
+            if (source->kind==RMGUI_RESOURCE_CAPTURE_RGBA) return 0;
+            /* Unstamped pins may change at the same address between submits. */
+            if ((source->kind==RMGUI_RESOURCE_PINNED_RGBA ||
+                 source->kind==RMGUI_RESOURCE_PINNED_MASK) && !source->stamp) return 0;
+        }
         if (i==index) continue;
         uint64_t words[5]={v->commands,v->payload,v->resources,
             (uint64_t)v->header.width,(uint64_t)v->header.height};
@@ -183,6 +202,8 @@ static rmgui_native_result_t bind_resources(rmgui_native_t *g,
                 if (result!=RMGUI_NATIVE_OK) return result;
                 if (retain) rmgui__gpu_store_retain(g->store,*slot,&key);
             }
+            if (guard->capture_dependent)
+                g->store->slots[g->store->texture_slots[*slot]].child_scope=(uint32_t)child_index;
             child_index=child->subtree_end;
             continue;
         }
@@ -213,9 +234,8 @@ static rmgui_native_result_t bind_resources(rmgui_native_t *g,
             }
         }
         if (!external && r->kind==RMGUI_RESOURCE_GLYPH) {
-            unsigned placement;
-            result=rmgui__gpu_store_glyph(g->store,stream,r,&placement);
-            if (result==RMGUI_NATIVE_OK) *slot=placement;
+            if (*slot!=RMGUI_GPU_SLOT_INVALID) ++g->store->glyph_hits;
+            else result=rmgui__gpu_store_glyph(g->store,stream,r,slot);
         } else if (!external) result=rmgui__gpu_store_bind(g->store,stream,r,slot,NULL);
         if (result!=RMGUI_NATIVE_OK) return result;
     }
@@ -256,16 +276,16 @@ static rmgui_native_result_t encode_scope(rmgui_native_t *g,
     int root=target==rmgui__native_root_target(g) && scope==0;
     rmgui_rect_t region=scope==0 ? (target==RMGUI_GPU_SLOT_INVALID ? g->damage :
         rmgui__native_root_region(g)) : (rmgui_rect_t){0,0,stream->width,stream->height};
+    const rmgui_rect_t *partial=region.w==stream->width && region.h==stream->height ?
+        NULL : &region;
     rmgui__native_scope_enter(g,target,scope,stream->width,stream->height,region,
         target==RMGUI_GPU_SLOT_INVALID || (root && g->frame.initial_view.id));
     for (size_t i=0;i<stream->command_count;++i) {
         const rmgui_draw_command_t *cmd=&stream->commands[i];
         if (guard->capture_dependent && cmd->resource<stream->resource_count &&
             stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM) {
-            child_index=scope_index+1;
-            for (size_t j=0;j<cmd->resource;++j)
-                if (stream->resources[j].kind==RMGUI_RESOURCE_SUBSTREAM)
-                    child_index=g->stream_guards[child_index].subtree_end;
+            rmgui__gpu_slot_id slot=g->resource_map[map_first+cmd->resource];
+            child_index=g->store->slots[g->store->texture_slots[slot]].child_scope;
             rmgui__native_stream_guard_t *child=&g->stream_guards[child_index];
             if (!child->encoded) {
                 rmgui__native_context_t parent={.native=g,.store=g->store,.writer=w,
@@ -286,7 +306,7 @@ static rmgui_native_result_t encode_scope(rmgui_native_t *g,
         rmgui__native_context_t c={.native=g,.store=g->store,.writer=w,
             .stream=stream,.command=cmd,.resource_map=g->resource_map+map_first,
             .command_index=i,.scope=scope,.epoch=(uint32_t)i,.target=target,
-            .width=stream->width,.height=stream->height};
+            .width=stream->width,.height=stream->height,.region=partial};
         rmgui_native_result_t result=rmgui__native_op_table[cmd->op].encode(&c);
         if (result!=RMGUI_NATIVE_OK) {
             rmgui__native_scope_leave(g);
@@ -363,9 +383,13 @@ rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
     g->damage=(rmgui_rect_t){(int)left,(int)top,
         (int)maximum(right-left,0),(int)maximum(bottom-top,0)};
     w->instance_count=w->vertex_count=w->index_count=w->parameter_count=0;
+    w->compact_count=0;
     w->run_count=w->pass_count=w->dependency_count=0; w->counting=0;
     w->run_boundary=0;
-    rmgui__gpu_store_pin(g->store,g->stream);
+    for (size_t i=0;i<g->stream_guard_count;++i) {
+        const rmgui__native_stream_guard_t *guard=&g->stream_guards[i];
+        rmgui__gpu_store_pin(g->store,guard->source,g->resource_map+guard->map_first);
+    }
     rmgui_native_result_t result=bind_resources(g,0);
     if (result!=RMGUI_NATIVE_OK) return result;
     result=rmgui__native_root_plan(g);
@@ -425,7 +449,7 @@ rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
 upload:
     result=rmgui__gpu_store_upload(g->store);
     if (result!=RMGUI_NATIVE_OK) return result;
-    if (rmgui__gpu_store_stats(g->store).upload_bytes) {
+    if (g->store->upload_used) {
         g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     }
     result=rmgui__native_backend_upload(g);

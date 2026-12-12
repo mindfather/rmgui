@@ -467,8 +467,11 @@ static uint64_t attr_prefix(const rmgui__native_writer_t *w, size_t count,
     size_t promote_first, int program)
 {
     uint64_t hash = 0;
+    size_t run=0;
     for (size_t i = 0; i < count; ++i) {
-        rmgui__native_instance_t v = w->instances[i];
+        while (run<w->run_count && i>=w->runs[run].first+w->runs[run].count) ++run;
+        FATAL(run<w->run_count);
+        rmgui__native_instance_t v=bench_instance(w,&w->runs[run],i);
         if (i >= promote_first) attr_promote(&v, program);
         hash = (hash ^ output_hash((const unsigned char *)&v, sizeof v)) * UINT64_C(1099511628211);
     }
@@ -480,7 +483,7 @@ static attr_encode_before_t attr_encode_before(const rmgui__native_context_t *c,
     const rmgui__native_writer_t *w = c->writer;
     attr_encode_before_t before = {.instances = w->instance_count, .runs = w->run_count,
         .parameters = w->parameter_count};
-    if (before.instances) before.last = w->instances[before.instances - 1];
+    if (before.instances) before.last=bench_instance(w,&w->runs[before.runs-1],before.instances-1);
     if (before.runs) before.run = w->runs[before.runs - 1];
     size_t count = before.instances ? before.instances - 1 : 0;
     before.prefix = attr_prefix(w, count, SIZE_MAX, 0);
@@ -506,7 +509,9 @@ static int attr_fused(rmgui__native_context_t *c, const attr_encode_before_t *b,
         b->run.key.program == RMGUI_NATIVE_PROGRAM_FIELD &&
         b->run.key.blend == RMGUI_NATIVE_BLEND_OVER && !c->command->flags &&
         kind == 3 && b->last.tint && w->parameter_count == b->parameters + 2) {
-        const rmgui__native_instance_t *added = &w->instances[b->instances];
+        /* Fusion discarded the extra field record, but its reservation
+         * still follows the live prefix until the next encoder writes. */
+        const rmgui__native_instance_t *added=rmgui__native_data(w,rmgui__native_offset(w,b->instances));
         if ((added->flags & RMGUI_NATIVE_KIND_MASK) != 3 ||
             memcmp(added->rect, b->last.rect, sizeof added->rect)) return 0;
         expected.flags = (expected.flags & ~255u) | 5u;
@@ -555,7 +560,8 @@ static int attr_fused(rmgui__native_context_t *c, const attr_encode_before_t *b,
             transition = 3;
         }
     }
-    if (transition < 0 || memcmp(&expected, &w->instances[b->instances - 1], sizeof expected) ||
+    rmgui__native_instance_t current=bench_instance(w,&w->runs[b->runs-1],b->instances-1);
+    if (transition < 0 || memcmp(&expected, &current, sizeof expected) ||
         memcmp(&run, &w->runs[b->runs - 1], sizeof run)) return 0;
     ++attr_family_proof.fused[transition];
     return 1;
@@ -582,9 +588,11 @@ static void attr_family_encoded(rmgui__native_context_t *c, const attr_encode_be
     }
     uint64_t prefix = attr_prefix(w, b->instances ? b->instances - 1 : 0, SIZE_MAX, 0);
     if (!added && prefix != b->prefix) { attr_encode_error = 1; return; }
+    rmgui__native_instance_t last={0};
+    if (b->instances) last=bench_instance(w,&w->runs[b->runs-1],b->instances-1);
     if (!added) {
         int unchanged = w->run_count == b->runs && w->parameter_count == b->parameters &&
-            (!b->instances || !memcmp(&b->last, &w->instances[b->instances - 1], sizeof b->last)) &&
+            (!b->instances || !memcmp(&b->last, &last, sizeof b->last)) &&
             (!b->runs || !memcmp(&b->run, &w->runs[b->runs - 1], sizeof b->run));
         if (unchanged) ++attr_family_proof.culled[op];
         else if (!attr_fused(c, b, encoder)) attr_encode_error = 1;
@@ -603,12 +611,13 @@ static void attr_family_encoded(rmgui__native_context_t *c, const attr_encode_be
             attr_promote(&expected, program);
         }
         if (prefix != (promoted ? b->promoted_prefix : b->prefix) ||
-            memcmp(&expected, &w->instances[b->instances - 1], sizeof expected)) {
+            memcmp(&expected, &last, sizeof expected)) {
             attr_encode_error = 1; return;
         }
     }
     if (encoder == 0) {
-        const rmgui__native_instance_t *v = &w->instances[b->instances];
+        rmgui__native_instance_t value=bench_instance(w,&w->runs[w->run_count-1],b->instances);
+        const rmgui__native_instance_t *v=&value;
         int tiled = op == RMGUI_CMD_TILE || op == RMGUI_CMD_TILE_SHADE;
         int shaded = op == RMGUI_CMD_NINE_SHADE || op == RMGUI_CMD_TILE_SHADE;
         size_t rows = shaded ? RMGUI_NATIVE_IMAGE_ROWS : RMGUI_NATIVE_SPRITE_ROWS;
@@ -800,7 +809,8 @@ static int attr_filter(rmgui_native_t *native, int variant, attr_facts_t *facts)
         for (size_t j = run->first; j < run->first + run->count; ++j) {
             if (attr_seen[j]) return 0;
             attr_seen[j] = 1;
-            const rmgui__native_instance_t *v = &w->instances[j];
+            rmgui__native_instance_t value=bench_instance(w,run,j);
+            const rmgui__native_instance_t *v=&value;
             attr_count(&facts->pre, run, v);
             if (attr_class(run, v) != attr_instance_classes[j]) return 0;
             int family = ATTR_KEEP;
@@ -821,6 +831,8 @@ static int attr_filter(rmgui_native_t *native, int variant, attr_facts_t *facts)
                 if (count == ATTR_RUNS) return 0;
                 rmgui__native_run_t retained = *run;
                 retained.first = start;
+                retained.instance_offset+=(int)((start-run->first)*(rmgui__native_compact(run->key.program) ?
+                    sizeof(rmgui__native_quad_t) : sizeof(rmgui__native_instance_t)));
                 retained.count = j - start + (omit ? 0u : 1u);
                 if (run->index_count && retained.count != run->count) return 0;
                 attr_origins[count] = i;
@@ -1035,7 +1047,7 @@ static int attr_frame(const bench_scene_t *s, gpu_t *gpu, rmgui_native_t *native
     const char *refused = NULL;
     out->stage = "record";
     show_native_mode(1);
-    rmgui_draw_stream_t *st = record_frame(s, &refused);
+    rmgui_draw_stream_t *st = record_frame(s, (rmgui_rect_t){0, 0, s->width, s->height}, &refused);
     show_native_mode(0);
     if (!st) {
         out->producer_status = "REFUSED";

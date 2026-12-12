@@ -409,6 +409,188 @@ static void check_flame_label(void)
     init_style();
 }
 
+/* Forward parents, nonpositive ancestors, zero spans, cycles (including a
+ * path into a cycle), and malformed negative root groups. A deep empty
+ * branch still contributes its structural depth to the row split. */
+static void check_flame_prepared(void)
+{
+    static const rmgui_chart_frame_t frames[] = {
+        {2, "forward child", 13, 25},
+        {2, "clamped", 7, 100},
+        {-1, "root", 4, 70},
+        {2, "no span", 7, 1},
+        {3, NULL, 0, 1},
+        {-1, NULL, 0, 0},
+        {5, "hidden", 6, 1},
+        {6, NULL, 0, 1},
+        {7, NULL, 0, 1},
+        {9, NULL, 0, 4},
+        {11, NULL, 0, 5},
+        {10, NULL, 0, 6},
+        {11, NULL, 0, 7},
+        {99, NULL, 0, 8},
+        {13, NULL, 0, 9},
+        {-1, "right", 5, 60},
+        {-1, NULL, 0, INT32_MIN},
+        {-2, "other", 5, 10},
+        {INT32_MIN, NULL, 0, 6},
+        {-2, "same group", 10, 8},
+        {INT32_MIN, NULL, 0, 6},
+        {2, NULL, 0, INT32_MAX},
+    };
+    enum { COUNT = sizeof frames / sizeof frames[0] };
+    const rmgui_chart_flame_view_t view = {frames, COUNT, 100};
+    const rmgui_rect_t rect = {-4, 3, 103, 88};
+    rmgui_chart_flame_cell_t cells[COUNT];
+    rmgui_chart_flame_layout_t layout;
+    size_t index = COUNT;
+    unsigned char *before = malloc((size_t)W * H * 4);
+
+    expect(before != NULL, "flame-prepared", "framebuffer snapshot allocation");
+    if (before == NULL)
+        return;
+    if (rmgui_chart_flame_layout_prepare(&layout, &view, rect.w, rect.h, cells, COUNT) != 0) {
+        expect(0, "flame-prepared", "bounded layout refused a mixed hierarchy");
+        free(before);
+        return;
+    }
+
+    int matches = 1;
+    for (int y = -1; matches && y <= rect.h; ++y) {
+        for (int x = -1; x <= rect.w; ++x) {
+            size_t a = COUNT, b = COUNT;
+            if (rmgui_chart_flame_hit(&rect, frames, COUNT, 100, rect.x + x, rect.y + y, &a) !=
+                rmgui_chart_flame_hit_prepared(&layout, x, y, &b) || a != b) {
+                matches = 0;
+                break;
+            }
+        }
+    }
+    expect(matches, "flame-prepared-hit", "mixed hierarchy differs from the direct hit test");
+
+    /* Reuse the same cells at a new destination origin, with a new clip
+     * and a new style, through both the CPU and explicit-target paths. */
+    for (int pass = 0; pass < 2; ++pass) {
+        rmgui_rect_t dest = rect;
+        dest.x += pass * 29;
+        dest.y -= pass * 5;
+        rmgui_rect_t clip = pass ? (rmgui_rect_t){28, 1, 64, 81} : EVERYWHERE;
+        rmgui_style_resolved_t style = g_rs;
+        if (pass)
+            style.background = (rmgui_color_t){214, 225, 180, 255};
+        clear();
+        rmgui_chart_flame_paint(&g_fb, dest, clip, &style, &g_font, 9,
+                               frames, COUNT, view.total);
+        memcpy(before, g_fb.pixels, (size_t)W * H * 4);
+        clear();
+        if (pass) {
+            rmgui_target_t target = rmgui_target_cpu(&g_fb);
+            rmgui_chart_flame_paint_prepared_to(&target, dest.x, dest.y, clip, &style,
+                                               &g_font, 9, &layout);
+        } else {
+            rmgui_chart_flame_paint_prepared(&g_fb, dest.x, dest.y, clip, &style, &g_font, 9,
+                                            &layout);
+        }
+        expect(unchanged(before), "flame-prepared-paint", "translated or clipped labels/cells differ");
+    }
+
+    /* Exercise zero-height rows and collapsed rounded spans. */
+    const rmgui_rect_t tiny = {0, 0, 3, 2};
+    expect(rmgui_chart_flame_layout_prepare(&layout, &view, tiny.w, tiny.h, cells, COUNT) == 0,
+           "flame-prepared-hit", "tiny layout refused");
+    matches = 1;
+    for (int y = 0; y < tiny.h; ++y)
+        for (int x = 0; x < tiny.w; ++x) {
+            size_t a = COUNT, b = COUNT;
+            matches &= rmgui_chart_flame_hit(&tiny, frames, COUNT, 100, x, y, &a) ==
+                rmgui_chart_flame_hit_prepared(&layout, x, y, &b) && a == b;
+        }
+    expect(matches, "flame-prepared-hit", "rounded-away cells or rows disagree");
+
+    const rmgui_chart_flame_cell_t saved = cells[0];
+    clear();
+    memcpy(before, g_fb.pixels, (size_t)W * H * 4);
+    expect(rmgui_chart_flame_layout_prepare(&layout, &view, rect.w, rect.h, cells, COUNT - 1) == -1,
+           "flame-prepared-capacity", "undersized storage accepted");
+    rmgui_chart_flame_paint_prepared(&g_fb, rect.x, rect.y, EVERYWHERE, &g_rs, NULL, 0, &layout);
+    expect(cells[0].rect.w == saved.rect.w && cells[0].depth == saved.depth &&
+           rmgui_chart_flame_hit_prepared(&layout, 40, 5, &index) == -1 &&
+           index == COUNT && unchanged(before),
+           "flame-prepared-capacity", "failed preparation modified cells or left a stale chart");
+    const rmgui_chart_flame_view_t empty = {NULL, 0, 100};
+    expect(rmgui_chart_flame_layout_prepare(&layout, &empty, rect.w, rect.h, NULL, 0) == 0 &&
+           rmgui_chart_flame_hit_prepared(&layout, 1, 1, &index) == -1,
+           "flame-prepared-empty", "empty input needs no storage and has no hits");
+    free(before);
+}
+
+static void check_flame_prepared_record(void)
+{
+    const rmgui_rect_t rect = {3, 2, 100, 87}, clip = {5, 4, 85, 78};
+    const rmgui_chart_flame_view_t view = {FLAME, 6, 100};
+    rmgui_chart_flame_cell_t cells[6];
+    rmgui_chart_flame_layout_t layout;
+    static rmgui_draw_command_t commands[32];
+    static rmgui_draw_resource_t resources[32];
+    static unsigned char payload[16384], before[W * H * 4];
+    rmgui_draw_stream_t stream = {
+        .commands = commands, .command_capacity = 32,
+        .resources = resources, .resource_capacity = 32,
+        .payload = payload, .payload_capacity = sizeof payload,
+    };
+    rmgui_target_t target = rmgui_target_record(&stream, W, H);
+    int ready = rmgui_chart_flame_layout_prepare(&layout, &view, rect.w, rect.h, cells, 6) == 0;
+    for (size_t i = 0; ready && i < view.count; ++i)
+        ready = rmgui_font_prepare_to(&g_font, &target, FLAME[i].text, FLAME[i].text_len, 12) == 0;
+    ready = ready && rmgui_font_prepare_to(&g_font, &target, "\xe2\x80\xa6\xef\xbf\xbd", 6, 12) == 0;
+    expect(ready, "flame-prepared-record", "layout or glyph preparation failed");
+    if (!ready) {
+        rmgui_target_discard(&stream);
+        return;
+    }
+
+    clear();
+    rmgui_chart_flame_paint(&g_fb, rect, clip, &g_rs, &g_font, 12, FLAME, 6, 100);
+    memcpy(before, g_fb.pixels, sizeof before);
+    clear();
+    rmgui_chart_flame_paint_prepared_to(&target, rect.x, rect.y, clip, &g_rs, &g_font, 12, &layout);
+    expect(rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
+           rmgui_target_submit(&stream, &g_fb, NULL, 0) == RMGUI_TARGET_OK &&
+           unchanged(before),
+           "flame-prepared-record", "prepared commands did not replay the direct labelled chart");
+}
+
+static void check_flame_prepared_large(void)
+{
+    enum { COUNT = 8192 };
+    static rmgui_chart_frame_t frames[COUNT];
+    static rmgui_chart_flame_cell_t cells[COUNT];
+    rmgui_chart_flame_view_t view = {frames, COUNT, COUNT};
+    rmgui_chart_flame_layout_t layout;
+    size_t index;
+    for (int i = 0; i < COUNT; ++i)
+        frames[i] = (rmgui_chart_frame_t){i + 1 < COUNT ? COUNT - 1 : -1, NULL, 0,
+                                         i + 1 < COUNT ? 1 : COUNT};
+    expect(rmgui_chart_flame_layout_prepare(&layout, &view, COUNT, 2, cells, COUNT) == 0 &&
+           rmgui_chart_flame_hit_prepared(&layout, COUNT - 2, 1, &index) == 0 &&
+           index == COUNT - 2 && rmgui_chart_flame_hit_prepared(&layout, COUNT - 1, 1, &index) == -1,
+           "flame-prepared-wide", "last sibling or unfilled tail in a wide row is wrong");
+
+    for (int i = 0; i < COUNT - 1; ++i) {
+        frames[i].parent = i + 1;
+        frames[i].value = COUNT;
+    }
+    expect(rmgui_chart_flame_layout_prepare(&layout, &view, 1, COUNT, cells, COUNT) == 0 &&
+           rmgui_chart_flame_hit_prepared(&layout, 0, COUNT - 1, &index) == 0 && index == 0 &&
+           rmgui_chart_flame_hit_prepared(&layout, 0, 0, &index) == 0 && index == COUNT - 1,
+           "flame-prepared-deep", "reverse-ordered ancestor chain is laid out incorrectly");
+    clear();
+    rmgui_chart_flame_paint_prepared(&g_fb, 1, 4 - COUNT, EVERYWHERE, &g_rs, NULL, 0, &layout);
+    expect(pixel_is(1, 0, depth_color(COUNT - 4)) &&
+           pixel_is(1, 3, depth_color(COUNT - 1)) && pixel_is(1, 4, CLEAR),
+           "flame-prepared-deep", "deep colors or clipped row positions differ");
+}
+
 /* ------------------------------------------------------------- heat */
 
 /* heat-cells: the grid is exactly rows x cols over rect; each cell centre
@@ -577,6 +759,9 @@ int main(int argc, char **argv)
     check_flame_depth_color();
     check_flame_hit();
     check_flame_label();
+    check_flame_prepared();
+    check_flame_prepared_record();
+    check_flame_prepared_large();
     check_heat_cells();
     check_heat_refusal();
     check_bars_flame_refusal();

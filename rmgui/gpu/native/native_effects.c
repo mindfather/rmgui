@@ -55,7 +55,9 @@ static int effects_fuse_tile(rmgui__native_context_t *c,
     if (w->counting || instance->flags%256!=EFFECT_TILE || mask!=RMGUI_GPU_SLOT_WHITE ||
         instance->p1[0] || w->run_count<=w->run_boundary || !w->instance_count) return 0;
     rmgui__native_run_t *last=&w->runs[w->run_count-1];
-    rmgui__native_instance_t *previous=&w->instances[w->instance_count-1];
+    if (last->key.program!=RMGUI_NATIVE_PROGRAM_FIELD && last->key.program!=RMGUI_NATIVE_PROGRAM_EFFECTS)
+        return 0;
+    rmgui__native_instance_t *previous=rmgui__native_full(w,last);
     if (last->count!=1 || last->first+1!=w->instance_count || last->key.target!=c->target ||
         rmgui__gpu_compare(c->store,previous->rect,instance->rect,sizeof instance->rect)) return 0;
     unsigned kind=previous->flags%256;
@@ -356,7 +358,7 @@ void rmgui__native_effects_program_draw(rmgui_native_t *g,
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_apply_bindings(&(sg_bindings){.vertex_buffers={p->corners,g->instance_buffer},
-        .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
+        .vertex_buffer_offsets[1]=run->instance_offset,
         .views={source.view,mask.view},.samplers={p->nearest,
             run->key.mask_sampler==RMGUI_NATIVE_LINEAR ? p->linear : p->nearest}});
     sg_draw(0,6,(int)run->count);

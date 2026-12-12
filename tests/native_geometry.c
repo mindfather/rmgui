@@ -14,6 +14,7 @@ static uint8_t ng_pixels[NG_PAGE_BYTES], ng_standalone[NG_PAGE_BYTES], ng_readba
 static uint8_t ng_coverage[NG_PAGE_PIXELS], ng_cpu_standalone[NG_PAGE_BYTES];
 static uint8_t ng_page_reference[NG_PAGE_BYTES], ng_page_coverage[NG_PAGE_PIXELS], ng_page_regions[NG_PAGE_PIXELS];
 static size_t ng_pipeline_creates, ng_buffer_writes, ng_frames, ng_failures;
+static size_t ng_bytes;
 static int ng_add_part=-1;
 static int ng_line_shift, ng_opaque_ink, ng_page;
 static size_t ng_instances, ng_draws, ng_passes;
@@ -26,7 +27,8 @@ static void ng_pipeline(const sg_pipeline_desc *desc, sg_pipeline pipeline, void
 
 static void ng_write(const sg_write_buffer_desc *desc, void *user)
 {
-    (void)desc; (void)user;
+    (void)user;
+    ng_bytes+=desc->src.data.size;
     ++ng_buffer_writes;
 }
 
@@ -52,12 +54,15 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
         .damage=ng.variant==2 ? &damage : NULL,.transparent_initial=standalone || !ng.opaque};
     size_t draws=traced_draws, pass_count=traced_passes;
     size_t pipelines=ng_pipeline_creates, writes=ng_buffer_writes;
+    size_t bytes=ng_bytes;
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
+    int retained_polygons=native->plan_polygons_valid;
     ng_guard(1);
     CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_NATIVE_OK);
     size_t expected_writes=(size_t)(native->writer.instance_count!=0 && !(native->plan_reused && retained))+
-        (size_t)(native->writer.vertex_count!=0)+(size_t)(native->writer.index_count!=0);
+        (native->plan_reused && retained_polygons ? 0u :
+            (size_t)(native->writer.vertex_count!=0)+(size_t)(native->writer.index_count!=0));
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,
             .clear_value={ng_page && !standalone ? 9/255.0f : 0,
@@ -80,8 +85,10 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(traced_passes-pass_count==1 && ng_pipeline_creates==pipelines);
     CHECK(ng_buffer_writes-writes==expected_writes);
+    CHECK(ng_bytes-bytes==stats.staging_upload_bytes+stats.instance_upload_bytes+stats.index_upload_bytes);
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 :
+        rmgui__native_instance_bytes(&native->writer)));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     for (int y=0;y<height;++y)
         memcpy(pixels+row*(size_t)y,ng_readback+row*(size_t)(height-1-y),row);
@@ -836,13 +843,35 @@ static void ng_invalid_polygons(rmgui_native_t *native)
         size_t draws=traced_draws,passes=traced_passes,writes=ng_buffer_writes;
         ng_guard(1);
         CHECK(rmgui_native_prepare(native,&ng_record.stream,
-            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_NATIVE_REFUSED);
+            &(rmgui_native_prepare_desc_t){.width=W,.height=H,
+                .damage=&(rmgui_rect_t){0,0,1,1}})==RMGUI_NATIVE_REFUSED);
         ng_guard(0);
         CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_AA_POLYGON);
         CHECK(rmgui_native_status(native).command_index==1);
         CHECK(traced_draws==draws && traced_passes==passes && ng_buffer_writes==writes);
         printf("PASS native-geometry invalid-polygon case=%zu no-prefix-work\n",i);
         sg_commit();
+    }
+}
+
+static void ng_retained_polygon(rmgui_native_t *native, int fits)
+{
+    CHECK(native_fixture_build(&ng,NATIVE_AA_POLYGON,1,0,0));
+    for (int frame=0;frame<4;++frame) {
+        rmgui_target_t t=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+        rmgui_draw_point_t p[]={{8*Q,8*Q},{48*Q,8*Q},{48*Q,40*Q},{8*Q,40*Q}};
+        if (frame==3) p[0].x_q16+=12*Q;
+        rmgui_draw_aa_polygon_to(&t,(rmgui_rect_t){0,0,t.width,t.height},p,4,color,RMGUI_DRAW_MODE_OVER);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        ng_render(native,ng_pixels,1);
+        size_t bytes=ng.reference.stride*(size_t)ng.reference.height;
+        if (!frame) memcpy(ng_standalone,ng_pixels,bytes);
+        else CHECK((memcmp(ng_standalone,ng_pixels,bytes)==0)==(frame<3));
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        CHECK(stats.retained_geometry_hits==(fits && frame==2));
+        CHECK((stats.index_upload_bytes==0)==(fits && frame==2));
+        CHECK((stats.staging_upload_bytes==0)==(fits && frame==2));
+        CHECK((stats.instance_upload_bytes==0)==(frame==2));
     }
 }
 
@@ -962,8 +991,22 @@ int main(void)
     ng_antialias_setting(native);
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);
+    ng_retained_polygon(native,1);
     ng_draw_fan(native); ng_doubled_endpoints(native);
     rmgui_native_release(native);
+    /* Derive exact budgets for the polygon alone, then undersize only indices. */
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
+    ng_retained_polygon(native,1);
+    rmgui_native_high_water_t peak=rmgui_native_high_water(native);
+    rmgui_native_release(native);
+    CHECK(peak.retained_index_bytes>4);
+    for (int fits=0;fits<=1;++fits) {
+        rmgui_native_profile_t profile={.retained_vertex_bytes=peak.retained_vertex_bytes,
+            .retained_index_bytes=peak.retained_index_bytes-(fits ? 0 : 4)};
+        CHECK(rmgui_native_create_profile(&native,&desc,&profile)==RMGUI_NATIVE_OK);
+        ng_retained_polygon(native,fits);
+        rmgui_native_release(native);
+    }
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-geometry software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
         ng_failures ? "FAIL" : "PASS",ng_frames,ng_instances,ng_draws,ng_passes,ng_failures);

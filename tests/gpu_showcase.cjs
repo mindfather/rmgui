@@ -738,6 +738,30 @@ async function rendererNavigation(origin) {
     same([state.renderer,state.choice,state.page],[active,active==='gpu'?1:0,number],
       `${active} Settings navigation must retain the page and declare the active renderer`);
     check(state.offers>0,`${active} host did not offer its renderer in Settings`);
+    if(active==='gpu') {
+      const probe=await page.run(()=>{
+        const host=__rmguiShowcase,m=host.module,canvas=document.getElementById('rmgui-canvas');
+        const gl=canvas.getContext('webgl2');
+        function paint(x,y,w,h) {
+          m._rmgui_showcase_repaint();
+          if(m._rmgui_showcase_gpu_present(x,y,w,h,0)<0)throw new Error('presentation failed');
+          const info=host.rendererInfo();
+          return [info.damagePixels,info.presentPixels];
+        }
+        const area=canvas.width*canvas.height;
+        const direct=paint(0,0,canvas.width,canvas.height);
+        const seed=paint(21,51,13,9);
+        const before=canvas.toDataURL();
+        const partial=paint(21,51,13,9);
+        return {area,direct,seed,partial,preserved:gl.getContextAttributes().preserveDrawingBuffer,
+          equal:before===canvas.toDataURL()};
+      });
+      same(probe.direct,[probe.area,0],'direct full sheet must not require a copy');
+      same(probe.seed,[probe.area,probe.area],'first retained frame must initialize the sheet');
+      same(probe.partial,[117,probe.preserved?117:probe.area],'only preserved pixels may skip presentation');
+      check(probe.equal,'partial presentation changed frozen sheet pixels');
+      console.log('PASS WebGL direct / retained seed / partial presentation',probe);
+    }
     await page.click('settings');await page.render(1000);await page.click('interface-tab');
     for(let i=0;i<8;++i) {
       if(await page.eval("__rmguiShowcase.hotspots().some(line=>line.startsWith('hotspot=renderer '))"))break;

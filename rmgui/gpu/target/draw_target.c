@@ -189,11 +189,8 @@ size_t rmgui_target_payload(rmgui_target_t *t, const void *bytes,
     return at;
 }
 
-static uint32_t resource(rmgui_target_t *t, rmgui_draw_resource_t value)
+static uint32_t resource(rmgui_draw_stream_t *s, rmgui_draw_resource_t value)
 {
-    rmgui_draw_stream_t *s = active(t);
-    if (s == NULL)
-        return UINT32_MAX;
     if (s->resource_count == s->resource_capacity ||
         s->resource_count >= UINT32_MAX) {
         fail(s, RMGUI_TARGET_CAPACITY, "resource capacity");
@@ -285,45 +282,66 @@ static int dimensions(int w, int h, size_t channels, size_t *bytes)
     return 1;
 }
 
-static uint32_t target_source(rmgui_target_t *t, const rmgui_fb_t *src,
-    int snapshot, int owned)
+static int source_bytes(rmgui_draw_stream_t *s, const rmgui_fb_t *src, size_t *bytes)
 {
-    rmgui_draw_stream_t *s = active(t);
-    size_t bytes;
-    if (s == NULL)
-        return UINT32_MAX;
-    if (src == NULL || !dimensions(src->width, src->height, 4, &bytes) ||
-        (bytes != 0 && src->pixels == NULL)) {
-        fail(s, RMGUI_TARGET_INVALID, "source framebuffer");
-        return UINT32_MAX;
-    }
-    for (size_t i = 0; i < s->resource_count; ++i)
-        if ((s->resources[i].kind == RMGUI_RESOURCE_CAPTURE_RGBA ||
-             (!snapshot && s->resources[i].kind == RMGUI_RESOURCE_PINNED_RGBA)) &&
-            s->resources[i].borrowed == src)
-            return (uint32_t)i;
+    if (src != NULL && dimensions(src->width, src->height, 4, bytes) &&
+        (*bytes == 0 || src->pixels != NULL))
+        return 1;
+    fail(s, RMGUI_TARGET_INVALID, "source framebuffer");
+    return 0;
+}
+
+static int mask_bytes(rmgui_draw_stream_t *s, const rmgui_mask_t *mask, size_t *bytes)
+{
+    if (mask != NULL && dimensions(mask->width, mask->height, 1, bytes) &&
+        (*bytes == 0 || mask->coverage != NULL))
+        return 1;
+    fail(s, RMGUI_TARGET_INVALID, "source mask");
+    return 0;
+}
+
+static uint32_t pin(rmgui_draw_stream_t *s, rmgui_resource_kind_t kind,
+    const void *source, const unsigned char *pixels, int w, int h, size_t bytes,
+    const rmgui_source_stamp_t *stamp, int owned)
+{
     rmgui_draw_resource_t r = {0};
-    r.kind = snapshot ? RMGUI_RESOURCE_SNAPSHOT_RGBA : RMGUI_RESOURCE_PINNED_RGBA;
-    r.width = src->width;
-    r.height = src->height;
+    r.kind = kind;
+    r.borrowed = source;
+    r.identity = (uint64_t)(uintptr_t)pixels;
+    r.width = w;
+    r.height = h;
     r.bytes = bytes;
-    if (snapshot) {
-        r.offset = rmgui_target_payload(t, src->pixels, bytes, 1);
-        if (r.offset == SIZE_MAX)
-            return UINT32_MAX;
-    } else {
-        r.borrowed = src;
-        r.identity = (uint64_t)(uintptr_t)src->pixels;
-        r.offset = (size_t)owned;
-        r.hash = rmgui__target_pinned_hash(&r, src->pixels, NULL);
+    r.offset = (size_t)owned;
+    r.hash = rmgui__target_pinned_hash(&r, pixels, NULL);
+    if (stamp != NULL) {
+        r.stamp = stamp;
+        r.source_identity = stamp->identity;
+        r.generation = stamp->generation;
     }
-    return resource(t, r);
+    return resource(s, r);
 }
 
 uint32_t rmgui_target_source(rmgui_target_t *t, const rmgui_fb_t *src,
     int snapshot)
 {
-    return target_source(t, src, snapshot, 0);
+    rmgui_draw_stream_t *s = active(t);
+    size_t bytes;
+    if (s == NULL || !source_bytes(s, src, &bytes))
+        return UINT32_MAX;
+    for (size_t i = 0; i < s->resource_count; ++i)
+        if ((s->resources[i].kind == RMGUI_RESOURCE_CAPTURE_RGBA ||
+             (!snapshot && s->resources[i].kind == RMGUI_RESOURCE_PINNED_RGBA)) &&
+            s->resources[i].borrowed == src)
+            return (uint32_t)i;
+    if (!snapshot)
+        return pin(s, RMGUI_RESOURCE_PINNED_RGBA, src, src->pixels,
+            src->width, src->height, bytes, NULL, 0);
+
+    size_t offset = rmgui_target_payload(t, src->pixels, bytes, 1);
+    if (offset == SIZE_MAX)
+        return UINT32_MAX;
+    return resource(s, (rmgui_draw_resource_t){.kind = RMGUI_RESOURCE_SNAPSHOT_RGBA,
+        .width = src->width, .height = src->height, .bytes = bytes, .offset = offset});
 }
 
 void rmgui_capture_to(rmgui_target_t *t, rmgui_rect_t rect, rmgui_fb_t *out)
@@ -372,7 +390,7 @@ void rmgui_capture_to(rmgui_target_t *t, rmgui_rect_t rect, rmgui_fb_t *out)
     r.bytes = bytes;
     r.offset = s->command_count;
     r.identity = (uint64_t)(uintptr_t)out->pixels;
-    uint32_t id = resource(t, r);
+    uint32_t id = resource(s, r);
     if (id == UINT32_MAX)
         return;
     rmgui_draw_command_t *c = rmgui_target_command(t, RMGUI_CMD_CAPTURE);
@@ -386,77 +404,74 @@ uint32_t rmgui_target_mask(rmgui_target_t *t, const rmgui_mask_t *mask)
 {
     rmgui_draw_stream_t *s = active(t);
     size_t bytes;
-    if (s == NULL)
+    if (s == NULL || !mask_bytes(s, mask, &bytes))
         return UINT32_MAX;
-    if (mask == NULL || !dimensions(mask->width, mask->height, 1, &bytes) ||
-        (bytes != 0 && mask->coverage == NULL)) {
-        fail(s, RMGUI_TARGET_INVALID, "source mask");
-        return UINT32_MAX;
-    }
     for (size_t i = 0; i < s->resource_count; ++i)
         if (s->resources[i].kind == RMGUI_RESOURCE_PINNED_MASK &&
             s->resources[i].borrowed == mask)
             return (uint32_t)i;
-    rmgui_draw_resource_t r = {0};
-    r.kind = RMGUI_RESOURCE_PINNED_MASK;
-    r.borrowed = mask;
-    r.identity = (uint64_t)(uintptr_t)mask->coverage;
-    r.width = mask->width;
-    r.height = mask->height;
-    r.bytes = bytes;
-    r.hash = rmgui__target_pinned_hash(&r, mask->coverage, NULL);
-    return resource(t, r);
+    return pin(s, RMGUI_RESOURCE_PINNED_MASK, mask, mask->coverage,
+        mask->width, mask->height, bytes, NULL, 0);
 }
 
 static uint32_t stamped(rmgui_target_t *t, const void *source,
-    const rmgui_source_stamp_t *stamp, int mask, int owned)
+    const rmgui_source_stamp_t *stamp, rmgui_resource_kind_t kind, int owned)
 {
     rmgui_draw_stream_t *s = active(t);
-    if (!s) return UINT32_MAX;
-    if (!stamp || !stamp->identity || !stamp->generation) {
+    if (s == NULL)
+        return UINT32_MAX;
+    if (stamp == NULL || !stamp->identity || !stamp->generation) {
         fail(s, RMGUI_TARGET_INVALID, "source stamp");
         return UINT32_MAX;
     }
+    int capture = 0;
     for (size_t i = 0; i < s->resource_count; ++i) {
         const rmgui_draw_resource_t *r = &s->resources[i];
-        if (r->borrowed != source ||
-            r->kind != (mask ? RMGUI_RESOURCE_PINNED_MASK : RMGUI_RESOURCE_PINNED_RGBA))
+        if (r->borrowed != source)
             continue;
-        if (r->stamp == stamp && r->source_identity == stamp->identity &&
-            r->generation == stamp->generation && rmgui__target_owned_source(r) == owned)
-            return (uint32_t)i;
-        fail(s, RMGUI_TARGET_INVALID, "source stamp conflict");
-        return UINT32_MAX;
+        if (r->kind == kind) {
+            if (r->stamp == stamp && r->source_identity == stamp->identity &&
+                r->generation == stamp->generation && rmgui__target_owned_source(r) == owned)
+                return (uint32_t)i;
+            fail(s, RMGUI_TARGET_INVALID, "source stamp conflict");
+            return UINT32_MAX;
+        }
+        if (kind == RMGUI_RESOURCE_PINNED_RGBA && r->kind == RMGUI_RESOURCE_CAPTURE_RGBA)
+            capture = 1;
     }
-    uint32_t id = mask ? rmgui_target_mask(t, source) : target_source(t, source, 0, owned);
-    if (id == UINT32_MAX) return id;
-    rmgui_draw_resource_t *r = &s->resources[id];
-    if (r->kind != (mask ? RMGUI_RESOURCE_PINNED_MASK : RMGUI_RESOURCE_PINNED_RGBA)) {
+    size_t bytes;
+    if (kind == RMGUI_RESOURCE_PINNED_MASK) {
+        const rmgui_mask_t *mask = source;
+        if (!mask_bytes(s, mask, &bytes))
+            return UINT32_MAX;
+        return pin(s, kind, mask, mask->coverage, mask->width, mask->height, bytes, stamp, owned);
+    }
+    const rmgui_fb_t *src = source;
+    if (!source_bytes(s, src, &bytes))
+        return UINT32_MAX;
+    if (capture) {
         fail(s, RMGUI_TARGET_INVALID, "source stamp kind");
         return UINT32_MAX;
     }
-    r->stamp = stamp;
-    r->source_identity = stamp->identity;
-    r->generation = stamp->generation;
-    return id;
+    return pin(s, kind, src, src->pixels, src->width, src->height, bytes, stamp, owned);
 }
 
 uint32_t rmgui_target_source_stamped(rmgui_target_t *t, const rmgui_fb_t *source,
     const rmgui_source_stamp_t *stamp)
 {
-    return stamped(t, source, stamp, 0, 0);
+    return stamped(t, source, stamp, RMGUI_RESOURCE_PINNED_RGBA, 0);
 }
 
 uint32_t rmgui__target_source_owned(rmgui_target_t *t, const rmgui_fb_t *source,
     const rmgui_source_stamp_t *stamp)
 {
-    return stamped(t, source, stamp, 0, 1);
+    return stamped(t, source, stamp, RMGUI_RESOURCE_PINNED_RGBA, 1);
 }
 
 uint32_t rmgui_target_mask_stamped(rmgui_target_t *t, const rmgui_mask_t *mask,
     const rmgui_source_stamp_t *stamp)
 {
-    return stamped(t, mask, stamp, 1, 0);
+    return stamped(t, mask, stamp, RMGUI_RESOURCE_PINNED_MASK, 0);
 }
 
 static int glyph_matches(const rmgui_draw_resource_t *r, uint64_t face, int glyph, int size)
@@ -526,7 +541,7 @@ uint32_t rmgui__target_glyph_capture(rmgui_target_t *t, uint64_t face, int glyph
     for (int row = 0; row < h; ++row)
         memcpy(s->payload + r.offset + (size_t)row * (size_t)w,
                coverage + (size_t)row * (size_t)stride, (size_t)w);
-    return resource(t, r);
+    return resource(s, r);
 }
 
 uint32_t rmgui_target_glyph(rmgui_target_t *t, uint64_t face, int glyph,

@@ -138,6 +138,49 @@ static void composites(void)
     puts("COMPOSITE nearest/filter x shape x rounded (8 cases), mask mutation, malformed payload preflight PASS");
 }
 
+static void stamped_resources(void)
+{
+    unsigned char source[4]={127,63,31,255}, coverage[1]={191};
+    rmgui_fb_t src={1,1,source}, same_pixels=src;
+    rmgui_mask_t mask={1,1,coverage}, same_coverage=mask;
+    rmgui_source_stamp_t stamp={1,1}, shape_stamp={2,1}, other_stamp=shape_stamp;
+    rmgui_target_t t=reset();
+    allocation_guard=1;
+    CHECK(rmgui_target_source(&t,&src,1)==0);
+    CHECK(rmgui_target_source_stamped(&t,&src,&stamp)==1);
+    CHECK(rmgui_target_mask_stamped(&t,&mask,&shape_stamp)==2);
+    CHECK(rmgui_target_source_stamped(&t,&same_pixels,&stamp)==3);
+    CHECK(rmgui_target_mask_stamped(&t,&same_coverage,&shape_stamp)==4);
+    stream.resource_capacity=stream.resource_count;
+    CHECK(rmgui_target_source_stamped(&t,&src,&stamp)==1);
+    CHECK(rmgui_target_mask_stamped(&t,&mask,&shape_stamp)==2);
+    CHECK(rmgui_target_source(&t,&src,0)==1);
+    CHECK(rmgui_target_mask(&t,&mask)==2);
+    rmgui_draw_pixel_to(&t,0,0,(rmgui_color_t){255,255,255,255});
+    CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+    unsigned char pixels[W*H*4]={0};
+    rmgui_fb_t dst={W,H,pixels};
+    ++stamp.generation;
+    CHECK(rmgui_target_submit(&stream,&dst,NULL,0)==RMGUI_TARGET_RESOURCE_CHANGED);
+    CHECK(pixels[0]==0 && pixels[3]==0);
+    CHECK(resources[1].stamp==NULL && resources[2].stamp==NULL);
+    --stamp.generation;
+
+    t=reset();
+    CHECK(rmgui_target_mask_stamped(&t,&mask,&shape_stamp)==0);
+    CHECK(rmgui_target_mask_stamped(&t,&mask,&other_stamp)==UINT32_MAX);
+    CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_INVALID);
+    CHECK(strcmp(stream.operation,"source stamp conflict")==0);
+
+    t=reset();
+    rmgui_capture_to(&t,(rmgui_rect_t){0,0,1,1},&src);
+    CHECK(rmgui_target_source(&t,&src,1)==0);
+    CHECK(rmgui_target_source_stamped(&t,&src,&stamp)==UINT32_MAX);
+    CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_INVALID);
+    CHECK(strcmp(stream.operation,"source stamp kind")==0);
+    allocation_guard=0;
+}
+
 static void preflight_failures(void)
 {
     unsigned char pixels[W*H*4],before[W*H*4],source_pixels[16];
@@ -320,6 +363,57 @@ static void glyphs(void)
     rmgui_font_fini(&font); free(font_data);
 }
 
+static int collision_advance(void *user,uint32_t cp)
+{
+    (void)user; (void)cp;
+    return 5;
+}
+
+static int collision_box(void *user,uint32_t cp,int size,int *x0,int *y0,int *x1,int *y1)
+{
+    (void)user; (void)cp; (void)size;
+    *x0=0; *y0=-2; *x1=3; *y1=0;
+    return 1;
+}
+
+static int collision_render(void *user,uint32_t cp,int size,unsigned char *out,
+    int width,int height,int stride)
+{
+    (void)user; (void)size;
+    for (int y=0;y<height;++y)
+        memset(out+(size_t)y*stride,cp==0x100 ? 81 : 213,(size_t)width);
+    return 1;
+}
+
+static void glyph_hint_collisions(void)
+{
+    /* The provider's face glyphs are the codepoints, so U+0100 and U+0140
+     * collide in the run's bounded hint table despite different coverage. */
+    const rmgui_font_provider_t provider={.ascent=15,.descent=-5,
+        .advance=collision_advance,.glyph_box=collision_box,.render=collision_render};
+    const char text[]="A\xc4\x80\xc4\x80\xc5\x80\xc5\x80\xc4\x80";
+    rmgui_font_t font;
+    CHECK(rmgui_font_init_provider(&font,&provider,NULL)==0);
+    rmgui_rect_t clip={0,0,W,H};
+    rmgui_color_t color={133,175,199,251};
+    for (int reorder=0;reorder<2;++reorder) {
+        rmgui_target_t t=reset();
+        if (reorder)
+            CHECK(rmgui_font_prepare_to(&font,&t,text+5,2,20)==0);
+        CHECK(rmgui_font_prepare_to(&font,&t,text,sizeof text-1,20)==0);
+        unsigned char a[W*H*4]={0},b[W*H*4]={0};
+        rmgui_fb_t direct={W,H,a},dst={W,H,b};
+        rmgui_font_draw(&font,&direct,clip,2,1,text,sizeof text-1,20,color);
+        allocation_guard=1;
+        rmgui_font_draw_to(&font,&t,clip,2,1,text,sizeof text-1,20,color);
+        CHECK(stream.resource_count==3 && stream.glyph_placements==6);
+        CHECK(rmgui_target_submit(&stream,&dst,NULL,0)==RMGUI_TARGET_OK);
+        allocation_guard=0;
+        CHECK(memcmp(a,b,sizeof a)==0);
+    }
+    rmgui_font_fini(&font);
+}
+
 int main(int argc,char **argv)
 {
     if (argc==2 && strcmp(argv[1],"borrowed-uaf")==0) {
@@ -398,8 +492,10 @@ int main(int argc,char **argv)
     CHECK(rmgui_target_submit(&stream,&dest,NULL,0)==RMGUI_TARGET_OK && b[0]==123);
     puts("core primitive oracle, prefix exhaustion, retry, refusal, release, mutation, freed snapshot PASS");
     composites();
+    stamped_resources();
     preflight_failures();
     glyphs();
+    glyph_hint_collisions();
     puts("target_record_core PASS");
     return 0;
 }

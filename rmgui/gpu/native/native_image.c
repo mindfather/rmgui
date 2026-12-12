@@ -71,18 +71,29 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
     if (a.src.w<=0 || a.src.h<=0 || a.src.x<0 || a.src.y<0 ||
         (int64_t)a.src.x+a.src.w>source->width || (int64_t)a.src.y+a.src.h>source->height)
         return RMGUI_NATIVE_REFUSED;
-    int reduce_external=0;
     int scope_source=source->kind==RMGUI_RESOURCE_SUBSTREAM ||
         source->kind==RMGUI_RESOURCE_CAPTURE_RGBA;
-    if (filtered && scope_source &&
-        ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h))
-        reduce_external=1;
-    if (filtered && c->native) for (size_t i=0;i<c->native->frame.external_resource_count;++i) {
-        const rmgui_native_external_t *external=&c->native->frame.external_resources[i];
-        if (source->borrowed==external->binding.source &&
-            ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h))
-            reduce_external=1;
+    int external=0;
+    if (filtered && c->native && source->kind==RMGUI_RESOURCE_PINNED_RGBA)
+        for (size_t i=0;i<c->native->frame.external_resource_count;++i)
+            if (source->borrowed==c->native->frame.external_resources[i].binding.source) {
+                external=1;
+                break;
+            }
+    if (filtered && !scope_source && !external && c->native &&
+        c->native->storage_layout.profile.nearest_only) return RMGUI_NATIVE_REFUSED;
+    if (c->region) {
+        rmgui_rect_t visible=rmgui_rect_intersect(dst,*c->region);
+        visible=rmgui_rect_intersect(visible,clip);
+        visible=rmgui_rect_intersect(visible,rounded);
+        if (mask!=UINT32_MAX) visible=rmgui_rect_intersect(visible,shape);
+        if (visible.w<=0 || visible.h<=0) {
+            ++c->native->pending_stats.culled_commands;
+            return RMGUI_NATIVE_OK;
+        }
     }
+    int reduce_external=filtered && (scope_source || external) &&
+        ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h);
     if (op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE || op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE) {
         rmgui_native_result_t r=rmgui__native_sprites_parameters(c,&a,p);
         if (r!=RMGUI_NATIVE_OK) return r;
@@ -104,6 +115,7 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
         int sy[3]={a.src.y,a.src.y+(int)p[3][1],a.src.y+a.src.h-(int)p[3][3]};
         for (int j=0;j<3;++j) for (int i=0;i<3;++i) {
             if (dx[i+1]<=dx[i] || dy[j+1]<=dy[j] || sw[i]<=0 || sh[j]<=0) continue;
+            if (rmgui__native_outside(c,dx[i],dy[j],dx[i+1],dy[j+1])) continue;
             cells[cell_count].dst=(rmgui_rect_t){(int)dx[i],(int)dy[j],
                 (int)(dx[i+1]-dx[i]),(int)(dy[j+1]-dy[j])};
             cells[cell_count++].src=(rmgui_rect_t){sx[i],sy[j],sw[i],sh[j]};
@@ -140,7 +152,8 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
         RMGUI_NATIVE_IMAGE_ROWS : op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ?
         RMGUI_NATIVE_SPRITE_ROWS : RMGUI_NATIVE_BLIT_ROWS;
     float (*rows)[4]=NULL;
-    rmgui_native_result_t r=rmgui__native_write_parameters(w,parameter_rows,&rows);
+    int wide=a.src.x>UINT16_MAX-a.src.w || a.src.y>UINT16_MAX-a.src.h;
+    rmgui_native_result_t r=rmgui__native_write_parameters(w,parameter_rows+(wide ? cell_count : 0),&rows);
     if (r!=RMGUI_NATIVE_OK) return r;
     if (rows) memcpy(rows,p,parameter_rows*sizeof *rows);
     rmgui__native_instance_t *v=NULL;
@@ -159,12 +172,23 @@ static rmgui_native_result_t image(rmgui__native_context_t *c)
         key.alpha=scope_source && reduced==RMGUI_GPU_SLOT_INVALID ?
             RMGUI_NATIVE_STRAIGHT_RGBA : view.representation;
     }
-    for (size_t k=0;v && k<cell_count;++k) {
-        memset(&v[k],0,sizeof v[k]);
-        rect(v[k].rect,split ? cells[k].dst : dst); rect(v[k].uv,split ? cells[k].src : a.src);
-        rect(v[k].clip,clip);
-        v[k].clip[2]+=v[k].clip[0]; v[k].clip[3]+=v[k].clip[1];
-        v[k].tint=packed(tint); v[k].p0[0]=(float)base;
+    rmgui__native_quad_t *q=(void *)v;
+    for (size_t k=0;q && k<cell_count;++k) {
+        rmgui_rect_t src=split ? cells[k].src : a.src;
+        rect(q[k].rect,split ? cells[k].dst : dst);
+        rect(q[k].clip,clip);
+        q[k].clip[2]+=q[k].clip[0]; q[k].clip[3]+=q[k].clip[1];
+        q[k].tint=packed(tint);
+        q[k].flags=RMGUI_NATIVE_PAINT_IMAGE|(uint32_t)base;
+        if (wide) {
+            q[k].flags|=RMGUI_NATIVE_PAINT_WIDE;
+            q[k].texels[0]=(uint32_t)(base+parameter_rows+k);
+            q[k].texels[1]=0;
+            rect(rows[parameter_rows+k],src);
+        } else {
+            q[k].texels[0]=(uint32_t)src.x|((uint32_t)src.w<<16);
+            q[k].texels[1]=(uint32_t)src.y|((uint32_t)src.h<<16);
+        }
     }
     return rmgui__native_batch_append(c,&key,first,cell_count,1u<<1);
 }
@@ -174,9 +198,8 @@ rmgui_native_result_t rmgui__native_image_encode(rmgui__native_context_t *c) { r
 typedef struct {
     sg_image image;
     sg_view view;
-    rmgui__gpu_content_t content;
-    uint64_t serial;
-    size_t staging_offset,upload_size;
+    uint64_t version, serial;
+    size_t staging_offset, next_upload;
     int valid;
 } paint_source;
 /* shaders/pipelines index: filtered | multi-source << 1. */
@@ -185,33 +208,26 @@ typedef struct {
     sg_buffer corners,staging;
     sg_sampler nearest,linear;
     sg_pipeline pipelines[4][5];
-    sg_image parameters;
-    sg_view parameter_view;
     paint_source *sources;
     unsigned char *bytes;
-    float (*parameter_shadow)[4];
-    size_t parameter_count;
     size_t bytes_capacity;
-    int parameter_width;
 } paint_program;
 
-static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend,int multi)
+static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend)
 {
     sg_pipeline_desc p={.shader=shader,.sample_count=1,.depth.pixel_format=SG_PIXELFORMAT_NONE,
-        .layout={.buffers={[0]={.stride=2*sizeof(float)},[1]={.stride=96,.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
+        .layout={.buffers={[0]={.stride=2*sizeof(float)},[1]={.stride=sizeof(rmgui__native_quad_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
         .attrs={
             [0]={.buffer_index=0,.format=SG_VERTEXFORMAT_FLOAT2},
-            [1]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,rect),.format=SG_VERTEXFORMAT_FLOAT4},
-            [2]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
-            [3]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,uv),.format=SG_VERTEXFORMAT_FLOAT4},
-            [4]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,tint),.format=SG_VERTEXFORMAT_UBYTE4N},
-            [5]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,p0),.format=SG_VERTEXFORMAT_FLOAT4}}},
+            [1]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,rect),.format=SG_VERTEXFORMAT_FLOAT4},
+            [2]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
+            [3]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,texels),.format=SG_VERTEXFORMAT_UINT2},
+            [4]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,tint),.format=SG_VERTEXFORMAT_UBYTE4N},
+            [5]={.buffer_index=1,.offset=offsetof(rmgui__native_quad_t,flags),.format=SG_VERTEXFORMAT_UINT}}},
         .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={.enabled=blend!=RMGUI_NATIVE_BLEND_REPLACE,
             .src_factor_rgb=blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_SRC_ALPHA,
             .dst_factor_rgb=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
             .src_factor_alpha=SG_BLENDFACTOR_ONE,.dst_factor_alpha=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA}}};
-    if (multi) p.layout.attrs[6]=(sg_vertex_attr_state){.buffer_index=1,
-        .offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT};
     return p;
 }
 
@@ -220,9 +236,10 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     paint_program *b=calloc(1,sizeof *b);
     if (!b) return RMGUI_NATIVE_BACKEND;
     g->family_state[1]=b;
-    b->sources=calloc(g->store->mask_first ? g->store->mask_first : 1,sizeof *b->sources);
-    b->parameter_shadow=calloc(g->writer.parameter_capacity,sizeof *b->parameter_shadow);
-    if (!b->sources || !b->parameter_shadow) return RMGUI_NATIVE_BACKEND;
+    if (g->storage_layout.image_staging_bytes) {
+        b->sources=calloc(g->store->mask_first,sizeof *b->sources);
+        if (!b->sources) return RMGUI_NATIVE_BACKEND;
+    }
     for (unsigned variant=0;variant<4;++variant) {
         unsigned filtered=variant&1u,multi=variant>>1;
         const sg_shader_desc *d=multi ? (filtered ?
@@ -251,13 +268,8 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     b->linear=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,.mag_filter=SG_FILTER_LINEAR,
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
-    b->parameter_width=RMGUI_NATIVE_PARAMETER_WIDTH;
-    size_t height=g->storage_layout.parameter_rows;
-    b->parameters=sg_make_image(&(sg_image_desc){.width=b->parameter_width,.height=(int)height,
-        .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
-    b->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=b->parameters});
     size_t staging_bytes=0;
-    for (size_t i=0;i<g->store->mask_first;++i) {
+    for (size_t i=0;b->sources && i<g->store->mask_first;++i) {
         rmgui__gpu_texture_t *t=&g->store->slots[i].texture;
         int w=t->allocated_width,h=t->allocated_height;
         size_t pitch=((size_t)w*8+255)&~(size_t)255;
@@ -270,21 +282,23 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         b->sources[i].view=sg_make_view(&(sg_view_desc){.texture.image=b->sources[i].image});
         if (sg_query_view_state(b->sources[i].view)!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
-    if (!b->bytes_capacity) b->bytes_capacity=256;
-    b->bytes=malloc(b->bytes_capacity);
-    b->staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.image_staging_bytes,
-        .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
+    if (b->bytes_capacity) {
+        b->bytes=malloc(b->bytes_capacity);
+        b->staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.image_staging_bytes,
+            .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
+        if (!b->bytes || sg_query_buffer_state(b->staging)!=SG_RESOURCESTATE_VALID)
+            return RMGUI_NATIVE_BACKEND;
+    }
     /* Image draws record only REPLACE and OVER (image() picks the blend), and
      * only those runs merge sources: the multi-source variants exist for
      * those two blends alone. */
     for (unsigned variant=0;variant<4;++variant) for (unsigned i=0;i<5;++i) {
         if (variant>>1 && i!=RMGUI_NATIVE_BLEND_REPLACE && i!=RMGUI_NATIVE_BLEND_OVER) continue;
-        sg_pipeline_desc p=paint_pipeline(b->shaders[variant],i,variant>>1);
+        sg_pipeline_desc p=paint_pipeline(b->shaders[variant],i);
         b->pipelines[variant][i]=sg_make_pipeline(&p);
         if (sg_query_pipeline_state(b->pipelines[variant][i])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
-    return b->bytes && sg_query_view_state(b->parameter_view)==SG_RESOURCESTATE_VALID &&
-        sg_query_buffer_state(b->staging)==SG_RESOURCESTATE_VALID &&
+    return sg_query_sampler_state(b->nearest)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(b->linear)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
@@ -298,15 +312,13 @@ void rmgui__native_paint_program_release(rmgui_native_t *g)
     }
     for (unsigned variant=0;variant<4;++variant) for (unsigned i=0;i<5;++i)
         if (b->pipelines[variant][i].id) sg_destroy_pipeline(b->pipelines[variant][i]);
-    if (b->parameter_view.id) sg_destroy_view(b->parameter_view);
-    if (b->parameters.id) sg_destroy_image(b->parameters);
     if (b->nearest.id) sg_destroy_sampler(b->nearest);
     if (b->linear.id) sg_destroy_sampler(b->linear);
     if (b->corners.id) sg_destroy_buffer(b->corners);
     if (b->staging.id) sg_destroy_buffer(b->staging);
     for (unsigned variant=0;variant<4;++variant)
         if (b->shaders[variant].id) sg_destroy_shader(b->shaders[variant]);
-    free(b->parameter_shadow); free(b->bytes); free(b->sources); free(b); g->family_state[1]=NULL;
+    free(b->bytes); free(b->sources); free(b); g->family_state[1]=NULL;
 }
 
 static uint16_t half(float x)
@@ -321,11 +333,17 @@ static uint16_t half(float x)
 
 int rmgui__native_paint_pool_slot(const rmgui__gpu_store_t *store,rmgui__gpu_slot_id source)
 {
-    rmgui__gpu_store_view_t view;
-    if (!rmgui__gpu_store_view(store,source,&view)) return -1;
-    for (size_t i=0;i<store->mask_first;++i)
-        if (store->slots[i].texture.image.id==view.image.id) return (int)i;
-    return -1;
+    if (source<2 || source>=store->texture_count) return -1;
+    size_t slot=store->texture_slots[source];
+    return slot<store->mask_first ? (int)slot : -1;
+}
+
+/* Filtered sampling clamps to logical texel centres. Keep one replicated
+ * neighbour at a padded edge for normalized-coordinate rounding. */
+static void filtered_extent(const rmgui__gpu_pool_slot_t *s,int *w,int *h)
+{
+    *w=s->content.width+(s->content.width<s->texture.allocated_width);
+    *h=s->content.height+(s->content.height<s->texture.allocated_height);
 }
 
 static void premultiply(rmgui_native_t *g,size_t slot)
@@ -333,21 +351,27 @@ static void premultiply(rmgui_native_t *g,size_t slot)
     paint_program *b=g->family_state[1];
     rmgui__gpu_pool_slot_t *s=&g->store->slots[slot];
     paint_source *cached=&b->sources[slot];
-    int w=s->texture.allocated_width,h=s->texture.allocated_height;
+    int w,h;
+    filtered_extent(s,&w,&h);
     size_t pitch=((size_t)w*8+255)&~(size_t)255;
     size_t size=pitch*(size_t)h;
-    memset(b->bytes,0,size);
-    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
-        uint16_t *out=(uint16_t *)(void *)(b->bytes+(size_t)y*pitch+(size_t)x*8);
-        int sx=x<s->content.width ? x : s->content.width-1;
-        int sy=y<s->content.height ? y : s->content.height-1;
-        const unsigned char *p=s->shadow+((size_t)sy*(size_t)s->content.width+(size_t)sx)*4;
-        for (int ch=0;ch<4;++ch) out[ch]=half(ch==3 ? p[3]/255.0f : (p[ch]/255.0f)*(p[3]/255.0f));
+    for (int y=0;y<s->content.height;++y) {
+        uint16_t *row=(void *)(b->bytes+(size_t)y*pitch);
+        const unsigned char *p=s->shadow+(size_t)y*s->content.width*4;
+        for (int x=0;x<s->content.width;++x,p+=4) {
+            float alpha=p[3]/255.0f;
+            for (int ch=0;ch<3;++ch) row[4*x+ch]=half((p[ch]/255.0f)*alpha);
+            row[4*x+3]=half(alpha);
+        }
+        if (w>s->content.width) memcpy(row+4*(w-1),row+4*(w-2),8);
+        size_t used=(size_t)w*8;
+        if (used<pitch) memset((unsigned char *)row+used,0,pitch-used);
     }
+    if (h>s->content.height)
+        memcpy(b->bytes+(size_t)(h-1)*pitch,b->bytes+(size_t)(h-2)*pitch,pitch);
     sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={b->bytes,size},
         .dst={.buffer=b->staging,.offset=cached->staging_offset}});
-    cached->upload_size=size;
-    cached->valid=1; cached->content=s->content; cached->serial=g->store->serial;
+    cached->valid=1; cached->version=s->content_version;
     g->pending_stats.image_upload_bytes+=size; g->pending_stats.staging_upload_bytes+=size;
 }
 
@@ -355,34 +379,20 @@ static void copy_source(rmgui_native_t *g,size_t slot)
 {
     paint_program *b=g->family_state[1];
     paint_source *cached=&b->sources[slot];
-    const rmgui__gpu_texture_t *texture=&g->store->slots[slot].texture;
-    int w=texture->allocated_width,h=texture->allocated_height;
+    int w,h;
+    filtered_extent(&g->store->slots[slot],&w,&h);
     size_t pitch=((size_t)w*8+255)&~(size_t)255;
     sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
         .src={.buffer=b->staging,.offset=cached->staging_offset,.bytes_per_row=(int)pitch,
             .bytes_per_slice=(int)(pitch*(size_t)h)},
         .dst.image=cached->image,.size={.width=w,.height=h,.num_slices=1}});
-    cached->upload_size=0;
 }
 
 rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
 {
     paint_program *b=g->family_state[1];
-    size_t count=g->writer.parameter_count;
-    if (count && (count!=b->parameter_count ||
-        rmgui__gpu_compare(g->store,b->parameter_shadow,g->writer.parameters,count*16))) {
-        sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.parameters,count*16},.dst.buffer=g->parameter_buffer});
-        size_t width=(size_t)b->parameter_width,rows=count/width,rem=count%width;
-        if (rows) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
-            .src={.buffer=g->parameter_buffer,.bytes_per_row=(int)width*16,.bytes_per_slice=(int)(rows*width*16)},
-            .dst.image=b->parameters,.size={.width=(int)width,.height=(int)rows,.num_slices=1}});
-        if (rem) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
-            .src={.buffer=g->parameter_buffer,.offset=rows*width*16,.bytes_per_row=(int)rem*16,.bytes_per_slice=(int)rem*16},
-            .dst={.image=b->parameters,.y=(int)rows},.size={.width=(int)rem,.height=1,.num_slices=1}});
-        g->pending_stats.staging_upload_bytes+=count*16;
-        memcpy(b->parameter_shadow,g->writer.parameters,count*16);
-        b->parameter_count=count;
-    }
+    if (!b->sources) return RMGUI_NATIVE_OK;
+    size_t first=SIZE_MAX;
     for (size_t i=0;i<g->writer.run_count;++i) {
         const rmgui__native_run_t *run=&g->writer.runs[i];
         if (run->key.program!=RMGUI_NATIVE_PROGRAM_PAINT || run->key.sampler==RMGUI_NATIVE_NEAREST) continue;
@@ -392,16 +402,17 @@ rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
             paint_source *cached=&b->sources[slot];
             rmgui__gpu_pool_slot_t *source=&g->store->slots[slot];
             if (cached->valid && cached->serial==g->store->serial) continue;
-            int changed=!cached->valid || cached->content.hash!=source->content.hash ||
-                cached->content.width!=source->content.width || cached->content.height!=source->content.height;
-            for (size_t j=0;j<g->store->upload_count;++j)
-                if (g->store->textures[g->store->uploads[j].texture].image.id==source->texture.image.id) changed=1;
-            if (changed) premultiply(g,(size_t)slot);
+            if (!cached->valid || cached->version!=source->content_version) {
+                premultiply(g,(size_t)slot);
+                cached->next_upload=first;
+                first=(size_t)slot;
+            }
             cached->serial=g->store->serial;
         }
     }
-    for (size_t i=0;i<g->store->mask_first;++i)
-        if (b->sources[i].upload_size) copy_source(g,i);
+    /* Finish every transient write before the first copy reads staging. */
+    for (size_t slot=first;slot!=SIZE_MAX;slot=b->sources[slot].next_upload)
+        copy_source(g,slot);
     return RMGUI_NATIVE_OK;
 }
 
@@ -433,17 +444,17 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
         !rmgui__gpu_store_view(g->store,RMGUI_GPU_SLOT_GLYPH,&atlas)) return;
     int filtered=run->key.sampler!=RMGUI_NATIVE_NEAREST;
     int multi=run->source_count>1;
-    float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,(float)b->parameter_width};
+    float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,RMGUI_NATIVE_PARAMETER_WIDTH};
     float fragment[12+8*RMGUI_NATIVE_PAINT_SOURCES]={0};
     size_t fragment_size=16*sizeof(float);
     sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
-        .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
-        .views={[0]=atlas.view,[1]=view,[2]=mask.view,[3]=b->parameter_view,[4]=source.view},
+        .vertex_buffer_offsets[1]=run->instance_offset,
+        .views={[0]=atlas.view,[1]=view,[2]=mask.view,[3]=g->parameter_view,[4]=source.view},
         .samplers={[0]=b->linear,[1]=filtered && representation>0 ? b->linear : b->nearest,[2]=b->nearest,[3]=b->nearest,[4]=b->nearest}};
     if (!multi) {
         const float single[16]={(float)source.allocated_width,(float)source.allocated_height,(float)source.width,(float)source.height,
             (float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
-            (float)b->parameter_width,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,
+            RMGUI_NATIVE_PARAMETER_WIDTH,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,
             (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
         memcpy(fragment,single,sizeof single);
     } else {
@@ -451,7 +462,7 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
          * unused slots repeat source 0. Every source has its own extent and
          * settings row after the mask, shared settings and atlas rows. */
         const float shared[12]={(float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
-            (float)b->parameter_width,0,0,mask.v_up ? 1.0f : 0.0f,
+            RMGUI_NATIVE_PARAMETER_WIDTH,0,0,mask.v_up ? 1.0f : 0.0f,
             (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
         memcpy(fragment,shared,sizeof shared);
         fragment_size=sizeof fragment;

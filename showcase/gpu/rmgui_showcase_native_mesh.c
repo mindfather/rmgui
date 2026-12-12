@@ -1,5 +1,5 @@
 #include "rmgui_showcase_native_mesh.h"
-#include <rmgui/gpu_mesh.h>
+#include "gpu_mesh_internal.h"
 #include "mesh_render.h"
 #include <limits.h>
 #include <math.h>
@@ -9,8 +9,6 @@
 #define CAP RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY
 #define SIDE RMGUI_SHOWCASE_NATIVE_MESH_SIDE
 #define SAMPLE_SIDE (SIDE * 2)
-
-int rmgui__gpu_mesh_surface_mode(rmgui_gpu_mesh_t *gpu, int mode);
 
 typedef struct {
     const rmgui_fb_t *source;
@@ -291,30 +289,13 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     uint8_t outline_alpha = rmgui_mesh_render_outline_alpha(p->style.outline.a, p->rect.w, p->rect.h);
     rmgui_mesh_style_t style = p->style;
     if (samples == 2) style.outline_width = 0;
-    if (samples == 2 && p->style.outline_width && outline_alpha &&
-        create_surface_attachments(m) != 0) return -1;
+    int surface = samples == 2 && p->style.outline_width && outline_alpha;
+    if (surface && create_surface_attachments(m) != 0) return -1;
     size_t before = m->desc.draw_count(m->desc.user);
-    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->linear_attachment,
-        .depth_stencil = m->depth_attachment}, .action = {.colors[0] = {
-        .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
-        .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
     rmgui_gpu_frame_t frame = {SAMPLE_SIDE, SAMPLE_SIDE};
-    rmgui_gpu_mesh_begin(s->gpu, &frame);
-    int result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &style);
-    rmgui_gpu_mesh_end(s->gpu); sg_end_pass();
-    if (result == RMGUI_GPU_OK && samples == 2 && p->style.outline_width && outline_alpha)
-        for (int pass = 0; pass < 2; ++pass) {
-            if (rmgui__gpu_mesh_surface_mode(s->gpu, pass + 1) != 0) return -1;
-            sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = m->surface_attachment[pass],
-                .depth_stencil = m->depth_attachment}, .action = {.colors[0] = {
-                    .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
-                    .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
-            rmgui_gpu_mesh_begin(s->gpu, &frame);
-            result = rmgui_gpu_mesh_large_draw(s->gpu, p->instance, local, local, &p->camera, &style);
-            rmgui_gpu_mesh_end(s->gpu); sg_end_pass();
-            if (result != RMGUI_GPU_OK) break;
-        }
-    if (rmgui__gpu_mesh_surface_mode(s->gpu, 0) != 0) return -1;
+    int result = rmgui__gpu_mesh_large_render_targets(s->gpu, p->instance, &frame, local,
+        &p->camera, &style, m->linear_attachment, m->depth_attachment,
+        surface ? m->surface_attachment : NULL);
     size_t draws = m->desc.draw_count(m->desc.user) - before;
     m->stats.item_draws[index] = draws; m->stats.draws += draws;
     if (result != RMGUI_GPU_OK) { s->valid = 0; return -1; }
@@ -339,8 +320,7 @@ static int render_slot(rmgui_showcase_native_mesh_t *m, mesh_slot *s,
     uniforms[8] = (float)(p->style.outline_width * samples);
     uniforms[9] = p->camera.scale * 0.002f;
     uniforms[10] = 1.5f * p->camera.scale / (float)local.h;
-    uniforms[11] = samples == 2 && p->style.outline_width && outline_alpha ?
-        (p->rect.w < 48 || p->rect.h < 48 ? 2.0f : 1.0f) : 0.0f;
+    uniforms[11] = surface ? (p->rect.w < 48 || p->rect.h < 48 ? 2.0f : 1.0f) : 0.0f;
     sg_apply_uniforms(0, &SG_RANGE(uniforms));
     sg_draw(0, 3, 1); sg_end_pass(); ++m->stats.conversion_draws;
     memcpy(s->pose->world, p->instance->world, s->model->node_count * sizeof *s->pose->world);

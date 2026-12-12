@@ -687,6 +687,19 @@ static uint32_t recorded_glyph(font_state_t *state, const rmgui_target_t *target
     return id;
 }
 
+enum { RECORD_GLYPH_HINTS = 64 };
+
+/* Reuse resolved glyph IDs within the shaped run, even if their rasters
+ * have been evicted. A collision only replaces the verified hint. */
+static uint32_t recorded_glyph_local(font_state_t *state, const rmgui_target_t *target,
+    uint16_t glyph, int size, uint32_t hints[static RECORD_GLYPH_HINTS])
+{
+    uint32_t *hint = &hints[glyph & (RECORD_GLYPH_HINTS - 1u)];
+    if (!rmgui__target_glyph_at(target, state->generation, glyph, size, *hint))
+        *hint = recorded_glyph(state, target, glyph, size);
+    return *hint;
+}
+
 static const rmgui_fb_t *image_for_step(const font_state_t *, const unsigned char *,
     const rmgui_font_step_t *, int font_px, int face_height, rmgui_rect_t *fit);
 
@@ -723,7 +736,7 @@ static uint16_t step_glyph(const rmgui_font_face_t *face, unsigned slot)
 
 static int centered_pen(font_state_t *state, rmgui_target_t *target,
     rmgui_font_shaper_t shaper, int px, int face_height, int cell_x, int cell_w,
-    long long *origin)
+    long long *origin, uint32_t hints[static RECORD_GLYPH_HINTS])
 {
     long long pen = 0, left = LLONG_MAX, right = LLONG_MIN;
     rmgui_font_step_t step;
@@ -744,7 +757,8 @@ static int centered_pen(font_state_t *state, rmgui_target_t *target,
                     g->width, &left, &right);
             }
         } else {
-            uint32_t id = recorded_glyph(state, target, step_glyph(shaper.face, step.slot), px);
+            uint32_t id = recorded_glyph_local(state, target,
+                step_glyph(shaper.face, step.slot), px, hints);
             if (id == UINT32_MAX) {
                 rmgui_target_refuse(target, "glyph coverage not prepared");
                 return 0;
@@ -1030,17 +1044,19 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     glyph_run_t run;
-    /* Resource id of each ASCII slot in the recording, UINT32_MAX until found:
-     * one stream lookup per distinct ASCII glyph of the call. */
-    uint32_t ascii_ids[RMGUI_FONT_SLOT_LATIN];
+    uint32_t hints[RECORD_GLYPH_HINTS];
     if (target->kind != RMGUI_TARGET_CPU)
         run_begin(&run, target, window, color);
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     shaper.metrics = metrics;
     rmgui_font_advances_t *advances = advances_fill(state, font_px, scale);
     shaper.advances = advances != NULL ? advances->px : NULL;
-    if (center_w > 0 && !centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen))
-        return;
+    if (center_w > 0) {
+        if (target->kind != RMGUI_TARGET_CPU)
+            memset(hints, 0xff, sizeof hints);
+        if (!centered_pen(state, target, shaper, font_px, face_height, x, center_w, &pen, hints))
+            return;
+    }
     if (target->kind != RMGUI_TARGET_CPU && state->image == NULL) {
         size_t offset = ascii_to(state, &run, &shaper, advances, font_px, &pen, baseline, window);
         if (offset == SIZE_MAX)
@@ -1051,8 +1067,8 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
         }
         shaper.offset = offset;
     }
-    if (target->kind != RMGUI_TARGET_CPU)
-        memset(ascii_ids, 0xff, sizeof ascii_ids);
+    if (target->kind != RMGUI_TARGET_CPU && center_w <= 0)
+        memset(hints, 0xff, sizeof hints);
     while (rmgui__font_shaper_step(&shaper, &step)) {
         if (step.slot == RMGUI_FONT_ZERO_TOKEN)
             continue;
@@ -1074,12 +1090,7 @@ static void draw_to(rmgui_font_t *font, rmgui_font_metrics_t *metrics,
                 glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
                            baseline + glyph->yoff, window, &ink);
         } else {
-            uint32_t id = step.slot < RMGUI_FONT_SLOT_LATIN ? ascii_ids[step.slot] : UINT32_MAX;
-            if (id == UINT32_MAX) {
-                id = recorded_glyph(state, target, glyph_index, font_px);
-                if (step.slot < RMGUI_FONT_SLOT_LATIN)
-                    ascii_ids[step.slot] = id;
-            }
+            uint32_t id = recorded_glyph_local(state, target, glyph_index, font_px, hints);
             if (id == UINT32_MAX) {
                 rmgui_target_refuse(target, "glyph coverage not prepared");
                 return;

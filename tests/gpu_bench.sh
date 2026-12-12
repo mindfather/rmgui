@@ -293,9 +293,20 @@ native_accept()
            if ($c.draws|count) and ($max.ui_draws|count) and $max.ui_draws>=$c.draws and
               ($ceiling==null or $max.ui_draws<=$ceiling)
               then empty else "draw_ceiling" end,
+           # Legacy work/1 did not count polygon vertices. Compare its exact
+           # non-vertex peak, not a difference between independent maxima.
+           # 2n 16-byte vertices for 3n-2 triangles (n >= 4).
+           if ($max.vertex_upload_bytes|count) and ($max.non_vertex_upload_bytes|count) and
+              ($max.buffer_upload_bytes|count) and
+              $max.vertex_upload_bytes*10 <= $max.triangles*128 and
+              $max.buffer_upload_bytes >= ([$max.vertex_upload_bytes,$max.non_vertex_upload_bytes]|max) and
+              $max.buffer_upload_bytes <= $max.vertex_upload_bytes+$max.non_vertex_upload_bytes
+              then empty else "gpu_upload_accounting" end,
            (budgeted_gpu_work as $k | $limit.gpu[$k] as $reference |
-             if ($max[$k]|count) and ($reference|count) and $max[$k]<=($reference|gpu_ceiling($k))
-                then empty else "gpu_work:\($k)=\($max[$k])/\($reference)" end),
+             (if $k=="buffer_upload_bytes" and ($limit.gpu|has("vertex_upload_bytes")|not)
+              then $max.non_vertex_upload_bytes else $max[$k] end) as $value |
+             if ($value|count) and ($reference|count) and $value<=($reference|gpu_ceiling($k))
+                then empty else "gpu_work:\($k)=\($value)/\($reference)" end),
            if $taskbar and (taskbar_mesh($page=="Desktop-Environment-hover")|not)
               then "taskbar_mesh" else empty end]}
       ] as $rows |
@@ -379,6 +390,7 @@ if [ "${1:-}" = --self-test-native ]; then
             conversions:(if $taskbar then 5 else 0 end),uploads:(if $taskbar then 5 else 0 end)}},
         steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0,
           instances:2,triangles:0,buffer_upload_bytes:96,copied_pixels:0,
+          vertex_upload_bytes:0,non_vertex_upload_bytes:96,
           quad_bbox_pixels:100000,dependency_pass_pixels:0,blur_working_pixels:0,blur_taps:0}} end)' \
       "$2/bench.json" > "$fixture/good.json"
     printf '%s\n' '{"renderer":"native acceptance contract fixture"}' > "$fixture/gpu.json"
@@ -399,6 +411,23 @@ if [ "${1:-}" = --self-test-native ]; then
     grep -Fxq "NATIVE_ACCEPT PASS hardware=true required=$required missing=0" "$fixture/control.log" ||
         { cat "$fixture/control.log" >&2; echo 'FAIL desktop runner summary contract' >&2; exit 1; }
     echo 'NATIVE_ACCEPT_CONTROL PASS no_elapsed_timings'
+    # An indexed quadrilateral adds eight 16-byte vertices to the reported
+    # total, but may not buy any extra room in the old non-vertex budget.
+    jq '.scenes["showcase/DRAW@1x"].gpu |=
+      (del(.vertex_upload_bytes,.non_vertex_upload_bytes) | .triangles=10)' \
+      "$fixture/baseline.json" > "$fixture/legacy.json"
+    for extra in 0 1; do
+        jq --argjson extra "$extra" '(.scenes[] | select(.name=="showcase/DRAW@1x")).native.steady_max |=
+          (.triangles=10 | .vertex_upload_bytes=128 | .non_vertex_upload_bytes+=$extra |
+           .buffer_upload_bytes+=128+$extra)' "$fixture/good.json" > "$fixture/bench.json"
+        if native_accept "$fixture" "$fixture/legacy.json" > "$fixture/control.log" 2>&1; then
+            [ "$extra" -eq 0 ] || { echo 'FAIL legacy non-vertex budget exceeded' >&2; exit 1; }
+        else
+            [ "$extra" -eq 1 ] && grep -q 'gpu_work:buffer_upload_bytes=97/96' "$fixture/control.log" ||
+                { cat "$fixture/control.log" >&2; echo 'FAIL legacy vertex accounting' >&2; exit 1; }
+        fi
+    done
+    echo 'NATIVE_ACCEPT_CONTROL PASS legacy_polygon_accounting'
     jq '.scenes |= map(if .name=="showcase/Desktop-Environment-experience-drag-live@1x"
       then .native_retained[0].production_damage_rect=[1,1,2,3] |
         .native_retained[0].production_damage_pixels=6 else . end)' \
@@ -419,7 +448,7 @@ if [ "${1:-}" = --self-test-native ]; then
         echo 'FAIL native acceptance accepted changed-frame diagnostics' >&2; exit 1
     fi
     echo 'NATIVE_ACCEPT_CONTROL PASS rejected=changed_frame_workload'
-    for control in refused refused_page capacity_page missing_page median p95 raster_instructions \
+    for control in refused refused_page capacity_page missing_page median p95 raster_instructions bad_vertex_peak \
         counter_samples counter_profile draws dense_gpu_work glyph software missing missing_glass \
         fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh \
         mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_first \
@@ -463,6 +492,7 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="pixels" then .scenes |= map(.native.check.status="FAIL")
           elif $control=="earlier_draw" then .scenes |= map(.native.steady_max.ui_draws=100)
           elif $control=="earlier_upload" then .scenes |= map(.native.steady_max.image_upload_bytes=1)
+          elif $control=="bad_vertex_peak" then .scenes |= map(.native.steady_max.vertex_upload_bytes=128)
           elif $control=="earlier_readback" then .scenes |= map(.native.steady_max.readbacks=1)
           elif $control=="earlier_fallback" then .scenes |= map(.native.cpu_fallbacks_observed=1)
           elif $control=="missing_mesh" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then del(.native.mesh) else . end)

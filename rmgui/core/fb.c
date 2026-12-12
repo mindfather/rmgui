@@ -8,6 +8,7 @@
 
 #include "draw_math.h"
 #include "mask.h"
+#include "mask_sampler.h"
 
 /* Byte size of a width x height framebuffer; 0 when a dimension is not
  * positive or the size does not fit in size_t. */
@@ -581,6 +582,10 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
         !clip_overlap(c0, c1 - c0, mask.x, mask.w, dst->width, &c0, &c1) ||
         !clip_overlap(r0, r1 - r0, mask.y, mask.h, dst->height, &r0, &r1))
         return;
+    if (shape_mask != NULL &&
+        (!clip_overlap(c0, c1 - c0, shape_rect.x, shape_rect.w, dst->width, &c0, &c1) ||
+         !clip_overlap(r0, r1 - r0, shape_rect.y, shape_rect.h, dst->height, &r0, &r1)))
+        return;
     int unscaled = src_rect.w == rect.w && src_rect.h == rect.h;
     if (unscaled && radius <= 0 && shape_mask == NULL &&
         tint.r == 255 && tint.g == 255 && tint.b == 255 && tint.a == 255) {
@@ -598,14 +603,29 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
         ((int64_t)mask.y + mask.h) * COVER_Q8_ONE, r};
     size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
     filter_axis_t columns[FILTER_COLUMNS];
+    int direct = nearest || unscaled;
+    mask_axis_t first_mask_row = {0}, first_source_row = {0};
+    if (shape_mask != NULL)
+        first_mask_row = mask_axis_start(shape_mask->height, shape_rect.h,
+                                         (int64_t)r0 - shape_rect.y);
+    if (direct)
+        first_source_row = mask_axis_start(src_rect.h, rect.h, (int64_t)r0 - rect.y);
     for (int left = c0; left < c1;) {
-        int right = !nearest && !unscaled && c1 - left > FILTER_COLUMNS
-            ? left + FILTER_COLUMNS : c1;
-        if (!nearest && !unscaled)
+        int right = !direct && c1 - left > FILTER_COLUMNS ? left + FILTER_COLUMNS : c1;
+        mask_axis_t first_mask_col = {0}, first_source_col = {0};
+        if (shape_mask != NULL)
+            first_mask_col = mask_axis_start(shape_mask->width, shape_rect.w,
+                                             (int64_t)left - shape_rect.x);
+        if (direct)
+            first_source_col = mask_axis_start(src_rect.w, rect.w, (int64_t)left - rect.x);
+        else
             for (int col = left; col < right; ++col)
                 columns[col - left] = filter_axis(src_rect.x, src_rect.w, rect.w,
                                                    (int64_t)col - rect.x);
+        mask_axis_t mask_rows = first_mask_row, source_rows = first_source_row;
         for (int row = r0; row < r1; ++row) {
+            unsigned my = shape_mask != NULL ? mask_axis_next(&mask_rows) : 0;
+            unsigned sy = direct ? mask_axis_next(&source_rows) : 0;
             cover_row_t cover;
             mask_spans(&shape, row, (int64_t)left * COVER_SUB,
                        (int64_t)right * COVER_SUB, &cover);
@@ -613,33 +633,45 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
                 continue;
             filter_axis_t y = {0};
             const uint8_t *source_row = NULL;
-            if (nearest || unscaled) {
-                int sy = src_rect.y + (int)(unscaled ? (int64_t)row - rect.y :
-                    ((int64_t)row - rect.y) * src_rect.h / rect.h);
-                source_row = src->pixels + (size_t)sy * (size_t)src->width *
-                                            RMGUI_FB_BYTES_PER_PIXEL;
-            } else {
+            if (direct)
+                source_row = src->pixels +
+                    (((size_t)sy + (size_t)src_rect.y) * (size_t)src->width +
+                     (size_t)src_rect.x) * RMGUI_FB_BYTES_PER_PIXEL;
+            else
                 y = filter_axis(src_rect.y, src_rect.h, rect.h, (int64_t)row - rect.y);
+            const uint8_t *mask_row = NULL;
+            mask_axis_t mask_cols = first_mask_col, source_cols = first_source_col;
+            if (shape_mask != NULL) {
+                mask_row = shape_mask->coverage + (size_t)my * (size_t)shape_mask->width;
+                mask_axis_skip(&mask_cols, (unsigned)(cover.first - left));
             }
+            if (direct)
+                mask_axis_skip(&source_cols, (unsigned)(cover.first - left));
             uint8_t *line = dst->pixels + (size_t)row * stride;
             for (int64_t col = cover.first; col < cover.end;) {
                 int coverage;
                 int64_t end = cover_run(&cover, col, &coverage);
-                for (; coverage != 0 && col < end; ++col) {
-                    unsigned shaped = shape_mask != NULL
-                        ? rmgui_mask_sample(shape_mask, shape_rect, (int)col, row) : 255;
+                if (coverage == 0) {
+                    if (mask_row != NULL)
+                        mask_axis_skip(&mask_cols, (unsigned)(end - col));
+                    if (direct)
+                        mask_axis_skip(&source_cols, (unsigned)(end - col));
+                    col = end;
+                    continue;
+                }
+                for (; col < end; ++col) {
+                    unsigned shaped = mask_row != NULL ? mask_row[mask_axis_next(&mask_cols)]
+                                                       : 255;
+                    unsigned sx = direct ? mask_axis_next(&source_cols) : 0;
                     uint32_t sample;
                     unsigned alpha;
                     if (shaped == 0)
                         continue;
-                    if (nearest || unscaled) {
-                        int sx = src_rect.x + (int)(unscaled ? col - rect.x :
-                            (col - rect.x) * src_rect.w / rect.w);
+                    if (direct)
                         memcpy(&sample, source_row + (size_t)sx * RMGUI_FB_BYTES_PER_PIXEL,
                                sizeof sample);
-                    } else {
+                    else
                         sample = filter_sample(src, &columns[col - left], &y);
-                    }
                     alpha = (tinted_alpha(sample, tint) * (unsigned)coverage +
                              COVER_FULL / 2) / COVER_FULL;
                     if (shape_mask != NULL)
@@ -647,7 +679,6 @@ void rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
                     tinted_blend(line + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL,
                                  sample, tint, alpha);
                 }
-                col = end;
             }
         }
         left = right;

@@ -94,7 +94,8 @@ void main() {
         frag_color=vec4(kernel.z>0.0 && inside ? 0.0 : alpha);
     } else if (kernel.x==4.0) {
         frag_color=blur_fetch(pixel)*kernel.w;
-        for (int pair=0;pair<4;++pair) {
+        int pairs=int(task_rows[3].z);
+        for (int pair=0;pair<pairs;++pair) {
             vec2 tap=task_rows[3+pair].xy;
             vec2 offset=kernel.yz*tap.x;
             frag_color+=(blur_fetch(pixel-offset)+blur_fetch(pixel+offset))*tap.y;

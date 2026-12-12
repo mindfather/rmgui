@@ -371,8 +371,7 @@ int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node
         return 0;
     {
         int measure_changed = !intrinsic_equal(cur, &e) || e.text != NULL;
-        if (e.visual.raise != cur->visual.raise ||
-            ((e.flags ^ cur->flags) & RMGUI__LAYOUT_FLAG_HIDDEN))
+        if (e.visual.raise != cur->visual.raise)
             k->order_dirty = 1;
         e.fitted = cur->fitted;
         e.parent = cur->parent; e.first_child = cur->first_child;
@@ -410,7 +409,6 @@ int rmgui_layout_set_hidden(rmgui_layout_t *k, size_t index, int hidden)
         return 0;
     e->flags = (uint8_t)((e->flags & ~RMGUI__LAYOUT_FLAG_HIDDEN) |
                          (hidden ? RMGUI__LAYOUT_FLAG_HIDDEN : 0u));
-    k->order_dirty = 1;
     rmgui__layout_mark(k, index, 1);
     return 0;
 }

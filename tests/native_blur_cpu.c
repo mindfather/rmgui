@@ -1,4 +1,4 @@
-#include "target_native_effects.h"
+#include "target_native_effects_internal.h"
 #include "target_composite.h"
 #include "mask.h"
 
@@ -53,7 +53,6 @@ static void reference_kernel(void)
         input[i+1]=17; input[i+2]=43; input[i+3]=255;
     }
     size_t need=rmgui_blur_scratch_size(W,H,d.sigma);
-    CHECK(need == W*H*(4+4*sizeof(double))+4*sizeof(double));
     CHECK(rmgui_image_blur_to(&t,&source,&d,scratch+1,need)==0);
     double sum=0;
     for (int k=-3;k<=3;++k) sum+=exp(-(double)(k*k)/(2*0.75*0.75));
@@ -81,6 +80,15 @@ static void zero_and_premultiplied(void)
     CHECK(rmgui_blur_scratch_size(W,H,0)==BYTES);
     CHECK(rmgui_image_blur_to(&t,&source,&d,scratch,BYTES)==0);
     CHECK(memcmp(input,scratch,BYTES)==0);
+    d.clip=(rmgui_rect_t){2,1,3,2};
+    memset(scratch,0xa5,BYTES);
+    CHECK(rmgui_image_blur_to(&t,&source,&d,scratch,BYTES)==0);
+    for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+        size_t i=((size_t)y*W+(size_t)x)*4;
+        if (x>=2 && x<5 && y>=1 && y<3) CHECK(memcmp(scratch+i,input+i,4)==0);
+        else for (int c=0;c<4;++c) CHECK(scratch[i+(size_t)c]==0xa5);
+    }
+    d.clip=d.rect;
     for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
         size_t i=((size_t)y*W+(size_t)x)*4;
         input[i]=x == 4 ? 255 : 0;
@@ -110,7 +118,7 @@ static void gaussian_differential(void)
     for (size_t wi=0;wi<sizeof widths/sizeof widths[0];++wi)
         for (size_t si=0;si<sizeof sigmas/sizeof sigmas[0];++si)
             for (int alpha=0;alpha<5;++alpha) {
-                int w=widths[wi],h=w<32 ? 11 : 137;
+                int w=widths[wi],h=w==1 ? 1 : w<32 ? 11 : 137;
                 int support=(int)ceil(3.0*(double)sigmas[si]);
                 rmgui_fb_t src={w+2,h+2,input},dst={w,h,output};
                 rmgui_target_t target=rmgui_target_cpu(&dst);
@@ -161,23 +169,29 @@ static void gaussian_differential(void)
                     }
                 }
                 size_t need=rmgui_blur_scratch_size(w,h,d.sigma);
-                unsigned char *scratch=malloc(need+1);
+                if (w>=32) CHECK(need < (size_t)w*(size_t)h*(4+4*sizeof(double))+
+                    (size_t)(support+1)*sizeof(double));
+                unsigned char *scratch=malloc(need+2);
                 CHECK(scratch!=NULL);
                 memset(output,0,sizeof output);
+                memset(scratch,0xa5,need+2);
                 CHECK(rmgui_image_blur_to(&target,&source,&d,scratch+1,need)==0);
                 CHECK(memcmp(expected,scratch+1,(size_t)w*(size_t)h*4)==0);
-                if (w>=32) for (int edge=0;edge<4;++edge) {
+                CHECK(scratch[0]==0xa5 && scratch[need+1]==0xa5);
+                if (w>=32) for (int edge=0;edge<5;++edge) {
                     unsigned char oracle_bytes[65*137*4];
                     rmgui_fb_t blurred={w,h,expected},oracle={w,h,oracle_bytes};
                     rmgui_target_t reference=rmgui_target_cpu(&oracle);
-                    d.clip=(rmgui_rect_t){edge&1 ? w-3 : 1,edge&2 ? h-3 : 1,2,2};
+                    d.clip=edge==4 ? (rmgui_rect_t){2,11,w-4,h-23} :
+                        (rmgui_rect_t){edge&1 ? w-3 : 1,edge&2 ? h-3 : 1,2,2};
                     memset(output,0xa5,(size_t)w*(size_t)h*4);
                     memset(oracle_bytes,0xa5,(size_t)w*(size_t)h*4);
-                    memset(scratch,0xa5,need+1);
+                    memset(scratch,0xa5,need+2);
                     CHECK(rmgui_image_blur_to(&target,&source,&d,scratch+1,need)==0);
                     rmgui_fb_composite_to(&reference,&blurred,(rmgui_rect_t){0,0,w,h},
                         d.rect,d.clip,d.mask,0,NULL,d.shape_rect,1,d.tint);
                     CHECK(memcmp(output,oracle_bytes,(size_t)w*(size_t)h*4)==0);
+                    CHECK(scratch[0]==0xa5 && scratch[need+1]==0xa5);
                 }
                 free(scratch);
             }
@@ -185,29 +199,67 @@ static void gaussian_differential(void)
 static void clipped_gaussian(void)
 {
     unsigned char input[BYTES],output[BYTES],expected[BYTES],blurred[BYTES],work[8192];
+    unsigned char coverage[]={0,63,231,255};
+    rmgui_mask_t shape={2,2,coverage};
     rmgui_fb_t src={W,H,input},dst={W,H,output},oracle={W,H,expected},image={W,H,blurred};
     rmgui_target_t target=rmgui_target_cpu(&dst),reference=rmgui_target_cpu(&oracle);
     rmgui_composite_source_t source={RMGUI_COMPOSITE_IMAGE,{.image=&src}};
-    for (int alpha=0;alpha<2;++alpha) {
+    for (int alpha=0;alpha<2;++alpha) for (int kernel=0;kernel<2;++kernel) {
         initial(input);
         if (alpha==0) for (size_t i=3;i<BYTES;i+=4) input[i]=255;
-        rmgui_blur_desc_t d=description(1.25f);
+        rmgui_blur_desc_t d=description(kernel ? 1.25f : 0);
         CHECK(rmgui_image_blur_to(&target,&source,&d,work,sizeof work)==0);
         memcpy(blurred,work,BYTES);
-        for (int scale=1;scale<=3;++scale) for (int x=-2;x<W+2;++x)
+        for (int scale=0;scale<=3;++scale) for (int x=-2;x<W+2;++x)
             for (int y=-2;y<H+2;++y) {
-                d.rect=(rmgui_rect_t){-3,-1,W*scale,H*scale};
+                d.rect=scale == 0 ? (rmgui_rect_t){0,0,W/2,H/2} :
+                    (rmgui_rect_t){-3,-1,W*scale,H*scale};
                 d.clip=(rmgui_rect_t){x,y,3,2};
                 d.mask=(rmgui_rect_t){1,0,W-2,H};
                 d.radius=2;
+                d.shape=scale==3 ? &shape : NULL;
+                d.shape_rect=(rmgui_rect_t){2,1,W-5,H-2};
                 d.tint=(rmgui_color_t){179,231,97,203};
                 initial(output); initial(expected);
                 memset(work,0xa5,sizeof work);
                 CHECK(rmgui_image_blur_to(&target,&source,&d,work+1,sizeof work-1)==0);
                 rmgui_fb_composite_to(&reference,&image,(rmgui_rect_t){0,0,W,H},
-                    d.rect,d.clip,d.mask,d.radius,NULL,d.shape_rect,1,d.tint);
+                    d.rect,d.clip,d.mask,d.radius,d.shape,d.shape_rect,1,d.tint);
                 CHECK(memcmp(output,expected,BYTES)==0);
             }
+    }
+}
+
+static void overlapping_views(void)
+{
+    enum { SW=67, SH=71, DW=61, DH=69, SB=SW*SH*4, DB=DW*DH*4, SHIFT=SW*4+1 };
+    static unsigned char backing[SB+SHIFT],original[SB],expected[DB];
+    rmgui_fb_t snapshot={SW,SH,original},oracle={DW,DH,expected};
+    rmgui_target_t reference=rmgui_target_cpu(&oracle);
+    rmgui_composite_source_t source={RMGUI_COMPOSITE_IMAGE,{.image=&snapshot}};
+    for (int kernel=0;kernel<2;++kernel) {
+        rmgui_blur_desc_t d=description(kernel ? 1.25f : 0);
+        d.source_rect=(rmgui_rect_t){1,1,SW-2,SH-2};
+        d.rect=(rmgui_rect_t){-3,-2,DW+8,DH+5};
+        d.clip=(rmgui_rect_t){3,4,DW-8,DH-6};
+        d.mask=(rmgui_rect_t){2,5,DW-5,DH-9};
+        d.radius=3;
+        d.tint=(rmgui_color_t){173,239,111,203};
+        size_t need=rmgui_blur_scratch_size(d.source_rect.w,d.source_rect.h,d.sigma);
+        unsigned char *work=malloc(need);
+        CHECK(work!=NULL);
+        for (int direction=-1;direction<=1;++direction) {
+            rmgui_fb_t src={SW,SH,backing+(direction<0 ? SHIFT : 0)};
+            rmgui_fb_t dst={DW,DH,backing+(direction>0 ? SHIFT : 0)};
+            for (size_t i=0;i<sizeof backing;++i)
+                backing[i]=(unsigned char)((i*37)^(i>>6));
+            memcpy(original,src.pixels,SB);
+            memcpy(expected,dst.pixels,DB);
+            CHECK(rmgui_image_blur_to(&reference,&source,&d,work,need)==0);
+            CHECK(rmgui__blur_cpu(&dst,&src,&d,work,need)==0);
+            CHECK(memcmp(dst.pixels,expected,DB)==0);
+        }
+        free(work);
     }
 }
 
@@ -283,6 +335,7 @@ static void failures(void)
     CHECK(rmgui_blur_scratch_size(0,H,1)==SIZE_MAX);
     CHECK(rmgui_blur_scratch_size(W,H,INFINITY)==SIZE_MAX);
     CHECK(rmgui_blur_scratch_size(W,H,(float)INT_MAX)==SIZE_MAX);
+    CHECK(rmgui_blur_scratch_size(INT_MAX,INT_MAX,700000000.0f)==SIZE_MAX);
     for (int failure=0;failure<9;++failure) {
         struct storage store;
         rmgui_target_t t=record(&store);
@@ -336,6 +389,7 @@ int main(void)
     zero_and_premultiplied();
     gaussian_differential();
     clipped_gaussian();
+    overlapping_views();
     recording(0,0); recording(0,1); recording(1,0);
     failures();
     nested_scratch();

@@ -1,5 +1,6 @@
 #include <rmgui/rmgui.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -141,6 +142,47 @@ static void image_oracle(void)
     }
 }
 
+/* An independent shape rect and the rounded edge both change where a
+ * visible run starts. Use an opaque white blit to isolate rounded coverage
+ * and a direct division oracle for the nearest source positions. */
+static void clipped_composite(void)
+{
+    unsigned char coverage[7*5],samples[7*5*4];
+    unsigned char rounded_bytes[W*H*4]={0},actual[W*H*4]={0};
+    unsigned char white_px[]={255,255,255,255};
+    rmgui_fb_t output={W,H,actual},rounded={W,H,rounded_bytes};
+    rmgui_fb_t source={7,5,samples},solid={1,1,white_px};
+    rmgui_mask_t shape={7,5,coverage};
+    rmgui_target_t target=rmgui_target_cpu(&output);
+    rmgui_color_t white={255,255,255,255};
+    rmgui_rect_t src={1,1,5,3},rect={-5,-3,55,43},round_rect={0,0,W,H};
+    rmgui_rect_t shape_rect={2,-2,35,31},clips[]={{0,0,19,H},{24,0,19,H}};
+    for (size_t i=0;i<sizeof coverage;++i) {
+        coverage[i]=(unsigned char)(i%4==0 ? 0 : 80+i*5);
+        for (size_t c=0;c<3;++c)
+            samples[4*i+c]=(unsigned char)(i*17+c*23);
+        samples[4*i+3]=255;
+    }
+    for (size_t i=0;i<sizeof clips/sizeof clips[0];++i) {
+        rmgui_fb_blit_masked(&rounded,&solid,(rmgui_rect_t){0,0,1,1},rect,
+            clips[i],round_rect,16,white);
+        rmgui_fb_composite_to(&target,&source,src,rect,clips[i],round_rect,16,
+            &shape,shape_rect,1,white);
+    }
+    rmgui_fb_composite_to(&target,&source,src,rect,round_rect,round_rect,16,
+        &shape,(rmgui_rect_t){INT_MAX,0,INT_MAX,H},1,white);
+    for (int y=0;y<H;++y) {
+        int sy=src.y+(y-rect.y)*src.h/rect.h;
+        for (int x=0;x<W;++x) {
+            int sx=src.x+(x-rect.x)*src.w/rect.w;
+            size_t at=((size_t)y*W+(size_t)x)*4;
+            unsigned a=(rounded_bytes[at+3]*rmgui_mask_sample(&shape,shape_rect,x,y)+127)/255;
+            for (size_t c=0;c<4;++c)
+                CHECK(actual[at+c]==(samples[(sy*source.width+sx)*4+c]*a+127)/255);
+        }
+    }
+}
+
 static void capacities(void)
 {
     for (int failure=0;failure<3;++failure) {
@@ -270,6 +312,7 @@ static void depth_and_cycles(void)
 int main(void)
 {
     image_oracle();
+    clipped_composite();
     capacities();
     nested_preflight();
     capture_aliases();

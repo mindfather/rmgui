@@ -57,12 +57,12 @@ int rmgui__gpu_store_cached(rmgui__gpu_store_t *, const rmgui__gpu_surface_key_t
 void rmgui__gpu_store_retain(rmgui__gpu_store_t *, rmgui__gpu_slot_id,
     const rmgui__gpu_surface_key_t *);
 void rmgui__gpu_store_publish(rmgui__gpu_store_t *);
-/* Pin the whole validated tree before glyph placement, preserving all glyphs
- * needed this frame. glyph returns an opaque placement token, not a binding ID;
- * glyph_rect returns its atlas texels. Empty coverage returns INVALID.
+/* Pin each validated scope before any placement. Record hits in its frame
+ * map; a miss may still be satisfied by an earlier same-frame placement.
+ * Glyph tokens are not bindings; glyph_rect returns their atlas texels.
  * Sample all placements through slot GLYPH. No allocation or GPU work occurs. */
 void rmgui__gpu_store_pin(rmgui__gpu_store_t *store,
-    const rmgui_draw_stream_t *stream);
+    const rmgui_draw_stream_t *stream, rmgui__gpu_slot_id *map);
 rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream, const rmgui_draw_resource_t *resource,
     unsigned *placement);
@@ -107,15 +107,25 @@ typedef struct {
  * (0: free) and used the serial of the last claiming prepare. */
 typedef struct {
     rmgui__gpu_texture_t texture;
-    rmgui__gpu_content_t content, pending_content;
-    unsigned char *shadow;
-    const unsigned char *pending;
-    uint64_t used, content_version;
+    uint64_t used;
     unsigned claim;
-    size_t tier, free_next, free_prev;
-    rmgui__gpu_surface_key_t retained_key;
-    size_t cache_next, lru_prev, lru_next;
-    int retained;
+    /* Image residency and surface scheduling never share a slot. Keep
+     * the allocation dimensions, recency and claim together in front. */
+    union {
+        struct {
+            rmgui__gpu_content_t content, pending_content;
+            unsigned char *shadow;
+            const unsigned char *pending;
+            uint64_t content_version;
+        };
+        struct {
+            size_t tier, free_next, free_prev;
+            rmgui__gpu_surface_key_t retained_key;
+            size_t cache_next, lru_prev, lru_next;
+            int retained;
+            uint32_t child_scope;
+        };
+    };
 } rmgui__gpu_pool_slot_t;
 typedef struct {
     int width, height;
@@ -148,6 +158,7 @@ struct rmgui__gpu_store {
     sg_buffer staging, rollback_staging;
     size_t texture_count, upload_used, upload_count, glyph_upload_bytes;
     size_t mask_first, surface_first, slot_count;
+    size_t used_slots, claimed_slots, pool_bytes[3];
     size_t image_upload_bytes, resident_hits, resident_misses;
     size_t glyph_hits, glyph_misses;
     size_t hashed_bytes, compared_bytes;
