@@ -263,6 +263,12 @@ sg_commit();   /* before the next prepare */
 rmgui_native_release(native);
 ```
 
+When the UI starts the pass, replace `sg_begin_pass` and `rmgui_native_consume`
+with `rmgui_native_begin_and_consume(native, &host_pass, NULL, 0)`. It can
+clear the attachment directly to an opaque background. End the pass only on
+success; on refusal cancel the frame outside the pass. For disjoint updates to
+a preserved attachment, pass the rectangles and count instead of NULL and zero.
+
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
 `rmgui_fb_t`; the backend uploads dirty rectangles of that framebuffer into a

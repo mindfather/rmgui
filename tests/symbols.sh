@@ -46,9 +46,11 @@ if [ -n "$unprefixed" ]; then
     exit 1
 fi
 case ${RMGUI_NATIVE_GPU:-1} in
-    1) native_expected=$(printf '%s\n' rmgui_native_cancel rmgui_native_consume \
-        rmgui_native_create rmgui_native_prepare rmgui_native_release \
-        rmgui_native_stats rmgui_native_status rmgui_native_storage_bytes) ;;
+    1) native_expected=$(printf '%s\n' rmgui_native_begin_and_consume rmgui_native_cancel \
+        rmgui_native_consume rmgui_native_create rmgui_native_create_profile \
+        rmgui_native_high_water rmgui_native_prepare rmgui_native_release \
+        rmgui_native_stats rmgui_native_status rmgui_native_storage_bytes \
+        rmgui_native_storage_bytes_profile) ;;
     0) native_expected= ;;
     *) echo 'symbols: RMGUI_NATIVE_GPU must be 0 or 1' >&2; exit 2 ;;
 esac

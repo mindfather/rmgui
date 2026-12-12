@@ -511,14 +511,35 @@ int rmgui_draw_glow_rounded(rmgui_fb_t *fb, rmgui_rect_t clip,
     rmgui__rounded_t shape = rmgui__geometry(rect, radii);
     int64_t b = (int64_t)blur * 256;
     rmgui__wide_t denominator = rmgui__scale(rmgui__square((uint64_t)b), (uint64_t)b);
-    for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x) {
-            int64_t d = rmgui__distance(&shape, (int64_t)x * 256 + 128,
-                                         (int64_t)y * 256 + 128, b);
-            if (d < 0 || d >= b)
-                continue;
-            rmgui__paint(fb, x, y, color,
-                rmgui__glow_alpha((uint64_t)b, (uint64_t)d, color.a, denominator), mode);
+    rmgui__box_t straight = rmgui__box(&shape);
+    int bx0 = rmgui__clamp_int(straight.x0, x0, x1);
+    int bx1 = rmgui__clamp_int(straight.x1, bx0, x1);
+    int left = rmgui__clamp_int(rect.x, x0, x1);
+    int right = rmgui__clamp_int((int64_t)rect.x + rect.w, left, x1);
+    for (int y = y0; y < y1; ++y) {
+        int64_t cy = (int64_t)y * 256 + 128;
+        int span0 = bx0, span1 = bx1;
+        if (y >= straight.y0 && y < straight.y1) {
+            /* Outside the corner rows, the whole silhouette is interior. */
+            span0 = left;
+            span1 = right;
+        } else if (bx0 < bx1) {
+            /* Outside the corner columns, distance depends only on y. */
+            int64_t d = rmgui__max64(shape.top - cy, cy - shape.bottom);
+            if (d > 0 && d < b)
+                rmgui__paint_span(fb, bx0, bx1, y, y + 1, color,
+                    rmgui__glow_alpha((uint64_t)b, (uint64_t)d, color.a, denominator), mode);
         }
+        for (int x = x0; x < x1; ++x) {
+            if (x == span0 && span0 < span1) {
+                x = span1 - 1;
+                continue;
+            }
+            int64_t d = rmgui__distance(&shape, (int64_t)x * 256 + 128, cy, b);
+            if (d >= 0 && d < b)
+                rmgui__paint(fb, x, y, color,
+                    rmgui__glow_alpha((uint64_t)b, (uint64_t)d, color.a, denominator), mode);
+        }
+    }
     return 0;
 }

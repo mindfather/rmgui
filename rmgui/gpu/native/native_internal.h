@@ -107,7 +107,7 @@ typedef struct {
     rmgui_rect_t region;
     size_t first_run, run_count, first_dependency, dependency_count;
     uint32_t scope;
-    int width, height, load;
+    int width, height, load, clear_prefix;
 } rmgui__native_pass_t;
 /* Reserve for the worst case (all general records). `first` and capacity
  * count logical instances. Runs bind byte offsets in one packed prefix.
@@ -218,7 +218,7 @@ rmgui_native_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *
 rmgui_native_result_t rmgui__native_backend_create(rmgui_native_t *);
 void rmgui__native_backend_release(rmgui_native_t *);
 rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *);
-void rmgui__native_frame_consume(rmgui_native_t *);
+void rmgui__native_frame_consume(rmgui_native_t *, const sg_pass *, const rmgui_rect_t *, size_t);
 rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *);
 void rmgui__native_field_program_release(rmgui_native_t *);
 rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *);
@@ -243,7 +243,7 @@ typedef struct {
 
 /* One create-time layout, also used by the public pure query and stats. */
 enum { RMGUI_NATIVE_RAMP_WIDTH = 1024, RMGUI_NATIVE_PARAMETER_WIDTH = 256,
-    RMGUI_NATIVE_CORNER_BYTES = 12*sizeof(float), RMGUI_NATIVE_CORNER_BUFFERS = 6 };
+    RMGUI_NATIVE_CORNER_BYTES = 8*sizeof(float), RMGUI_NATIVE_CORNER_BUFFERS = 6 };
 typedef struct {
     size_t gpu_bytes[RMGUI_NATIVE_MEMORY_CLASSES];
     size_t ramp_rows, ramp_bytes, parameter_rows, parameter_bytes;

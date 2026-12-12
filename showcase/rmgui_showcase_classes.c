@@ -32,7 +32,7 @@ static const rmgui_context_menu_item_t MENU_ITEMS[] = {
 
 /* Exhibit cells of the class pages. The desktop preview's own cells start at
  * DESKTOP_CELL_FIRST (rmgui_showcase_desktop.c paints them). */
-enum { CELL_READOUT = 0, CELL_ADOPT = 1, CELL_GLYPHS = 2, DESKTOP_CELL_FIRST = 1000 };
+enum { CELL_ADOPT = 1, CELL_GLYPHS = 2, DESKTOP_CELL_FIRST = 1000 };
 
 /* The panel strip's tabs and panels: tab i is node node_id(TAG_CELL,
  * PANEL_TAB_BASE + i), the panel it selects node_id(TAG_PANEL,
@@ -87,9 +87,6 @@ static struct {
     int tab_focus_mode;           /* last rmgui_tab_select mode, -1 none */
     uint64_t tab_focus_target;    /* where that select sent the focus */
     uint64_t enter_focus;         /* focus the next build hands to the panel */
-    int field_painted;            /* field_caret is this frame's argument */
-    rmgui_field_caret_t field_caret;
-    rmgui_rect_t thumb;           /* the detent slider's thumb, as painted */
     /* The live slider's painted value glides to g.slider.value after a key
      * or a track press, from glide_from (in value * GLIDE_Q) along `glide`;
      * a finished glide paints the value itself. */
@@ -208,7 +205,6 @@ void reset_live_elements(void)
     ex.tab_focus_mode = -1;
     ex.tab_focus_target = 0;
     ex.enter_focus = 0;
-    ex.field_painted = 0;
     ex.glide = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
     (void)SHOW(rmgui_slider_init)(&g.slider, 0, SLIDER_MAX, g.slider.value);
     (void)SHOW(rmgui_choice_init)(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, check_selected, 1);
@@ -489,7 +485,7 @@ static int readout_class_lines(rmgui_style_class_t class_id)
 /* The readout panel: a FIELD-faced box as tall as its lines. */
 static int add_readout(int parent, rmgui_style_class_t class_id)
 {
-    rmgui_layout_node_t panel = node_new(node_id(TAG_EXHIBIT, CELL_READOUT),
+    rmgui_layout_node_t panel = node_new(node_id(TAG_EXHIBIT, CLASS_READOUT_CELL),
                                          RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_style_resolved_t rs;
     rmgui_paint_inset_t inset;
@@ -500,7 +496,7 @@ static int add_readout(int parent, rmgui_style_class_t class_id)
     panel.preferred_h = (READOUT_COMMON_LINES + readout_class_lines(class_id)) *
                             rmgui_font_line_height(body_px()) +
                         2 * inset.y;
-    return exhibit_node(&panel, parent, CELL_READOUT, NULL);
+    return exhibit_node(&panel, parent, CLASS_READOUT_CELL, NULL);
 }
 
 static int add_dropdown_extras(int parent)
@@ -1079,11 +1075,21 @@ static void field_action(int index)
     }
 }
 
+static void damage_class_readout(void)
+{
+    size_t index;
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, CLASS_READOUT_CELL), &index) == 0)
+        damage_rect(rmgui_rect_intersect(node_rect(index), node_clip(index)));
+}
+
 /* The live window's control ACTION: minimize collapses the window to its
  * title bar (a re-declared cell) or restores it; close is emitted. */
 static void window_action(int control)
 {
-    ex.window_action = control;
+    if (ex.window_action != control) {
+        ex.window_action = control;
+        damage_class_readout();
+    }
     if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {
         ex.window_minimized = !ex.window_minimized;
         g.structure_dirty = 1;
@@ -1132,7 +1138,10 @@ static rmgui_input_result_t deliver_menu(rmgui_rect_t rect,
         return r;
     r = SHOW(rmgui_context_menu_input)(&g.menu, &rs, rect, in);
     if (r.kind == RMGUI_INPUT_RESULT_ACTION) {
-        ex.menu_action = r.value;
+        if (ex.menu_action != r.value) {
+            ex.menu_action = r.value;
+            damage_class_readout();
+        }
         emit_value("activate", "action=%s",
                    SHOW(rmgui_context_menu_action_label)(
                        (rmgui_context_menu_action_t)r.value));
@@ -1508,10 +1517,9 @@ static void paint_live_field(rmgui_target_t *target, int prepare, const rmgui_la
         showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, rs);
         return;
     }
-    ex.field_caret = live_field_caret();
-    ex.field_painted = 1;
+    rmgui_field_caret_t caret = live_field_caret();
     ((void)SHOW(rmgui_field_glyphs_paint), showcase_rmgui_field_glyphs_paint)(target, prepare, &g.font, rs, node->rect, node->clip, &g.field_entry,
-                                   &g.field_layout, ex.field_caret, &g.field_glyphs,
+                                   &g.field_layout, caret, &g.field_glyphs,
                                    g.field_glyph_mode);
 }
 
@@ -1575,8 +1583,7 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
         ((void)SHOW(rmgui_slider_paint), showcase_rmgui_slider_paint)(target, prepare, rs, top_half(r), node->clip, &shown, NULL, 0);
         showcase_rmgui_slider_paint(target, prepare, rs, bottom_half(r), node->clip, &shown, detents,
                            sizeof detents / sizeof detents[0]);
-        ex.thumb = SHOW(rmgui_slider_thumb_rect)(&shown, rs, bottom_half(r));
-        thumb = ex.thumb;
+        thumb = SHOW(rmgui_slider_thumb_rect)(&shown, rs, bottom_half(r));
         thumb.x -= 1;
         thumb.y -= 1;
         thumb.w += 2;
@@ -1817,15 +1824,22 @@ static void readout_dropdown(rmgui_target_t *target, int prepare, readout_t *out
     readout(target, prepare, out, 1, "list row=%d", (int)g.list.state.selected);
 }
 
+__attribute__((noinline))
 static void readout_slider(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_size_t size = SHOW(rmgui_slider_measure)(rs);
     rmgui_rect_t a = live_rect();
+    rmgui_style_resolved_t face;
+    rmgui_rect_t thumb = {0};
+    if (resolve(RMGUI_STYLE_CLASS_SLIDER, live_states(), &face) == 0) {
+        rmgui_slider_t shown = slider_shown();
+        thumb = SHOW(rmgui_slider_thumb_rect)(&shown, &face, bottom_half(a));
+    }
 
     readout(target, prepare, out, 0, "measure = %dx%d, node %dx%d holds two", size.w, size.h,
             a.w, a.h);
-    readout(target, prepare, out, 0, "thumb_rect (detent slider) = %d,%d,%d,%d", ex.thumb.x,
-            ex.thumb.y, ex.thumb.w, ex.thumb.h);
+    readout(target, prepare, out, 0, "thumb_rect (detent slider) = %d,%d,%d,%d",
+            thumb.x, thumb.y, thumb.w, thumb.h);
     readout(target, prepare, out, 1, "value=%d of %d", g.slider.value, SLIDER_MAX);
 }
 
@@ -1849,11 +1863,15 @@ static void readout_radio(rmgui_target_t *target, int prepare, readout_t *out, c
     }
 }
 
+__attribute__((noinline))
 static void readout_field(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
-    rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
+    rmgui_style_resolved_t face;
+    rmgui_field_metrics_t metrics;
+    rmgui_rect_t a = {0};
+    int laid_out = field_sync(&face, &metrics, &a) == 0;
+    metrics = entry_metrics(rs, &g.field_entry);
     rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics, &g.field_entry, &g.field_layout);
-    rmgui_rect_t a = live_rect();
     size_t start = 0;
     size_t end = 0;
 
@@ -1874,9 +1892,9 @@ static void readout_field(rmgui_target_t *target, int prepare, readout_t *out, c
                       sizeof "RMGUI_FIELD_SLOT_" - 1u),
             g.field_layout.action[FIELD_ACTION_SEND].w > 0 ? "" : " (with text)");
     readout(target, prepare, out, 0, "caret=%s, glyphs %s: %u of %d edits animating",
-            ex.field_painted
+            laid_out
                 ? named(FIELD_CARET_NAMES, NAMES_COUNT(FIELD_CARET_NAMES),
-                        (int)ex.field_caret)
+                        (int)live_field_caret())
                 : "-",
             name_tail(named(FIELD_GLYPHS_MODE_NAMES, NAMES_COUNT(FIELD_GLYPHS_MODE_NAMES),
                             (int)g.field_glyph_mode),
@@ -2038,7 +2056,7 @@ static void class_paint(rmgui_target_t *target, int prepare, size_t index, const
         desktop_paint(target, prepare, index, node);
         return;
     }
-    if (cell == CELL_READOUT)
+    if (cell == CLASS_READOUT_CELL)
         paint_readout(target, prepare, node);
     else if (cell == CELL_ADOPT)
         paint_adopt(target, prepare, node);
@@ -2057,8 +2075,7 @@ static unsigned class_advance(uint16_t dt_ms)
     switch (page_class(g.page)) {
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
-        if (SHOW(rmgui_field_step)(&g.field_entry, &g.field_layout, dt_ms))
-            damage_full();
+        (void)SHOW(rmgui_field_step)(&g.field_entry, &g.field_layout, dt_ms);
         return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ||
                g.field_layout.bar.vertical.repeat_ms ? 1u : 0u;
     case RMGUI_STYLE_CLASS_SLIDER:

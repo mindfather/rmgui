@@ -13,7 +13,7 @@ RMGUI_MOD_gpu_native_SRCS = \
 RMGUI_MOD_gpu_native_PRIVATE = \
     rmgui/gpu/native/native_internal.h rmgui/gpu/native/native_frame.h \
     rmgui/gpu/native/native_image.h rmgui/gpu/native/native_effects.h \
-    rmgui/gpu/native/native_blur.h
+    rmgui/gpu/native/native_blur.h rmgui/gpu/native/native_solid.h
 else
 RMGUI_MOD_gpu_native_SRCS =
 RMGUI_MOD_gpu_native_PRIVATE =

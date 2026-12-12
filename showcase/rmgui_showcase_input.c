@@ -814,11 +814,9 @@ static int live_or_none(target_t target)
 }
 
 /*
- * 1 when an input event from the state now changes nothing paint_frame
- * does not read back (the live element's records, the input line): the
- * Settings window is hidden, no pan is held, the pointer, the press and
- * the focus (node and route) are on the live element or on nothing, and no
- * painter of the live page reads the pointer at (x, y).
+ * Nonzero when the state now only routes to callers whose damage is
+ * tracked: the live class, the desktop or the Widgets page. Settings and
+ * the page strips still use conservative invalidation.
  */
 static int input_narrow(int x, int y)
 {
@@ -836,6 +834,12 @@ static int input_narrow(int x, int y)
         return 2;
 
 
+    if (PAGES[g.page].hooks == &WIDGETS_PAGE && !settings_is_shown() && !pan.held &&
+        (focus < 0 || g.roles[focus].role == ROLE_EXHIBIT) &&
+        (g.hover_target == TARGET_NONE || g.hover_target == TARGET_EXHIBIT) &&
+        (g.press_target == TARGET_NONE || g.press_target == TARGET_EXHIBIT) &&
+        (g.focus_target == TARGET_NONE || g.focus_target == TARGET_EXHIBIT))
+        return 3;
     return !settings_is_shown() && !pan.held && live_or_none(g.hover_target) &&
            live_or_none(g.press_target) && live_or_none(g.focus_target) &&
            (focus < 0 || is_live_node(focus)) && g.hover_exhibit == 0 &&

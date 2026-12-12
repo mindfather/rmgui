@@ -82,6 +82,35 @@ static rmgui_native_stats_t nf_surface_render(rmgui_native_t *native,uint8_t *pi
     return stats;
 }
 
+static void nf_solid_layers(rmgui_native_t *native)
+{
+    for (int filter=0;filter<2;++filter) for (int rotate=0;rotate<2;++rotate) {
+        for (int reference=0;reference<2;++reference) {
+            rmgui_target_t root=record_begin(&nf_record,64,56);
+            for (int i=0;i<3;++i) {
+                rmgui_target_t child=record_begin(&nf_surface_children[i],24,24);
+                rmgui_rect_t box={0,0,24,24};
+                rmgui_color_t color={(uint8_t)(21+i*73),41,223,255};
+                if (reference) rmgui_draw_fill_rect_to(&child,box,color);
+                rmgui_draw_fill_rect_to(&child,box,color);
+                rmgui_layer_transform_t t=RMGUI_LAYER_IDENTITY;
+                t.filter=filter ? RMGUI_LAYER_FILTER_BILINEAR : RMGUI_LAYER_FILTER_NEAREST;
+                t.opacity=183; t.offset_x_q16=16384; t.offset_y_q16=-8192;
+                t.rotation_turns_q16=rotate*4000; t.scale_x_q16=81500;
+                CHECK(!rmgui_layer_composite_to(&root,&child,(rmgui_rect_t){3+i*14,11,22,24},
+                    (rmgui_rect_t){4,2,58,51},&t,NULL));
+            }
+            CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+            rmgui_native_stats_t stats=nf_surface_render(native,reference ? nf_standalone : nf_pixels);
+            if (reference) {
+                CHECK(stats.layers_rendered==3);
+                CHECK(!memcmp(nf_pixels,nf_standalone,64u*56u*4u));
+            } else CHECK(!stats.layers_rendered && stats.runs==1 && stats.instances==3);
+        }
+    }
+    puts("PASS native solid layers exact cropped transparent edges, transforms and group opacity");
+}
+
 static void nf_surface_reuse(const rmgui_native_desc_t *base)
 {
     nf_surface_slots(base);
@@ -99,6 +128,7 @@ static void nf_surface_reuse(const rmgui_native_desc_t *base)
         CHECK(rmgui_native_create(&cached,&d)==RMGUI_NATIVE_OK);
         d.storage.retained_surface_slots=0;
         CHECK(rmgui_native_create(&uncached,&d)==RMGUI_NATIVE_OK);
+        if (!shadow && budget==1) nf_solid_layers(uncached);
         for (int frame=0;frame<6;++frame) {
             int change=frame==2 || frame==3,size=frame==4;
             nf_surface_record(frame,change,size,shadow);

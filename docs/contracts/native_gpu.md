@@ -51,10 +51,15 @@ renderer resources and any other host-owned resources.
 
 ## `rmgui_native_storage_desc_t.retained_surface_slots`
 
-Maximum retained child/shadow surfaces, zero disables reuse. Entries use
-existing surface-pool slots and are evicted least-recently-used first.
-Scratch claims may evict retained contents; retention never adds capacity.
-Must not exceed the number of declared surface slots.
+Maximum retained child/shadow surfaces. Must not exceed the number of declared
+surface slots. Zero disables the cache. Entries use existing surface-pool slots
+and are evicted least-recently-used first. Scratch claims may evict retained
+contents; retention never adds capacity.
+
+A child containing just an opaque full-surface fill can instead be sampled as
+a constant by an affine layer. This needs no retained slot, counts as layer
+reuse and preserves the transparent border for filtering. Child streams read
+as images still require a surface.
 
 ## `rmgui_native_storage_desc_t.gradient_ramp_rows`
 
@@ -117,7 +122,7 @@ targets, external images or CPU arrays):
   the two retention budgets below, two upload_bytes staging buffers,
   image-copy staging (256-byte aligned 8*w rows for each image slot), one shared parameter texture
   of 4096*ceil(parameters/256), 8192*ramp_rows, a retained RGBA8 root
-  (4*root_width*root_height), one 96-byte retained instance and six 48-byte
+  (4*root_width*root_height), one 96-byte retained instance and six 32-byte
   corner buffers. resources/glyphs/runs/passes/dependencies add CPU storage
   only. Pool lists/defaults and root defaults are described above.
 ramp_rows=min(parameters/2+1,max_image_size_2d,gradient_ramp_rows), omitting
@@ -157,8 +162,10 @@ full extent. Initial image/view is same-size single-sample encoded RGBA8;
 transparent_initial explicitly permits an absent image for ordered reads.
 GPU-only captures suppress CPU publication; the list is a set of recorded
 capture outputs, so an output a child stream imports may be listed once per
-resource entry. External representations are mandatory. There is no
-integer/exact blend or CPU fallback mode.
+resource entry. A GPU-only capture may copy just the texels its readers need,
+or none if unused. CPU-published captures always produce the full result.
+External representations are mandatory. There is no integer/exact blend or
+CPU fallback mode.
 
 ## Constants
 
@@ -234,6 +241,20 @@ each padded right or bottom edge.
 Consume once inside a host single-sample RGBA8/no-depth pass. No allocation.
 Crossing a host commit or mutating sealed input refuses before any draws.
 Successful consume publishes CPU captures and commits frame counters.
+
+## `rmgui_native_begin_and_consume`
+
+Call outside a pass with a valid single-sample RGBA8/no-depth output pass
+matching the prepared dimensions. Revalidates the frame **before** opening
+the pass. On success the frame is consumed and the pass remains open for the
+host to finish with `sg_end_pass`. On failure no pass has begun. A leading
+opaque fill covering the whole attachment can replace its color load action.
+
+Pass NULL and zero for ordinary output. On a retained `SG_LOADACTION_LOAD`
+attachment, supply up to eight positive, disjoint device-pixel rectangles
+inside the prepared damage to restrict output further. The caller guarantees
+that other pixels are already correct. Ordered reads still cover their full
+dependencies. `damage_pixels` counts the selected pixels, not gaps between them.
 
 ## `rmgui_native_cancel`
 

@@ -620,6 +620,7 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 RECORD_DRIVERS = core painters
 RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip target_mutations target_stream_image
+$(N)/test-target_record_core $(S)/test-target_record_core: rmgui/gpu/target/target_glyph_internal.h
 $(RECORD_DRIVERS:%=$(N)/test-target_record_%): $(N)/test-target_record_%: \
         tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
@@ -957,6 +958,7 @@ E_SHOWCASE_GPU_OBJS = $(E)/showcase/gpu/rmgui_showcase_gpu.o \
 
 $(E)/showcase/gpu/%.o: showcase/gpu/%.c \
                       showcase/gpu/rmgui_showcase_gpu_pools.h \
+                      rmgui/gpu/native/native_solid.h \
                       showcase/gpu/rmgui_showcase_native.h \
                       showcase/rmgui_showcase.h $(E_HEADERS)
 	@mkdir -p $(@D)
@@ -1194,6 +1196,7 @@ $(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native/native_resources.h \
 ifeq ($(RMGUI_NATIVE_GPU),1)
 $(GPU_NATIVE_OBJS): rmgui/gpu/native/native_gpu.h rmgui/gpu/native/native_internal.h
 $(GPU_NATIVE_OBJS): rmgui/gpu/native/native_frame.h
+$(filter %/obj/rmgui/gpu/native/native_frame.o,$(GPU_NATIVE_OBJS)) $(N)/test-native-skeleton: rmgui/gpu/native/native_solid.h
 $(GPU_NATIVE_OBJS): rmgui/gpu/native/native_effects.h rmgui/gpu/native/native_blur.h
 $(filter %/obj/rmgui/gpu/native/native_backend.o,$(GPU_NATIVE_OBJS)): \
     rmgui/gpu/native/native_programs_glsl410_300es.h rmgui/gpu/native/native_programs_glsl330.h
@@ -1545,6 +1548,7 @@ check-native-backends: check-native-d3d11 check-native-metal
 
 $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
                      tests/gpu_bench_cpu_work.h tests/gpu_bench_pipeline.h \
+                     rmgui/gpu/target/target_glyph_internal.h rmgui/gpu/native/native_solid.h \
                      $(N_RECORD_SHOWCASE_OBJS) \
                      tests/native_bench_trace.c tests/native_bench_trace.h \
                      tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
@@ -1561,6 +1565,7 @@ $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
 
 $(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/target_record_painters.c \
         tests/gpu_bench_cpu_work.h tests/gpu_bench_pipeline.h \
+        rmgui/gpu/target/target_glyph_internal.h rmgui/gpu/native/native_solid.h \
         $(N_RECORD_SHOWCASE_OBJS) tests/native_bench_trace.c tests/native_bench_trace.h \
         tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
         tests/gpu_showcase_mesh.c rmgui/mesh/mesh_paint.c \

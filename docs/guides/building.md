@@ -63,6 +63,17 @@ checked against a 5% ceiling. The harness pins its submission thread and
 counts from frame update through submission, excluding blocking GPU completion,
 readback verification, kernel work, and driver helper threads.
 
+Retained cases report submission-thread instructions separately from the
+snapshot and full-frame oracle. `RMGUI_BENCH_GPU_BATCH_TIMERS=1` also requests
+per-context vertex and fragment shader invocations on supported Intel drivers.
+These are invocation counts, not GPU instructions. Unavailable counts are `null`.
+`damage_rect` bounds the update; when `damage_regions` is nonempty, `damage_pixels`
+is the sum of those disjoint rectangles.
+
+`native.glyph_probe` counts lookups in an untimed recording. Set
+`RMGUI_BENCH_LINEAR_GLYPH_PROBE=1` to measure the same probe without the glyph
+index. This does not switch the renderer used for timing.
+
 Native renderer work is also bounded against the reference peak for draw count,
 instances, triangles, buffer uploads, copy and blur counters, and dependency-pass
 pixel area (with a 0.1% / 64-pixel allowance on clipped quad coverage for minor

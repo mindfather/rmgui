@@ -318,7 +318,7 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         retained.fragment_func.source=(const char *)rmgui_native410_native_field_cached_fs_source_glsl330;
     }
     p->retained_shader=sg_make_shader(&retained);
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     p->ramp_staging=sg_make_buffer(&(sg_buffer_desc){.size=g->storage_layout.ramp_bytes,
         .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
@@ -333,6 +333,7 @@ rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     for (unsigned blend=0;blend<3;++blend) {
         sg_pipeline_desc desc={.shader=p->shader,.sample_count=1,
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
             .depth.pixel_format=SG_PIXELFORMAT_NONE,
             .layout={.buffers={[0]={.stride=2*sizeof(float)},
                 [1]={.stride=sizeof(rmgui__native_instance_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
@@ -537,7 +538,7 @@ static void field_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
         .vertex_buffer_offsets[1]=(int)offset,
         .views={atlas.view,g->parameter_view,p->ramp_view,tile0.view,tile1.view},
         .samplers={p->atlas_sampler,p->point,p->linear}});
-    sg_draw(0,6,(int)run->count);
+    sg_draw(0,4,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;
     ++g->pending_stats.draws;
 }
@@ -560,7 +561,7 @@ void rmgui__native_field_program_draw(rmgui_native_t *g,
     sg_apply_bindings(&(sg_bindings){.vertex_buffers={p->corners,g->instance_buffer},
         .vertex_buffer_offsets[1]=run->instance_offset,
         .views={p->retained_view},.samplers={p->point}});
-    sg_draw(0,6,1);
+    sg_draw(0,4,1);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;
     ++g->pending_stats.draws;
 }

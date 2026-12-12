@@ -292,7 +292,7 @@ rmgui_native_result_t rmgui__native_effects_program_create(rmgui_native_t *g)
         shader.fragment_func.source=(const char *)rmgui_native410_native_effects_fs_source_glsl330;
     }
     p->shader=sg_make_shader(&shader);
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     p->nearest=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,
         .mag_filter=SG_FILTER_NEAREST,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -300,6 +300,7 @@ rmgui_native_result_t rmgui__native_effects_program_create(rmgui_native_t *g)
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     for (unsigned blend=RMGUI_NATIVE_BLEND_OVER;blend<=RMGUI_NATIVE_BLEND_PREMULTIPLIED;++blend) {
         sg_pipeline_desc desc={.shader=p->shader,.sample_count=1,
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
             .depth.pixel_format=SG_PIXELFORMAT_NONE,
             .layout={.buffers={[0]={.stride=2*sizeof(float)},
                 [1]={.stride=sizeof(rmgui__native_instance_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
@@ -361,7 +362,7 @@ void rmgui__native_effects_program_draw(rmgui_native_t *g,
         .vertex_buffer_offsets[1]=run->instance_offset,
         .views={source.view,mask.view},.samplers={p->nearest,
             run->key.mask_sampler==RMGUI_NATIVE_LINEAR ? p->linear : p->nearest}});
-    sg_draw(0,6,(int)run->count);
+    sg_draw(0,4,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;
     ++g->pending_stats.draws;
 }

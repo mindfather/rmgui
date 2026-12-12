@@ -1,6 +1,7 @@
 #include "native_frame.h"
 #include "native_effects.h"
 #include "native_blur.h"
+#include "native_solid.h"
 #include "target_hsv.h"
 #include <string.h>
 
@@ -187,11 +188,25 @@ static rmgui_native_result_t bind_resources(rmgui_native_t *g,
     rmgui__native_stream_guard_t *guard=&g->stream_guards[scope_index];
     const rmgui_draw_stream_t *stream=guard->source;
     size_t first=guard->map_first,child_index=scope_index+1;
+    /* A sealed child may be referenced more than once. Only fold layers
+     * when no command in this scope can read their isolated pixels. */
+    int layers_only=child_index<guard->subtree_end;
+    if (layers_only && (g->pending_stats.commands[RMGUI_CMD_COMPOSITE] ||
+        g->pending_stats.commands[RMGUI_CMD_IMAGE_BLUR]))
+        for (size_t i=0;i<stream->command_count;++i)
+            if (rmgui__native_samples_child(stream->commands[i].op)) { layers_only=0; break; }
     for (size_t i=0;i<stream->resource_count;++i) {
         const rmgui_draw_resource_t *r=&stream->resources[i];
         rmgui__gpu_slot_id *slot=&g->resource_map[first+i];
         if (r->kind==RMGUI_RESOURCE_SUBSTREAM) {
             rmgui__native_stream_guard_t *child=&g->stream_guards[child_index];
+            if (layers_only && rmgui__native_solid_layer(child->source)) {
+                *slot=RMGUI_GPU_SLOT_WHITE;
+                child->surface_reused=1;
+                ++g->pending_stats.layers_reused;
+                child_index=child->subtree_end;
+                continue;
+            }
             rmgui__gpu_surface_key_t key;
             int retain=child_key(g,child_index,&key);
             if (retain && rmgui__gpu_store_cached(g->store,&key,slot)) {
@@ -283,7 +298,8 @@ static rmgui_native_result_t encode_scope(rmgui_native_t *g,
     for (size_t i=0;i<stream->command_count;++i) {
         const rmgui_draw_command_t *cmd=&stream->commands[i];
         if (guard->capture_dependent && cmd->resource<stream->resource_count &&
-            stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM) {
+            stream->resources[cmd->resource].kind==RMGUI_RESOURCE_SUBSTREAM &&
+            g->resource_map[map_first+cmd->resource]!=RMGUI_GPU_SLOT_WHITE) {
             rmgui__gpu_slot_id slot=g->resource_map[map_first+cmd->resource];
             child_index=g->store->slots[g->store->texture_slots[slot]].child_scope;
             rmgui__native_stream_guard_t *child=&g->stream_guards[child_index];
@@ -373,6 +389,26 @@ static int plan_key(rmgui_native_t *g, rmgui__native_plan_key_t *key)
     return 1;
 }
 
+/* Inspect the first encoded draw, not the input command: it may have
+ * been clipped, culled, or folded into another program by the batcher. */
+static int background_clear(const rmgui__native_writer_t *w,
+    const rmgui__native_pass_t *p, sg_color *color)
+{
+    if (!p->run_count || p->region.x || p->region.y ||
+        p->region.w!=p->width || p->region.h!=p->height) return 0;
+    const rmgui__native_run_t *run=&w->runs[p->first_run];
+    if (run->key.program!=RMGUI_NATIVE_PROGRAM_CHEAP || run->key.blend!=RMGUI_NATIVE_BLEND_OVER)
+        return 0;
+    const rmgui__native_quad_t *q=rmgui__native_data(w,run->instance_offset);
+    if ((q->flags&RMGUI_NATIVE_KIND_MASK)!=RMGUI_NATIVE_QUAD_SOLID || (q->tint>>24)!=255 ||
+        q->rect[0]>0 || q->rect[1]>0 || q->rect[0]+q->rect[2]<p->width ||
+        q->rect[1]+q->rect[3]<p->height || q->clip[0]>0 || q->clip[1]>0 ||
+        q->clip[2]<p->width || q->clip[3]<p->height) return 0;
+    *color=(sg_color){(q->tint&255)/255.0f,((q->tint>>8)&255)/255.0f,
+        ((q->tint>>16)&255)/255.0f,1};
+    return 1;
+}
+
 rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
 {
     rmgui__native_writer_t *w=&g->writer;
@@ -455,14 +491,16 @@ upload:
     result=rmgui__native_backend_upload(g);
     if (result!=RMGUI_NATIVE_OK) return result;
     for (size_t i=0;i<w->pass_count;++i) {
-        const rmgui__native_pass_t *pass=&w->passes[i];
+        rmgui__native_pass_t *pass=&w->passes[i];
         if (pass->target==RMGUI_GPU_SLOT_INVALID) continue;
         rmgui__gpu_store_view_t view;
         if (!rmgui__gpu_store_view(g->store,pass->target,&view) || !view.attachment.id)
             return RMGUI_NATIVE_BACKEND;
+        sg_color clear={0};
+        pass->clear_prefix=!pass->load && background_clear(w,pass,&clear);
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=view.attachment,
             .action.colors[0]={.load_action=pass->load ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
-                .store_action=SG_STOREACTION_STORE,.clear_value={0,0,0,0}}});
+                .store_action=SG_STOREACTION_STORE,.clear_value=clear}});
         if (pass->dependency_count) {
             sg_apply_viewport(0,0,pass->width,pass->height,true);
             sg_apply_scissor_rect(pass->region.x,pass->region.y,pass->region.w,pass->region.h,true);
@@ -483,9 +521,32 @@ upload:
     return RMGUI_NATIVE_OK;
 }
 
-void rmgui__native_frame_consume(rmgui_native_t *g)
+void rmgui__native_frame_consume(rmgui_native_t *g, const sg_pass *output,
+    const rmgui_rect_t *regions, size_t count)
 {
-    for (size_t i=0;i<g->writer.pass_count;++i)
-        if (g->writer.passes[i].target==RMGUI_GPU_SLOT_INVALID)
-            rmgui__native_backend_draw(g,&g->writer.passes[i]);
+    rmgui__native_writer_t *w=&g->writer;
+    for (size_t i=0;i<w->pass_count;++i) {
+        rmgui__native_pass_t *p=&w->passes[i];
+        if (p->target!=RMGUI_GPU_SLOT_INVALID) continue;
+        sg_color clear;
+        p->clear_prefix=output && !count && background_clear(w,p,&clear);
+        if (output) {
+            if (p->clear_prefix) {
+                sg_pass pass=*output;
+                pass.action.colors[0].load_action=SG_LOADACTION_CLEAR;
+                pass.action.colors[0].clear_value=clear;
+                sg_begin_pass(&pass);
+            } else sg_begin_pass(output);
+            output=NULL;
+        }
+        if (!count) rmgui__native_backend_draw(g,p);
+        else {
+            rmgui__native_pass_t clipped=*p;
+            for (size_t j=0;j<count;++j) {
+                clipped.region=rmgui_rect_intersect(regions[j],p->region);
+                rmgui__native_backend_draw(g,&clipped);
+            }
+        }
+    }
+    if (output) sg_begin_pass(output);
 }

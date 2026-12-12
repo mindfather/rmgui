@@ -389,8 +389,8 @@ static void paint_status(rmgui_target_t *target, int prepare, const rmgui_layout
         if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                  node->rect, node->clip) != 1)
-            showcase_rmgui_draw_fill_rect(target, prepare, g.skin != 0 ?
-                                 rmgui_rect_intersect(node->rect, node->clip) : node->rect,
+            showcase_rmgui_draw_fill_rect(target, prepare,
+                                 rmgui_rect_intersect(node->rect, node->clip),
                                  g.skin != 0 ? style->colors.pressed :
                                      (rmgui_color_t){150, 36, 44, 255});
         if (g.skin == 0 && luma(backdrop(style)) > luma(text)) {
@@ -489,8 +489,10 @@ static rmgui_rect_t joined_strip(const rmgui_layout_snapshot_t *snapshot,
     size_t i;
     for (i = 0; i < snapshot->node_count; ++i) {
         const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[i];
-        if (g.roles[i].role != tab_role || !node->visible || node->clip.w <= 0 ||
-            node->clip.h <= 0 || node->rect.w <= 0)
+        if (g.roles[i].role != tab_role || !node->visible || node->rect.w <= 0)
+            continue;
+        rmgui_rect_t clip = node_clip(i);
+        if (clip.w <= 0 || clip.h <= 0)
             continue;
         if (node->rect.x < left) left = node->rect.x;
         if (node->rect.x + node->rect.w > right) right = node->rect.x + node->rect.w;
@@ -955,16 +957,13 @@ void damage_full(void)
     g.damage_full = 1;
 }
 
-/* The records a live element's input writes, read by the live set's
- * painters: the element's state, the pointer's and the focus's routing,
- * the input line, the emissions and the caret's epoch. */
-#define LIVE_KEYS(X)                                                             \
-    X(input) X(hover_node) X(press_node) X(hover_target) X(press_target)         \
-    X(focus_target) X(hover_exhibit) X(press_exhibit) X(focus_exhibit)           \
-    X(live_selected) X(button) X(slider) X(check) X(density) X(dropdown) X(list) \
-    X(live_tab) X(menu) X(frame) X(field_text) X(field_entry) X(field_layout)    \
-    X(field_glyph_mode) X(activations) X(emissions) X(emission_count)            \
-    X(caret_epoch_ms) X(focus_id)
+/* Live element records, separate from host routing and the status/emission
+ * lines: moving between unrelated cells must not repaint the specimen. */
+#define LIVE_KEYS(X)                                                            \
+    X(live_selected) X(button) X(slider) X(check) X(density) X(dropdown) X(list)  \
+    X(live_tab) X(menu) X(frame) X(field_text) X(field_entry) X(field_layout)     \
+    X(field_glyph_mode) X(activations)
+#define EMIT_KEYS(X) X(emissions) X(emission_count)
 /* The other records painters read that change outside an input event the
  * frame hears of (rmgui_showcase_vars.c, _settings.c, _receipts.c write
  * them): a change of any repaints the whole sheet. */
@@ -979,18 +978,26 @@ void damage_full(void)
     memcpy(out + at, &g.field, sizeof g.field);                                  \
     at += sizeof g.field;
 
-enum { LIVE_KEY_BYTES = 0 LIVE_KEYS(KEY_BYTES), FULL_KEY_BYTES = 0 FULL_KEYS(KEY_BYTES) };
+enum {
+    LIVE_KEY_BYTES = 0 LIVE_KEYS(KEY_BYTES),
+    FULL_KEY_BYTES = 0 FULL_KEYS(KEY_BYTES),
+    EMIT_KEY_BYTES = 0 EMIT_KEYS(KEY_BYTES)
+};
 
 /* The keys the last paint read (`was`) and the keys of the frame under way. */
 static unsigned char live_was[LIVE_KEY_BYTES], live_now[LIVE_KEY_BYTES];
 static unsigned char full_was[FULL_KEY_BYTES], full_now[FULL_KEY_BYTES];
+static unsigned char emit_was[EMIT_KEY_BYTES], emit_now[EMIT_KEY_BYTES];
 static uint32_t text_now[RMGUI_SHOWCASE_NODE_CAPACITY];
 static uint32_t arranged_now;
 /* The live field's glyph motion the last paint read: the TEXT_FIELD page's
  * clock moves it, and only the live field paints it. */
 static rmgui_field_glyphs_t glyphs_was;
 static uint32_t input_key_was, input_key_now;
-static int focus_node_was = -1;
+static int hover_node_was = -1, press_node_was = -1, focus_node_was = -1;
+static rmgui_rect_t live_shadow_was, live_shadow_now;
+static int slider_was, slider_now;
+static rmgui_style_states_t states_was, states_now;
 
 static uint32_t input_paint_key(void)
 {
@@ -1014,6 +1021,12 @@ static void full_keys(unsigned char *out)
 {
     size_t at = 0;
     FULL_KEYS(KEY_COPY)
+}
+
+static void emit_keys(unsigned char *out)
+{
+    size_t at = 0;
+    EMIT_KEYS(KEY_COPY)
 }
 
 /* 32-bit FNV-1a steps over whole values. */
@@ -1070,12 +1083,6 @@ static int rect_empty_of(rmgui_rect_t r)
     return r.w <= 0 || r.h <= 0;
 }
 
-static rmgui_rect_t requested_damage;
-enum { DAMAGE_REGIONS = 64 };
-static rmgui_rect_t damage_regions[DAMAGE_REGIONS];
-static size_t damage_region_count;
-
-
 static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
 {
     int right, bottom;
@@ -1092,55 +1099,101 @@ static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
     a.h = bottom - a.y;
     return a;
 }
-static void damage_region_add(rmgui_rect_t rect)
+enum { DAMAGE_REGIONS = 8 };
+typedef struct {
+    rmgui_rect_t bounds, regions[DAMAGE_REGIONS];
+    size_t count;
+    int collapsed;
+} damage_set_t;
+
+static damage_set_t requested_damage;
+static rmgui_rect_t frame_regions[DAMAGE_REGIONS];
+static size_t frame_region_count;
+
+static int64_t damage_area(rmgui_rect_t r)
 {
-    for (size_t i = 0; i < damage_region_count;) {
-        if (rect_empty_of(rmgui_rect_intersect(rect, damage_regions[i]))) {
-            ++i;
-            continue;
-        }
-        rect = join(rect, damage_regions[i]);
-        damage_regions[i] = damage_regions[--damage_region_count];
-        i = 0;
-    }
-    if (damage_region_count == DAMAGE_REGIONS) {
-        for (size_t i = 0; i < damage_region_count; ++i)
-            rect = join(rect, damage_regions[i]);
-        damage_region_count = 0;
-    }
-    damage_regions[damage_region_count++] = rect;
+    return (int64_t)r.w * r.h;
 }
 
+/* Always merge overlaps so no pixel is replayed twice. Merge disjoint
+ * rects only when doing so adds at most 256 pixels and 12.5% extra area. */
+static void damage_add(damage_set_t *set, rmgui_rect_t rect)
+{
+    if (rect_empty_of(rect))
+        return;
+    set->bounds = join(set->bounds, rect);
+    if (set->collapsed)
+        return;
+    for (size_t i = 0; i < set->count;) {
+        rmgui_rect_t old = set->regions[i];
+        rmgui_rect_t merged = join(rect, old);
+        if (rect_empty_of(rmgui_rect_intersect(rect, old))) {
+            int64_t area = damage_area(rect) + damage_area(old);
+            int64_t extra = damage_area(merged) - area;
+            if (extra > 256 || extra > area / 8) {
+                ++i;
+                continue;
+            }
+        }
+        rect = merged;
+        set->regions[i] = set->regions[--set->count];
+        i = 0;
+    }
+    if (set->count == DAMAGE_REGIONS) {
+        set->collapsed = 1;
+        set->count = 0;
+    } else {
+        set->regions[set->count++] = rect;
+    }
+}
 
 void damage_rect(rmgui_rect_t rect)
 {
-    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
-    rect = rmgui_rect_intersect(rect, sheet);
-    if (rect_empty_of(rect)) return;
-    requested_damage = join(requested_damage, rect);
-    damage_region_add(rect);
+    damage_add(&requested_damage,
+               rmgui_rect_intersect(rect, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}));
 }
 
-/* The sheet pixels node `index` paints: its rect inside its clip. */
+size_t show_damage_regions(rmgui_rect_t bounds, const rmgui_rect_t **regions)
+{
+    rmgui_rect_t frame = g.frame_damage;
+    size_t count = g.ready && bounds.x == frame.x && bounds.y == frame.y &&
+                   bounds.w == frame.w && bounds.h == frame.h ? frame_region_count : 0;
+    if (regions != NULL)
+        *regions = count != 0 ? frame_regions : NULL;
+    return count;
+}
+
+/* The sheet pixels node `index` paints: its rect inside its arranged clip. */
 static rmgui_rect_t painted_rect(const rmgui_layout_snapshot_t *s, size_t index)
 {
     return rmgui_rect_intersect(s->nodes[index].rect, s->nodes[index].clip);
 }
 
-/* The class page's live set joined into *damage: the live specimen, the
- * state label, the emissions, every exhibit cell and the status band. */
-static void join_live_set(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
+/* Host-state faces read indices directly, so both ends of each change are
+ * sources even if the routed target had no input record. */
+static void damage_host_node(const rmgui_layout_snapshot_t *s, damage_set_t *set,
+                             int index, int focus)
 {
-    size_t i;
-
-    if (g.live_specimen >= 0 && g.specimen_nodes[g.live_specimen] < s->node_count)
-        *damage = join(*damage, painted_rect(s, g.specimen_nodes[g.live_specimen]));
-    for (i = 0; i < s->node_count; ++i) {
-        role_kind_t role = g.roles[i].role;
-        if (role == ROLE_STATE_LABEL || role == ROLE_EMIT ||
-            (role == ROLE_EXHIBIT && !desktop_clip_safe(i)) || role == ROLE_STATUS)
-            *damage = join(*damage, painted_rect(s, i));
+    if (index < 0 || (size_t)index >= s->node_count)
+        return;
+    switch (g.roles[index].role) {
+    case ROLE_STRIP_STEP:
+    case ROLE_SETTINGS_BUTTON:
+    case ROLE_TOGGLE:
+    case ROLE_VAR_STEP:
+    case ROLE_VAR_CYCLE:
+    case ROLE_VAR_TRACK:
+    case ROLE_RESET:
+    case ROLE_EXPORT:
+    case ROLE_REPORT:
+    case ROLE_IMPORT:
+        break;
+    default:
+        if (!focus || !desktop_is_taskbar() || desktop_clip_safe((size_t)index))
+            return;
+        break;
     }
+    damage_add(set, painted_rect(s, (size_t)index));
 }
 
 /* 1 when node `index`'s painters decide what to draw from its clip (an
@@ -1152,7 +1205,9 @@ static int paints_whole(size_t index)
     case ROLE_SPECIMEN:
         return 1;
     case ROLE_EXHIBIT:
-        return !desktop_clip_safe(index);
+        return !desktop_clip_safe(index) &&
+               !(PAGES[g.page].hooks == &WIDGETS_PAGE &&
+                 widgets_clip_safe(g.roles[index].cell));
     case ROLE_SETTINGS:
     case ROLE_CHOICE:
     case ROLE_CHOICE_OPTION:
@@ -1166,6 +1221,8 @@ static int paints_whole(size_t index)
  * hold; 1 when it grew. */
 static int grow_uncut(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
 {
+    if (rect_empty_of(*damage))
+        return 0;
     int grew = 0;
     size_t i;
 
@@ -1181,112 +1238,183 @@ static int grow_uncut(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
     return grew;
 }
 
-/*
- * What the next paint repaints, read back against what the last paint read:
- * 1 for the whole sheet, else 0 with the part in *out (empty: nothing).
- * Takes the keys of the frame under way.
- */
-static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
+static rmgui_rect_t live_shadow_bounds(const rmgui_layout_snapshot_t *s)
 {
-    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
-    rmgui_rect_t damage = requested_damage;
-    rmgui_rect_t before;
-    size_t i;
-    int glyphs, caret;
+    rmgui_style_resolved_t rs;
+    if (g.skin != 0 && g.frame_chrome_valid && live_class() == RMGUI_STYLE_CLASS_WINDOW) {
+        size_t index = g.specimen_nodes[g.live_specimen];
+        if (index < s->node_count && s->nodes[index].visible &&
+            resolve(RMGUI_STYLE_CLASS_WINDOW, g.specimens[g.live_specimen].states, &rs) == 0)
+            return rmgui_rect_intersect(rmgui_window_frame_shadow_bounds(&rs, &g.frame_chrome),
+                                        s->nodes[index].clip);
+    }
+    return (rmgui_rect_t){0};
+}
 
+static void damage_keys(const rmgui_layout_snapshot_t *s)
+{
     live_keys(live_now);
     full_keys(full_now);
+    emit_keys(emit_now);
     input_key_now = input_paint_key();
     arranged_now = arranged_key(s);
-    for (i = 0; i < s->node_count; ++i)
+    live_shadow_now = live_shadow_bounds(s);
+    states_now = g.live_specimen >= 0 ? live_states() : RMGUI_STYLE_STATE_NORMAL;
+    slider_now = live_class() == RMGUI_STYLE_CLASS_SLIDER ? slider_shown().value : 0;
+    for (size_t i = 0; i < s->node_count; ++i)
         text_now[i] = g.roles[i].role == ROLE_TEXT ? text_key(i) : 0u;
+}
+
+/* Close each region over painters that need their whole extent. Merging
+ * grown regions can cover another such painter, so revisit after growth. */
+static int grow_regions(const rmgui_layout_snapshot_t *s, damage_set_t *set)
+{
+    damage_set_t grown = {0};
+    int changed;
+    do {
+        changed = 0;
+        grown.count = 0;
+        grown.bounds = (rmgui_rect_t){0};
+        for (size_t i = 0; i < set->count; ++i) {
+            rmgui_rect_t r = set->regions[i];
+            while (grow_uncut(s, &r))
+                changed = 1;
+            /* Desktop glass can read its neighbours. Use the established
+             * bounding repaint and its readback halo for those frames. */
+            if (!rect_inside(desktop_damage_clip(r), r) ||
+                !rect_inside(desktop_damage_work(r), r))
+                return 0;
+            damage_add(&grown, r);
+        }
+        *set = grown;
+    } while (changed);
+    return 1;
+}
+
+/* 1 for a whole-sheet repaint; otherwise the closed damage set (which
+ * may be empty or may have collapsed to its single bounding rect). */
+static int damage_read(const rmgui_layout_snapshot_t *s, damage_set_t *set, int recording)
+{
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    rmgui_rect_t before;
+    int focus = focused_node();
+    int live, glyphs, caret, field, field_blink, field_readout, exhibits, input, emits, visuals;
+
+    damage_keys(s);
     if (g.damage_full || !g.painted || g.rebuilt ||
         arranged_now != g.arranged_key || memcmp(full_now, full_was, sizeof full_now) != 0)
         return 1;
-    if (memcmp(live_now, live_was, sizeof live_now) != 0) {
-        if (s->overlay_count > 0)
-            return 1;
-        if (desktop_is_taskbar() && focused_node() != focus_node_was) {
-            int focus_nodes[2] = {focus_node_was, focused_node()};
-            for (size_t n = 0; n < 2; ++n)
-                if (focus_nodes[n] >= 0 && (size_t)focus_nodes[n] < s->node_count &&
-                    !desktop_clip_safe((size_t)focus_nodes[n])) {
-                    rmgui_rect_t rect = painted_rect(s, (size_t)focus_nodes[n]);
-                    damage_rect(rect);
-                    damage = join(damage, rect);
-                }
-        }
-        if (!desktop_is_taskbar())
-            join_live_set(s, &damage);
-        else if (input_key_now != input_key_was)
-            for (i = 0; i < s->node_count; ++i)
-                if (g.roles[i].role == ROLE_STATUS) {
-                    damage_rect(painted_rect(s, i));
-                    damage = join(damage, painted_rect(s, i));
-                }
-    }
-    /* The live field's glyph motion and caret paint in the field and in the
-     * page's readout of it. */
-    glyphs = memcmp(&g.field_glyphs, &glyphs_was, sizeof glyphs_was) != 0;
-    caret = caret_is_visible() != g.painted_caret && focused_node() >= 0;
-    if (glyphs || caret) {
-        if (s->overlay_count > 0 ||
-            (caret && (g.live_specimen < 0 ||
-                       (size_t)focused_node() != g.specimen_nodes[g.live_specimen])))
-            return 1;
-        join_live_set(s, &damage);
-    }
-    for (i = 0; i < s->node_count; ++i)
+    for (size_t i = 0; i < s->node_count; ++i)
         if (text_now[i] != g.text_keys[i])
             return 1;
-    if (desktop_is_taskbar() && !glyphs && !caret && damage_region_count > 0) {
-        rmgui_rect_t grown[DAMAGE_REGIONS];
-        size_t count = damage_region_count;
-        for (size_t region = 0; region < count; ++region) {
-            rmgui_rect_t rect = desktop_damage_clip(damage_regions[region]);
-            do {
-                before = rect;
-                (void)grow_uncut(s, &rect);
-                if (anim_damage_ahead(&rect) < 0) return 1;
-            } while (!rect_inside(rect, before) && !rect_empty_of(rect));
-            grown[region] = rmgui_rect_intersect(rect, sheet);
-        }
-        damage_region_count = 0;
-        damage = (rmgui_rect_t){0, 0, 0, 0};
-        for (size_t region = 0; region < count; ++region) {
-            if (rect_empty_of(grown[region])) continue;
-            damage_region_add(grown[region]);
-            damage = join(damage, grown[region]);
-        }
-        *out = damage;
-        return 0;
+
+    *set = requested_damage;
+    live = memcmp(live_now, live_was, sizeof live_now) != 0 ||
+           slider_now != slider_was || states_now != states_was;
+    field = live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD;
+    glyphs = field && memcmp(&g.field_glyphs, &glyphs_was, sizeof glyphs_was) != 0;
+    caret = caret_is_visible() != g.painted_caret;
+    field_blink = caret && field && (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
+    field_readout = field_blink || (glyphs && g.field_glyphs.count != glyphs_was.count);
+    exhibits = live && !desktop_is_taskbar();
+    input = input_key_now != input_key_was;
+    emits = memcmp(emit_now, emit_was, sizeof emit_now) != 0;
+
+    if (g.hover_node != hover_node_was) {
+        damage_host_node(s, set, hover_node_was, 0);
+        damage_host_node(s, set, g.hover_node, 0);
     }
-    damage = desktop_damage_clip(damage);
+    if (g.press_node != press_node_was) {
+        damage_host_node(s, set, press_node_was, 0);
+        damage_host_node(s, set, g.press_node, 0);
+    }
+    if (focus != focus_node_was) {
+        damage_host_node(s, set, focus_node_was, 1);
+        damage_host_node(s, set, focus, 1);
+    }
+    if ((live || glyphs || field_blink) && g.live_specimen >= 0) {
+        size_t index = g.specimen_nodes[g.live_specimen];
+        if (index < s->node_count)
+            damage_add(set, painted_rect(s, index));
+    }
+    if (live) {
+        damage_add(set, live_shadow_was);
+        damage_add(set, live_shadow_now);
+    }
+    if (caret && g.value_row >= 0) {
+        size_t index = g.variable_values[g.value_row];
+        if (index < s->node_count)
+            damage_add(set, painted_rect(s, index));
+    }
+    if (input || emits || states_was != states_now || exhibits || field_readout) {
+        for (size_t i = 0; i < s->node_count; ++i) {
+            const node_role_t *role = &g.roles[i];
+            if ((role->role == ROLE_STATUS && input) ||
+                (role->role == ROLE_EMIT && emits) ||
+                (role->role == ROLE_STATE_LABEL && states_was != states_now) ||
+                (role->role == ROLE_EXHIBIT &&
+                 ((exhibits && !desktop_clip_safe(i)) ||
+                  (field_readout && role->cell == CLASS_READOUT_CELL))))
+                damage_add(set, painted_rect(s, i));
+        }
+    }
+    if (s->overlay_count > 0 && !rect_empty_of(set->bounds))
+        return 1;
+    if (anim_damage_ahead(&set->bounds, &visuals) < 0)
+        return 1;
+    if (set->count > 1 && (!visuals || recording)) {
+        rmgui_rect_t predicted = set->bounds;
+        if (!grow_regions(s, set)) {
+            set->count = 0;
+        } else if (!visuals) {
+            return rect_inside(sheet, set->bounds) && set->count == 1;
+        } else {
+            /* A stationary glow is not damage. The presenter records just
+             * once; keep scissors if no region cuts a transformed element.
+             * A visual change detected after recording drops the scissors. */
+            for (size_t i = 0; i < set->count; ++i)
+                if (!anim_damage_whole(set->regions[i])) {
+                    set->count = 0;
+                    break;
+                }
+        }
+        set->bounds = join(predicted, set->bounds);
+    } else {
+        set->count = 0;
+    }
+
+    /* Animation tracking needs one traversal, backdrop readback one halo. */
+    set->bounds = desktop_damage_clip(set->bounds);
     do {
-        before = damage;
-        (void)grow_uncut(s, &damage);
-        if (anim_damage_ahead(&damage) < 0)
+        before = set->bounds;
+        (void)grow_uncut(s, &set->bounds);
+        if (visuals && anim_damage_ahead(&set->bounds, NULL) < 0)
             return 1;
-    } while (!rect_inside(damage, before) && !rect_empty_of(damage));
-    *out = rmgui_rect_intersect(damage, sheet);
-    return 0;
+    } while (!rect_inside(set->bounds, before) && !rect_empty_of(set->bounds));
+    set->bounds = rmgui_rect_intersect(set->bounds, sheet);
+    return rect_inside(sheet, set->bounds);
 }
 
 /* The keys of the frame under way become the ones the last paint read. */
 static void damage_settle(const rmgui_layout_snapshot_t *s)
 {
-    memcpy(live_was, live_now, sizeof live_was);
+    live_keys(live_was);
     memcpy(full_was, full_now, sizeof full_was);
+    memcpy(emit_was, emit_now, sizeof emit_was);
     input_key_was = input_key_now;
     memcpy(&glyphs_was, &g.field_glyphs, sizeof glyphs_was);
     memcpy(g.text_keys, text_now, s->node_count * sizeof text_now[0]);
+    hover_node_was = g.hover_node;
+    press_node_was = g.press_node;
+    slider_was = slider_now;
+    states_was = states_now;
+    live_shadow_was = live_shadow_now;
     focus_node_was = focused_node();
     g.arranged_key = arranged_now;
     g.painted_caret = caret_is_visible();
     g.painted = 1;
     g.damage_full = 0;
-    requested_damage = (rmgui_rect_t){0, 0, 0, 0};
-    damage_region_count = 0;
+    requested_damage = (damage_set_t){0};
 }
 
 static rmgui_draw_stream_t *presenter_stream;
@@ -1295,6 +1423,8 @@ static rmgui_draw_stream_t *presenter_stream;
  * damage over that output. */
 static int presenter_retained;
 static rmgui_rect_t presenter_region;
+
+static void paint_record_region(rmgui_target_t *target, rmgui_rect_t damage);
 
 void showcase_retire_sources(void)
 {
@@ -1330,7 +1460,7 @@ static void record_presenter_frame(rmgui_rect_t region)
     target = rmgui_target_record(presenter_stream, g.fb.width, g.fb.height);
     presenter_region = region;
     if (showcase_target_prepare_region(&target, region) == 0)
-        showcase_target_record_region(&target, region);
+        paint_record_region(&target, region);
     (void)rmgui_target_finish(presenter_stream);
 }
 
@@ -1357,87 +1487,95 @@ void paint_whole(const rmgui_style_snapshot_t *style)
     ++g.paint_generation;
 }
 
+static void publish_damage(rmgui_rect_t damage, const damage_set_t *set)
+{
+    frame_region_count = 0;
+    if (set != NULL && set->count > 1 && rect_empty_of(g.presented)) {
+        frame_region_count = set->count;
+        memcpy(frame_regions, set->regions, set->count * sizeof frame_regions[0]);
+    }
+    g.frame_damage = damage;
+    g.presented = join(g.presented, damage);
+}
+
+static int repaint_cpu(rmgui_target_t *target, const rmgui_style_snapshot_t *style,
+                       rmgui_rect_t rect)
+{
+    rmgui_rect_t work = desktop_damage_begin(rect);
+    if (rect_empty_of(work))
+        return -1;
+    paint_nodes(target, 0, style, work);
+    desktop_damage_end(rect, work);
+    return 0;
+}
+
 void paint_frame(const rmgui_style_snapshot_t *style)
 {
-    rmgui_target_t cpu_target = rmgui_target_cpu(&g.fb);
-    rmgui_target_t *target = &cpu_target;
-    int prepare = 0;
-
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
-    rmgui_rect_t damage = sheet;
+    damage_set_t damage = {0};
     rmgui_rect_t anim;
-    int whole = 1;
+    int whole, meshes;
 
     if (snapshot == NULL) {
         paint_whole(style);
-        g.frame_damage = sheet;
-        g.presented = sheet;
+        publish_damage(sheet, NULL);
         return;
     }
     anim_sync();
-    whole = damage_read(snapshot, &damage);
-    if (!whole && rect_empty_of(damage)) {
+    whole = damage_read(snapshot, &damage, presenter_stream != NULL);
+    if (!whole && rect_empty_of(damage.bounds)) {
         damage_settle(snapshot);
-        g.frame_damage = (rmgui_rect_t){0, 0, 0, 0};
+        publish_damage(damage.bounds, NULL);
         return;
     }
+    meshes = rmgui_showcase_mesh_item_count() > 0;
     if (presenter_stream != NULL) {
-        /* A retaining presenter composites this frame's damage over its last
-         * output, so only the damage is recorded: its repaint region, with
-         * the glass halo it reads, as the CPU path repaints it. Earlier
-         * unpresented damage, taskbar meshes or animation leaving the damage
-         * need the whole sheet. */
-        int partial = !whole && presenter_retained && rect_empty_of(g.presented) &&
-            rmgui_showcase_mesh_item_count() == 0;
-        record_presenter_frame(partial ? damage : sheet);
+        /* Record once. The bounding record is also sufficient for an
+         * output pass scissored to the individual damage regions. */
+        int partial = !whole && !meshes && presenter_retained &&
+                      rect_empty_of(g.presented);
+        record_presenter_frame(partial ? damage.bounds : sheet);
         anim_frame_done();
         int taken = anim_damage_take(&anim);
-        if (partial && (taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
-                        !anim_damage_whole(damage))) {
-            record_presenter_frame(sheet);
-            anim_frame_done();
-            (void)anim_damage_take(&anim);
+        if (!whole && (taken < 0 || (taken > 0 && !rect_inside(anim, damage.bounds)) ||
+                       !anim_damage_whole(damage.bounds))) {
+            if (partial) {
+                record_presenter_frame(sheet);
+                anim_frame_done();
+                (void)anim_damage_take(&anim);
+            }
+            whole = 1;
         }
+        if (taken != 0 || meshes || rmgui_showcase_mesh_item_count() > 0)
+            damage.count = 0;
         ++g.paint_generation;
-        damage_settle(snapshot);
-        g.frame_damage = whole ? sheet : damage;
-        g.presented = join(g.presented, g.frame_damage);
-        return;
-    }
-    if (rmgui_showcase_mesh_item_count() > 0)
-        whole = 1;
-    if (!whole) {
-        int taken;
-        if (desktop_is_taskbar() && damage_region_count > 0)
-            for (size_t region = 0; region < damage_region_count; ++region) {
-                rmgui_rect_t rect = damage_regions[region];
-                rmgui_rect_t work = desktop_damage_begin(rect);
-                if (rect_empty_of(work)) { whole = 1; break; }
-                paint_nodes(target, prepare, style, work);
-                desktop_damage_end(rect, work);
+    } else {
+        whole |= meshes;
+        if (!whole) {
+            rmgui_target_t target = rmgui_target_cpu(&g.fb);
+            if (damage.count > 1) {
+                for (size_t i = 0; i < damage.count; ++i)
+                    if (repaint_cpu(&target, style, damage.regions[i]) != 0) {
+                        whole = 1;
+                        break;
+                    }
+            } else {
+                whole = repaint_cpu(&target, style, damage.bounds) != 0;
             }
-        else {
-            rmgui_rect_t work = desktop_damage_begin(damage);
-            if (rect_empty_of(work)) whole = 1;
-            else {
-                paint_nodes(target, prepare, style, work);
-                desktop_damage_end(damage, work);
-            }
+            anim_frame_done();
+            int taken = anim_damage_take(&anim);
+            whole = whole || taken < 0 ||
+                    (taken > 0 && (damage.count > 1 || !rect_inside(anim, damage.bounds))) ||
+                    !anim_damage_whole(damage.bounds);
         }
-        anim_frame_done();
-        taken = anim_damage_take(&anim);
-        whole = whole || taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
-                !anim_damage_whole(damage);
+        if (whole)
+            paint_whole(style);
+        else
+            ++g.paint_generation;
     }
-    if (whole) {
-        paint_whole(style);
-        damage = sheet;
-    }
-    if (!whole) ++g.paint_generation;
     damage_settle(snapshot);
-    g.frame_damage = damage;
-    g.presented = join(g.presented, damage);
+    publish_damage(whole ? sheet : damage.bounds, whole ? NULL : &damage);
 }
 
 /*
@@ -1500,17 +1638,21 @@ int rmgui_showcase_target_prepare(rmgui_target_t *target)
     return showcase_target_prepare_region(target, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
 }
 
-void showcase_target_record_region(rmgui_target_t *target, rmgui_rect_t damage)
+static void paint_record_region(rmgui_target_t *target, rmgui_rect_t damage)
 {
     rmgui_rect_t saved = g.paint_damage;
-    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
-    rmgui_rect_t pending;
-    if (snapshot != NULL)
-        (void)damage_read(snapshot, &pending);
     rmgui__skin_stamp_lookup_t previous = rmgui__skin_stamp_scope(skins_record_stamp);
     paint_nodes(target, 0, &g.style, record_work(damage));
     (void)rmgui__skin_stamp_scope(previous);
     g.paint_damage = saved;
+}
+
+void showcase_target_record_region(rmgui_target_t *target, rmgui_rect_t damage)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    if (snapshot != NULL)
+        damage_keys(snapshot);
+    paint_record_region(target, damage);
 }
 
 void showcase_target_record(rmgui_target_t *target)
@@ -1531,8 +1673,7 @@ int showcase_target_submit(rmgui_target_t *target, void *scratch, size_t capacit
     if (snapshot != NULL)
         damage_settle(snapshot);
     ++g.paint_generation;
-    g.frame_damage = (rmgui_rect_t){0, 0, g.fb.width, g.fb.height};
-    g.presented = join(g.presented, g.frame_damage);
+    publish_damage((rmgui_rect_t){0, 0, g.fb.width, g.fb.height}, NULL);
     return 0;
 }
 

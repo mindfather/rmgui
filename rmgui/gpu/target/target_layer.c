@@ -1,6 +1,8 @@
 #include "target_layer.h"
 #include "target_substream_internal.h"
 
+#include "draw_internal.h"
+
 #include <string.h>
 
 static int refuse(rmgui_target_t *parent, const char *operation)
@@ -124,31 +126,9 @@ void rmgui_draw_frame_shadow_to(rmgui_target_t *target, rmgui_rect_t rect,
         memcpy(command->data, &array, sizeof array);
         return;
     }
-    rmgui_rect_t visible = rmgui_rect_intersect(rect,
-        rmgui_rect_intersect(clip,
-            (rmgui_rect_t){0, 0, target->width, target->height}));
-    if (visible.x == rect.x && visible.y == rect.y &&
-        visible.w == rect.w && visible.h == rect.h) {
-        rmgui_draw_fill_rounded(target->destination.cpu, rect, radius, color);
-        visible.h = 0;
-    }
-    for (int y = visible.y; y < visible.y + visible.h; ++y) {
-        int64_t row = (int64_t)y - rect.y, edge = rect.h - 1 - row;
-        int inset = 0;
-        if (row < edge) edge = row;
-        if (edge < radius) {
-            int root = 0;
-            int64_t square = (int64_t)radius * radius -
-                (radius - edge) * (radius - edge);
-            while (root < radius &&
-                (int64_t)(root + 1) * (root + 1) <= square)
-                ++root;
-            inset = radius - root;
-        }
-        rmgui_draw_fill_rect(target->destination.cpu, rmgui_rect_intersect(
-            (rmgui_rect_t){rect.x + inset, y, rect.w - 2 * inset, 1}, visible),
-            color);
-    }
+    rmgui_rect_t visible = rmgui_rect_intersect(clip,
+        (rmgui_rect_t){0, 0, target->width, target->height});
+    rmgui__draw_rounded_clip(target->destination.cpu, visible, rect, radius, color);
     if (blur > 0) {
         rmgui_corner_radii_t radii = {radius, radius, radius, radius};
         (void)rmgui_draw_glow_rounded(target->destination.cpu, clip, rect,

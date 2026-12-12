@@ -1,5 +1,6 @@
 #include "draw_target.h"
 #include "mask.h"
+#include "target_glyph_internal.h"
 #include "target_source_internal.h"
 #include "target_substream_internal.h"
 
@@ -105,6 +106,72 @@ uint64_t rmgui__target_pinned_hash(const rmgui_draw_resource_t *r,
     return rmgui__target_content_hash(bytes, r->bytes);
 }
 
+/* The unoccupied tail of the resource arena can hold an index while
+ * recording. It never reduces capacity: when the live prefix reaches the
+ * tail, glyph lookup simply scans again. No part of the index is a resource
+ * or included in the sealed stream. */
+typedef struct {
+    uintptr_t owner, arena;
+    size_t capacity;
+    uint32_t indexed, entries;
+} glyph_index_t;
+
+enum { GLYPH_INDEX_START = 16, GLYPH_INDEX_MIN_ARENA = 128, GLYPH_INDEX_MAX_SLOTS = 16384 };
+
+static _Thread_local rmgui__target_glyph_probes_t *glyph_probes;
+
+rmgui__target_glyph_probes_t *rmgui__target_glyph_probe_scope(
+    rmgui__target_glyph_probes_t *probes)
+{
+    rmgui__target_glyph_probes_t *previous = glyph_probes;
+    glyph_probes = probes;
+    return previous;
+}
+
+static int glyph_index_overlaps(const void *a, size_t an, const void *b, size_t bn)
+{
+    uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+    return an && bn && (x <= y ? y - x < an : x - y < bn);
+}
+
+static unsigned char *glyph_index_storage(const rmgui_draw_stream_t *s, size_t *slots)
+{
+    if (s->resource_capacity < GLYPH_INDEX_MIN_ARENA || s->resources == NULL ||
+        s->resource_capacity > SIZE_MAX / sizeof *s->resources ||
+        s->command_capacity > SIZE_MAX / sizeof *s->commands)
+        return NULL;
+    size_t count = GLYPH_INDEX_MAX_SLOTS;
+    while (count / 2 > s->resource_capacity)
+        count /= 2;
+    size_t bytes = sizeof(glyph_index_t) + count * sizeof(uint32_t);
+    size_t reserve = (bytes + sizeof *s->resources - 1) / sizeof *s->resources;
+    size_t first = s->resource_capacity - reserve;
+    if (s->resource_count > first)
+        return NULL;
+    unsigned char *storage = (unsigned char *)(s->resources + first);
+    /* Don't borrow the tail when another arena in this recording owns it. */
+    if (glyph_index_overlaps(storage, bytes, s->commands,
+            s->command_capacity * sizeof *s->commands) ||
+        glyph_index_overlaps(storage, bytes, s->payload, s->payload_capacity) ||
+        glyph_index_overlaps(storage, bytes, s, sizeof *s))
+        return NULL;
+    *slots = count;
+    return storage;
+}
+
+static void glyph_index_reset(rmgui_draw_stream_t *s)
+{
+    size_t slots;
+    unsigned char *storage = glyph_index_storage(s, &slots);
+    if (storage == NULL)
+        return;
+    glyph_index_t index = {
+        .owner = (uintptr_t)s, .arena = (uintptr_t)s->resources,
+        .capacity = s->resource_capacity
+    };
+    memcpy(storage, &index, sizeof index);
+}
+
 rmgui_target_t rmgui_target_cpu(rmgui_fb_t *fb)
 {
     rmgui_target_t t = {0};
@@ -134,6 +201,8 @@ rmgui_target_t rmgui_target_record(rmgui_draw_stream_t *s, int w, int h)
         s->resource_capacity > SIZE_MAX / sizeof *s->resources ||
         (s != NULL && s->payload_capacity > UINT32_MAX))
         fail(s, RMGUI_TARGET_INVALID, "target storage");
+    else if (s->resource_count != 0 && s->phase == 0 && s->status == RMGUI_TARGET_OK)
+        glyph_index_reset(s);
     return t;
 }
 
@@ -196,6 +265,10 @@ static uint32_t resource(rmgui_draw_stream_t *s, rmgui_draw_resource_t value)
         fail(s, RMGUI_TARGET_CAPACITY, "resource capacity");
         return UINT32_MAX;
     }
+    /* The first append also covers a caller replacing an empty record
+     * in place while reusing its backing arenas. */
+    if (s->resource_count == 0)
+        glyph_index_reset(s);
     uint32_t id = (uint32_t)s->resource_count++;
     s->resources[id] = value;
     return id;
@@ -266,6 +339,8 @@ uint32_t rmgui__target_substream(rmgui_target_t *parent, rmgui_target_t *child,
         fail(stream, RMGUI_TARGET_REFUSED, error);
         return UINT32_MAX;
     }
+    if (stream->resource_count == 0)
+        glyph_index_reset(stream);
     *entry = (rmgui_draw_resource_t){0};
     entry->kind = RMGUI_RESOURCE_SUBSTREAM;
     entry->borrowed = substream;
@@ -480,15 +555,130 @@ static int glyph_matches(const rmgui_draw_resource_t *r, uint64_t face, int glyp
         r->glyph == glyph && r->pixel_size == size;
 }
 
+static size_t glyph_home(uint64_t face, int glyph, int size, size_t slots)
+{
+    uint64_t key = face * UINT64_C(0x9e3779b97f4a7c15) ^
+        ((uint64_t)(uint32_t)glyph << 32 | (uint32_t)size);
+    key = (key ^ (key >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    key = (key ^ (key >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return (size_t)(key ^ (key >> 31)) & (slots - 1);
+}
+
+static unsigned char *glyph_index_load(const rmgui_draw_stream_t *s, size_t *slots,
+    glyph_index_t *index)
+{
+    unsigned char *storage = glyph_index_storage(s, slots);
+    if (storage == NULL)
+        return NULL;
+    memcpy(index, storage, sizeof *index);
+    return index->owner == (uintptr_t)s && index->arena == (uintptr_t)s->resources &&
+        index->capacity == s->resource_capacity && index->indexed <= s->resource_count &&
+        index->entries <= *slots / 2 ? storage : NULL;
+}
+
+/* Keep a contiguous prefix indexed. A non-glyph append requires no work;
+ * after the next glyph append we visit such intervening entries only once. */
+static void glyph_index_extend(rmgui_draw_stream_t *s)
+{
+    rmgui__target_glyph_probes_t *probes = glyph_probes;
+    if (s->resource_count < GLYPH_INDEX_START || (probes != NULL && probes->linear))
+        return;
+    size_t slots;
+    glyph_index_t index;
+    unsigned char *storage = glyph_index_load(s, &slots, &index);
+    if (storage == NULL || index.entries == slots / 2)
+        return;
+    unsigned char *table = storage + sizeof index;
+    if (index.indexed == 0)
+        memset(table, 0, slots * sizeof(uint32_t));
+    size_t builds = 0;
+    size_t first = index.indexed;
+    for (; index.indexed < s->resource_count && index.entries < slots / 2; ++index.indexed) {
+        const rmgui_draw_resource_t *r = &s->resources[index.indexed];
+        if (r->kind != RMGUI_RESOURCE_GLYPH)
+            continue;
+        size_t slot = glyph_home(r->identity, r->glyph, r->pixel_size, slots);
+        /* The table has at least half its slots free. */
+        size_t step = 0;
+        for (; step < slots; ++step) {
+            uint32_t id;
+            memcpy(&id, table + slot * sizeof id, sizeof id);
+            ++builds;
+            if (id == 0) {
+                id = index.indexed + 1;
+                memcpy(table + slot * sizeof id, &id, sizeof id);
+                ++index.entries;
+                break;
+            }
+            if (id > index.indexed) {
+                glyph_index_reset(s);
+                return;
+            }
+            if (glyph_matches(&s->resources[id - 1], r->identity, r->glyph, r->pixel_size))
+                break;
+            slot = (slot + 1) & (slots - 1);
+        }
+        if (step == slots) {
+            glyph_index_reset(s);
+            return;
+        }
+    }
+    memcpy(storage, &index, sizeof index);
+    if (probes != NULL) {
+        probes->build_probes += builds;
+        probes->indexed_resources += index.indexed - first;
+    }
+}
+
 uint32_t rmgui_target_find_glyph(const rmgui_target_t *t, uint64_t face,
                                 int glyph, int size)
 {
     if (t == NULL || t->kind != RMGUI_TARGET_RECORD || t->destination.record == NULL)
         return UINT32_MAX;
     const rmgui_draw_stream_t *s = t->destination.record;
-    for (size_t i = 0; i < s->resource_count; ++i)
-        if (glyph_matches(&s->resources[i], face, glyph, size))
+    rmgui__target_glyph_probes_t *probes = glyph_probes;
+    if (probes != NULL)
+        ++probes->searches;
+    size_t first = 0;
+    if (s->resource_count >= GLYPH_INDEX_START && s->phase == 0 &&
+        (probes == NULL || !probes->linear)) {
+        size_t slots;
+        glyph_index_t index;
+        const unsigned char *storage = glyph_index_load(s, &slots, &index);
+        if (storage != NULL && index.indexed != 0) {
+            const unsigned char *table = storage + sizeof index;
+            size_t slot = glyph_home(face, glyph, size, slots);
+            size_t examined = 0;
+            for (; examined < slots; ++examined) {
+                uint32_t id;
+                memcpy(&id, table + slot * sizeof id, sizeof id);
+                if (id == 0) {
+                    first = index.indexed;
+                    ++examined;
+                    break;
+                }
+                if (id > index.indexed)
+                    break;
+                if (glyph_matches(&s->resources[id - 1], face, glyph, size)) {
+                    if (probes != NULL)
+                        probes->index_probes += examined + 1;
+                    return id - 1;
+                }
+                slot = (slot + 1) & (slots - 1);
+            }
+            if (probes != NULL)
+                probes->index_probes += examined;
+        }
+    }
+    for (size_t i = first; i < s->resource_count; ++i) {
+        if (glyph_matches(&s->resources[i], face, glyph, size)) {
+            if (probes != NULL)
+                probes->scan_probes += i - first + 1;
             return (uint32_t)i;
+        }
+    }
+    if (probes != NULL)
+        probes->scan_probes += s->resource_count - first;
     return UINT32_MAX;
 }
 
@@ -496,9 +686,12 @@ uint32_t rmgui_target_find_glyph(const rmgui_target_t *t, uint64_t face,
 int rmgui__target_glyph_at(const rmgui_target_t *t, uint64_t face, int glyph, int size,
     uint32_t index)
 {
-    return t != NULL && t->kind == RMGUI_TARGET_RECORD && t->destination.record != NULL &&
-        index < t->destination.record->resource_count &&
-        glyph_matches(&t->destination.record->resources[index], face, glyph, size);
+    if (t == NULL || t->kind != RMGUI_TARGET_RECORD || t->destination.record == NULL ||
+        index >= t->destination.record->resource_count)
+        return 0;
+    if (glyph_probes != NULL)
+        ++glyph_probes->hint_probes;
+    return glyph_matches(&t->destination.record->resources[index], face, glyph, size);
 }
 
 /* Glyph resources are unique per key within a stream, so a hint naming a
@@ -541,7 +734,10 @@ uint32_t rmgui__target_glyph_capture(rmgui_target_t *t, uint64_t face, int glyph
     for (int row = 0; row < h; ++row)
         memcpy(s->payload + r.offset + (size_t)row * (size_t)w,
                coverage + (size_t)row * (size_t)stride, (size_t)w);
-    return resource(s, r);
+    uint32_t id = resource(s, r);
+    if (id != UINT32_MAX)
+        glyph_index_extend(s);
+    return id;
 }
 
 uint32_t rmgui_target_glyph(rmgui_target_t *t, uint64_t face, int glyph,

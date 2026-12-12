@@ -249,8 +249,11 @@ static void blur_plan(blur_plan_t *plan,rmgui_rect_t src,rmgui_rect_t output,flo
     plan->radii[1]=(int)ceil(3.0*(double)maximum);
 
     rmgui_rect_t roi,extent={0,0,width,height};
-    blur_reconstruct_axis(output.x,output.w,pad,factor,width,&roi.x,&roi.w);
-    blur_reconstruct_axis(output.y,output.h,pad,factor,height,&roi.y,&roi.h);
+    if (factor==1) roi=(rmgui_rect_t){output.x+pad,output.y+pad,output.w,output.h};
+    else {
+        blur_reconstruct_axis(output.x,output.w,pad,factor,width,&roi.x,&roi.w);
+        blur_reconstruct_axis(output.y,output.h,pad,factor,height,&roi.y,&roi.h);
+    }
     for (int vertical=1;vertical>=0;--vertical) {
         for (unsigned stage=stages;stage-- >0;) {
             plan->gaussian[vertical*stages+stage]=roi;
@@ -346,10 +349,17 @@ static rmgui_native_result_t blur_source_as(rmgui__native_context_t *c,
             unsigned broad=stage>0;
             float (*kernel)[4]=kernels[broad];
             kernel[2][1]=vertical ? 0 : 1; kernel[2][2]=vertical ? 1 : 0;
+            rmgui_rect_t draw=plan->gaussian[vertical*plan->stages+stage];
+            /* With no reduction the last vertical filter can crop directly
+             * into the requested size. Keep its input clamp on the apron. */
+            if (plan->factor==1 && vertical && stage+1==plan->stages) {
+                width=region.w; height=region.h;
+                blur_rect(kernel[0],(rmgui_rect_t){pad,pad,width,height});
+                draw=plan->output;
+            }
             rmgui__gpu_slot_id next;
             result=rmgui__native_effect_target(c,width,height,&next);
             if (result!=RMGUI_NATIVE_OK) return result;
-            rmgui_rect_t draw=plan->gaussian[vertical*plan->stages+stage];
             result=blur_task_scissored(c,current,next,width,height,
                 vertical ? RMGUI_NATIVE_PASS_BLUR_V : RMGUI_NATIVE_PASS_BLUR_H,kernel,draw,input);
             if (result!=RMGUI_NATIVE_OK) return result;
@@ -360,6 +370,10 @@ static rmgui_native_result_t blur_source_as(rmgui__native_context_t *c,
                 c->native->pending_stats.blur_working_pixels+=(size_t)draw.w*(size_t)draw.h;
             }
         }
+    }
+    if (plan->factor==1) {
+        *output=current;
+        return RMGUI_NATIVE_OK;
     }
     result=rmgui__native_effect_target(c,region.w,region.h,output);
     if (result!=RMGUI_NATIVE_OK) return result;
@@ -553,7 +567,15 @@ rmgui_native_result_t rmgui__native_surface_affine(rmgui__native_context_t *c,
         return RMGUI_NATIVE_REFUSED;
     rmgui_rect_t bounds=rmgui_layer_bounds(rect,t,NULL,100);
     rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_AFFINE};
+    rmgui_color_t tint={255,255,255,t->opacity};
     if (!c->writer->counting) { /* counting writes no instance */
+        if (source==RMGUI_GPU_SLOT_WHITE) {
+            const rmgui_draw_stream_t *child=c->stream->resources[c->command->resource].borrowed;
+            rmgui_target_basic_args_t args;
+            memcpy(&args,child->commands[0].data,sizeof args);
+            tint=args.color; tint.a=t->opacity;
+            instance.p1[3]=1;
+        }
         double cosine=rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16+16384u)&65535u))/65536.0;
         double sine=rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16&65535u))/65536.0;
         double m00,m01,m10,m11;
@@ -567,7 +589,7 @@ rmgui_native_result_t rmgui__native_surface_affine(rmgui__native_context_t *c,
         instance.p1[2]=blur_origin(sy,m10,m11,dx,dy);
     }
     return blur_surface(c,source,RMGUI_GPU_SLOT_WHITE,(rmgui_rect_t){0,0,width,height},
-        bounds,clip,(rmgui_color_t){255,255,255,t->opacity},RMGUI_NATIVE_BLEND_PREMULTIPLIED,
+        bounds,clip,tint,RMGUI_NATIVE_BLEND_PREMULTIPLIED,
         t->filter==RMGUI_LAYER_FILTER_NEAREST ? RMGUI_NATIVE_NEAREST : RMGUI_NATIVE_LINEAR,&instance);
 }
 
@@ -712,7 +734,8 @@ rmgui_native_result_t rmgui__native_blur_root_roi(const rmgui__native_context_t 
     *has_instance=blur_nonempty(data.visible);
     *visible=rmgui_rect_intersect(data.visible,demand);
     *source=(rmgui_rect_t){0};
-    if (c->command->op==RMGUI_CMD_BACKDROP_BLUR && blur_nonempty(*visible)) {
+    if (blur_nonempty(*visible) && (c->command->op==RMGUI_CMD_BACKDROP_BLUR ||
+        c->stream->resources[c->command->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA)) {
         blur_plan_t plan;
         blur_plan(&plan,data.blit.src,blur_project(*visible,c->command->rect,data.blit.src),data.args.sigma);
         *source=plan.source;
@@ -769,6 +792,7 @@ rmgui_native_result_t rmgui__native_blur_encode(rmgui__native_context_t *c)
 static sg_pipeline_desc blur_pipeline(sg_shader shader,unsigned blend,int surface)
 {
     sg_pipeline_desc p={.shader=shader,.sample_count=1,.depth.pixel_format=SG_PIXELFORMAT_NONE,
+        .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .layout={.buffers={[0]={.stride=2*sizeof(float)}},
             .attrs={[0]={.buffer_index=0,.format=SG_VERTEXFORMAT_FLOAT2}}},
         .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={.enabled=surface && blend!=RMGUI_NATIVE_BLEND_REPLACE,
@@ -814,7 +838,7 @@ rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *g)
     b->task_shader=sg_make_shader(&t); b->surface_shader=sg_make_shader(&s);
     b->multi_shader=sg_make_shader(&m);
     b->short_shader=sg_make_shader(&n);
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     b->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     b->nearest=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,.mag_filter=SG_FILTER_NEAREST,
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -877,7 +901,7 @@ static void blur_draw_task(rmgui_native_t *g,const rmgui__native_pass_t *pass,
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_bindings bindings={.vertex_buffers={b->corners},.views={[0]=view.view},
         .samplers={[0]=rows[2][0]==RMGUI_NATIVE_BLUR_EXACT || rows[2][0]==RMGUI_NATIVE_BLUR_CONVERT ? b->nearest : b->linear}};
-    sg_apply_bindings(&bindings); sg_draw(0,6,1);
+    sg_apply_bindings(&bindings); sg_draw(0,4,1);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }
 
@@ -943,6 +967,6 @@ void rmgui__native_blur_program_draw_run(rmgui_native_t *g,const rmgui__native_p
         }
         sg_apply_uniforms(1,&(sg_range){multi_fragment,sizeof multi_fragment});
     }
-    sg_apply_bindings(&bindings); sg_draw(0,6,(int)run->count);
+    sg_apply_bindings(&bindings); sg_draw(0,4,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }

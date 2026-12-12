@@ -1410,6 +1410,9 @@ void refresh_variable_geometry(void);
 void refresh_bands(void);
 int collect_hotspots(void);
 
+/* rmgui_showcase_classes.c */
+enum { CLASS_READOUT_CELL = 0 };
+
 /* rmgui_showcase_paint.c */
 /* The status band's height at `width`: STATUS_H, or taller when the first
  * line as it reads now wraps into more rows than the band leaves it above the
@@ -1459,44 +1462,18 @@ unsigned caret_wake(void);
 void paint_entry(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout, int focused);
-/*
- * Damage. A frame repaints only the pixels that changed since the last
- * frame painted. Between frames a state change the frame cannot read back
- * asks for the whole sheet; the frame reads back the rest itself:
- *   damage_full   the next frame repaints the whole sheet: the answer for
- *                 every change paint_frame does not read back;
- *   node_clip     node `index`'s arranged clip. While a paint repaints part
- *                 of the sheet the published snapshot's clips are narrowed
- *                 to it; this is the clip before that;
- *   paint_frame   after arrangement and refresh: paints the whole sheet off
- *                 the eight class pages, and on them after damage_full, the
- *                 first paint, a rebuild, or a changed arrangement, page,
- *                 group, scale, declaration, font, edit count, export,
- *                 import, diagnostic, DISABLED toggle, inspector entry,
- *                 strip record or ROLE_TEXT text, or a live change under an
- *                 open overlay or a caret blink off the live field;
- *                 otherwise the bounding rect of the live set (the live
- *                 specimen, the state label, the emissions, every exhibit
- *                 cell and the status band) when a live element record, the
- *                 input line, the emissions, the caret epoch, the live
- *                 field's glyph motion or its caret's blink phase changed,
- *                 and of every anim visual that changes (anim_damage_ahead),
- *                 grown until it cuts no specimen, exhibit cell, Settings
- *                 node or carried visual it meets; nothing when that is
- *                 empty. Pixels outside what it paints are left as they are
- *                 and equal a whole-sheet paint's; a paint whose anim damage
- *                 (anim_damage_take, anim_damage_whole) is not inside what
- *                 it painted is painted again whole. g.frame_damage is what
- *                 it painted;
- *   paint_whole   paints the whole sheet from the state the last
- *                 paint_frame read, leaving what it read as it was.
- */
+/* Layout or global style changes invalidate the sheet. Otherwise paint_frame
+ * combines explicit and observed damage, preserving disjoint regions where
+ * painter and backdrop dependencies allow. g.frame_damage is its bounds;
+ * paint_whole is a reference repaint and leaves the reported damage alone. */
 void damage_full(void);
 rmgui_rect_t node_clip(size_t index);
 void paint_frame(const rmgui_style_snapshot_t *style);
 void paint_whole(const rmgui_style_snapshot_t *style);
 /* Add a device-pixel repaint region without requesting a whole-sheet repaint. */
 void damage_rect(rmgui_rect_t rect);
+/* The live Widgets page's viewport paints only a clipped scrollbar. */
+int widgets_clip_safe(int cell);
 void paint_pattern(void);
 /* Record the arranged full frame without sealing or committing. Requires a
  * ready host and an open record target matching its framebuffer dimensions. */
@@ -1581,7 +1558,9 @@ void paint_scroll_default(rmgui_target_t *target, int prepare, const rmgui_scrol
  *                     element (a surface or moved paint) it meets, until it
  *                     cuts none. What it cannot foresee (a glow or element
  *                     inside a staged paint, a store that falls back)
- *                     anim_damage_take reports after the paint. 1 when
+ *                     is reported by anim_damage_take after the paint.
+ *                     Sets *visuals (when not NULL) if either frame holds
+ *                     visuals; these are tracked by a single paint pass. 1 when
  *                     *damage is not empty, 0 when it is, -1 (*damage the
  *                     whole sheet) when anim_damage_take would report
  *                     unknown or the last paint painted a lift;
@@ -1628,7 +1607,7 @@ int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui
 void anim_lift_close(rmgui_target_t *target, int prepare);
 void anim_frame_done(void);
 int anim_damage_take(rmgui_rect_t *out);
-int anim_damage_ahead(rmgui_rect_t *damage);
+int anim_damage_ahead(rmgui_rect_t *damage, int *visuals);
 int anim_damage_whole(rmgui_rect_t damage);
 void anim_reset(void);
 

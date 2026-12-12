@@ -8,6 +8,7 @@
  * frame's tight source uploads plus a full glyph atlas refill.
  * Definitions are static inline; requirement scans use static scratch. */
 #include <rmgui/native_gpu.h>
+#include "native_solid.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -64,8 +65,10 @@ static inline int showcase_pools_walk(showcase_pools_t *p, showcase_pool_scan_t 
     if (!s || depth == 32) return 0;
     /* One row per field command is a conservative bound even when duplicate
      * ramps share rows or vertical gradients use the analytic fast path. */
+    int layers_only = 1;
     for (size_t i = 0; i < s->command_count; ++i) {
         unsigned op = s->commands[i].op;
+        if (rmgui__native_samples_child(op)) layers_only = 0;
         if (op == RMGUI_CMD_VGRAD || op == RMGUI_CMD_GRADIENT_LINEAR ||
             op == RMGUI_CMD_GRADIENT_RADIAL || op == RMGUI_CMD_BACKDROP_RADIAL ||
             op == RMGUI_CMD_BACKDROP_NOISE) {
@@ -78,6 +81,8 @@ static inline int showcase_pools_walk(showcase_pools_t *p, showcase_pool_scan_t 
         int c = SHOWCASE_POOL_SURFACE;
         if (r->kind == RMGUI_RESOURCE_GLYPH ||
             (r->kind != RMGUI_RESOURCE_SUBSTREAM && !r->bytes)) continue;
+        if (layers_only && r->kind == RMGUI_RESOURCE_SUBSTREAM &&
+            rmgui__native_solid_layer(r->borrowed)) continue;
         if (r->kind == RMGUI_RESOURCE_PINNED_RGBA || r->kind == RMGUI_RESOURCE_PINNED_MASK) {
             size_t e = 0;
             while (e < external_count && external[e].source != r->borrowed) ++e;

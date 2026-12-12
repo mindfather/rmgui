@@ -1308,16 +1308,13 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
         moving |= page_wake;
         anim_wake = anim_advance(chunk);
     } while (left > 0);
-    /* A page that moved before or during the steps may paint anything; the
-     * TEXT_FIELD page's clock moves only the live field's glyphs, which the
-     * frame reads back (g.field_glyphs). */
-    /* Exhibit painters own their clock-dependent records, including readouts
-     * that can change without requesting another animation wake. */
-    if ((dt_ms != 0 && !page_is_class(g.page) &&
-         PAGES[g.page].hooks != &TASKBAR_PAGE) ||
-        (step != NULL && moving != 0 &&
-         !desktop_period_active() && PAGES[g.page].hooks != &TASKBAR_PAGE &&
-         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD)))
+    /* Widgets and the taskbar invalidate their own clocked cells. The field
+     * and slider are read back by paint_frame, including the step to rest. */
+    if (PAGES[g.page].hooks != &WIDGETS_PAGE && !desktop_is_taskbar() &&
+        ((dt_ms != 0 && !page_is_class(g.page)) ||
+         (moving != 0 && !(page_is_class(g.page) &&
+                          (page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD ||
+                           page_class(g.page) == RMGUI_STYLE_CLASS_SLIDER)))))
         damage_full();
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }

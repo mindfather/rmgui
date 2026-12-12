@@ -216,6 +216,7 @@ typedef struct {
 static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend)
 {
     sg_pipeline_desc p={.shader=shader,.sample_count=1,.depth.pixel_format=SG_PIXELFORMAT_NONE,
+        .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .layout={.buffers={[0]={.stride=2*sizeof(float)},[1]={.stride=sizeof(rmgui__native_quad_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
         .attrs={
             [0]={.buffer_index=0,.format=SG_VERTEXFORMAT_FLOAT2},
@@ -262,7 +263,7 @@ rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         b->shaders[variant]=sg_make_shader(&shader);
         if (sg_query_shader_state(b->shaders[variant])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     b->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     b->nearest=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,.mag_filter=SG_FILTER_NEAREST,
         .wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -491,6 +492,6 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
         memcpy(state->fragment,fragment,fragment_size);
     }
     state->pipeline=pipeline;
-    sg_apply_bindings(&bindings); sg_draw(0,6,(int)run->count);
+    sg_apply_bindings(&bindings); sg_draw(0,4,(int)run->count);
     ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }

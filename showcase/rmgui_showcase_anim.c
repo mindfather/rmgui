@@ -1712,7 +1712,7 @@ static size_t seen_ahead(seen_t *out)
     return count;
 }
 
-int anim_damage_ahead(rmgui_rect_t *damage)
+int anim_damage_ahead(rmgui_rect_t *damage, int *visuals)
 {
     const seen_t *was = an.seen[!an.now];
     size_t was_count = an.seen_count[!an.now];
@@ -1722,6 +1722,8 @@ int anim_damage_ahead(rmgui_rect_t *damage)
         return -1;
     }
     count = seen_ahead(an.ahead);
+    if (visuals != NULL)
+        *visuals = was_count != 0 || count != 0;
     seen_diff(was, was_count, an.ahead, count, damage);
     while (seen_uncut(was, was_count, damage) | seen_uncut(an.ahead, count, damage))
         ;

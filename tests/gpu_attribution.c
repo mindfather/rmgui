@@ -877,6 +877,10 @@ static int attr_filter(rmgui_native_t *native, int variant, attr_facts_t *facts)
         size_t end = attr_map[p->first_run + p->run_count];
         p->first_run = attr_map[p->first_run];
         p->run_count = end - p->first_run;
+        /* Filtering may remove the fill that supplied the original clear.
+         * Replay scratch passes from transparent; reselect the root clear
+         * from the surviving commands at submission. */
+        p->clear_prefix = 0;
     }
     for (size_t i = 0; i < w->dependency_count; ++i) {
         if (w->dependencies[i].after_run > w->run_count) return 0;
@@ -921,10 +925,13 @@ static void attr_submit(rmgui_native_t *native)
 {
     for (size_t i = 0; i < attr_pass_count; ++i) {
         const attr_pass_t *p = &attr_passes[i];
-        sg_begin_pass(&p->render);
         if (p->native.target == RMGUI_GPU_SLOT_INVALID) {
-            rmgui__native_frame_consume(native);
-        } else if (p->native.dependency_count) {
+            rmgui__native_frame_consume(native, &p->render, NULL, 0);
+            sg_end_pass();
+            continue;
+        }
+        sg_begin_pass(&p->render);
+        if (p->native.dependency_count) {
             sg_apply_viewport(0, 0, p->native.width, p->native.height, true);
             sg_apply_scissor_rect(p->native.region.x, p->native.region.y,
                 p->native.region.w, p->native.region.h, true);

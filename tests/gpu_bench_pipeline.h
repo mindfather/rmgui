@@ -76,13 +76,17 @@ static void pipeline_stats_finish(void)
     FATAL(written == pipeline_stats.bytes);
 }
 
+static uint64_t pipeline_stats_counter(GLuint offset)
+{
+    uint64_t value;
+    memcpy(&value, pipeline_stats.data + offset, sizeof value);
+    return value;
+}
+
 static void pipeline_stats_json(FILE *out)
 {
-    uint64_t vertex, fragment;
-    memcpy(&vertex, pipeline_stats.data + pipeline_stats.vertex, sizeof vertex);
-    memcpy(&fragment, pipeline_stats.data + pipeline_stats.fragment, sizeof fragment);
     fprintf(out, "{\"vertex_shader_invocations\":%" PRIu64 ",\"fragment_shader_invocations\":%" PRIu64 "}",
-        vertex, fragment);
+        pipeline_stats_counter(pipeline_stats.vertex), pipeline_stats_counter(pipeline_stats.fragment));
 }
 
 static void pipeline_stats_close(void)

@@ -2870,6 +2870,22 @@ for scale in 100 200; do
 done
 [ "$damage_narrow" -gt 0 ] || fail "damage: no frame of $damage_frames painted less than the sheet"
 
+# A settled TEXT_FIELD caret changes the field and the caret readout, not
+# the controls or status band below them. Check the extra frame's repaint
+# area while --damage-check checks both changed pixels against a full paint.
+# shellcheck disable=SC2086
+$runner --size 1280x1000 --page 4 --damage-check --click live --leave --advance 2000 \
+    --damage-counts --advance 500 --damage-counts > "$out/damage-caret.txt" ||
+    fail "damage: caret blink differs from the whole repaint"
+awk '$2 == "DAMAGE" {
+    for(i=3;i<=NF;i++) { split($i,v,"="); a[v[1]]=v[2]+0 }
+    if(++seen==1) { whole=a["whole"]; pixels=a["narrow_px"] }
+}
+END {
+    delta=a["narrow_px"]-pixels
+    exit !(seen==2 && a["whole"]==whole && delta>0 && delta<1280*1000/2)
+}' "$out/damage-caret.txt" || fail "damage: caret blink did not stay near the field and its readout"
+
 # A clocked state an input starts and one advance carries to rest: the
 # SLIDER thumb's glide after a key, the TEXT_FIELD glyph motion and caret
 # phase after an edit, a DISABLED element's refusal shake, a WINDOW desktop

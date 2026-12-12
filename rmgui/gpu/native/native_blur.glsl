@@ -250,6 +250,23 @@ void main() {
             dot(mapping_y.xy,offset)+mapping_y.z);
         pixel=shape_point-source_rect.xy;
         if (any(lessThan(pixel,vec2(-0.5))) || any(greaterThan(pixel,source_rect.zw+vec2(0.5)))) discard;
+        if (mapping_y.w>0.0 && kind==1u) {
+            // A constant child still has transparent texels beyond its edges.
+            // Use the affine lattice, not the device-space quad boundary.
+            vec4 solid=vec4(tint.rgb,1.0);
+            if (settings.w<0.0) {
+                if (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,source_rect.zw))) discard;
+            } else {
+                if (any(greaterThanEqual(pixel,source_rect.zw+vec2(0.5)))) discard;
+                vec2 base=floor(pixel-vec2(0.5)),f=fract(pixel-vec2(0.5));
+                if (base.x<0.0) solid=mix(vec4(0.0),solid,f.x);
+                else if (base.x+1.0>=source_rect.z) solid=mix(solid,vec4(0.0),f.x);
+                if (base.y<0.0) solid=mix(vec4(0.0),solid,f.y);
+                else if (base.y+1.0>=source_rect.w) solid=mix(solid,vec4(0.0),f.y);
+            }
+            frag_color=solid*tint.a;
+            return;
+        }
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
     vec4 color;
     if (kind==4u || kind==5u) color=vec4(1.0);

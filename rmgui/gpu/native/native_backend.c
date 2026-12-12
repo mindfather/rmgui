@@ -20,6 +20,7 @@ typedef struct {
 static sg_pipeline_desc pipeline_desc(const native_backend_t *b, unsigned blend)
 {
     sg_pipeline_desc p={.shader=b->shader,.sample_count=1,
+        .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .depth.pixel_format=SG_PIXELFORMAT_NONE,
         .layout={.buffers={ [0]={.stride=2*sizeof(float)},
             [1]={.stride=sizeof(rmgui__native_quad_t),.step_func=SG_VERTEXSTEP_PER_INSTANCE}},
@@ -70,7 +71,7 @@ rmgui_native_result_t rmgui__native_backend_create(rmgui_native_t *g)
         shader.fragment_func.source=(const char *)rmgui_native410_native_quad_fs_source_glsl330;
     }
     b->shader=sg_make_shader(&shader);
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     b->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     b->atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -211,6 +212,8 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
         if (run->key.program==RMGUI_NATIVE_PROGRAM_GEOMETRY || run->key.program==RMGUI_NATIVE_PROGRAM_POLYGON) { rmgui__native_geometry_program_draw(g,run,pass); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_EFFECTS) { rmgui__native_effects_program_draw(g,pass,run); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_BLUR) { rmgui__native_blur_program_draw_run(g,pass,run); pipeline=-1; continue; }
+        int skip=pass->clear_prefix && i==pass->first_run;
+        if (run->count==(size_t)skip) continue;
         int selected=(int)run->key.blend;
         if (pipeline!=selected) {
             pipeline=selected;
@@ -220,11 +223,11 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
             ++g->pending_stats.pipeline_changes;
         }
         sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
-            .vertex_buffer_offsets[1]=run->instance_offset,
+            .vertex_buffer_offsets[1]=run->instance_offset+skip*(int)sizeof(rmgui__native_quad_t),
             .views[0]=atlas.view,.samplers[0]=b->atlas_sampler};
         sg_apply_bindings(&bindings);
         ++g->pending_stats.binding_changes;
-        sg_draw(0,6,(int)run->count);
+        sg_draw(0,4,(int)run->count-skip);
         ++g->pending_stats.draws;
     }
 }

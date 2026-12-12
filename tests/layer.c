@@ -1850,7 +1850,6 @@ static int print_digest(void)
     rc |= rmgui_layer_composite(&tiled, &g_dst, &src, wide, FULL, &t, &GLOW);
     hash_fb(&g_dst);
     hash_fb(&layer.mask);
-    hash_fb(&tiled.mask);
     rmgui_layer_free(&layer);
     rmgui_layer_free(&tiled);
     rmgui_fb_free(&src);

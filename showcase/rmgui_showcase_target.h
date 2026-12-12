@@ -81,6 +81,10 @@ void show_scope_window_shadow_overflow(rmgui_target_t *target,
  * before installing the presenter, whose install forces a
  * full repaint; clear before removing or replacing it. */
 void show_native_mode(int enabled);
+/* Latest frame's nonoverlapping device-pixel rects, valid until the next
+ * frame. Returns zero when bounds do not match the latest frame, previous
+ * damage accumulated, or the caller should use the single bounding rect. */
+size_t show_damage_regions(rmgui_rect_t bounds, const rmgui_rect_t **regions);
 /* Nonzero only for a RECORD target in native mode: such a frame records
  * procedural and immutable-tile commands instead of composing dynamic CPU
  * surfaces. CPU targets always return zero. */

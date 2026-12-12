@@ -1,6 +1,9 @@
 #include "native_effects.h"
 #include "native_blur.h"
+#include "target_composite.h"
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,6 +19,7 @@ typedef struct {
     size_t ordered_command;
     size_t next_blur_clip;
     native_capture *captures;
+    rmgui_rect_t *capture_rois;
     unsigned char *capture_pixels;
     unsigned char *surface_class;
     rmgui__gpu_slot_id root;
@@ -39,6 +43,8 @@ rmgui_native_result_t rmgui__native_effects_state_create(rmgui_native_t *g)
         s->capture_pixels=malloc(g->desc.storage.upload_bytes);
     }
     s->surface_class=calloc(g->store->slot_count ? g->store->slot_count : 1,1);
+    size_t surface_count=g->store->slot_count-g->store->surface_first;
+    if (surface_count) s->capture_rois=calloc(surface_count,sizeof *s->capture_rois);
     size_t old=g->store->desc.image_resources;
     if (g->desc.dependencies>(SIZE_MAX-old-2)/3) return RMGUI_NATIVE_ARGS;
     size_t count=old+3*g->desc.dependencies+2;
@@ -47,7 +53,8 @@ rmgui_native_result_t rmgui__native_effects_state_create(rmgui_native_t *g)
     rmgui_native_alpha_t *representations=calloc(count,sizeof *representations);
     size_t *texture_slots=calloc(count,sizeof *texture_slots);
     if ((g->desc.storage.readback && (!s->captures || !s->capture_pixels)) ||
-        !s->surface_class || !textures || !representations || !texture_slots) {
+        !s->surface_class || (surface_count && !s->capture_rois) ||
+        !textures || !representations || !texture_slots) {
         free(textures); free(representations); free(texture_slots);
         return RMGUI_NATIVE_BACKEND;
     }
@@ -66,7 +73,7 @@ void rmgui__native_effects_state_release(rmgui_native_t *g)
 {
     native_effect_state *s=state(g);
     if (!s) return;
-    free(s->captures); free(s->capture_pixels); free(s->surface_class); free(s);
+    free(s->captures); free(s->capture_pixels); free(s->capture_rois); free(s->surface_class); free(s);
     g->family_state[4]=NULL;
 }
 
@@ -136,23 +143,21 @@ rmgui_native_result_t rmgui__native_scope_flush(rmgui__native_context_t *c)
     return RMGUI_NATIVE_OK;
 }
 
-static void root_include(native_effect_state *s, rmgui_rect_t r, int width, int height)
+/* Both rectangles have already been clipped to the same logical surface. */
+static void include_rect(rmgui_rect_t *dst,rmgui_rect_t r)
 {
     if (r.w<=0 || r.h<=0) return;
-    int64_t left=r.x, top=r.y, right=(int64_t)r.x+r.w, bottom=(int64_t)r.y+r.h;
-    if (left<0) left=0;
-    if (top<0) top=0;
-    if (right>width) right=width;
-    if (bottom>height) bottom=height;
-    if (left>=right || top>=bottom) return;
-    rmgui_rect_t old=s->root_region;
-    if (old.w>0 && old.h>0) {
-        if (old.x<left) left=old.x;
-        if (old.y<top) top=old.y;
-        if ((int64_t)old.x+old.w>right) right=(int64_t)old.x+old.w;
-        if ((int64_t)old.y+old.h>bottom) bottom=(int64_t)old.y+old.h;
-    }
-    s->root_region=(rmgui_rect_t){(int)left,(int)top,(int)(right-left),(int)(bottom-top)};
+    if (dst->w<=0 || dst->h<=0) { *dst=r; return; }
+    int left=r.x<dst->x ? r.x : dst->x,top=r.y<dst->y ? r.y : dst->y;
+    int right=r.x+r.w, bottom=r.y+r.h;
+    if (dst->x+dst->w>right) right=dst->x+dst->w;
+    if (dst->y+dst->h>bottom) bottom=dst->y+dst->h;
+    *dst=(rmgui_rect_t){left,top,right-left,bottom-top};
+}
+
+static void root_include(native_effect_state *s,rmgui_rect_t r,int width,int height)
+{
+    include_rect(&s->root_region,rmgui_rect_intersect(r,(rmgui_rect_t){0,0,width,height}));
 }
 
 rmgui_native_result_t rmgui__native_effect_read(rmgui__native_context_t *c,
@@ -189,6 +194,11 @@ static int gpu_only(const rmgui_native_t *g, const rmgui_fb_t *output)
     return 0;
 }
 
+static rmgui_rect_t *capture_roi(rmgui_native_t *g,rmgui__gpu_slot_id id)
+{
+    return &state(g)->capture_rois[g->store->texture_slots[id]-g->store->surface_first];
+}
+
 rmgui_native_result_t rmgui__native_capture_preflight(rmgui__native_context_t *c)
 {
     if (c->command->rect.w==0 || c->command->rect.h==0) return RMGUI_NATIVE_OK;
@@ -211,15 +221,19 @@ rmgui_native_result_t rmgui__native_capture_preflight(rmgui__native_context_t *c
 rmgui_native_result_t rmgui__native_capture_encode(rmgui__native_context_t *c)
 {
     if (c->command->rect.w==0 || c->command->rect.h==0) return RMGUI_NATIVE_OK;
+    rmgui_native_t *g=c->native;
     rmgui__gpu_slot_id target=c->resource_map[c->command->resource];
+    const rmgui_fb_t *output=c->stream->resources[c->command->resource].borrowed;
+    int gpu=gpu_only(g,output);
+    rmgui_rect_t clip=gpu ? *capture_roi(g,target) : (rmgui_rect_t){0,0,output->width,output->height};
+    if (clip.w<=0 || clip.h<=0) return RMGUI_NATIVE_OK;
     rmgui_native_result_t result=rmgui__native_scope_flush(c);
     if (result==RMGUI_NATIVE_OK)
-        result=rmgui__native_blur_copy(c,c->target,c->command->rect,target,
-            c->command->rect.w,c->command->rect.h,1);
+        result=rmgui__native_blur_copy_scissored(c,c->target,c->command->rect,target,
+            output->width,output->height,1,clip);
     if (result!=RMGUI_NATIVE_OK) return result;
-    native_effect_state *s=state(c->native);
-    const rmgui_fb_t *output=c->stream->resources[c->command->resource].borrowed;
-    if (!gpu_only(c->native,output)) {
+    native_effect_state *s=state(g);
+    if (!gpu) {
         size_t bytes=(size_t)output->width*(size_t)output->height*4;
         if (s->capture_count==c->native->desc.storage.resources ||
             bytes>c->native->desc.storage.upload_bytes-s->capture_bytes)
@@ -228,9 +242,9 @@ rmgui_native_result_t rmgui__native_capture_encode(rmgui__native_context_t *c)
             .offset=s->capture_bytes,.bytes=bytes,.command_index=c->command_index};
         s->capture_bytes+=bytes;
     }
-    ++c->native->pending_stats.capture_copies;
-    if (c->scope==0) ++c->native->pending_stats.root_copies;
-    c->native->pending_stats.copied_pixels+=(size_t)output->width*(size_t)output->height;
+    ++g->pending_stats.capture_copies;
+    if (c->scope==0) ++g->pending_stats.root_copies;
+    g->pending_stats.copied_pixels+=(size_t)clip.w*(size_t)clip.h;
     return RMGUI_NATIVE_OK;
 }
 
@@ -264,44 +278,193 @@ rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *g)
 rmgui_rect_t rmgui__native_root_region(rmgui_native_t *g)
 { return state(g)->root_region; }
 
-/* Root commands replay into one bounding rectangle. Each Gaussian only needs
- * to draw where damage or a later ordered read observes its result, not where
- * an earlier read needed the previous contents. */
-static rmgui_native_result_t root_blur_plan(rmgui_native_t *g)
+/* The ordinary image shaders use left-edge integer coordinates for scaled
+ * copies, endpoint-aligned coordinates for nearest stretches, and pixel
+ * centers for bilinear. Bound the float modes on both sides of a texel
+ * boundary, including the second explicit tap of the straight-alpha filter. */
+static void capture_axis(int first,int count,int span,int origin,int extent,
+    int filtered,int stretch,int *lo,int *size)
+{
+    int last=first+count-1,min_index,max_index;
+    if (filtered) {
+        double guard=8.0*FLT_EPSILON*(origin+extent);
+        min_index=(int)floor((first+0.5)*extent/span-0.5-guard);
+        max_index=(int)floor((last+0.5)*extent/span-0.5+guard)+1;
+    } else if (stretch && span>1 && span!=extent) {
+        double guard=8.0*FLT_EPSILON*extent;
+        min_index=(int)floor((double)first*(extent-1)/(span-1)+0.5-guard);
+        max_index=(int)floor((double)last*(extent-1)/(span-1)+0.5+guard);
+    } else {
+        min_index=(int)((int64_t)first*extent/span);
+        max_index=(int)((int64_t)last*extent/span);
+        if (stretch && span==1) min_index=max_index=0;
+    }
+    if (min_index<0) min_index=0;
+    if (max_index>=extent) max_index=extent-1;
+    *lo=origin+min_index;
+    *size=max_index-min_index+1;
+}
+
+static rmgui_rect_t capture_image_roi(const rmgui__native_context_t *c,
+    rmgui_rect_t full,rmgui_rect_t demand)
+{
+    const rmgui_draw_command_t *cmd=c->command;
+    rmgui_target_blit_args_t a;
+    memcpy(&a,cmd->data,sizeof a);
+    rmgui_rect_t dst=cmd->rect,clip=rmgui_rect_intersect(cmd->clip,demand);
+    int filtered=0,stretch=0;
+    switch (cmd->op) {
+    case RMGUI_CMD_BLIT: case RMGUI_CMD_BLIT_SCALED: {
+        int scale=1;
+        if (cmd->op==RMGUI_CMD_BLIT_SCALED) memcpy(&scale,&a.extra,sizeof scale);
+        dst.w=full.w*scale; dst.h=full.h*scale;
+        a.src=full;
+        break;
+    }
+    case RMGUI_CMD_BLIT_STRETCH:
+        stretch=1; a.src=full;
+        break;
+    case RMGUI_CMD_BLIT_FILTERED: case RMGUI_CMD_BLIT_SHAPED:
+        filtered=1;
+        break;
+    case RMGUI_CMD_BLIT_MASKED: {
+        rmgui_target_mask_args_t m;
+        memcpy(&m,c->stream->payload+a.extra,sizeof m);
+        clip=rmgui_rect_intersect(clip,m.mask);
+        filtered=1;
+        break;
+    }
+    case RMGUI_CMD_COMPOSITE: {
+        rmgui_target_composite_args_t m;
+        memcpy(&m,c->stream->payload+a.extra,sizeof m);
+        clip=rmgui_rect_intersect(clip,m.mask);
+        if (m.shape_resource!=UINT32_MAX) clip=rmgui_rect_intersect(clip,m.shape_rect);
+        filtered=!m.nearest;
+        break;
+    }
+    default:
+        /* Tiling and other source mappings are not projected. */
+        return full;
+    }
+    rmgui_rect_t visible=rmgui_rect_intersect(dst,clip);
+    if (visible.w<=0 || visible.h<=0) return (rmgui_rect_t){0};
+    /* The area-reduction pass reads the entire declared source rectangle. */
+    if (filtered && ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h))
+        return a.src;
+    /* A very wide offscreen quad can lose its half-pixel in local space. */
+    if (dst.w>=(1<<23) || dst.h>=(1<<23)) return full;
+    if (!filtered && !stretch && ((int64_t)a.src.w*dst.w>INT_MAX ||
+        (int64_t)a.src.h*dst.h>INT_MAX)) return full;
+    rmgui_rect_t read;
+    capture_axis(visible.x-dst.x,visible.w,dst.w,a.src.x,a.src.w,filtered,stretch,&read.x,&read.w);
+    capture_axis(visible.y-dst.y,visible.h,dst.h,a.src.y,a.src.h,filtered,stretch,&read.y,&read.h);
+    return read;
+}
+
+/* Imported aliases are already resolved and share the producer's surface.
+ * Do not project through child transforms or ordered subtree scheduling. */
+static void capture_imports(rmgui_native_t *g)
+{
+    if (!g->stream_guards[0].capture_dependent) return;
+    for (size_t i=1;i<g->stream_guard_count;++i) {
+        const rmgui__native_stream_guard_t *guard=&g->stream_guards[i];
+        for (size_t j=0;j<guard->source->resource_count;++j) {
+            const rmgui_draw_resource_t *r=&guard->source->resources[j];
+            if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset==SIZE_MAX && r->bytes &&
+                gpu_only(g,r->borrowed))
+                *capture_roi(g,g->resource_map[guard->map_first+j])=(rmgui_rect_t){0,0,r->width,r->height};
+        }
+    }
+}
+
+/* Reverse painter order lets each capture contribute its demand only to
+ * preceding writes. Later root reads (including CPU captures and backdrop
+ * halos) can observe a capture consumer even when it lies outside damage. */
+static rmgui_native_result_t capture_scope_plan(rmgui_native_t *g,size_t scope,int tail)
 {
     native_effect_state *s=state(g);
-    s->root_region=g->damage.w>0 && g->damage.h>0 ? g->damage : (rmgui_rect_t){0};
-    if (g->damage.w==g->frame.width && g->damage.h==g->frame.height) return RMGUI_NATIVE_OK;
-    /* The instance tail belongs to this plan, not a retained earlier one. */
-    g->plan_valid=0;
-    s->ordered_command=SIZE_MAX;
+    const rmgui__native_stream_guard_t *guard=&g->stream_guards[scope];
+    const rmgui_draw_stream_t *stream=guard->source;
     rmgui__native_writer_t *w=&g->writer;
     size_t next=w->instance_capacity;
-    rmgui__native_context_t c={.native=g,.stream=g->stream,.width=g->frame.width,.height=g->frame.height};
-    for (size_t i=g->stream->command_count;i-- >0;) {
-        const rmgui_draw_command_t *cmd=c.command=&g->stream->commands[i];
-        if (cmd->op==RMGUI_CMD_CAPTURE && cmd->rect.w>0 && cmd->rect.h>0) {
-            root_include(s,cmd->rect,c.width,c.height);
-            s->ordered_command=i;
-        } else if (cmd->op==RMGUI_CMD_IMAGE_BLUR || cmd->op==RMGUI_CMD_BACKDROP_BLUR) {
-            rmgui_rect_t visible,read;
-            int has_instance;
-            rmgui_native_result_t result=rmgui__native_blur_root_roi(&c,s->root_region,&visible,&read,&has_instance);
-            if (result!=RMGUI_NATIVE_OK) return result;
-            if (has_instance) {
-                /* Preflight reserved one instance per candidate. Encode writes
-                 * the array from the front and reads these tail entries in
-                 * painter order before emitting each corresponding instance. */
-                memcpy(&w->instances[--next],&visible,sizeof visible);
+    rmgui__native_context_t c={.native=g,.stream=stream,.scope=(uint32_t)scope,
+        .resource_map=g->resource_map+guard->map_first,.width=stream->width,.height=stream->height};
+    rmgui_rect_t child_extent={0,0,c.width,c.height};
+    const rmgui_rect_t *demand=scope==0 ? &s->root_region : &child_extent;
+    for (size_t i=stream->command_count;i-- >0;) {
+        const rmgui_draw_command_t *cmd=c.command=&stream->commands[i];
+        rmgui_rect_t *roi=NULL,full={0};
+        if (g->frame.gpu_only_capture_count && cmd->resource<stream->resource_count) {
+            const rmgui_draw_resource_t *r=&stream->resources[cmd->resource];
+            if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset!=SIZE_MAX && r->bytes &&
+                gpu_only(g,r->borrowed)) {
+                roi=capture_roi(g,c.resource_map[cmd->resource]);
+                full=(rmgui_rect_t){0,0,r->width,r->height};
+            }
+        }
+        if (cmd->op==RMGUI_CMD_CAPTURE) {
+            if (scope!=0) continue;
+            rmgui_rect_t read=cmd->rect;
+            if (roi) {
+                if (roi->w<=0 || roi->h<=0) continue;
+                read=(rmgui_rect_t){read.x+roi->x,read.y+roi->y,roi->w,roi->h};
             }
             if (read.w>0 && read.h>0) {
                 root_include(s,read,c.width,c.height);
                 s->ordered_command=i;
             }
+            continue;
+        }
+        int need=roi && (roi->w!=full.w || roi->h!=full.h);
+        int backdrop=cmd->op==RMGUI_CMD_BACKDROP_BLUR;
+        if (backdrop || cmd->op==RMGUI_CMD_IMAGE_BLUR) {
+            if (!tail && !need && (scope!=0 || !backdrop)) continue;
+            rmgui_rect_t visible,read;
+            int has_instance;
+            rmgui_native_result_t result=rmgui__native_blur_root_roi(&c,*demand,&visible,&read,&has_instance);
+            if (result!=RMGUI_NATIVE_OK) return result;
+            if (tail && has_instance) {
+                /* Preflight reserved one instance per candidate. Encode writes
+                 * from the front and consumes these in painter order. */
+                memcpy(&w->instances[--next],&visible,sizeof visible);
+            }
+            if (backdrop && scope==0 && read.w>0 && read.h>0) {
+                root_include(s,read,c.width,c.height);
+                s->ordered_command=i;
+            } else if (!backdrop && need) include_rect(roi,read);
+        } else if (need) include_rect(roi,capture_image_roi(&c,full,*demand));
+    }
+    if (tail) s->next_blur_clip=next;
+    return RMGUI_NATIVE_OK;
+}
+
+static rmgui_native_result_t root_blur_plan(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    s->root_region=g->damage.w>0 && g->damage.h>0 ? g->damage : (rmgui_rect_t){0};
+    int partial=g->damage.w!=g->frame.width || g->damage.h!=g->frame.height;
+    int tail=partial && s->ordered_command!=SIZE_MAX;
+    if (!tail && !g->frame.gpu_only_capture_count) return RMGUI_NATIVE_OK;
+    if (tail) g->plan_valid=0;
+    if (g->frame.gpu_only_capture_count) {
+        size_t surface_count=g->store->slot_count-g->store->surface_first;
+        if (surface_count) memset(s->capture_rois,0,surface_count*sizeof *s->capture_rois);
+        capture_imports(g);
+        for (size_t i=1;i<g->stream_guard_count;++i) {
+            const rmgui_draw_stream_t *stream=g->stream_guards[i].source;
+            for (size_t j=0;j<stream->resource_count;++j) {
+                const rmgui_draw_resource_t *r=&stream->resources[j];
+                if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA && r->offset!=SIZE_MAX && r->bytes &&
+                    gpu_only(g,r->borrowed)) {
+                    rmgui_native_result_t result=capture_scope_plan(g,i,0);
+                    if (result!=RMGUI_NATIVE_OK) return result;
+                    break;
+                }
+            }
         }
     }
-    s->next_blur_clip=next;
-    return RMGUI_NATIVE_OK;
+    s->ordered_command=SIZE_MAX;
+    return capture_scope_plan(g,0,tail);
 }
 
 rmgui_rect_t rmgui__native_effect_blur_clip(rmgui__native_context_t *c,rmgui_rect_t visible)
@@ -316,7 +479,8 @@ rmgui_rect_t rmgui__native_effect_blur_clip(rmgui__native_context_t *c,rmgui_rec
 
 rmgui_native_result_t rmgui__native_root_plan(rmgui_native_t *g)
 {
-    if (state(g)->ordered_command==SIZE_MAX) return RMGUI_NATIVE_OK;
+    if (state(g)->ordered_command==SIZE_MAX && !g->frame.gpu_only_capture_count)
+        return RMGUI_NATIVE_OK;
     rmgui_native_result_t result=root_blur_plan(g);
     if (result!=RMGUI_NATIVE_OK) return result;
     size_t ordered=state(g)->ordered_command;

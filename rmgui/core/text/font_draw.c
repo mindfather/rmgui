@@ -17,19 +17,12 @@
 #include "draw_math.h"
 #include "target_font.h"
 #include "target_composite.h"
+#include "target_glyph_internal.h"
 
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Record-target glyph seams of draw_target.c: whether a resource index is a
- * glyph, lookup verifying a resource index hint first, and capture after a
- * failed lookup. */
-int rmgui__target_glyph_at(const rmgui_target_t *, uint64_t, int, int, uint32_t);
-uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *, uint64_t, int, int, uint32_t);
-uint32_t rmgui__target_glyph_capture(rmgui_target_t *, uint64_t, int, int,
-    const unsigned char *, int, int, int, int, int);
 
 _Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES,
                "font state must fit RMGUI_FONT_BYTES");

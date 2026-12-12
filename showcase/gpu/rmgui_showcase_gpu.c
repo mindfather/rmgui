@@ -3,9 +3,9 @@
 #define SOKOL_TRACE_HOOKS
 #include <rmgui/native_gpu.h>
 #include "../rmgui_showcase.h"
+#include "../rmgui_showcase_target.h"
 #include "rmgui_showcase_gpu_pools.h"
 #include "rmgui_showcase_native.h"
-#include "../rmgui_showcase_target.h"
 #include "rmgui_showcase_native_mesh.h"
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -179,14 +179,17 @@ static int create_presenter(void)
         .depth.pixel_format = SG_PIXELFORMAT_DEPTH, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8});
     return !host.failed;
 }
-static void present_output(int width, int height, rmgui_rect_t region)
+static void present_output(int width, int height, const rmgui_rect_t *regions, size_t count)
 {
     sg_apply_viewport(0, 0, width, height, true);
-    sg_apply_scissor_rect(region.x, region.y, region.w, region.h, true);
     sg_apply_pipeline(host.copy_pipeline);
     sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = host.triangle,
         .views[0] = host.output_texture, .samplers[0] = host.sampler});
-    sg_draw(0, 3, 1);
+    for (size_t i = 0; i < count; ++i) {
+        rmgui_rect_t r = regions[i];
+        sg_apply_scissor_rect(r.x, r.y, r.w, r.h, true);
+        sg_draw(0, 3, 1);
+    }
 }
 static void retain_surface(int width, int height)
 {
@@ -593,6 +596,8 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     host.pool_prepare_ms = emscripten_get_now() - pool_start;
     const rmgui_rect_t full = {0, 0, width, height};
     rmgui_rect_t present = full;
+    const rmgui_rect_t *regions = NULL;
+    size_t region_count = 0;
     if (w > 0 && h > 0) {
         host.frame_draws = 0;
         if (host.stream.status != RMGUI_TARGET_OK || host.stream.phase != 1) {
@@ -662,10 +667,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         if (retained) pass.attachments.colors[0] = host.output_attachment;
         else pass.swapchain = (sg_swapchain){.width = width, .height = height, .sample_count = 1,
             .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_NONE, .gl.framebuffer = 0};
-        sg_begin_pass(&pass);
+        region_count = retained && host.output_valid && !count &&
+            (moved.w <= 0 || moved.h <= 0) ? show_damage_regions(damage, &regions) : 0;
         start = emscripten_get_now();
-        result = rmgui_native_consume(host.native);
-        host.consume_ms = emscripten_get_now() - start; sg_end_pass();
+        result = rmgui_native_begin_and_consume(host.native, &pass, regions, region_count);
+        host.consume_ms = emscripten_get_now() - start;
+        if (result == RMGUI_NATIVE_OK) sg_end_pass();
         if (result != RMGUI_NATIVE_OK) {
             rmgui_native_cancel(host.native);
             rmgui_showcase_record_presenter(&host.stream);
@@ -674,9 +681,11 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         host.output_valid = retained; host.refused = 0;
         rmgui_showcase_presenter_retained(retained);
         ++host.frames;
-        if (retained) ++host.frame_draws;
-        host.present_pixels = retained ? (size_t)present.w * present.h : 0;
+        if (!host.preserve_canvas) region_count = 0;
+        if (retained) host.frame_draws += region_count ? (int)region_count : 1;
         rmgui_native_stats_t stats = rmgui_native_stats(host.native);
+        host.present_pixels = region_count ? stats.damage_pixels :
+            retained ? (size_t)present.w * present.h : 0;
         host.glyph_upload_bytes = stats.glyph_upload_bytes; host.cpu_fallbacks = stats.cpu_fallbacks;
         for (int i = 0; i < count; ++i) {
             host.receipt_items[i] = (receipt_item_t){.rect = items[i].rect, .clip = items[i].clip,
@@ -693,7 +702,9 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         .action = {.colors[0] = {.load_action = present.w == width && present.h == height ?
             SG_LOADACTION_DONTCARE : SG_LOADACTION_LOAD, .store_action = SG_STOREACTION_STORE},
             .depth.load_action = SG_LOADACTION_DONTCARE}});
-    present_output(width, height, present); sg_end_pass(); sg_commit();
+    if (region_count) present_output(width, height, regions, region_count);
+    else present_output(width, height, &present, 1);
+    sg_end_pass(); sg_commit();
     if (host.failed) return -1;
     return animated ? 1 : 0;
 }

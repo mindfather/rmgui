@@ -119,6 +119,8 @@ void rmgui_native_release(rmgui_native_t *native);
 rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *native,
     rmgui_draw_stream_t *stream, const rmgui_native_prepare_desc_t *desc);
 rmgui_native_result_t rmgui_native_consume(rmgui_native_t *native);
+rmgui_native_result_t rmgui_native_begin_and_consume(rmgui_native_t *native,
+    const sg_pass *output, const rmgui_rect_t *regions, size_t region_count);
 void rmgui_native_cancel(rmgui_native_t *native);
 rmgui_native_stats_t rmgui_native_stats(const rmgui_native_t *native);
 rmgui_native_status_t rmgui_native_status(const rmgui_native_t *native);

@@ -341,7 +341,7 @@ static void cached_shadow_layers(void)
                 transform.filter = (rmgui_layer_filter_t)filter;
                 rmgui_layer_shadow_t shadow =
                     {3, 5, {12, 12, 12, 12}, 12, {31, 47, 71, 173}, (rmgui_draw_mode_t)mode};
-                for (int change = 0; change < 8; ++change) {
+                for (int change = 0; change < 10; ++change) {
                     if (change == 1) {
                         rect.x += 2;
                         transform.offset_y_q16 = 17319;
@@ -360,6 +360,15 @@ static void cached_shadow_layers(void)
                         transform.rotation_turns_q16 = 1739;
                         transform.scale_x_q16 += 1731;
                     }
+                    if (change == 8) {
+                        transform.rotation_turns_q16 = 0;
+                        transform.scale_x_q16 = RMGUI_MOTION_ONE;
+                        transform.offset_x_q16 = -28173;
+                    }
+                    if (change == 9) {
+                        transform.offset_y_q16 = 0;
+                        shadow.radii.bottom_left += 5;
+                    }
                     initial(actual.pixels, (size_t)420 * 340 * 4);
                     memcpy(expected.pixels, actual.pixels, (size_t)420 * 340 * 4);
                     /* A zero-alpha RGB marker detects rebuilds without affecting coverage. */
@@ -374,9 +383,27 @@ static void cached_shadow_layers(void)
                           layer.mask_radii.bottom_left == shadow.radii.bottom_left);
                     CHECK(layer.mask_blur == (shadow.mode == RMGUI_DRAW_MODE_ADD ?
                         ~shadow.blur_px : shadow.blur_px));
-                    CHECK(layer.mask.pixels[0] == (change == 1 || change == 7 ? 123 : 0));
+                    CHECK(layer.mask.pixels[0] ==
+                          (change == 1 || change == 7 || change == 8 ? 123 : 0));
                     CHECK(rmgui_layer_composite_to(&oracle, &child, rect, clip,
                         &transform, &shadow) == 0);
+                    CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
+                }
+                rmgui_layer_shadow_t clipped = shadow;
+                ++clipped.blur_px;
+                CHECK(rmgui_layer_composite_cached_to(&layer, &parent, &child,
+                    rect, (rmgui_rect_t){0, 0, 1, 1}, &transform, &clipped) == 0);
+                CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
+                CHECK(layer.mask_blur == (shadow.mode == RMGUI_DRAW_MODE_ADD ?
+                    ~shadow.blur_px : shadow.blur_px));
+                if (shadow.mode == RMGUI_DRAW_MODE_ADD) {
+                    /* Every tap is deep inside the hollow mask, including
+                     * the apron despite the fractional horizontal shift. */
+                    rmgui_rect_t inside = {rect.x + 80, rect.y + 65, 2, 3};
+                    CHECK(rmgui_layer_composite_to(&parent, &child, rect, inside,
+                        &transform, &shadow) == 0);
+                    CHECK(rmgui_layer_composite_to(&oracle, &child, rect, inside,
+                        &transform, NULL) == 0);
                     CHECK(memcmp(actual.pixels, expected.pixels, (size_t)420 * 340 * 4) == 0);
                 }
                 rmgui_layer_free(&layer);

@@ -18,7 +18,8 @@ enum { RMGUI_NATIVE_BLUR_ROWS=9 };
 enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_REDUCE,
     RMGUI_NATIVE_BLUR_LAYER_SHADOW, RMGUI_NATIVE_BLUR_GAUSSIAN, RMGUI_NATIVE_BLUR_AREA };
 /* Common instance kinds. Affine maps integer device-pixel offsets from the
- * instance-rect origin: p0=(m00,m01,first_u,opacity), p1=(m10,m11,first_v,0).
+ * instance-rect origin: p0=(m00,m01,first_u,opacity), p1=(m10,m11,first_v,solid).
+ * Solid layers carry the child's opaque RGB in tint, with group alpha.
  * Derivatives and first-pixel origins use the recorded Q16 ownership grid.
  * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
  * DISTANCE_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii,
@@ -49,7 +50,7 @@ rmgui_native_result_t rmgui__native_blur_copy_scissored(rmgui__native_context_t 
  * only if float-rounded stage support would exceed eight texels per side. */
 unsigned rmgui__native_blur_stage_count(float working_sigma);
 /* The root planner walks immutable Gaussian commands in reverse painter order.
- * Map future-device demand to this command's output and ordered backdrop read. */
+ * Map future-device demand to output and ordered backdrop or capture reads. */
 rmgui_native_result_t rmgui__native_blur_root_roi(const rmgui__native_context_t *,rmgui_rect_t,
     rmgui_rect_t *,rmgui_rect_t *,int *);
 rmgui_rect_t rmgui__native_effect_blur_clip(rmgui__native_context_t *,rmgui_rect_t);

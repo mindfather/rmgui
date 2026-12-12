@@ -1,6 +1,7 @@
 #include "draw_target.h"
 #include "target_font.h"
 #include "mask.h"
+#include "target_glyph_internal.h"
 #include "target_composite.h"
 
 #include <stdio.h>
@@ -276,6 +277,11 @@ static void glyphs(void)
     size_t prepared=stream.resource_count;
     size_t prepared_bytes=stream.payload_bytes;
     CHECK(prepared>1536);
+    /* The public capture path must find the font's original glyph even
+     * after its raster is evicted, without copying the supplied coverage. */
+    const rmgui_draw_resource_t *w=&resources[0];
+    CHECK(rmgui_target_glyph(&t,w->identity,w->glyph,w->pixel_size,
+        NULL,w->width,w->height,w->stride,w->xoff,w->yoff)==0);
     unsigned char a[W*H*4],b[W*H*4]; memset(a,43,sizeof a); memcpy(b,a,sizeof a);
     rmgui_fb_t direct={W,H,a},dest={W,H,b};
     rmgui_rect_t clip={0,0,W,H};
@@ -414,6 +420,86 @@ static void glyph_hint_collisions(void)
     rmgui_font_fini(&font);
 }
 
+static void glyph_resource_index(void)
+{
+    enum { CAP = 128 };
+    static rmgui_draw_resource_t expected[CAP];
+    unsigned char expected_payload[2*CAP];
+    unsigned char color[]={19,53,101,211};
+    unsigned char coverage=91;
+    rmgui_fb_t src={1,1,color};
+    rmgui_target_t t=reset();
+    stream.resource_capacity=CAP;
+    t=rmgui_target_record(&stream,W,H);
+    rmgui_target_t copy=t;
+    rmgui__target_glyph_probes_t probes[2]={{.linear=1},{0}};
+    size_t bytes=0;
+    for (unsigned indexed=0;indexed<2;++indexed) {
+        rmgui__target_glyph_probes_t *previous=rmgui__target_glyph_probe_scope(&probes[indexed]);
+        allocation_guard=1;
+        CHECK(rmgui_target_source(&t,&src,1)==0);
+        /* Deliberately give two distinct triples the same hash. */
+        CHECK(rmgui_target_glyph(&t,1,0,1,&coverage,1,1,1,0,0)==1);
+        CHECK(rmgui_target_glyph(&copy,3,1150358677,43321387,&coverage,1,1,1,0,0)==2);
+        for (int i=3;i<CAP;++i) {
+            if (i%19==0)
+                CHECK(rmgui_target_source(&copy,&src,1)==(uint32_t)i);
+            else {
+                CHECK(rmgui_target_glyph(&t,7,i,14,&coverage,1,1,1,i,-i)==(uint32_t)i);
+                if (i%11==0)
+                    CHECK(rmgui_target_glyph(&copy,7,i,14,NULL,1,1,1,0,0)==(uint32_t)i);
+            }
+            if (i==32 || i==CAP-1) {
+                CHECK(rmgui__target_find_glyph_hint(&copy,1,0,1,2)==1);
+                CHECK(rmgui__target_find_glyph_hint(&t,3,1150358677,43321387,1)==2);
+                CHECK(rmgui_target_find_glyph(&t,7,19,14)==UINT32_MAX);
+            }
+        }
+        CHECK(stream.resource_count==CAP && stream.payload_bytes<=sizeof expected_payload);
+        if (indexed==0) {
+            bytes=stream.payload_bytes;
+            memcpy(expected_payload,payload.bytes,bytes);
+            memcpy(expected,resources,sizeof expected);
+        } else {
+            CHECK(stream.payload_bytes==bytes && memcmp(expected_payload,payload.bytes,bytes)==0);
+            CHECK(memcmp(expected,resources,sizeof expected)==0);
+        }
+        CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+        CHECK(memcmp(expected,resources,sizeof expected)==0);
+        CHECK(rmgui_target_find_glyph(&t,7,127,14)==127);
+        rmgui_target_discard(&stream);
+        allocation_guard=0;
+        (void)rmgui__target_glyph_probe_scope(previous);
+    }
+    CHECK(probes[0].searches==probes[1].searches && probes[1].index_probes>0);
+    CHECK(probes[1].scan_probes+probes[1].index_probes+probes[1].build_probes<
+        probes[0].scan_probes/2);
+
+    /* Discard an indexed prefix and reuse the same stream and target IDs
+     * with the same keys in a different order. */
+    for (int i=0;i<32;++i)
+        CHECK(rmgui_target_glyph(&t,9,i,14,&coverage,1,1,1,0,0)==(uint32_t)i);
+    rmgui_target_discard(&stream);
+    for (int i=0;i<32;++i)
+        CHECK(rmgui_target_glyph(&copy,9,31-i,14,&coverage,1,1,1,0,0)==(uint32_t)i);
+    CHECK(rmgui_target_find_glyph(&t,9,0,14)==31);
+    CHECK(rmgui_target_find_glyph(&t,9,31,14)==0);
+    rmgui_target_discard(&stream);
+
+    /* Occupying the would-be index with a separately declared payload
+     * region must not affect its bytes or glyph deduplication. */
+    stream.payload=(unsigned char *)&resources[CAP-2];
+    stream.payload_capacity=CAP/2;
+    t=rmgui_target_record(&stream,W,H);
+    for (int i=0;i<32;++i)
+        CHECK(rmgui_target_glyph(&t,11,i,14,&coverage,1,1,1,0,0)==(uint32_t)i);
+    for (int i=0;i<32;++i) {
+        CHECK(rmgui_target_find_glyph(&t,11,i,14)==(uint32_t)i);
+        CHECK(stream.payload[resources[i].offset]==coverage);
+    }
+    rmgui_target_discard(&stream);
+}
+
 int main(int argc,char **argv)
 {
     if (argc==2 && strcmp(argv[1],"borrowed-uaf")==0) {
@@ -496,6 +582,7 @@ int main(int argc,char **argv)
     preflight_failures();
     glyphs();
     glyph_hint_collisions();
+    glyph_resource_index();
     puts("target_record_core PASS");
     return 0;
 }

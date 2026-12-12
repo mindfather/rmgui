@@ -608,7 +608,7 @@ static size_t damaged_pixels(const rmgui_native_t *g)
     return (size_t)(right-left)*(size_t)(bottom-top);
 }
 
-static void resource_stats(rmgui_native_t *g)
+static void resource_stats(rmgui_native_t *g, size_t pixels)
 {
     const rmgui__gpu_store_t *store=g->store;
     rmgui_native_stats_t *s=&g->pending_stats;
@@ -625,7 +625,7 @@ static void resource_stats(rmgui_native_t *g)
     for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
         s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?
             s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];
-    s->damage_pixels=damaged_pixels(g);
+    s->damage_pixels=pixels;
     s->dependency_pixels+=s->damage_pixels;
 }
 
@@ -660,17 +660,33 @@ rmgui_native_high_water_t rmgui_native_high_water(const rmgui_native_t *g)
     return g ? g->high_water : (rmgui_native_high_water_t){0};
 }
 
-rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
+static rmgui_native_result_t consume(rmgui_native_t *g, const sg_pass *output,
+    const rmgui_rect_t *regions, size_t count)
 {
-    if (!g || !g->ready || !sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_RENDER ||
+    if (!g || !g->ready || !sg_isvalid() ||
+        sg_query_pass_state()!=(output ? SG_PASSSTATE_NONE : SG_PASSSTATE_RENDER) ||
         g->bound_frame!=sg_query_stats().prev_frame.frame_index) return RMGUI_NATIVE_STATE;
+    size_t pixels=count ? 0 : damaged_pixels(g);
+    if (count && (!regions || count>8 || output->action.colors[0].load_action!=SG_LOADACTION_LOAD))
+        return RMGUI_NATIVE_ARGS;
+    for (size_t i=0;i<count;++i) {
+        rmgui_rect_t r=regions[i],d=g->damage;
+        if (r.w<=0 || r.h<=0 || r.x<d.x || r.y<d.y ||
+            (int64_t)r.x+r.w>d.x+d.w || (int64_t)r.y+r.h>d.y+d.h)
+            return RMGUI_NATIVE_ARGS;
+        for (size_t j=0;j<i;++j) {
+            rmgui_rect_t overlap=rmgui_rect_intersect(r,regions[j]);
+            if (overlap.w>0 && overlap.h>0) return RMGUI_NATIVE_ARGS;
+        }
+        pixels+=(size_t)r.w*r.h;
+    }
     if (!streams_unchanged(g)) return RMGUI_NATIVE_CHANGED;
     rmgui_native_result_t result=validate_bindings(g);
     if (result!=RMGUI_NATIVE_OK) return result;
-    rmgui__native_frame_consume(g);
+    rmgui__native_frame_consume(g,output,regions,count);
     rmgui__gpu_store_commit(g->store);
     rmgui__native_effects_publish(g);
-    resource_stats(g);
+    resource_stats(g,pixels);
     record_demand(g);
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;
@@ -681,6 +697,18 @@ rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
     g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     return RMGUI_NATIVE_OK;
 }
+rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
+{
+    return consume(g,NULL,NULL,0);
+}
+
+rmgui_native_result_t rmgui_native_begin_and_consume(rmgui_native_t *g,
+    const sg_pass *output, const rmgui_rect_t *regions, size_t region_count)
+{
+    if (!output || output->compute) return RMGUI_NATIVE_ARGS;
+    return consume(g,output,regions,region_count);
+}
+
 
 rmgui_native_stats_t rmgui_native_stats(const rmgui_native_t *g)
 {

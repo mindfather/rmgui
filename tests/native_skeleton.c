@@ -473,6 +473,45 @@ static void empty_lifecycle(rmgui_native_t *native)
     result("native-empty-consume-cancel-and-commit-expiry",1);
 }
 
+static void output_regions(rmgui_native_t *native)
+{
+    const rmgui_color_t ink={37,91,173,255}, other={101,119,143,255};
+    const rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    const sg_pass output={.attachments.colors[0]=output_attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}};
+    rmgui_target_t target=reset(&native_record,W,H);
+    rmgui_fb_clear_to(&target,ink);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    size_t passes=traced_passes,draws=traced_draws;
+    native_record.commands[0].rect.w--;
+    CHECK(rmgui_native_begin_and_consume(native,&output,NULL,0)==RMGUI_NATIVE_CHANGED);
+    CHECK(traced_passes==passes && sg_query_pass_state()==SG_PASSSTATE_NONE);
+    native_record.commands[0].rect.w++;
+    CHECK(rmgui_native_begin_and_consume(native,&output,NULL,0)==RMGUI_NATIVE_OK);
+    CHECK(traced_draws==draws);
+    sg_end_pass(); sg_commit();
+
+    target=reset(&native_record,W,H);
+    rmgui_fb_clear_to(&target,other);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    rmgui_rect_t clips[2]={{0,0,2,3},{1,2,1,1}};
+    CHECK(rmgui_native_begin_and_consume(native,&output,clips,2)==RMGUI_NATIVE_ARGS);
+    clips[1]=(rmgui_rect_t){W-1,H-1,2,1};
+    CHECK(rmgui_native_begin_and_consume(native,&output,clips,2)==RMGUI_NATIVE_ARGS);
+    clips[1].w=1;
+    CHECK(rmgui_native_begin_and_consume(native,&output,clips,2)==RMGUI_NATIVE_OK);
+    CHECK(rmgui_native_stats(native).damage_pixels==7);
+    glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,actual);
+    sg_end_pass(); sg_commit();
+    for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+        int changed=(x<2 && y<3) || (x==W-1 && y==H-1);
+        CHECK(!memcmp(actual+((H-1-y)*W+x)*4,changed ? &other : &ink,4));
+    }
+    result("native-clear-guard-and-disjoint-loaded-output",1);
+}
+
 static void malformed_inputs(rmgui_native_t *native)
 {
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
@@ -1189,6 +1228,7 @@ int main(void)
     parameter_upload_keys(native);
     outline_precision(native);
     outline_pixels(native);
+    output_regions(native);
     rmgui_native_release(native);
     outline_capacity(&desc);
     byte_stats_transactions(&desc);

@@ -334,6 +334,7 @@ typedef struct {
 static sg_pipeline_desc geometry_pipeline(sg_shader shader,int mesh,int add)
 {
     sg_pipeline_desc p={.shader=shader,.sample_count=1,.depth.pixel_format=SG_PIXELFORMAT_NONE,
+        .primitive_type=mesh ? SG_PRIMITIVETYPE_TRIANGLES : SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .index_type=mesh ? SG_INDEXTYPE_UINT32 : SG_INDEXTYPE_NONE,
         .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={.enabled=true,
             .src_factor_rgb=SG_BLENDFACTOR_SRC_ALPHA,
@@ -379,7 +380,7 @@ rmgui_native_result_t rmgui__native_geometry_program_create(rmgui_native_t *g)
             if (sg_query_pipeline_state(p->pipelines[mesh][add])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
         }
     }
-    static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
+    static const float corners[]={0,0,1,0,0,1,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
     p->atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
@@ -428,6 +429,6 @@ void rmgui__native_geometry_program_draw(rmgui_native_t *g,const rmgui__native_r
         bindings.vertex_buffer_offsets[1]=run->instance_offset;
     }
     sg_apply_bindings(&bindings);
-    sg_draw(mesh ? (int)run->first_index : 0,mesh ? (int)run->index_count : 6,mesh ? 1 : (int)run->count);
+    sg_draw(mesh ? (int)run->first_index : 0,mesh ? (int)run->index_count : 4,mesh ? 1 : (int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }

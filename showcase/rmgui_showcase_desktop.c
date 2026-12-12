@@ -1342,6 +1342,8 @@ typedef struct {
     int notifications;
     uint64_t content_key[MAX_WINDOWS];
     int active, z[MAX_WINDOWS], states[MAX_WINDOWS], hover_cell, pressed_cell;
+    int readout_window, readout_maximized;
+    rmgui_rect_t readout_restore;
     int chrome_window;
     rmgui_window_frame_t chrome;
     desktop_shell_hit_t hits[DESKTOP_SHELL_MAX_HITS];
@@ -1485,6 +1487,11 @@ static void desktop_damage_snapshot(desktop_damage_state_t *out)
     if (out->hover_cell == PRESSED_NONE && g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
         out->hover_cell = desk.focus_icon == 0 ? PRESSED_START : desk.focus_icon - 1;
     out->cells[PRESSED_START] = catalog.start_orb;
+    out->readout_window = desk.demo ? desk.focus_window : -1;
+    if (out->readout_window >= 0 && out->readout_window < DESK_WINDOWS) {
+        out->readout_maximized = desk.maximized[out->readout_window];
+        out->readout_restore = desk.restore_frame[out->readout_window];
+    }
     out->notifications = taskbar_notification_count();
     for (int id = 0; id < DESK_WINDOWS; ++id) {
         const rmgui_window_frame_window_t *w = window_of(id);
@@ -1543,8 +1550,10 @@ static void desktop_damage_changes(void)
 {
     desktop_damage_state_t *a = &event_before, *b = &event_after;
     int order_changed = memcmp(a->z, b->z, sizeof a->z) != 0;
-    if ((!desktop_is_taskbar() && memcmp(a, b, sizeof *a) != 0) ||
-        memcmp(a->states, b->states, sizeof a->states) != 0) {
+    if ((!desktop_is_taskbar() && order_changed) ||
+        memcmp(a->states, b->states, sizeof a->states) != 0 ||
+        a->readout_window != b->readout_window || a->readout_maximized != b->readout_maximized ||
+        !same_rect(a->readout_restore, b->readout_restore)) {
         size_t index;
         if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, READOUT_CELL), &index) == 0) {
             const rmgui_layout_snapshot_node_t *node = rmgui_layout_snapshot_node(&g.kernel, index);
@@ -1636,18 +1645,12 @@ static void desktop_damage_changes(void)
 int desktop_event(size_t index, const rmgui_input_t *in)
 {
     int consumed;
-    if (!desktop_is_taskbar() || g.roles[index].cell != DESKTOP_CELL)
+    if (!desktop_clip_safe(index))
         return desktop_event_impl(index, in);
     if (!arranged && !arrange()) return 0;
     if ((in->kind == RMGUI_INPUT_KIND_FOCUS_IN || in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) &&
-        effective_demo() != 0 && desk.focus_window >= 0 && desk.focus_window < DESK_WINDOWS) {
-        const rmgui_window_frame_window_t *w = window_of(desk.focus_window);
-        if (w != NULL) {
-            damage_rect(w->close_button);
-            damage_rect(w->minimize_button);
-            damage_rect(w->maximize_button);
-        }
-    }
+        effective_demo() != 0 && desk.focus_window >= 0 && desk.focus_window < DESK_WINDOWS)
+        damage_rect(desktop_window_bounds(desk.focus_window));
     desktop_damage_snapshot(&event_before);
     consumed = desktop_event_impl(index, in);
     if (arrange()) {

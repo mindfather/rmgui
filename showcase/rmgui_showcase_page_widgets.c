@@ -410,6 +410,11 @@ static void paint_toasts(const rmgui_ui_t *ui,int prepare,rmgui_rect_t r)
     exhibit("rmgui_toast_paint_to");
     if (ui->target->kind==RMGUI_TARGET_CPU) exhibit("rmgui_toast_paint");
 }
+int widgets_clip_safe(int cell)
+{
+    return cell == VIEWPORT;
+}
+
 static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_layout_snapshot_node_t *node,int cell)
 {
     (void)index; rmgui_rect_t r=node->rect,clip=node->clip;
@@ -580,6 +585,11 @@ static void trigger(int button)
 }
 static int inside(rmgui_rect_t r,int x,int y)
 { return x>=r.x && y>=r.y && (int64_t)x<(int64_t)r.x+r.w && (int64_t)y<(int64_t)r.y+r.h; }
+static void damage_widget(size_t index)
+{
+    damage_rect(rmgui_rect_intersect(node_rect(index), node_clip(index)));
+}
+
 static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
 {
     rmgui_input_result_t result={0};
@@ -606,12 +616,14 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
         for (int i=0;i<8;++i)
             if (inside(widgets.colour_rects[i],in->u.pointer.x,in->u.pointer.y)) hit=i;
         if (focused>=0 && focused!=hit) {
+            damage_widget(widgets.nodes[COLOUR]);
             rmgui_input_t out={.kind=RMGUI_INPUT_KIND_FOCUS_OUT};
             result=SHOW(rmgui_colorpicker_field_event)(&widgets.colour,(size_t)focused,&m,
                 widgets.colour_rects[focused],&out);
             if (result.kind==RMGUI_INPUT_RESULT_CHANGE) exhibit("rmgui_colorpicker_field_commit");
         }
         if (hit>=0 && hit!=focused) {
+            damage_widget(widgets.nodes[COLOUR]);
             rmgui_input_t focus={.kind=RMGUI_INPUT_KIND_FOCUS_IN};
             result=rmgui_field_input(&widgets.colour_fields.field[hit],&widgets.colour_fields.layout[hit],
                 widgets.colour_rects[hit],&focus);
@@ -648,12 +660,13 @@ static rmgui_input_result_t colour_event(rmgui_rect_t r,const rmgui_input_t *in)
 static int event(size_t index,int cell,const rmgui_input_t *in)
 {
     rmgui_input_result_t result={0}; rmgui_rect_t r=node_rect(index);
+    size_t count=widgets.toast.count, clipboard=widgets.clipboard_length;
+    int last_link=widgets.last_link, rc=widgets.rc;
     if (cell==VIEWPORT) result=rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel,widgets.scroll),in);
     else if (cell>=FIRST_BUTTON && cell<FIRST_BUTTON+BUTTON_COUNT) {
         result=rmgui_button_input(&widgets.button[cell-FIRST_BUTTON],r,in);
         if (result.kind==RMGUI_INPUT_RESULT_ACTIVATE) trigger(cell-FIRST_BUTTON);
     } else if (cell==COMBO) {
-        size_t count=widgets.toast.count;
         if (in->kind==RMGUI_INPUT_KIND_POINTER_PRESS)
             widgets.toast_keyboard=!inside(combo_row(r),in->u.pointer.x,in->u.pointer.y);
         if (!widgets.combo.state.open) result=SHOW(rmgui_toast_input)(&widgets.toast,
@@ -681,15 +694,20 @@ static int event(size_t index,int cell,const rmgui_input_t *in)
     } else if (cell==NOTICES) result=SHOW(rmgui_toast_input)(&widgets.toast,0,in);
     if (in->kind==RMGUI_INPUT_KIND_WHEEL && !result.consumed)
         result=rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel,widgets.scroll),in);
-    if (result.repaint) damage_rect(r);
+    if (result.repaint || result.consumed) damage_widget(index);
     if (cell==EDITOR && result.kind==RMGUI_INPUT_RESULT_CHANGE)
-        damage_rect(node_rect(widgets.nodes[HELP]));
+        damage_widget(widgets.nodes[HELP]);
     if (cell>=FIRST_BUTTON && cell<FIRST_BUTTON+BUTTON_COUNT && result.kind==RMGUI_INPUT_RESULT_ACTIVATE) {
         int b=cell-FIRST_BUTTON;
         int affected=b<8 || b==13 || b==14?COMBO:b==8 || b==9 || b==16?DATE:
             b==10 || b==15?COLOUR:b==12?NOTICES:HELP;
-        damage_rect(node_rect(widgets.nodes[affected]));
+        damage_widget(widgets.nodes[affected]);
     }
+    if (widgets.toast.count!=count)
+        damage_widget(widgets.nodes[COMBO]);
+    if (widgets.toast.count!=count || widgets.clipboard_length!=clipboard ||
+        widgets.last_link!=last_link || widgets.rc!=rc)
+        damage_widget(widgets.nodes[NOTICES]);
     note_result("widgets",result); return result.consumed;
 }
 static int hotspots(void)
@@ -776,9 +794,12 @@ static unsigned advance(uint16_t dt)
 {
     if (!widgets.toast.count) return 0;
     if (dt) {
-        if (SHOW(rmgui_toast_step)(&widgets.toast,dt)<0) widgets.rc=-1;
-        damage_rect(node_rect(widgets.nodes[COMBO]));
-        damage_rect(node_rect(widgets.nodes[NOTICES]));
+        size_t count=widgets.toast.count;
+        int stepped=SHOW(rmgui_toast_step)(&widgets.toast,dt);
+        if (stepped<0) widgets.rc=-1;
+        if (stepped!=0) damage_widget(widgets.nodes[COMBO]);
+        if (stepped<0 || widgets.toast.count!=count)
+            damage_widget(widgets.nodes[NOTICES]);
     }
     return 1;
 }

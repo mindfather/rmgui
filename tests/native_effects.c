@@ -1294,6 +1294,12 @@ static void effect_cropped_blur_work(rmgui_native_t *native)
             }
             CHECK(effect_blur_pass_pixels(native,RMGUI_NATIVE_PASS_COPY)<copies);
             CHECK(effect_stats.blur_taps==cases[i].taps);
+            if (!backdrop && cases[i].sigma>0 && cases[i].sigma<=4) {
+                size_t copy_passes=0;
+                for (size_t p=0;p<native->writer.pass_count;++p)
+                    copy_passes+=native->writer.passes[p].kind==RMGUI_NATIVE_PASS_COPY;
+                CHECK(copy_passes==1);
+            }
             if (cases[i].sigma>0) {
                 CHECK(effect_stats.blur_working_pixels<full.blur_working_pixels);
                 CHECK(effect_stats.dependency_pixels<full.dependency_pixels);
@@ -1790,6 +1796,128 @@ static void effect_root_blur(rmgui_target_t *target,rmgui_rect_t src,rmgui_rect_
     CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
 }
 
+enum { CAPTURE_NEAREST, CAPTURE_FILTERED, CAPTURE_GAUSSIAN, CAPTURE_ORDERED,
+    CAPTURE_IMPORT, CAPTURE_TILE, CAPTURE_DEAD };
+
+static rmgui_rect_t effect_capture_liveness_frame(rmgui_native_t *native,int scene)
+{
+    const rmgui_rect_t all={0,0,64,56},from={-3,5,16,16},local={0,0,16,16};
+    const rmgui_color_t white={255,255,255,255};
+    rmgui_target_t root=record_begin(&effect_record,64,56);
+    rmgui_fb_blit_to(&root,&effect_source,0,0);
+    size_t capture=effect_record.stream.resource_count;
+    rmgui_capture_to(&root,from,&effect_capture);
+    rmgui_fb_fill_rect_to(&root,from,(rmgui_color_t){213,16,19,255});
+    switch (scene) {
+    case CAPTURE_NEAREST:
+        rmgui_fb_blit_to(&root,&effect_capture,38,28);
+        rmgui_fb_blit_to(&root,&effect_capture,34,25);
+        break;
+    case CAPTURE_FILTERED:
+        rmgui_fb_blit_filtered_to(&root,&effect_capture,(rmgui_rect_t){2,1,12,12},
+            (rmgui_rect_t){40,30,24,24},all);
+        break;
+    case CAPTURE_GAUSSIAN: {
+        rmgui_rect_t dst={37,28,16,16};
+        rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_capture};
+        rmgui_blur_desc_t desc={.source_rect=local,.rect=dst,.clip=all,.mask=dst,
+            .sigma=1,.tint=white};
+        CHECK(rmgui_image_blur_to(&root,&source,&desc,NULL,0)==0);
+        break;
+    }
+    case CAPTURE_ORDERED:
+        rmgui_fb_blit_to(&root,&effect_capture,24,13);
+        effect_root_blur(&root,(rmgui_rect_t){30,19,2,2},*effect_damage,0.1f);
+        break;
+    case CAPTURE_IMPORT: {
+        rmgui_target_t child=record_begin(&effect_child,16,16);
+        effect_child.resources[effect_child.stream.resource_count++]=effect_record.resources[capture];
+        effect_child.resources[0].offset=SIZE_MAX;
+        rmgui_fb_blit_to(&child,&effect_capture,0,0);
+        rmgui_layer_transform_t identity=RMGUI_LAYER_IDENTITY;
+        CHECK(rmgui_layer_composite_to(&root,&child,(rmgui_rect_t){38,28,16,16},all,&identity,NULL)==0);
+        break;
+    }
+    case CAPTURE_TILE:
+        CHECK(rmgui_draw_tile_to(&root,all,(rmgui_rect_t){38,28,16,16},&effect_capture,
+            local,38,28,100,white)==0);
+        break;
+    case CAPTURE_DEAD: {
+        /* Neither this consumer nor the backdrop following it observes the
+         * capture. An unrelated Gaussian still needs its no-root clip. */
+        rmgui_fb_blit_to(&root,&effect_capture,24,13);
+        effect_root_blur(&root,(rmgui_rect_t){27,16,8,8},(rmgui_rect_t){52,46,8,8},1);
+        rmgui_composite_source_t source={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+        rmgui_blur_desc_t desc={.source_rect=all,.rect=all,.clip=*effect_damage,.mask=all,
+            .sigma=0.1f,.tint=white};
+        CHECK(rmgui_image_blur_to(&root,&source,&desc,NULL,0)==0);
+        break;
+    }
+    }
+    CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+    memset(effect_capture_pixels,0xA7,sizeof effect_capture_pixels);
+    effect_render(native);
+    rmgui__gpu_slot_id target=native->resource_map[capture];
+    for (size_t i=0;i<native->writer.pass_count;++i) {
+        const rmgui__native_pass_t *pass=&native->writer.passes[i];
+        if (pass->kind==RMGUI_NATIVE_PASS_COPY && pass->target==target) return pass->region;
+    }
+    return (rmgui_rect_t){0};
+}
+
+static void effect_capture_liveness(rmgui_native_t *native)
+{
+    const char *names[]={"nearest-union","bilinear-halo","gaussian-halo","ordered-use","import","tile"};
+    const rmgui_rect_t damage={42,33,2,2};
+    effect_damage=&damage;
+    effect_custom_begin(NATIVE_CAPTURE,1,1,0);
+    effect_blur_pattern();
+    for (int scene=CAPTURE_NEAREST;scene<CAPTURE_DEAD;++scene) {
+        effect_gpu_only=0;
+        rmgui_rect_t full=effect_capture_liveness_frame(native,scene);
+        CHECK(full.w==16 && full.h==16 && effect_stats.readbacks==1);
+        memcpy(effect_saved,effect_pixels,64*56*4);
+        effect_gpu_only=1;
+        rmgui_rect_t crop=effect_capture_liveness_frame(native,scene);
+        CHECK(effect_stats.capture_copies==1 && effect_sentinel());
+        CHECK(memcmp(effect_saved,effect_pixels,64*56*4)==0);
+        if (scene==CAPTURE_NEAREST) {
+            rmgui_rect_t expected={4,5,6,5};
+            CHECK(memcmp(&crop,&expected,sizeof expected)==0 && effect_stats.copied_pixels==30);
+            expected=(rmgui_rect_t){1,10,43,25};
+            rmgui_rect_t region=rmgui__native_root_region(native);
+            CHECK(memcmp(&region,&expected,sizeof expected)==0);
+        } else if (scene==CAPTURE_FILTERED) {
+            rmgui_rect_t expected={2,2,3,2};
+            CHECK(memcmp(&crop,&expected,sizeof expected)==0 && effect_stats.copied_pixels==6);
+        } else if (scene==CAPTURE_IMPORT || scene==CAPTURE_TILE) {
+            CHECK(crop.w==16 && crop.h==16 && effect_stats.copied_pixels==256);
+        } else {
+            CHECK(crop.w>2 && crop.h>2 && (size_t)crop.w*crop.h<256);
+            CHECK(effect_stats.blur_chains==1);
+        }
+        ++effect_cases;
+        printf("PASS native-effects case=capture-liveness-%s crop=%d,%d,%d,%d\n",
+            names[scene],crop.x,crop.y,crop.w,crop.h);
+    }
+    effect_gpu_only=0;
+    (void)effect_capture_liveness_frame(native,CAPTURE_DEAD);
+    memcpy(effect_saved,effect_pixels,64*56*4);
+    effect_gpu_only=1;
+    effect_no_initial=1;
+    rmgui_rect_t crop=effect_capture_liveness_frame(native,CAPTURE_DEAD);
+    CHECK(crop.w==0 && effect_stats.capture_copies==0 && effect_stats.root_copies==0 &&
+        effect_stats.blur_chains==1 && effect_sentinel());
+    CHECK(rmgui__native_root_target(native)==RMGUI_GPU_SLOT_INVALID);
+    for (int y=damage.y;y<damage.y+damage.h;++y) {
+        size_t pos=4u*(64*y+damage.x);
+        CHECK(memcmp(effect_saved+pos,effect_pixels+pos,(size_t)damage.w*4)==0);
+    }
+    ++effect_cases;
+    puts("PASS native-effects case=capture-liveness-dead-no-root");
+    effect_no_initial=0; effect_gpu_only=0; effect_damage=NULL;
+}
+
 static rmgui_target_t effect_root_record(const effect_root_case *test)
 {
     rmgui_target_t target=record_begin(&effect_record,test->width,test->height);
@@ -2007,6 +2135,7 @@ int main(void)
     effect_encoded_frames(native);
     effect_affine_layers(native);
     effect_bounded_roots(native,"oversized");
+    effect_capture_liveness(native);
     effect_root_refusals(native);
     rmgui_native_release(native);
     rmgui_native_pool_t exact_surfaces[]={{96,64,48},{97,65,48},{256,256,48}};
