@@ -118,7 +118,8 @@ if [ "$target" = showcase-src ]; then
         "$stage/tests/fixtures"
     cp -R showcase web "$stage/"
     cp rmgui/core/skin/skin_art_internal.h rmgui/core/skin/skin_internal.h \
-        rmgui/gpu/target/target_source_internal.h "$stage/showcase/"
+        rmgui/gpu/target/target_clip.h rmgui/gpu/target/target_source_internal.h \
+        "$stage/showcase/"
     cp rmgui/gpu/native/native_solid.h "$stage/showcase/gpu/"
     cp tools/bin2c.c "$stage/tools/"
     cp assets/fonts/*.ttf "$stage/assets/fonts/"
