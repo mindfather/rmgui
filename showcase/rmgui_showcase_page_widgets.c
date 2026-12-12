@@ -422,13 +422,17 @@ static void paint(rmgui_target_t *target,int prepare,size_t index,const rmgui_la
         if (styles()!=0) { note_diagnostic("Widgets extension resolution refused"); return; }
         paint_scroll_default(target,prepare,rmgui_layout_scroll_state(&g.kernel,widgets.scroll),clip,&g.style); return;
     }
+    /* Siblings share the viewport clip. Skip untouched cells before a
+     * direct layer can blend its rounded face over the retained pixels. */
+    rmgui_rect_t visible=rmgui_rect_intersect(r,clip);
+    if (visible.w<=0 || visible.h<=0) return;
     if (cell>=FIRST_BUTTON && cell<FIRST_BUTTON+BUTTON_COUNT) {
         rmgui_style_resolved_t rs; int b=cell-FIRST_BUTTON;
         if (resolve(RMGUI_STYLE_CLASS_BUTTON,widgets.button[b].states,&rs)==0)
             showcase_rmgui_button_paint(target,prepare,&g.font,&rs,r,clip,buttons[b]);
         return;
     }
-    showcase_rmgui_draw_fill_rect(target,prepare,rmgui_rect_intersect(r,clip),g.style.colors.panel);
+    showcase_rmgui_draw_fill_rect(target,prepare,visible,g.style.colors.panel);
     const rmgui_ui_t ui={.target=target,.font=&g.font,.clip=clip,.theme=&g.style,
         .font_px=SHEET_FONT_PX,.scale_percent=g.scale_percent};
     if (cell==COMBO) {
