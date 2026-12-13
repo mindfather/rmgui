@@ -302,10 +302,6 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
         for (image = 0; image < count; ++image)
             if (!strcmp(set->entries[i].sheet, images[image].name)) break;
         if (image == count) { complete = 0; break; }
-        /* Staged imports can borrow the same static name as the actual
-         * built-in sheet. Keep its layout identity across export/import. */
-        if (set->entries == g.assets.declarations[stage] && skin_index(images[image].name))
-            g.assets.declarations[stage][i].sheet = images[image].name;
     }
     if (complete && set->count && SHOW(rmgui_skin_bind)(set, images, count,
         g.assets.bound_entries[half], SHOWCASE_SKIN_CAPACITY, &binding, error, error_cap) != 0)
@@ -382,7 +378,9 @@ static int prepare_set(rmgui_skin_set_t *set, const rmgui_style_snapshot_t *cand
         if (skin && local_style(skin)) images[i].sheet = &local_sheets[skin - 1];
     }
     for (i = 0; i < binding.count; ++i) {
-        skin = skin_index(g.assets.bound_entries[half][i].declaration->sheet);
+        const rmgui_skin_t *declaration = binding.entries[i].declaration;
+        (void)named(SKIN_MODE_NAMES, 3, declaration->mode);
+        skin = skin_index(declaration->sheet);
         if (skin && local_style(skin)) g.assets.bound_entries[half][i].sheet = &local_sheets[skin - 1];
     }
     memcpy(g.assets.images, images, count * sizeof images[0]);
