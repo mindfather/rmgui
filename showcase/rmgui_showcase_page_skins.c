@@ -59,7 +59,7 @@ static int enter(void)
         const rmgui_skin_t *e = binding->entries[i].declaration;
         (void)named(SKIN_TARGET_NAMES, RMGUI_SKIN_TARGET_COUNT, e->target);
         (void)named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, e->part);
-        (void)named(SKIN_MODE_NAMES, 2, e->mode);
+        (void)named(SKIN_MODE_NAMES, 3, e->mode);
         (void)named(SKIN_TINT_NAMES, 5, e->tint_kind);
     }
     skins.live = 1;

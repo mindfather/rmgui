@@ -12,8 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char rmgui__skin_lion_sheets[3][sizeof "lion-150"] = {"lion", "lion-150", "lion-200"};
-
 static _Thread_local rmgui__skin_stamp_lookup_t skin_stamps;
 
 rmgui__skin_stamp_lookup_t rmgui__skin_stamp_scope(rmgui__skin_stamp_lookup_t lookup)
@@ -139,7 +137,7 @@ static rmgui_color_t tint_role(const rmgui_style_colors_t *colors, unsigned role
 
 static int has_perimeter(const rmgui_skin_t *skin)
 {
-    return skin->mode == RMGUI_SKIN_NINE_PATCH &&
+    return skin->mode != RMGUI_SKIN_TILE &&
         (skin->left | skin->top | skin->right | skin->bottom) != 0;
 }
 
@@ -196,9 +194,7 @@ static int bound_scale(const rmgui_style_resolved_t *rs, const rmgui_skin_t *ski
 
 static int dropdown_well_width(const rmgui_skin_t *skin, int width, int scale)
 {
-    const char *sheet = skin->sheet;
-    if (sheet != rmgui__skin_lion_sheets[0] && sheet != rmgui__skin_lion_sheets[1] &&
-        sheet != rmgui__skin_lion_sheets[2]) return 0;
+    if (skin->mode != RMGUI_SKIN_DROPDOWN_PATCH) return 0;
     int64_t left, right;
     rmgui__fill_borders(width, skin->left, skin->right, scale, &left, &right);
     return (int)right;
@@ -253,7 +249,7 @@ static int face_corner_radius(const rmgui_skin_binding_t *skins,
     bound = find_state(skins, target, RMGUI_SKIN_PART_FACE, 0, scale_percent);
     if (bound == NULL) return -1;
     skin = bound->declaration;
-    if (skin->mode != RMGUI_SKIN_NINE_PATCH || skin->left == 0 || skin->top == 0)
+    if (skin->mode == RMGUI_SKIN_TILE || skin->left == 0 || skin->top == 0)
         return 0;
     width = skin->source.w / 2 < CORNER_SCAN_MAX ? skin->source.w / 2 : CORNER_SCAN_MAX;
     height = skin->source.h / 2 < CORNER_SCAN_MAX ? skin->source.h / 2 : CORNER_SCAN_MAX;
@@ -494,7 +490,7 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
     skin = bound->declaration;
-    if (skin->mode == RMGUI_SKIN_NINE_PATCH &&
+    if (skin->mode != RMGUI_SKIN_TILE &&
         (skin->skip_center || skin->left + skin->right >= skin->source.w ||
          skin->top + skin->bottom >= skin->source.h)) return 0;
     return opaque_source(rs, bound, skin->source);
@@ -526,7 +522,7 @@ rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return empty;
     skin = bound->declaration;
-    if (skin->mode != RMGUI_SKIN_NINE_PATCH || skin->skip_center) return empty;
+    if (skin->mode == RMGUI_SKIN_TILE || skin->skip_center) return empty;
     source = skin->source;
     source.x += skin->left; source.y += skin->top;
     source.w -= skin->left + skin->right;
@@ -1146,7 +1142,7 @@ static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     const rmgui_color_t *a = NULL, *b = NULL;
     rmgui_nine_patch_t patch;
     skin = bound->declaration;
-    if (border_only && skin->mode != RMGUI_SKIN_NINE_PATCH) return 0;
+    if (border_only && skin->mode == RMGUI_SKIN_TILE) return 0;
     if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
     scale = bound_scale(rs, skin);
     if (well != NULL) *well = dropdown_well_width(skin, dst.w, scale);
@@ -1344,7 +1340,7 @@ static rmgui_color_t skin_ink(const rmgui_style_resolved_t *rs,
     if (bound == NULL) return rs->text;
     skin = bound->declaration;
     source = skin->source;
-    if (skin->mode == RMGUI_SKIN_NINE_PATCH) {
+    if (skin->mode != RMGUI_SKIN_TILE) {
         if (skin->skip_center || skin->left + skin->right >= source.w ||
             skin->top + skin->bottom >= source.h) return rs->text;
         source.y += skin->top;

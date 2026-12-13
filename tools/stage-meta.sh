@@ -4,7 +4,7 @@
 # and a plain-text label naming the target, the toolchain and the flags a
 # consumer must use.
 #
-#   <dir>/licenses/LICENSE                  RMGui (MIT), verbatim
+#   <dir>/licenses/LICENSE                  RMGui (BSD-3-Clause), verbatim
 #   <dir>/licenses/ckdl-COPYING             ckdl (MIT), in libckdl.a, verbatim
 #   <dir>/licenses/stb_truetype-LICENSE     stb_truetype (MIT or public
 #                                           domain), in librmgui.a; the

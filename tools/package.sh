@@ -26,7 +26,7 @@
 #                            build/macos-arm64)
 #   showcase-web             CPU and GPU static pages and their JS/Wasm
 #                            payloads (make showcase-web, build/wasm-eh)
-#   showcase-src             showcase/, web/, assets/ and tools/bin2c.c;
+#   showcase-src             showcase/, web/, assets/, skins/ and tools/bin2c.c;
 #                            build.sh builds the native CLI against an
 #                            extracted library package, without library source
 # and licenses/: that library's notices plus the faces' (noto-OFL.txt), and
@@ -117,11 +117,27 @@ if [ "$target" = showcase-src ]; then
     mkdir -p "$stage/tools" "$stage/assets/fonts" "$stage/assets/tycoon" \
         "$stage/tests/fixtures"
     cp -R showcase web "$stage/"
-    cp rmgui/core/skin/skin_art_internal.h rmgui/core/skin/skin_internal.h \
+    cp rmgui/core/skin/skin_art.h rmgui/core/skin/skin_internal.h \
         rmgui/gpu/target/target_clip.h rmgui/gpu/target/target_source_internal.h \
         "$stage/showcase/"
     cp rmgui/gpu/native/native_solid.h "$stage/showcase/gpu/"
     cp tools/bin2c.c "$stage/tools/"
+    # Ship the same source that paints built-ins, not a dump of their current pixels.
+    kit=$stage/skins
+    mkdir -p "$kit"
+    cp LICENSE tools/skins/README.md tools/skins/bake.c \
+        rmgui/core/skin/skin_art.h rmgui/core/skin/skin_source.h "$kit/"
+    for id in remix experience lion; do
+        mkdir -p "$kit/$id"
+        cp "rmgui/core/skin/skin_builtin_$id.c" "$kit/$id/artwork.c"
+        ${CC:-cc} -std=c11 -Wall -Wextra -Werror -pedantic -DRMGUI_SKIN_AUTHORING \
+            -I"$kit" -I"$src/include/rmgui" -I"$src/include" \
+            "$kit/bake.c" "$kit/$id/artwork.c" -L"$src" -lrmgui -lckdl -lm -o "$dist/bake"
+        "$dist/bake" --sources "$kit/$id"
+    done
+    rm "$dist/bake"
+    python3 tools/skin-pack.py "$kit" "$version" "$commit" \
+        "$(sed -n 's/^abi=//p' "$src/rmgui.target")"
     cp assets/fonts/*.ttf "$stage/assets/fonts/"
     cp assets/tycoon/*.glb "$stage/assets/tycoon/"
     cp tests/fixtures/image_jpeg_showcase.png tests/fixtures/image_jpeg_baseline.jpg \

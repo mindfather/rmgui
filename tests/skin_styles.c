@@ -348,7 +348,7 @@ static void declaration_art(const char *style)
                style, d->target, d->part, d->states, d->tier_percent,
                d->source.x, d->source.y, d->source.w, d->source.h);
         if ((d->states & RMGUI_STYLE_STATE_SELECTED) && d->tier_percent == 100 &&
-            (d->mode != RMGUI_SKIN_NINE_PATCH || !(d->left | d->top | d->right | d->bottom)))
+            (d->mode == RMGUI_SKIN_TILE || !(d->left | d->top | d->right | d->bottom)))
             printf("BORDERLESS style=%s target=%s part=%s inactive=%u mode=%u\n",
                 style, target_names[d->target], part_names[d->part],
                 !!(d->states & RMGUI_STYLE_STATE_INACTIVE), d->mode);

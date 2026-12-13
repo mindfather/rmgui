@@ -1,5 +1,5 @@
-#ifndef RMGUI_SKIN_ART_INTERNAL_H
-#define RMGUI_SKIN_ART_INTERNAL_H
+#ifndef RMGUI_SKIN_ART_H
+#define RMGUI_SKIN_ART_H
 
 #include "skin.h"
 #include "draw.h"
@@ -457,7 +457,7 @@ static inline int sk_global_set(const sk_global_style_t *style, const char *name
                     /* A nine-patch needs a centre to stretch: where rounding leaves none, a
                      * destination wider than the source still has a column or row there, and
                      * it would stay unpainted. */
-                    if (e.mode == RMGUI_SKIN_NINE_PATCH && !e.skip_center) {
+                    if (e.mode != RMGUI_SKIN_TILE && !e.skip_center) {
                         if (w - 2 * sk_px(ix, tier) < 1) w = 2 * sk_px(ix, tier) + 1;
                         if (h - 2 * sk_px(iy, tier) < 1) h = 2 * sk_px(iy, tier) + 1;
                     }

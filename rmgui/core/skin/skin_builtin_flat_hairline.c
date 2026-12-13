@@ -1,9 +1,10 @@
-#include "skin_builtin_internal.h"
+#include "skin_source.h"
 
 static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
-const rmgui__skin_style_t rmgui__skin_flat_hairline = {
+const sk_provider_t SK_ARTWORK(flat_hairline) = {
+    SK_SHEETS("flat-hairline"), SK_FLAT,
     {28, 28, 2, 1, 18, 24, 4, NULL, configure}, paint
 };
 

@@ -788,12 +788,12 @@ $(N)/tests/skin_styles.o $(N)/tests/skin_chrome.o \
 $(N)/tests/skin_arrange.o $(N)/tests/skin_perf.o $(N)/tests/tray_icons.o: \
     private RMGUI_CFLAGS += $(SHOWCASE_CPPFLAGS)
 
-$(N)/showcase/%.o: showcase/%.c $(N_HEADERS) rmgui/core/skin/skin_art_internal.h
+$(N)/showcase/%.o: showcase/%.c $(N_HEADERS) rmgui/core/skin/skin_art.h
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include \
 	    -I$(N)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
-$(E)/showcase/%.o: showcase/%.c $(E_HEADERS) rmgui/core/skin/skin_art_internal.h
+$(E)/showcase/%.o: showcase/%.c $(E_HEADERS) rmgui/core/skin/skin_art.h
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
 	    -I$(E)/include -I$(E)/include/rmgui $(SHOWCASE_CPPFLAGS) \
@@ -833,7 +833,7 @@ $(N)/test-showcase_report: tests/showcase_report.c \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(N_LINK) -o $@
 
 # Keep ASan-expanded helper lifetimes in separate frames under the stack bound.
-$(S)/showcase/%.o: showcase/%.c $(S_HEADERS) rmgui/core/skin/skin_art_internal.h
+$(S)/showcase/%.o: showcase/%.c $(S_HEADERS) rmgui/core/skin/skin_art.h
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) -fno-inline \
 	    -I$(S)/include -I$(S)/include/rmgui $(SHOWCASE_CPPFLAGS) \
@@ -857,7 +857,7 @@ X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
 # staged yet.
 X_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
 $(X_SHOWCASE_SRC_OBJS): $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS) \
-                                           rmgui/core/skin/skin_art_internal.h
+                                           rmgui/core/skin/skin_art.h
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
 	    -I$(X)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
@@ -877,7 +877,7 @@ MS_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o) \
                    $(M)/obj/showcase/faces.o
 MS_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o)
 $(MS_SHOWCASE_SRC_OBJS): $(M)/obj/showcase/%.o: showcase/%.c $(M_HEADERS) \
-                                           rmgui/core/skin/skin_art_internal.h
+                                           rmgui/core/skin/skin_art.h
 	@mkdir -p $(@D)
 	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
 	    -I$(M)/include/rmgui $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@

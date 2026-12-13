@@ -1,11 +1,12 @@
-#include "skin_builtin_internal.h"
+#include "skin_source.h"
 
 #include <stdlib.h>
 
 static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
-const rmgui__skin_style_t rmgui__skin_experience = {
+const sk_provider_t SK_ARTWORK(experience) = {
+    SK_SHEETS("experience"), SK_EXPERIENCE,
     {40, 24, 3, 1, 17, 18, 8, NULL, configure}, paint
 };
 

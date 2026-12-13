@@ -71,7 +71,7 @@ selected &gt;= count.
 
 Minimum outer size of the closed row for `count` option labels in `font`:
 the widest label plus `rs->chevron_width` plus the DROPDOWN face inset on both
-sides. A built-in Lion face reserves at least the width of its trailing well
+sides. A dropdown patch (including Lion) reserves at least its trailing well
 on the right. Height is `max(rs->min_height, rs->line_height + both vertical
 insets)`. A NULL label measures as empty. rs NULL, or labels NULL with
 count &gt; 0, returns {0, 0}.
@@ -82,7 +82,7 @@ Paints the closed row into `rect`: its face, `label` in `font` cut with
 "..." to the content area outside the trailing `rs->chevron_width` slot,
 and an antialiased downward chevron centered in that slot. The chevron
 scales with the available slot, uses `rs->chevron`, and is clipped to the
-slot and caller clip. The built-in Lion face centers the chevron in its
+slot and caller clip. A dropdown patch centers the chevron in its
 authored trailing well, at the same size unless the well is narrower, and
 draws it in the ink that reads best on that well's art: the scheme's text or
 background role chosen by contrast against the well, as a label is chosen

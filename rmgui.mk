@@ -95,7 +95,8 @@ RMGUI_SRCS = $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_SRCS))
 RMGUI_PUBLIC_HEADERS = rmgui/rmgui.h \
     $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_HEADERS))
 
-# Implementation seams; never installed, never included by a consumer.
+# Build inputs, not installed SDK headers. The skin authoring kit carries
+# its shared construction rules separately as editable source.
 RMGUI_PRIVATE_HEADERS = $(foreach m,$(RMGUI_SELECT),$(RMGUI_MOD_$(m)_PRIVATE))
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers

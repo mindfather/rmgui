@@ -1,9 +1,10 @@
-#include "skin_builtin_internal.h"
+#include "skin_source.h"
 
 static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
-const rmgui__skin_style_t rmgui__skin_lion = {
+const sk_provider_t SK_ARTWORK(lion) = {
+    SK_SHEETS("lion"), SK_LION,
     {48, 22, 5, 1, 13, 14, 12, NULL, configure}, paint
 };
 
@@ -109,6 +110,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         *w = 32; *h = 18; *ix = *iy = 4;
         if (e->part == RMGUI_SKIN_PART_FILL) *ix = 1;
     } else if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
+        e->mode = RMGUI_SKIN_DROPDOWN_PATCH;
         *w = 64; *h = 22; *ix = 18; *iy = 4;
     } else if (e->target == RMGUI_SKIN_TARGET_CHOICE) {
         *w = *h = 13;

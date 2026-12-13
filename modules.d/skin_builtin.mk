@@ -6,5 +6,5 @@ RMGUI_MOD_skin_builtin_SRCS = \
     rmgui/core/skin/skin_builtin_remix.c
 RMGUI_MOD_skin_builtin_HEADERS = rmgui/core/skin/skin_builtin.h
 RMGUI_MOD_skin_builtin_PRIVATE = \
-    rmgui/core/skin/skin_builtin_internal.h rmgui/core/skin/skin_art_internal.h
+    rmgui/core/skin/skin_source.h rmgui/core/skin/skin_art.h
 RMGUI_MOD_skin_builtin_DEPS = base skin style

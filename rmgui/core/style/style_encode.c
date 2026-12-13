@@ -228,12 +228,13 @@ static void encode_skins(sink_t *sink, const rmgui_skin_set_t *set)
             (s->states & RMGUI_STYLE_STATE_INACTIVE) && s->states != RMGUI_STYLE_STATE_INACTIVE ? "+inactive" : "",
             s->sheet, (unsigned)s->tier_percent,
             s->source.x, s->source.y, s->source.w, s->source.h);
-        if (s->mode == RMGUI_SKIN_NINE_PATCH) {
+        if (s->mode != RMGUI_SKIN_TILE) {
             if (s->left || s->top || s->right || s->bottom) {
                 sink_printf(sink, "insets %u %u %u %u;",
                     (unsigned)s->left, (unsigned)s->top, (unsigned)s->right, (unsigned)s->bottom);
             }
-            sink_printf(sink, "mode nine-patch;");
+            sink_printf(sink, "mode %s;", s->mode == RMGUI_SKIN_DROPDOWN_PATCH ?
+                        "dropdown-patch" : "nine-patch");
             if (s->tile_edges) { sink_printf(sink, "tile-edges 1;"); }
             if (s->tile_center) { sink_printf(sink, "tile-center 1;"); }
             if (s->skip_center) { sink_printf(sink, "skip-center 1;"); }

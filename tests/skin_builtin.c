@@ -1,5 +1,5 @@
 #include <rmgui/rmgui.h>
-#include "skin_builtin_internal.h"
+#include "skin_source.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -548,7 +548,7 @@ static int source_equal(const rmgui_skin_bound_t *a, const rmgui_skin_bound_t *b
 
 static void source_texel_parity(void)
 {
-    static const rmgui__skin_style_t *const styles[] = {
+    static const sk_provider_t *const styles[] = {
         &rmgui__skin_experience, &rmgui__skin_lion,
         &rmgui__skin_flat_hairline, &rmgui__skin_remix
     };
@@ -946,7 +946,7 @@ static void scroll_thumb_art(void)
             CHECK(owner != NULL);
             for (size_t i = 0; i < rmgui_skin_builtin_binding(owner)->count; ++i) {
                 const rmgui_skin_t *d = rmgui_skin_builtin_binding(owner)->entries[i].declaration;
-                if (d->mode != RMGUI_SKIN_NINE_PATCH || d->skip_center || d->tier_percent != s) continue;
+                if (d->mode == RMGUI_SKIN_TILE || d->skip_center || d->tier_percent != s) continue;
                 if (d->source.w - d->left - d->right < 1 || d->source.h - d->top - d->bottom < 1) {
                     fprintf(stderr, "skin-builtin: %s at %d%%: target %d part %d states %d has no centre\n",
                             names[name], s, d->target, d->part, d->states);

@@ -3,7 +3,7 @@
 
 #include "rmgui_showcase_internal.h"
 
-#include "skin_art_internal.h"
+#include "skin_art.h"
 #include "skin_internal.h"
 
 /* Immutable sheet key. All palette roles participate, not only ACCENT.

@@ -54,7 +54,7 @@ int rmgui__skin_valid(const rmgui_skin_t *s)
 {
     unsigned interaction;
     if (s == NULL || !strict_name(s->sheet) || !meaningful(s->target, s->part) ||
-        (s->states & ~RMGUI_STYLE_STATE_ALL) != 0 || s->mode > RMGUI_SKIN_TILE ||
+        (s->states & ~RMGUI_STYLE_STATE_ALL) != 0 || s->mode > RMGUI_SKIN_DROPDOWN_PATCH ||
         s->tile_edges > 1 || s->tile_center > 1 || s->skip_center > 1 ||
         s->tint_kind > RMGUI_SKIN_TINT_ROLE_BEVEL ||
         (s->tint_kind >= RMGUI_SKIN_TINT_ROLE && s->tint_role >= RMGUI_STYLE_ROLE_COUNT) ||
@@ -73,6 +73,8 @@ int rmgui__skin_valid(const rmgui_skin_t *s)
     if (s->mode == RMGUI_SKIN_TILE)
         return s->left == 0 && s->top == 0 && s->right == 0 && s->bottom == 0 &&
                s->tile_edges == 0 && s->tile_center == 0 && s->skip_center == 0;
+    if (s->mode == RMGUI_SKIN_DROPDOWN_PATCH &&
+        (s->target != RMGUI_SKIN_TARGET_DROPDOWN || !s->right)) return 0;
     if (s->part == RMGUI_SKIN_PART_STRIPES) return 0;
     if ((s->tile_edges || s->tile_center) &&
         ((unsigned)s->left + s->right == (unsigned)s->source.w ||

@@ -101,6 +101,19 @@ retained for byte identity. The Recipes showcase edits a registered quest
 card, compares CPU and RECORD pixels, and reproduces each builtin skin from
 its exposed recipe with a differing-pixel readout.
 
+### Editing a built-in skin
+
+The `showcase-src` release archive carries independent authoring sources
+under `skins/`. Extract its five shared files and just `remix/`,
+`experience/` or `lion/`. `pack.kdl` identifies the inputs, version, hashes
+and chrome metrics. `recipes.kdl` is ordinary style-with-assets KDL;
+`light.kdl` and `dark.kdl` are editable styles. The original artwork is
+procedural. Follow `skins/README.md` to compile that provider's `artwork.c`
+and the shared baker against the matching native package. Neither a source
+checkout nor the showcase is needed. Regenerate sheets after role or scale
+changes; do not multiply already-coloured pixels by the accent again.
+See `skins/LICENSE` for redistribution terms.
+
 Gruvbox, Nord, Dracula and the other builtin schemes are example palette data,
 not a closed authoring model. A caller-owned palette defines sixteen Base16
 slots, eleven optional role overrides and syntax colours; C can apply it

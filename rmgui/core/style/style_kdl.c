@@ -208,8 +208,12 @@ static int skin_child(reader_t *r, frame_t *f)
         if(index==0) r->skin.source=(rmgui_rect_t){f->args[0].integer,f->args[1].integer,f->args[2].integer,f->args[3].integer};
         else { r->skin.left=(uint16_t)f->args[0].integer; r->skin.top=(uint16_t)f->args[1].integer; r->skin.right=(uint16_t)f->args[2].integer; r->skin.bottom=(uint16_t)f->args[3].integer; }
     } else if(index==2) {
-        if(f->argc!=1 || f->args[0].kind!=STYLE_VALUE_NAME || (!same(f->args[0].name,"tile") && !same(f->args[0].name,"nine-patch"))) return rmgui__style_fail(r->decode,"invalid skin mode");
-        r->skin.mode=(uint8_t)(same(f->args[0].name,"tile")?RMGUI_SKIN_TILE:RMGUI_SKIN_NINE_PATCH);
+        static const char *const modes[] = {"nine-patch", "tile", "dropdown-patch"};
+        int mode;
+        if (f->argc != 1 || f->args[0].kind != STYLE_VALUE_NAME ||
+            (mode = named(f->args[0].name, modes, 3)) < 0)
+            return rmgui__style_fail(r->decode, "invalid skin mode");
+        r->skin.mode = (uint8_t)mode;
     } else if(index<6) {
         uint8_t flag;
         if(f->argc!=1 || f->args[0].kind!=STYLE_VALUE_INTEGER || f->args[0].integer<0 || f->args[0].integer>1) return rmgui__style_fail(r->decode,"skin flag must be 0 or 1");

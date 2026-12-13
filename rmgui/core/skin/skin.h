@@ -41,7 +41,9 @@ typedef enum {
     RMGUI_SKIN_PART_MENU_ITEM = 33,
     RMGUI_SKIN_PART_COUNT = 34
 } rmgui_skin_part_t;
-typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
+typedef enum {
+    RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE, RMGUI_SKIN_DROPDOWN_PATCH
+} rmgui_skin_mode_t;
 typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
                RMGUI_SKIN_TINT_ROLE, RMGUI_SKIN_TINT_ROLE_RAMP,
                RMGUI_SKIN_TINT_ROLE_BEVEL } rmgui_skin_tint_kind_t;

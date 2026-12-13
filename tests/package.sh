@@ -1,6 +1,6 @@
 #!/bin/sh
 # package.sh — library archives carry README.md and its checksum;
-# showcase binaries and standalone showcase sources never carry README.md.
+# showcase archives omit the library README.md at their root.
 # Every archive carries the verbatim Unicode notice, label and checksum entry.
 # usage: sh tests/package.sh <archive.tar.gz>
 set -eu
@@ -51,6 +51,18 @@ if [ "$target" = showcase-web ]; then
     done
 fi
 if [ "$target" = showcase-src ]; then
+    for member in "$stem"/skins/ "$stem"/skins/remix/ "$stem"/skins/experience/ "$stem"/skins/lion/; do
+        case "$member" in
+            "$stem"/skins/) files='LICENSE README.md skin_art.h skin_source.h bake.c' ;;
+            *) files='artwork.c recipes.kdl light.kdl dark.kdl pack.kdl' ;;
+        esac
+        for file in $files; do
+            printf '%s\n' "$members" | grep -Fx "$member$file" >/dev/null ||
+                fail "missing skin source $member$file"
+        done
+    done
+    [ "$(printf '%s\n' "$members" | grep -c "^$stem/skins/.*[^/]$")" -eq 20 ] ||
+        fail 'unexpected skin source members'
     for file in build.sh tools/bin2c.c web/index.html web/gpu.html web/rmgui.js \
         showcase/rmgui_host_cli.c showcase/rmgui_showcase.h \
         showcase/rmgui_showcase_assets.c showcase/rmgui_showcase_assets.h \
@@ -72,6 +84,7 @@ if [ "$target" = showcase-src ]; then
     printf '%s\n' "$members" | while IFS= read -r member; do
         case ${member#"$stem"/} in
             ''|build.sh|rmgui.source|rmgui.target|SHA256SUMS|licenses/|licenses/*|\
+            skins/|skins/*|\
             tools/|tools/bin2c.c|assets/|assets/fonts/|assets/fonts/*.ttf|\
             assets/tycoon/|assets/tycoon/*.glb|web/|web/*.html|web/*.js|\
             tests/|tests/fixtures/|tests/fixtures/image_jpeg_showcase.png|\

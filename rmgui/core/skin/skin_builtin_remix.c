@@ -1,9 +1,10 @@
-#include "skin_builtin_internal.h"
+#include "skin_source.h"
 
 static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 static void configure(rmgui_skin_t *entry, int *w, int *h, int *ix, int *iy);
 
-const rmgui__skin_style_t rmgui__skin_remix = {
+const sk_provider_t SK_ARTWORK(remix) = {
+    SK_SHEETS("remix"), SK_REMIX,
     {24, 28, 4, 1, 14, 18, 8, NULL, configure}, paint
 };
 

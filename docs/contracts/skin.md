@@ -31,6 +31,10 @@ highlight while in-window list rows show no hover face.
 ## `rmgui_skin_mode_t`
 
 Nine-patch uses physical source insets; tile repeats the full source.
+`RMGUI_SKIN_DROPDOWN_PATCH` (KDL `mode dropdown-patch`) is a nine-patch for
+`dropdown face` only. Its positive right inset is a trailing chevron well:
+the closed row reserves it for the arrow and selects ink against its pixels.
+Ordinary nine-patches never opt in, regardless of sheet name.
 
 ## `rmgui_skin_tint_kind_t`
 
@@ -126,8 +130,9 @@ Sources are inspected read-only; this call allocates nothing.
 
 ## `rmgui_skin_paint`
 
-Paint the normalized target/part/state with nearest permitted tier. State
-priority is DISABLED, PRESSED, HOVER, SELECTED, FOCUSED, DEFAULT; INACTIVE
+Paint the normalized target/part/state with the first tier at or above the
+paint scale, or the largest if none. State priority is DISABLED, PRESSED,
+HOVER, SELECTED, FOCUSED, DEFAULT; INACTIVE
 is independent. Never inherit another state/part. SELECTED overrides
 HOVER/PRESSED only when its matching entry is a nine-patch with non-zero
 insets. Missing, tile and zero-inset selected art retain interaction art.

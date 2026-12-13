@@ -242,7 +242,12 @@ static void refusals(void)
     images[0].name = "Upper_case"; REFUSE("strict sheet identifiers"); images[0] = image;
     declarations[0].source.x = 12; REFUSE("source OOB"); declarations[0].source.x = 0;
     declarations[0].left = 4; REFUSE("inset OOB"); declarations[0].left = 0;
-    declarations[0].mode = 2; REFUSE("invalid mode"); declarations[0].mode = 0;
+    declarations[0].mode = 255; REFUSE("invalid mode");
+    declarations[0].mode = RMGUI_SKIN_DROPDOWN_PATCH;
+    declarations[0].right = 1; REFUSE("trailing well on non-dropdown");
+    declarations[0].target = RMGUI_SKIN_TARGET_DROPDOWN;
+    declarations[0].right = 0; REFUSE("missing trailing well");
+    declarations[0] = declarations[1];
     declarations[0].tier_percent = 49; REFUSE("tier below 50"); declarations[0].tier_percent = 100;
     declarations[0].tier_percent = 401; REFUSE("tier above 400"); declarations[0].tier_percent = 100;
     declarations[0].states = RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_FOCUSED;
@@ -954,7 +959,6 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_clear counted_skin_cache_clear
 #define rmgui_skin_cache_scope counted_skin_cache_scope
 #define rmgui__skin_stamp_scope counted_skin_stamp_scope
-#define rmgui__skin_lion_sheets counted_skin_lion_sheets
 #define rmgui__skin_dropdown_well counted_skin_dropdown_well
 #define rmgui__skin_dropdown_face_to counted_skin_dropdown_face_to
 #define rmgui__skin_dropdown_well_ink counted_skin_dropdown_well_ink
@@ -977,7 +981,6 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui__skin_dropdown_face_to
 #undef rmgui__skin_dropdown_well_ink
 #undef rmgui__skin_dropdown_well
-#undef rmgui__skin_lion_sheets
 #undef rmgui_skin_paint_to
 #undef rmgui__draw_nine_patch_ramp_to
 #undef rmgui__draw_tile_ramp_to
