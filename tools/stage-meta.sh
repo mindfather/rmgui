@@ -5,9 +5,6 @@
 # consumer must use.
 #
 #   <dir>/licenses/LICENSE                  RMGui (BSD-3-Clause), verbatim
-#   <dir>/licenses/stb_truetype-LICENSE     stb_truetype (MIT or public
-#                                           domain), in librmgui.a; the
-#                                           license block of the header
 #   <dir>/licenses/unicode-LICENSE.txt     Unicode data (Unicode License V3),
 #                                           in bidi, verbatim
 #   <dir>/rmgui.target                      key=value lines, see below
@@ -71,11 +68,7 @@ toolchain=$($cc --version | sed -n 1p)
 mkdir -p "$dir/licenses"
 cp LICENSE "$dir/licenses/LICENSE"
 cp assets/unicode/UNICODE-LICENSE.txt "$dir/licenses/unicode-LICENSE.txt"
-sed -n '/^This software is available under 2 licenses/,$p' \
-    vendor/stb/stb_truetype.h | sed '$d' > "$dir/licenses/stb_truetype-LICENSE"
-[ -s "$dir/licenses/stb_truetype-LICENSE" ] ||
-    { echo "stage-meta: no license block found in vendor/stb/stb_truetype.h" >&2; exit 1; }
-rm -f "$dir/licenses/stb_image-LICENSE"
+rm -f "$dir/licenses/stb_image-LICENSE" "$dir/licenses/stb_truetype-LICENSE"
 sed -n '/^    zlib\/libpng license$/,/^\*\//p' vendor/sokol/sokol_gfx.h |
     sed '$d; s/^    //' > "$dir/licenses/sokol_gfx-LICENSE"
 [ -s "$dir/licenses/sokol_gfx-LICENSE" ] ||
@@ -93,7 +86,7 @@ include=include
 headers=include/rmgui/rmgui.h
 libraries=librmgui.a -lm
 consumer_link_flags=$link_flags
-licenses=licenses/LICENSE licenses/stb_truetype-LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
+licenses=licenses/LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
 sokol_gfx_commit=8c2732dc1d9cfbe98d52fd647c75938c5e226bbe
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader

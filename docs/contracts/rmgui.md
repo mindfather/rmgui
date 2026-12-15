@@ -31,10 +31,10 @@ returning nothing), never a crash, except where a function's header
 states a precondition.
 
 Fonts are bytes-in: the library has no filesystem loader and never
-searches for a font. The caller supplies rmgui_font_init with trusted,
-complete, already-validated TrueType bytes; the rasterizer (stb_truetype,
-compiled private to the archive) is not hardened against hostile font data
-and the byte length does not bound its reads (see font.h).
+searches for a font. The caller supplies rmgui_font_init with TrueType or
+OpenType bytes, which need not be trusted: the library's own face reader
+bounds every read by the byte length, treats structures it cannot use as
+absent and bounds each glyph's raster work (see font.h).
 
 Images are bytes-in too: a caller-owned codec registry (image.h) sniffs
 trusted PNG, JPEG or WebP bytes and returns a straight-alpha RGBA8

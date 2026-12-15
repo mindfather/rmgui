@@ -117,17 +117,25 @@ required; `kern` is optional (`NULL` disables kerning). `glyph_box` and
 ## `rmgui_font_init`
 
 Installs the face in `ttf[0, length)` into `font`, with an empty glyph
-cache. The bytes MUST be a trusted, complete font the caller has already
-validated: the rasterizer is stb_truetype, which is not hardened against
-malformed or hostile font data and reads offsets taken from the font's own
-tables. `length` does NOT bound those reads — it only caps the accepted
-size — so a truncated or crafted face can make later measuring or painting
-read outside `ttf`. `ttf` is borrowed: it must stay valid and unchanged
-until rmgui_font_fini. `font` must not hold a live face (fresh storage, or
-released by rmgui_font_fini): initializing over a live face leaks its
-glyph cache. Returns 0, or -1 with `font` unchanged for a NULL `font` or
-`ttf`, a `length` of 0 or above 16 MiB, or bytes whose header stb_truetype
-cannot parse (a best-effort check, not validation).
+cache: a TrueType (glyf) or CFF OpenType font, or the first font of a
+collection. The library's own face reader checks every read against
+`ttf[0, length)`, so the bytes need not be trusted: no face, however
+truncated or crafted, makes installing, measuring or painting read outside
+`ttf`, recurse without bound or loop. Structures the reader cannot use read
+as absent (a glyph without outline, a pair without kerning, a component
+placed by point matching at its own origin), and each glyph's raster work
+and scratch are bounded (at most 131072 outline edges, work in proportion
+to its bitmap): a glyph beyond them is dropped and counted by
+rmgui_font_dropped_glyphs. `ttf` is borrowed: it must stay valid and
+unchanged until rmgui_font_fini. `font` must not hold a live face (fresh
+storage, or released by rmgui_font_fini): initializing over a live face
+leaks its glyph cache. Returns 0, or -1 with `font` unchanged for a NULL
+`font` or `ttf`, a `length` of 0 or above 16 MiB, or bytes that are not a
+font the reader draws: no font header or table directory inside the bytes;
+head, hhea, hmtx or cmap missing or truncated; hhea ascent not above
+descent or no horizontal metrics; neither glyf with a loca of a known
+format nor a CFF table with Type 2 charstrings; or no Unicode cmap
+subtable of format 0, 4, 6, 12 or 13.
 
 ## `rmgui_font_init_provider`
 

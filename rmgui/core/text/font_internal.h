@@ -3,22 +3,19 @@
  * A rmgui_font_t's storage starts with the installed face
  * (rmgui_font_face_t): font.c writes it at initialization and nothing
  * writes it afterwards. The glyph cache font_draw.c owns follows it in the
- * same storage. font.c is the only unit that calls stb_truetype; the
- * shaping cursor below is what every measure and painter folds over;
- * font_measure.c holds the width entry points, font_draw.c the glyph cache
- * and the painter. Nothing here is installed. */
+ * same storage. font.c is the only unit that calls the face reader
+ * (ttf.c); the shaping cursor below is what every measure and painter folds
+ * over; font_measure.c holds the width entry points, font_draw.c the glyph
+ * cache and the painter. Nothing here is installed. */
 #ifndef RMGUI_FONT_INTERNAL_H
 #define RMGUI_FONT_INTERNAL_H
 
 #include "font.h"
+#include "ttf_internal.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
-/* Declarations only (for the stbtt_fontinfo layout): font.c defines
- * STBTT_STATIC before this include, so the implementation it compiles has
- * internal linkage and the archive exports no stbtt_ symbol. */
-#include <stb_truetype.h>
 
 /* Fixed slots cover the UI repertoire; larger tokens name face glyphs. */
 #define RMGUI_FONT_SLOT_LATIN 95u        /* U+0080 -> first Latin slot */
@@ -50,7 +47,7 @@ typedef struct {
  * holds none. */
 typedef struct {
     union {
-        stbtt_fontinfo font;
+        rmgui_ttf_t ttf;
         struct {
             const rmgui_font_provider_t *ops;
             void *user;
@@ -58,7 +55,7 @@ typedef struct {
     } backend;
     int ascent, descent;       /* hhea, font units */
     int16_t tofu_advance;      /* advance of '?', font units */
-    uint8_t is_provider;       /* 0 = stbtt TTF face, 1 = external provider */
+    uint8_t is_provider;       /* 0 = TrueType/OpenType face, 1 = external provider */
     /* Union of the drawn glyphs' boxes, font units; empty when
      * box_x1 < box_x0 (no drawn glyph has an outline). */
     int box_x0, box_y0, box_x1, box_y1;
@@ -97,13 +94,13 @@ static inline const rmgui_font_face_t *rmgui__font_face(const rmgui_font_t *font
 static inline int rmgui__font_has_face(const rmgui_font_face_t *face)
 {
     return face->is_provider ? (face->backend.ext.ops != NULL)
-                             : (face->backend.font.data != NULL);
+                             : (face->backend.ttf.data != NULL);
 }
 
 static inline const unsigned char *rmgui__font_face_id(const rmgui_font_face_t *face)
 {
     if (!face->is_provider)
-        return face->backend.font.data;
+        return face->backend.ttf.data;
     return face->backend.ext.user != NULL
                ? (const unsigned char *)face->backend.ext.user
                : (const unsigned char *)face->backend.ext.ops;
@@ -111,19 +108,20 @@ static inline const unsigned char *rmgui__font_face_id(const rmgui_font_face_t *
 
 static inline uint32_t rmgui__font_glyph_limit(const rmgui_font_face_t *face)
 {
-    return face->is_provider ? 0x10000u
-                             : (uint32_t)face->backend.font.numGlyphs;
+    return face->is_provider ? 0x10000u : face->backend.ttf.glyphs;
 }
 
-/* --- face access (font.c): stb_truetype semantics, glyph indices. --- */
+/* --- face access (font.c): glyph indices of the face reader. --- */
 float rmgui__font_face_scale(const rmgui_font_face_t *face, float pixel_height);
 int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
                           int next_glyph);
 unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
                                 unsigned codepoint);
 int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token);
-/* Box/render functions return 0 without rasterizing when scaled outline
- * coordinates cannot be represented as int; otherwise they return 1. */
+/* Box functions return 0 when scaled outline coordinates cannot be
+ * represented as int; otherwise 1. Render also returns 0 without a
+ * complete bitmap when rasterizer scratch cannot be allocated or the
+ * outline exceeds the reader's per-glyph bounds. */
 int rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
                                float scale, int *x0, int *y0, int *x1,
                                int *y1);

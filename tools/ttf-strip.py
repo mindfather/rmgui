@@ -7,11 +7,12 @@ rmgui's text path (rmgui/core/font.h, font_internal.h rmgui__font_slot) maps
 every codepoint onto its repertoire: U+0020..U+007E, U+0080..U+017F,
 U+2010..U+2015, U+2018..U+201F, U+2022, U+2026 and U+FFFD, everything else
 drawing as U+FFFD (a box when the face has none); it applies no GSUB.
-So the only outlines stb_truetype can rasterize for a face are those of
+So the only outlines rmgui's face reader (rmgui/core/text/ttf.c) can
+rasterize for a face are those of
 
   - glyph 0 (.notdef),
   - every glyph ANY cmap subtable (formats 0, 4, 6, 12, 13; every platform)
-    maps a repertoire value to (a superset of the subtable stb_truetype picks),
+    maps a repertoire value to (a superset of the subtable the reader picks),
   - the components of those glyphs, transitively (composite glyphs).
 
 This tool keeps those glyphs' glyf bytes verbatim and empties every other

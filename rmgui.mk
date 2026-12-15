@@ -8,17 +8,15 @@
 # Provenance: rmgui/ and the test harness were imported from
 # mindfather/automugen client/src/rmgui/ and client/tests/ at commit
 # 514a7e2dcf31e9682df616df52f0597d3db745e8 (MIT, see LICENSE).
-# vendor/stb/stb_truetype.h is stb_truetype v1.26 (MIT or public domain,
-# license at the end of the file) with STBTT_WORK hook calls added
-# (marked "Automugen:" in the file);
-# nothing defines STBTT_WORK, so every call expands to the header's own
-# ((void)0) default and no build depends on them. Its implementation is
-# compiled once, with STBTT_STATIC, in rmgui/core/text/font.c, so no stbtt_
-# symbol leaves librmgui.a. Tests and benchmarks alone use the vendored
-# stb_image v2.30 (MIT or public domain, license in the header), upstream commit
-# 013ac3beddff3dbffafd5177e7972067cd2b5083, upstream file SHA-256
+# Tests and benchmarks alone use vendor/stb: stb_truetype v1.26 (MIT or
+# public domain, license at the end of the file; STBTT_WORK hook calls added,
+# marked "Automugen:", that expand to the header's own ((void)0) default) as
+# the reference the native face reader (rmgui/core/text/ttf.c) must match,
+# and stb_image v2.30 (MIT or public domain, license in the header), upstream
+# commit 013ac3beddff3dbffafd5177e7972067cd2b5083, upstream file SHA-256
 # 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3.
 # Local guards omit PNG/zlib declarations when those decoders are disabled.
+# No library source includes either.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
@@ -102,7 +100,6 @@ RMGUI_CFLAGS += -DRMGUI_OWNED_SOURCE_FAST_PATH=1
 endif
 RMGUI_INCLUDE_DIRS = $(sort $(dir rmgui/rmgui.h $(foreach m,$(RMGUI_MODULES),$(RMGUI_MOD_$(m)_SRCS) $(RMGUI_MOD_$(m)_HEADERS) $(RMGUI_MOD_$(m)_PRIVATE))))
 RMGUI_INCLUDE_FLAGS = $(addprefix -I,$(RMGUI_INCLUDE_DIRS))
-RMGUI_CPPFLAGS = -isystem vendor/stb
 
 # The consumer link contract is `librmgui.a $(RMGUI_LDLIBS)`,
 # after the consumer's own objects.

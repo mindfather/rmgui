@@ -1,9 +1,8 @@
 /*
  * A consumer that ships its own stb_truetype implementation and also uses
- * the library's font service. The archive's copy of stb_truetype must be
- * private: if librmgui.a exported any stbtt_ symbol this program would fail
- * to link with duplicate definitions (or silently bind one copy for both).
- * Both copies must then work side by side on the same font bytes.
+ * the library's font service. librmgui.a defines no stbtt_ symbol, so the
+ * consumer's copy links without duplicate definitions, and both readers
+ * must then work side by side on the same font bytes.
  *
  * It also holds the font service's contract checks: the glyph cache keeps
  * every glyph drawable under size churn, and wrapped measurement agrees

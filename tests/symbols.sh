@@ -1,8 +1,8 @@
 #!/bin/sh
 # symbols.sh — every global a static archive defines lands in its consumer's
 # namespace, so every one carries the library prefix rmgui_ (private
-# cross-unit symbols are rmgui__, which the same prefix covers). The vendored
-# stb_truetype is private (internal linkage), so no stbtt_ symbol may appear.
+# cross-unit symbols are rmgui__, which the same prefix covers); a vendored
+# library's globals (stbtt_, sg_ ...) would fail it.
 #
 # usage: symbols.sh <nm> <librmgui.a>
 set -eu

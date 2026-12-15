@@ -1,25 +1,16 @@
-/* font.c — the installed face: stb_truetype (compiled here, private to the
- * archive), installation and the per-slot shaping table. */
+/* font.c — the installed face: the native face reader (ttf.c),
+ * installation and the per-slot shaping table. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Must precede the first stb include (inside font_internal.h): the whole
- * stb implementation below gets internal linkage, so no stbtt_ symbol
- * leaves this unit or the archive. */
-#define STBTT_STATIC
 #include "font_internal.h"
 #include "font_cache_internal.h"
 
-#define STB_TRUETYPE_IMPLEMENTATION
-#include <stb_truetype.h>
-
 float rmgui__font_face_scale(const rmgui_font_face_t *face, float pixel_height)
 {
-    if (face->is_provider) {
-        int span = face->ascent - face->descent;
-        return span > 0 ? pixel_height / (float)span : 0.0f;
-    }
-    return stbtt_ScaleForPixelHeight(&face->backend.font, pixel_height);
+    int span = face->ascent - face->descent;
+    return span > 0 ? pixel_height / (float)span : 0.0f;
 }
 
 int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
@@ -31,7 +22,8 @@ int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
         return face->backend.ext.ops->kern(face->backend.ext.user,
                                            (uint32_t)glyph, (uint32_t)next_glyph);
     }
-    return stbtt_GetGlyphKernAdvance(&face->backend.font, glyph, next_glyph);
+    return rmgui__ttf_kern(&face->backend.ttf, (uint32_t)glyph,
+                           (uint32_t)next_glyph);
 }
 
 static int scaled_box(int left, int bottom, int right, int top, float scale,
@@ -43,10 +35,10 @@ static int scaled_box(int left, int bottom, int right, int top, float scale,
         if (!((double)bounds[i] >= (double)INT_MIN &&
               (double)bounds[i] <= (double)INT_MAX))
             return 0;
-    *x0 = STBTT_ifloor(bounds[0]);
-    *y0 = STBTT_ifloor(bounds[1]);
-    *x1 = STBTT_iceil(bounds[2]);
-    *y1 = STBTT_iceil(bounds[3]);
+    *x0 = (int)floor(bounds[0]);
+    *y0 = (int)floor(bounds[1]);
+    *x1 = (int)ceil(bounds[2]);
+    *y1 = (int)ceil(bounds[3]);
     return 1;
 }
 
@@ -60,12 +52,12 @@ int rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
         return face->backend.ext.ops->glyph_box(face->backend.ext.user,
                                                 (uint32_t)glyph, px, x0, y0, x1, y1);
     }
-    int left, bottom, right, top;
-    if (!stbtt_GetGlyphBox(&face->backend.font, glyph, &left, &bottom, &right, &top)) {
+    int box[4];
+    if (!rmgui__ttf_box(&face->backend.ttf, (uint32_t)glyph, box)) {
         *x0 = *y0 = *x1 = *y1 = 0;
         return 1;
     }
-    return scaled_box(left, bottom, right, top, scale, x0, y0, x1, y1);
+    return scaled_box(box[0], box[1], box[2], box[3], scale, x0, y0, x1, y1);
 }
 
 int rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
@@ -94,9 +86,8 @@ int rmgui__font_face_render(const rmgui_font_face_t *face,
     int x0, y0, x1, y1;
     if (!rmgui__font_face_glyph_box(face, glyph, scale, &x0, &y0, &x1, &y1))
         return 0;
-    stbtt_MakeGlyphBitmap(&face->backend.font, out, width, height, stride, scale,
-                          scale, glyph);
-    return 1;
+    return rmgui__ttf_render(&face->backend.ttf, (uint32_t)glyph, scale, x0, y0,
+                             out, width, height, stride);
 }
 
 static unsigned slot_codepoint(unsigned slot)
@@ -116,11 +107,9 @@ static unsigned slot_codepoint(unsigned slot)
     return RMGUI_FONT_REPLACEMENT;
 }
 
-static int16_t glyph_advance(const stbtt_fontinfo *font, int glyph)
+static int16_t glyph_advance(const rmgui_ttf_t *font, uint32_t glyph)
 {
-    int advance = 0;
-    stbtt_GetGlyphHMetrics(font, glyph, &advance, NULL);
-    return (int16_t)advance;
+    return (int16_t)rmgui__ttf_advance(font, glyph);
 }
 
 unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
@@ -131,9 +120,8 @@ unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
             return RMGUI_FONT_SLOT_OTHER;
         return RMGUI_FONT_GLYPH_TOKEN + codepoint;
     }
-    int glyph = stbtt_FindGlyphIndex(&face->backend.font, (int)codepoint);
-    return glyph ? RMGUI_FONT_GLYPH_TOKEN + (unsigned)glyph :
-                   RMGUI_FONT_SLOT_OTHER;
+    uint32_t glyph = rmgui__ttf_glyph(&face->backend.ttf, codepoint);
+    return glyph ? RMGUI_FONT_GLYPH_TOKEN + glyph : RMGUI_FONT_SLOT_OTHER;
 }
 
 int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token)
@@ -143,15 +131,15 @@ int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token)
         int adv = face->backend.ext.ops->advance(face->backend.ext.user, cp);
         return adv > 0 ? adv : (int)face->tofu_advance;
     }
-    return glyph_advance(&face->backend.font, (int)(token - RMGUI_FONT_GLYPH_TOKEN));
+    return glyph_advance(&face->backend.ttf, token - RMGUI_FONT_GLYPH_TOKEN);
 }
 
-static void face_include_glyph(rmgui_font_face_t *face, int glyph)
+static void face_include_glyph(rmgui_font_face_t *face, uint32_t glyph)
 {
-    int x0, y0, x1, y1;
-    if (glyph == 0 ||
-        !stbtt_GetGlyphBox(&face->backend.font, glyph, &x0, &y0, &x1, &y1))
+    int box[4];
+    if (glyph == 0 || !rmgui__ttf_box(&face->backend.ttf, glyph, box))
         return;
+    int x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
     if (face->box_x1 < face->box_x0) {
         face->box_x0 = x0, face->box_y0 = y0;
         face->box_x1 = x1, face->box_y1 = y1;
@@ -168,15 +156,14 @@ static void face_include_glyph(rmgui_font_face_t *face, int glyph)
  * union of the drawn glyphs' boxes. */
 static void face_resolve_slots(rmgui_font_face_t *face)
 {
-    const stbtt_fontinfo *font = &face->backend.font;
-    int replacement = stbtt_FindGlyphIndex(font, (int)RMGUI_FONT_REPLACEMENT);
-    face->tofu_advance =
-        glyph_advance(font, stbtt_FindGlyphIndex(font, (int)'?'));
+    const rmgui_ttf_t *font = &face->backend.ttf;
+    uint32_t replacement = rmgui__ttf_glyph(font, RMGUI_FONT_REPLACEMENT);
+    face->tofu_advance = glyph_advance(font, rmgui__ttf_glyph(font, '?'));
     face->box_x0 = face->box_y0 = 0;
     face->box_x1 = face->box_y1 = -1;
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOTS; ++slot) {
-        int glyph = slot == RMGUI_FONT_SLOT_OTHER ? 0 :
-            stbtt_FindGlyphIndex(font, (int)slot_codepoint(slot));
+        uint32_t glyph = slot == RMGUI_FONT_SLOT_OTHER ? 0 :
+            rmgui__ttf_glyph(font, slot_codepoint(slot));
         if (glyph == 0)
             glyph = replacement;
         rmgui_font_slot_t *entry = &face->slots[slot];
@@ -191,51 +178,38 @@ static void face_resolve_slots(rmgui_font_face_t *face)
         {0x1f000u, 0x1faffu}
     };
     for (unsigned r = 0; r < sizeof ranges / sizeof ranges[0]; ++r)
-        for (unsigned cp = ranges[r][0]; cp <= ranges[r][1]; ++cp)
-            face_include_glyph(face, stbtt_FindGlyphIndex(font, (int)cp));
-}
-
-/* 0 only when stbtt_GetGlyphKernAdvance(glyph, any) is 0: the face has
- * neither kerning table, or its GPOS (which stb_truetype then consults
- * alone) covers `glyph` in no pair-adjustment subtable. Walks the GPOS
- * header exactly as stb_truetype's own kerning lookup does. */
-static int glyph_may_kern(const stbtt_fontinfo *font, int glyph)
-{
-    if (!font->gpos)
-        return font->kern != 0;
-    stbtt_uint8 *gpos = font->data + font->gpos;
-    if (ttUSHORT(gpos) != 1 || ttUSHORT(gpos + 2) != 0)
-        return 0;
-    stbtt_uint8 *lookups = gpos + ttUSHORT(gpos + 8);
-    for (int i = 0, count = ttUSHORT(lookups); i < count; ++i) {
-        stbtt_uint8 *lookup = lookups + ttUSHORT(lookups + 2 + 2 * i);
-        if (ttUSHORT(lookup) != 2)
-            continue;
-        for (int s = 0, subtables = ttUSHORT(lookup + 4); s < subtables; ++s) {
-            stbtt_uint8 *table = lookup + ttUSHORT(lookup + 6 + 2 * s);
-            if (stbtt__GetCoverageIndex(table + ttUSHORT(table + 2), glyph) != -1)
-                return 1;
-        }
-    }
-    return 0;
+        for (uint32_t cp = ranges[r][0], glyph;
+             (glyph = rmgui__ttf_next(font, &cp, ranges[r][1])) != 0; ++cp)
+            face_include_glyph(face, glyph);
 }
 
 /* Records which ASCII pairs kern by a nonzero amount, and their amounts in
  * ascii_kern while it has room, so ASCII text queries the face for neither.
- * Slots whose `kerns` is 0 start no kerning pair. */
+ * Slots whose `kerns` is 0 start no kerning pair. A face reads each row of
+ * pairs at once. */
 static void face_rank_kerning(rmgui_font_face_t *face)
 {
     unsigned used = 0;
+    uint16_t glyphs[RMGUI_FONT_SLOT_LATIN];
+    int values[RMGUI_FONT_SLOT_LATIN];
+    rmgui_ttf_rows_t rows;
+    for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next)
+        glyphs[next] = face->slots[next].glyph;
+    if (!face->is_provider)
+        rmgui__ttf_rows_init(&rows, &face->backend.ttf, glyphs, RMGUI_FONT_SLOT_LATIN);
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOT_LATIN; ++slot) {
         uint32_t *row = face->ascii_pairs[slot];
         uint16_t *base = face->ascii_kern_base[slot];
         unsigned start = used, fits = 1;
+        unsigned glyph = face->slots[slot].glyph, kerns = face->slots[slot].kerns;
+        if (kerns && !face->is_provider)
+            rmgui__ttf_row(&rows, glyph, values);
         for (unsigned next = 0; next < RMGUI_FONT_SLOT_LATIN; ++next) {
             if ((next & 31u) == 0)
                 base[next >> 5] = (uint16_t)used;
-            int kern = face->slots[slot].kerns && face->slots[next].glyph != 0
-                ? rmgui__font_face_kern(face, face->slots[slot].glyph, face->slots[next].glyph)
-                : 0;
+            int kern = !kerns || glyphs[next] == 0 ? 0
+                     : face->is_provider ? rmgui__font_face_kern(face, (int)glyph, glyphs[next])
+                     : values[next];
             if (kern == 0)
                 continue;
             row[next >> 5] |= 1u << (next & 31u);
@@ -259,7 +233,7 @@ static void face_mark_kerning(rmgui_font_face_t *face)
     for (unsigned slot = 0; slot < RMGUI_FONT_SLOTS; ++slot) {
         rmgui_font_slot_t *entry = &face->slots[slot];
         entry->kerns = entry->glyph != 0 &&
-                       glyph_may_kern(&face->backend.font, entry->glyph);
+                       rmgui__ttf_may_kern(&face->backend.ttf, entry->glyph);
     }
     face_rank_kerning(face);
 }
@@ -272,15 +246,15 @@ int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
     if (font == NULL || ttf == NULL || length == 0 ||
         length > RMGUI_FONT_FACE_MAX_BYTES)
         return -1;
-    int offset = stbtt_GetFontOffsetForIndex((unsigned char *)ttf, 0);
-    stbtt_fontinfo info;
-    if (offset < 0 || !stbtt_InitFont(&info, (unsigned char *)ttf, offset))
+    rmgui_ttf_t info;
+    if (rmgui__ttf_init(&info, ttf, length) != 0)
         return -1;
     memset(font, 0, sizeof *font);
     rmgui_font_face_t *face = (rmgui_font_face_t *)(void *)font->bytes;
-    face->backend.font = info;
+    face->backend.ttf = info;
     face->is_provider = 0;
-    stbtt_GetFontVMetrics(&face->backend.font, &face->ascent, &face->descent, NULL);
+    face->ascent = info.ascent;
+    face->descent = info.descent;
     face_resolve_slots(face);
     face_mark_kerning(face);
     return 0;
@@ -357,7 +331,7 @@ int rmgui_font_covers(const rmgui_font_t *font, uint32_t cp, int font_px)
         return cp >= 0x20u && cp <= 0xFFFFu &&
                state->face.backend.ext.ops->advance(state->face.backend.ext.user, cp) > 0;
     }
-    return stbtt_FindGlyphIndex(&state->face.backend.font, (int)cp) != 0;
+    return rmgui__ttf_glyph(&state->face.backend.ttf, cp) != 0;
 }
 
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
