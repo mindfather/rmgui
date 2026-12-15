@@ -1,6 +1,8 @@
 /* Skin declaration data shared by style codecs and runtime skin resolution. */
 #include "style_internal.h"
 
+#include <string.h>
+
 const char *const rmgui__skin_target_names[RMGUI_SKIN_TARGET_COUNT] = {
     "button", "dropdown", "slider", "choice", "list-row", "text-field", "tab",
     "window", "context-menu", "progress", "scrollbar", "panel", "backdrop"
@@ -95,5 +97,22 @@ int rmgui__skin_set_valid(const rmgui_skin_set_t *set)
     if (set == NULL || (set->count && set->entries == NULL)) return 0;
     for (i = 0; i < set->count; ++i)
         if (!rmgui__skin_valid(&set->entries[i]) || (i && rmgui__skin_compare(&set->entries[i-1], &set->entries[i]) >= 0)) return 0;
+    return 1;
+}
+int rmgui__skin_sheet_valid(const rmgui_skin_sheet_t *s)
+{
+    return s != NULL && strict_name(s->name) &&
+        s->tier_percent >= 50 && s->tier_percent <= 400 &&
+        s->width >= 1 && s->width <= 4096 && s->height >= 1 && s->height <= 4096;
+}
+int rmgui__skin_sheets_valid(const rmgui_skin_sheet_t *sheets, size_t count)
+{
+    size_t i, j;
+    if (count > RMGUI_SKIN_MAX_SHEETS || (count && sheets == NULL)) return 0;
+    for (i = 0; i < count; ++i) {
+        if (!rmgui__skin_sheet_valid(&sheets[i])) return 0;
+        for (j = 0; j < i; ++j)
+            if (strcmp(sheets[i].name, sheets[j].name) == 0) return 0;
+    }
     return 1;
 }

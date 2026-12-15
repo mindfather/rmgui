@@ -1,5 +1,6 @@
 /* Compile with one provider's artwork.c. No registry, window system or private SDK. */
 #include "skin_source.h"
+#include "skin_pack.h"
 #include "style_kdl.h"
 
 static int save(const char *dir, const char *name, const char *suffix,
@@ -40,14 +41,18 @@ static int load(const char *path, char *data, size_t *size)
 
 static int sheets(const char *dir, const sk_source_t *source)
 {
+    rmgui_skin_sheet_t rows[SK_TIERS];
     for (int i = 0; i < SK_TIERS; ++i) {
         const rmgui_fb_t *sheet = &source->sheets[i];
-        const char *name = sk_artwork.sheets[i];
-        size_t bytes = (size_t)sheet->width * sheet->height * 4u;
-        if (save(dir, name, ".rgba", sheet->pixels, bytes) != 0) return -1;
-        printf("sheet \"%s\" tier=%d width=%d height=%d bytes=%zu\n",
-               name, source->tiers[i], sheet->width, sheet->height, bytes);
+        rows[i] = (rmgui_skin_sheet_t){source->names[i], source->tiers[i],
+                                       sheet->width, sheet->height, sheet->pixels};
+        if (save(dir, rows[i].name, ".rgba", sheet->pixels,
+                 (size_t)sheet->width * sheet->height * 4u) != 0) return -1;
     }
+    /* The manifest rmgui_skin_pack_load reads beside recipes.kdl. */
+    char text[1024];
+    size_t size = rmgui_skin_pack_encode_sheets_kdl(rows, SK_TIERS, text, sizeof text);
+    if (!size || size >= sizeof text || fwrite(text, 1, size, stdout) != size) return -1;
     return fflush(stdout) == 0 ? 0 : -1;
 }
 

@@ -513,4 +513,29 @@ extern const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT];
 int rmgui__skin_valid(const rmgui_skin_t *skin);
 int rmgui__skin_compare(const void *a, const void *b);
 int rmgui__skin_set_valid(const rmgui_skin_set_t *set);
+/* Nonzero for a valid sheet row, or rows with unique names and at most
+ * RMGUI_SKIN_MAX_SHEETS of them. */
+int rmgui__skin_sheet_valid(const rmgui_skin_sheet_t *sheet);
+int rmgui__skin_sheets_valid(const rmgui_skin_sheet_t *sheets, size_t count);
+/* rmgui_style_decode_with_assets_kdl without a palette, whose skin storage
+ * comes from reserve once the preflight has counted it: storage for exactly
+ * count declarations and names bytes of sheet names, or nonzero to refuse. */
+typedef int (*rmgui__style_skin_reserve_t)(void *user, size_t count, size_t names,
+                                           rmgui_style_kdl_skin_storage_t *storage);
+int rmgui__style_decode_assets_reserved(const char *text, size_t length, size_t max_bytes,
+                                        rmgui_style_snapshot_t *out, rmgui_skin_set_t *skins_out,
+                                        rmgui__style_skin_reserve_t reserve, void *user,
+                                        char *error, size_t error_cap);
+/* Bounded sheet manifest: `schema 3` and one `sheet` row per sheet. With
+ * NULL rows and names, only counts rows and name bytes; stored names are
+ * also checked for uniqueness. Refuses rows or names beyond the capacities.
+ * Pixels stay NULL. */
+int rmgui__style_sheets_parse(const char *text, size_t length, size_t max_bytes,
+                              rmgui_skin_sheet_t *rows, size_t capacity,
+                              char *names, size_t names_capacity,
+                              size_t *count, size_t *names_used,
+                              char *error, size_t error_cap);
+/* Canonical manifest with snprintf-shaped output length; 0 if invalid. */
+size_t rmgui__style_sheets_write(const rmgui_skin_sheet_t *sheets, size_t count,
+                                 char *out, size_t capacity);
 #endif

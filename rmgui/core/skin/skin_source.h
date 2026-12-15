@@ -63,6 +63,7 @@ typedef struct rmgui_skin_builtin {
     rmgui_fb_t storage;
     rmgui_fb_t sheets[SK_TIERS];
     int tiers[SK_TIERS];
+    const char *const *names;
 } sk_source_t;
 
 /* A sheet is SK_GLOBAL_SHEET_W wide, twice that above 200 percent, so that
@@ -156,6 +157,7 @@ static inline sk_source_t *sk_generate(const sk_provider_t *art,
     owner->bound = calloc(count, sizeof *owner->bound);
     if (!owner->declarations || !owner->bound) goto fail;
     memcpy(owner->tiers, SK_TIER_PERCENT, sizeof owner->tiers);
+    owner->names = art->sheets;
     if (scale_percent >= SK_NATIVE_MIN_PERCENT && scale_percent <= SK_NATIVE_MAX_PERCENT)
         owner->tiers[scale_percent < 125 ? 0 : scale_percent < 175 ? 1 : 2] = scale_percent;
     if (sk_global_set(&art->geometry, art->name, art->kind, owner->tiers,

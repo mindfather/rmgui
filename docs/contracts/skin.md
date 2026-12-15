@@ -72,6 +72,18 @@ Sheet names have no library length limit; keep their storage alive too.
 
 Named borrowed tight RGBA sheet; neither header nor pixels are modified.
 
+## `RMGUI_SKIN_MAX_SHEETS`
+
+Most rows a sheet manifest or skin pack accepts.
+
+## `rmgui_skin_sheet_t`
+
+One sheet of a skin pack: its declaration name ([a-z][a-z0-9-]*), tier
+percent in 50..400, size in 1..4096 pixels per axis, and tightly packed
+top-down straight RGBA8 rows of width × 4 bytes. pixels is borrowed and
+may be NULL where only the geometry is needed. A manifest row's byte count
+is width × height × 4.
+
 ## `rmgui_skin_bound_t`
 
 Parallel bound entry borrowing declaration and read-only sheet.

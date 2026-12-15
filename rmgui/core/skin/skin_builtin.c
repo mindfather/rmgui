@@ -50,6 +50,17 @@ const rmgui_skin_binding_t *rmgui_skin_builtin_binding(const rmgui_skin_builtin_
     return provider ? &provider->binding : NULL;
 }
 
+size_t rmgui_skin_builtin_sheets(const rmgui_skin_builtin_t *provider,
+    rmgui_skin_sheet_t *out, size_t capacity)
+{
+    size_t i;
+    if (!provider) return 0;
+    for (i = 0; out && i < capacity && i < SK_TIERS; ++i)
+        out[i] = (rmgui_skin_sheet_t){provider->names[i], provider->tiers[i],
+            provider->sheets[i].width, provider->sheets[i].height, provider->sheets[i].pixels};
+    return SK_TIERS;
+}
+
 void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider)
 {
     sk_source_destroy(provider);

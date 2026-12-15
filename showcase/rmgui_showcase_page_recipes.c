@@ -31,11 +31,15 @@ static struct {
     rmgui_gradient_stop_t stops[3];
     rmgui_skin_builtin_t *builtin;
     rmgui_style_colors_t colors;
-    unsigned char pixels[4][960 * 400 * 4], payload[32768], tile[4 * 4 * 4];
-    rmgui_fb_t frames[4];
+    unsigned char pixels[5][960 * 400 * 4], payload[32768], tile[4 * 4 * 4];
+    rmgui_fb_t frames[5];
     rmgui_draw_command_t commands[64];
     rmgui_draw_resource_t resources[8];
-    size_t parity, difference;
+    size_t parity, difference, pack_difference, pack_declarations, pack_sheets;
+    size_t recipes_length, manifest_length;
+    char recipes[RMGUI_STYLE_DEFAULT_MAX_BYTES], manifest[512], pack_error[RMGUI_STYLE_ERROR_CAP];
+    rmgui_skin_sheet_t rows[RMGUI_SKIN_MAX_SHEETS];
+    rmgui_skin_pack_bytes_t sheets[RMGUI_SKIN_MAX_SHEETS];
     char receipt[256];
 } rp;
 
@@ -130,6 +134,36 @@ static int ensure_skin(void)
     return 0;
 }
 
+/* Ship the active built-in as data: its recipes, the sheet manifest and the
+ * sheets' raw bytes through rmgui_skin_pack_load, then paint the same face
+ * from the loaded pack. */
+static int render_pack(rmgui_fb_t *frame, rmgui_rect_t all)
+{
+    rmgui_skin_sheet_t *rows = rp.rows;
+    size_t count = SHOW(rmgui_skin_builtin_sheets)(rp.builtin, rows, SHOW(RMGUI_SKIN_MAX_SHEETS));
+    if (count > RMGUI_SKIN_MAX_SHEETS) return -1;
+    rp.recipes_length = rmgui_style_encode_with_assets_kdl(&g.style, NULL,
+        rmgui_skin_builtin_declarations(rp.builtin), rp.recipes, sizeof rp.recipes);
+    rp.manifest_length = SHOW(rmgui_skin_pack_encode_sheets_kdl)(rows, count, rp.manifest, sizeof rp.manifest);
+    if (!rp.recipes_length || rp.recipes_length >= sizeof rp.recipes ||
+        !rp.manifest_length || rp.manifest_length >= sizeof rp.manifest) return -1;
+    for (size_t i = 0; i < count; ++i)
+        rp.sheets[i] = (rmgui_skin_pack_bytes_t){rows[i].name, rows[i].pixels,
+            (size_t)rows[i].width * (size_t)rows[i].height * 4u};
+    rmgui_skin_pack_t *pack = SHOW(rmgui_skin_pack_load)(rp.recipes, rp.recipes_length,
+        rp.manifest, rp.manifest_length, 0, rp.sheets, count, rp.pack_error, sizeof rp.pack_error);
+    if (!pack) return -1;
+    rmgui_style_resolved_t style;
+    rmgui_target_t cpu = rmgui_target_cpu(frame);
+    int rc = rmgui_style_resolve_with_skins(SHOW(rmgui_skin_pack_style)(pack), SHOW(rmgui_skin_pack_binding)(pack),
+        RMGUI_STYLE_CLASS_BUTTON, 0, SHEET_FONT_PX, g.scale_percent, &style) ||
+        !rmgui_skin_paint_to(&cpu, &style, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE, 0, all, all, 0, 0);
+    rp.pack_declarations = SHOW(rmgui_skin_pack_declarations)(pack)->count;
+    rp.pack_sheets = SHOW(rmgui_skin_pack_sheets)(pack, NULL, 0);
+    SHOW(rmgui_skin_pack_destroy)(pack);
+    return rc ? -1 : 0;
+}
+
 static int render_samples(void)
 {
     if (rp.samples_ready && rp.samples_style_generation == g.style_generation &&
@@ -141,7 +175,7 @@ static int render_samples(void)
     int width = dpx(240), height = dpx(100);
     size_t bytes = (size_t)width * (size_t)height * 4;
     rmgui_rect_t all = {0, 0, width, height};
-    for (int i = 0; i < 4; ++i) { frames[i] = (rmgui_fb_t){width, height, rp.pixels[i]}; memset(rp.pixels[i], 0, bytes); }
+    for (int i = 0; i < 5; ++i) { frames[i] = (rmgui_fb_t){width, height, rp.pixels[i]}; memset(rp.pixels[i], 0, bytes); }
     rmgui_target_t cpu = rmgui_target_cpu(&frames[0]);
     rmgui_draw_stream_t stream = {.commands = rp.commands, .command_capacity = 64,
         .resources = rp.resources, .resource_capacity = 8, .payload = rp.payload, .payload_capacity = sizeof rp.payload};
@@ -162,6 +196,8 @@ static int render_samples(void)
     cpu = rmgui_target_cpu(&frames[3]);
     if (rmgui_recipe_paint_to(&cpu, &recipe, &builtin, NULL, all, all, NULL, NULL)) return -1;
     rp.difference = difference(rp.pixels[2], rp.pixels[3], bytes);
+    if (render_pack(&frames[4], all)) return -1;
+    rp.pack_difference = difference(rp.pixels[2], rp.pixels[4], bytes);
     rp.samples_style_generation = g.style_generation;
     rp.samples_ready = 1;
     return 0;
@@ -186,7 +222,7 @@ static int build_recipes(int parent)
     node.preferred_h = dpx(350);
     if (exhibit_node(&node, parent, CANVAS, &rp.canvas)) return -1;
     node_init(&node, node_id(TAG_EXHIBIT, STATUS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    node.preferred_h = dpx(54);
+    node.preferred_h = dpx(78);
     return exhibit_node(&node, parent, STATUS, &rp.status);
 }
 
@@ -274,6 +310,13 @@ static void recipes_paint(rmgui_target_t *target, int prepare, size_t index,
         }
         line(target, prepare, (rmgui_rect_t){sample.x, sample.y + dpx(140), dpx(180), dpx(48)}, node->clip,
             named(RECIPE_OP_NAMES, 12, rp.operation) + sizeof "RMGUI_RECIPE_" - 1);
+        rmgui_rect_t pack = {sample.x, r.y + dpx(220), dpx(240), dpx(24)};
+        line(target, prepare, pack, node->clip, "Builtin skin as a data pack");
+        if (!prepare) {
+            rmgui_rect_t dst = show_local_rect(target, (rmgui_rect_t){pack.x, pack.y + dpx(25), pack.w, dpx(100)});
+            rmgui_fb_blit_masked_to(target, &frames[4], (rmgui_rect_t){0, 0, frames[4].width, frames[4].height},
+                dst, show_scope_clip(target, node->clip), dst, 0, (rmgui_color_t){255, 255, 255, 255});
+        }
     } else if (cell == STATUS) {
         char text[240];
         (void)snprintf(text, sizeof text, "CPU / RECORD: %zu differing pixels. Builtin / recipe: %zu differing pixels (%s).",
@@ -283,14 +326,18 @@ static void recipes_paint(rmgui_target_t *target, int prepare, size_t index,
         (void)snprintf(text, sizeof text, "quest-card: colour %d; radius %d; shadow %s; gradient %d; border %d; state %d.",
             rp.colour, rp.radius, rp.shadow ? "on" : "off", rp.gradient, rp.border, rp.state);
         line(target, prepare, r, node->clip, text);
+        r.y += dpx(24);
+        (void)snprintf(text, sizeof text, "Skin pack: %zu KDL + %zu manifest bytes, %zu sheets, %zu declarations; builtin / pack: %zu differing pixels.",
+            rp.recipes_length, rp.manifest_length, rp.pack_sheets, rp.pack_declarations, rp.pack_difference);
+        line(target, prepare, r, node->clip, text);
     }
 }
 
 static int recipes_hotspots(void)
 {
     for (int i = 0; i < CONTROL_COUNT; ++i) if (push_hotspot(hotspots[i], labels[i], g.page, node_rect(rp.nodes[i]))) return -1;
-    (void)snprintf(rp.receipt, sizeof rp.receipt, "parity=%zu diff=%zu colour=%d radius=%d shadow=%d gradient=%d border=%d state=%d skin=%d operation=%d rc=%d",
-        rp.parity, rp.difference, rp.colour, rp.radius, rp.shadow, rp.gradient, rp.border, rp.state, rp.skin, rp.operation, rp.rc);
+    (void)snprintf(rp.receipt, sizeof rp.receipt, "parity=%zu diff=%zu colour=%d radius=%d shadow=%d gradient=%d border=%d state=%d skin=%d operation=%d rc=%d pack=%zu",
+        rp.parity, rp.difference, rp.colour, rp.radius, rp.shadow, rp.gradient, rp.border, rp.state, rp.skin, rp.operation, rp.rc, rp.pack_difference);
     return push_hotspot("recipes-state", rp.receipt, g.page, node_rect(rp.status));
 }
 static void recipes_leave(void)

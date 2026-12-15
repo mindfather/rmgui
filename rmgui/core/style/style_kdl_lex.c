@@ -11,6 +11,8 @@ static int32_t point(const char *p, const char *end, size_t *width)
     size_t n, i;
     *width = 0;
     if (p == end) return KDL_END;
+    /* Printable ASCII passes every check below unchanged. */
+    if (s[0] >= 0x20u && s[0] < 0x7fu) { *width = 1; return (int32_t)s[0]; }
     if (s[0] < 0x80u) { cp = s[0]; n = 1; minimum = 0; }
     else if (s[0] >= 0xc2u && s[0] <= 0xdfu) { cp = s[0] & 0x1fu; n = 2; minimum = 0x80u; }
     else if (s[0] >= 0xe0u && s[0] <= 0xefu) { cp = s[0] & 0x0fu; n = 3; minimum = 0x800u; }
@@ -369,10 +371,17 @@ static int quoted(kdl_input_t *in, size_t hashes, kdl_text_t *text)
     return rmgui__kdl_error(in, "unterminated KDL string");
 }
 
+#define ASCII_BIT(c) ((uint64_t)1 << ((c) & 63))
+/* ASCII that ends a bare identifier: KDL syntax characters. */
+static const uint64_t syntax_low = ASCII_BIT('"') | ASCII_BIT('#') | ASCII_BIT('(') |
+    ASCII_BIT(')') | ASCII_BIT('/') | ASCII_BIT(';') | ASCII_BIT('=');
+static const uint64_t syntax_high = ASCII_BIT('[') | ASCII_BIT('\\') | ASCII_BIT(']') |
+    ASCII_BIT('{') | ASCII_BIT('}');
+
 static int identifier(int32_t cp)
 {
-    return cp >= 0 && cp != '\n' && !horizontal(cp) &&
-           (cp > 127 || strchr("\\/(){};[]\"#=", (int)cp) == NULL);
+    if (cp > 127) return !horizontal(cp);
+    return cp > ' ' && cp < 127 && ((cp < 64 ? syntax_low : syntax_high) & ASCII_BIT(cp)) == 0;
 }
 
 static int word(const kdl_text_t *span, const char *s)

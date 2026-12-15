@@ -99,7 +99,8 @@ would change the established images. Their part/state mapping, tint and
 stretch/tile structure are recipe data; their source-art generators are
 retained for byte identity. The Recipes showcase edits a registered quest
 card, compares CPU and RECORD pixels, and reproduces each builtin skin from
-its exposed recipe with a differing-pixel readout.
+its exposed recipe and from an exported skin pack, each with a
+differing-pixel readout.
 
 ### Editing a built-in skin
 
@@ -154,3 +155,15 @@ sets scheme metadata to DEFAULT and leaves the snapshot unchanged on refusal.
 Use `rmgui_style_palette_syntax` for the edited copy's syntax, including plain
 text. The Authored examples showcase cycles schemes and edits a copied accent
 and background without changing the surrounding sheet or built-in data.
+
+### Shipping a skin as data
+
+`<rmgui/skin_pack.h>` moves a skin between programs as data: the recipes
+document, a sheet manifest and one raw RGBA8 byte string per sheet. Export a
+built-in owner created at the target scale with
+`rmgui_style_encode_with_assets_kdl` (its snapshot and declarations),
+`rmgui_skin_builtin_sheets` and `rmgui_skin_pack_encode_sheets_kdl`; the
+baker prints the same manifest. Authenticate the files, then
+`rmgui_skin_pack_load` verifies the documents, sheet sizes, tiers and source
+bounds in one allocation and returns a style and binding that paint exactly
+like the built-in, on native and wasm alike. No artwork code runs.

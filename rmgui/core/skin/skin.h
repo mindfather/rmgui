@@ -62,6 +62,12 @@ typedef struct {
     const char *name;
     const rmgui_fb_t *sheet;
 } rmgui_skin_image_t;
+#define RMGUI_SKIN_MAX_SHEETS 64
+typedef struct {
+    const char *name;
+    int tier_percent, width, height;
+    const uint8_t *pixels;
+} rmgui_skin_sheet_t;
 typedef struct {
     const rmgui_skin_t *declaration;
     const rmgui_fb_t *sheet;

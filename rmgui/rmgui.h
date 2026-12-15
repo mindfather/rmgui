@@ -79,6 +79,9 @@
 #if __has_include("skin_builtin.h")
 #include "skin_builtin.h"
 #endif
+#if __has_include("skin_pack.h")
+#include "skin_pack.h"
+#endif
 #if __has_include("scroll.h")
 #include "scroll.h"
 #endif

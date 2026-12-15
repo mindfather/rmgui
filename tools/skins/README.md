@@ -30,10 +30,11 @@ mkdir custom
 ./bake "$id/dark.kdl" 137 custom >custom/sheets.kdl
 ```
 
-Use a fresh directory and publish only on success. Each `sheet` row on stdout
-names a `<name>.rgba` file: top-down straight RGBA8, width × 4 bytes per row,
-no header. Pair those sheets with the emitted `recipes.kdl`, a schema-3 style
-with skin declarations. Output files are derived assets, not source artwork.
+Use a fresh directory and publish only on success. Stdout is the sheet
+manifest: `schema 3` and one `sheet` row per `<name>.rgba` file, top-down
+straight RGBA8, width × 4 bytes per row, no header. Pair those sheets with the
+emitted `recipes.kdl`, a schema-3 style with skin declarations. Output files
+are derived assets, not source artwork.
 
 * `light.kdl` uses RMGui Aqua for Lion and Aero for Experience and Remix.
   `dark.kdl` uses RMGui Default. These are full scalar snapshots, not two
@@ -63,6 +64,15 @@ with skin declarations. Output files are derived assets, not source artwork.
   well. Renaming a sheet does not change its layout.
 
 ## In-memory use
+
+Load a baked pack in one bounded call: `rmgui_skin_pack_load` takes the
+`recipes.kdl` and manifest bytes plus one named RGBA8 byte string per sheet,
+verifies the documents, sizes, tiers and source bounds, and returns an owner
+whose style and binding paint like the generator. Authenticate the files
+first; the loader checks structure, not provenance. The library exports the
+same pack from a built-in without the C artwork through
+`rmgui_style_encode_with_assets_kdl`, `rmgui_skin_builtin_sheets` and
+`rmgui_skin_pack_encode_sheets_kdl`.
 
 Decode style bytes with `rmgui_style_decode_kdl`; inspect editable fields and
 bounds with `rmgui_style_schema_field` and `rmgui_style_value_get`. Decode

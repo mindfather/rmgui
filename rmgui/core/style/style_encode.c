@@ -430,6 +430,25 @@ size_t rmgui__style_palette_write(const rmgui_style_palette_t *palette, char *ou
     return sink.length;
 }
 
+size_t rmgui__style_sheets_write(const rmgui_skin_sheet_t *sheets, size_t count,
+                                 char *out, size_t capacity)
+{
+    sink_t sink = {out, capacity, 0};
+    size_t i;
+    if (out != NULL && capacity != 0) out[0] = '\0';
+    if (!rmgui__skin_sheets_valid(sheets, count)) return 0;
+    sink_printf(&sink, "schema 3\n");
+    for (i = 0; i < count; ++i)
+        sink_printf(&sink, "sheet \"%s\" tier=%d width=%d height=%d bytes=%d\n",
+                    sheets[i].name, sheets[i].tier_percent, sheets[i].width,
+                    sheets[i].height, sheets[i].width * sheets[i].height * 4);
+    if (sink.length > RMGUI_STYLE_DEFAULT_MAX_BYTES) {
+        if (out != NULL && capacity != 0) out[0] = '\0';
+        return 0;
+    }
+    return sink.length;
+}
+
 /* Compare effective row values and reference identity, never stale literals
  * beneath live references. A scheme is snapshot state, not inferred RGBA. */
 static long first_difference(const rmgui_style_snapshot_t *a,

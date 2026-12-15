@@ -46,7 +46,7 @@ for id in remix experience lion; do
             exit 1
         fi
         test ! -e baked/recipes.kdl
-        ./bake "skins/$id/dark.kdl" "$scale" baked
+        ./bake "skins/$id/dark.kdl" "$scale" baked > sheets.kdl
         set -- baked/*
         [ "$#" -eq 4 ] || {
             echo "package-skins: $id: expected recipes.kdl and three RGBA sheets" >&2

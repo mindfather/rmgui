@@ -17,6 +17,8 @@ const rmgui_skin_set_t *rmgui_skin_builtin_declarations(
     const rmgui_skin_builtin_t *provider);
 const rmgui_skin_binding_t *rmgui_skin_builtin_binding(
     const rmgui_skin_builtin_t *provider);
+size_t rmgui_skin_builtin_sheets(const rmgui_skin_builtin_t *provider,
+    rmgui_skin_sheet_t *out, size_t capacity);
 void rmgui_skin_builtin_destroy(rmgui_skin_builtin_t *provider);
 
 #endif

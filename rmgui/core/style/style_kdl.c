@@ -32,6 +32,10 @@ typedef struct {
     size_t names_capacity, names_count;
     int accept_skins;
     rmgui_style_ext_t *extensions;
+    int sheets_document, row_bytes;
+    rmgui_skin_sheet_t row, *rows;
+    size_t rows_capacity, rows_count, row_name_length;
+    kdl_text_t row_name;
 } reader_t;
 static int same(const char *a, const char *b) { return strcmp(a,b) == 0; }
 static int named(const char *name, const char *const *names, size_t count)
@@ -377,6 +381,67 @@ static int extension_end(reader_t *r, frame_t *f)
     return 0;
 }
 
+/* Manifest rows: sheet "name" tier=... width=... height=... bytes=... */
+static int sheet_argument(reader_t *r, frame_t *f, const kdl_atom_t *value)
+{
+    kdl_text_iter_t it;
+    int32_t c;
+    size_t n = 0;
+    if (f->argc || value->kind != KDL_STRING)
+        return rmgui__style_fail(r->decode, "sheet requires one name");
+    it = rmgui__kdl_text_iter(&value->text);
+    while ((c = rmgui__kdl_text_next(&it)) >= 0) {
+        if (!((c >= 'a' && c <= 'z') || (n && ((c >= '0' && c <= '9') || c == '-'))))
+            return rmgui__style_fail(r->decode, "invalid sheet identifier");
+        ++n;
+    }
+    if (!n || c != KDL_END) return rmgui__style_fail(r->decode, "invalid sheet identifier");
+    f->argc = 1;
+    r->row_name = value->text;
+    r->row_name_length = n;
+    return 0;
+}
+static int sheet_property(reader_t *r, frame_t *f, const char *name, const kdl_atom_t *value)
+{
+    static const char *const names[] = {"tier", "width", "height", "bytes"};
+    int index = named(name, names, 4);
+    if (r->depth != 1 || !same(f->name, "sheet") || index < 0)
+        return rmgui__style_fail(r->decode, "property not permitted here");
+    if (once(r, &f->seen, 1u << index) != 0) return -1;
+    if (value->kind != KDL_INTEGER)
+        return rmgui__style_fail(r->decode, "sheet %s requires an integer", name);
+    if (index == 0) r->row.tier_percent = value->integer;
+    else if (index == 1) r->row.width = value->integer;
+    else if (index == 2) r->row.height = value->integer;
+    else r->row_bytes = value->integer;
+    return 0;
+}
+/* Without row storage a row is only counted; names are compared when stored. */
+static int sheet_end(reader_t *r, frame_t *f)
+{
+    rmgui_skin_sheet_t *row = &r->row;
+    size_t n = r->row_name_length, i;
+    if (!same(f->name, "sheet")) return rmgui__style_fail(r->decode, "unknown manifest node %s", f->name);
+    if (f->argc != 1 || f->seen != 15u) return rmgui__style_fail(r->decode, "incomplete sheet row");
+    if (row->tier_percent < 50 || row->tier_percent > 400 || row->width < 1 || row->width > 4096 ||
+        row->height < 1 || row->height > 4096 || row->width * row->height * 4 != r->row_bytes)
+        return rmgui__style_fail(r->decode, "invalid sheet tier, size or byte count");
+    if (r->rows_count == RMGUI_SKIN_MAX_SHEETS) return rmgui__style_fail(r->decode, "too many sheets");
+    if (r->rows != NULL) {
+        char *name = r->names + r->names_count;
+        if (r->rows_count >= r->rows_capacity || n >= r->names_capacity - r->names_count ||
+            rmgui__kdl_text_copy(&r->row_name, name, n + 1) != 0)
+            return rmgui__style_fail(r->decode, "sheet capacity exhausted");
+        for (i = 0; i < r->rows_count; ++i)
+            if (same(r->rows[i].name, name)) return rmgui__style_fail(r->decode, "duplicate sheet %s", name);
+        row->name = name;
+        r->rows[r->rows_count] = *row;
+    }
+    ++r->rows_count;
+    r->names_count += n + 1;
+    return 0;
+}
+
 static int root_end(reader_t *r, frame_t *f)
 {
     style_decode_t *d=r->decode;
@@ -386,6 +451,7 @@ static int root_end(reader_t *r, frame_t *f)
            (f->args[0].integer!=2 && f->args[0].integer!=3)) return rmgui__style_fail(d,"invalid or unknown schema version");
         d->schema_seen=1; d->schema_version=(uint8_t)f->args[0].integer; return 0;
     }
+    if(r->sheets_document) return sheet_end(r,f);
     if(same(f->name,"scheme")) {
         rmgui_style_scheme_t scheme;
         if(r->palette_document || d->scheme_seen || f->argc!=1 || f->props || f->children || f->args[0].kind!=STYLE_VALUE_NAME ||
@@ -412,7 +478,11 @@ static int end_node(reader_t *r)
 {
     frame_t *f=&r->frames[r->depth-1];
     if(r->depth==1) return root_end(r,f);
-    if(r->preflight) return 0;
+    if(r->preflight) {
+        if(r->depth==2 && !r->palette_document && same(r->frames[0].name,"skins")) ++r->count;
+        return 0;
+    }
+    if(r->sheets_document) return rmgui__style_fail(r->decode,"sheet rows take no children");
     if(r->palette_document) return palette_end(r,f);
     if(same(r->frames[0].name,"class")) return extension_end(r,f);
     if(same(r->frames[0].name,"skins")) return skin_end(r,f);
@@ -427,6 +497,7 @@ static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_at
     if (rmgui__kdl_text_copy(key,name,sizeof name)!=0)
         return rmgui__style_fail(r->decode,"invalid KDL property");
     f->props = 1;
+    if (r->sheets_document) return sheet_property(r, f, name, value);
     /* A sheet is validated and then written directly to caller work storage. */
     if (is_skin && same(name,"sheet")) {
         kdl_text_iter_t it;
@@ -441,7 +512,10 @@ static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_at
             ++n;
         }
         if (!n || c != KDL_END) return rmgui__style_fail(r->decode,"invalid sheet identifier");
-        if (r->preflight) return 0;
+        if (r->preflight) {
+            r->names_count += n+1;
+            return 0;
+        }
         if (!r->names || n>=capacity ||
             rmgui__kdl_text_copy(&value->text, r->names+r->names_count, n+1)!=0)
             return rmgui__style_fail(r->decode,"skin name capacity exhausted");
@@ -507,6 +581,8 @@ static int entry(reader_t *r, frame_t *f, int *space)
     }
     if (f == NULL) return 0;
     if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
+    if (r->sheets_document && r->depth == 1 && same(f->name, "sheet"))
+        return sheet_argument(r, f, &first);
     if (f->argc == STYLE_MAX_ARGUMENTS)
         return rmgui__style_fail(r->decode, "KDL argument limit");
     return scalar(r, &first, &f->args[f->argc++]);
@@ -540,7 +616,12 @@ static int node(reader_t *r, unsigned level, int kept)
         if (node_name(r,f,&name.text)!=0) return rmgui__style_fail(r->decode,"invalid KDL name");
         if (r->depth) r->frames[r->depth-1].children = 1;
         ++r->depth;
-        if (!r->preflight && !r->palette_document && same(r->frames[0].name,"skins")) {
+        if (r->sheets_document && r->depth == 1) {
+            memset(&r->row, 0, sizeof r->row);
+            r->row_bytes = 0;
+        }
+        if (!r->preflight && !r->palette_document && !r->sheets_document &&
+            same(r->frames[0].name,"skins")) {
             if (r->decode->schema_version!=3) return rmgui__style_fail(r->decode,"schema 2 forbids skins");
             if (!r->accept_skins) return rmgui__style_fail(r->decode,"skins require rmgui_style_decode_with_assets_kdl");
             if (r->depth==2) memset(&r->skin,0,sizeof r->skin);
@@ -686,9 +767,11 @@ static int decode_style(const char *text, size_t length, size_t max_bytes,
                     const rmgui_style_kdl_skin_storage_t *skin_work,
                     rmgui_skin_set_t *skins_out,
                     rmgui_style_ext_t *ext, rmgui_style_ext_t *ext_work,
+                    rmgui__style_skin_reserve_t reserve, void *user,
                     char *error, size_t error_cap)
 {
     const rmgui_style_kdl_skin_storage_t empty = {0};
+    rmgui_style_kdl_skin_storage_t reserved;
     style_decode_t d;
     reader_t r;
     uint8_t version, scheme;
@@ -702,6 +785,12 @@ static int decode_style(const char *text, size_t length, size_t max_bytes,
     }
     if (preflight(&r, &d, text, length, max_bytes, 0, error, error_cap) != 0)
         return -1;
+    /* The preflight counted every declaration and sheet-name byte. */
+    if (reserve != NULL) {
+        if (reserve(user, r.count, r.names_count, &reserved) != 0)
+            return rmgui__style_fail(&d, "skin storage refused");
+        skin_storage = skin_work = &reserved;
+    }
     version = d.schema_version;
     scheme = d.scheme;
     if (ext && rmgui_style_ext_copy(ext_work, ext) != 0)
@@ -753,7 +842,8 @@ int rmgui_style_decode_with_assets_and_ext_kdl(
         return -1;
     }
     return decode_style(text, length, max_bytes, palette, out, refs_out,
-                        skin_storage, skin_work, skins_out, ext, ext_work, error, error_cap);
+                        skin_storage, skin_work, skins_out, ext, ext_work, NULL, NULL,
+                        error, error_cap);
 }
 
 int rmgui_style_decode_with_assets_kdl(const char *text, size_t length, size_t max_bytes,
@@ -766,7 +856,7 @@ int rmgui_style_decode_with_assets_kdl(const char *text, size_t length, size_t m
         skin_scratch, skin_capacity, skin_names, skin_names_capacity
     };
     return decode_style(text, length, max_bytes, palette, out, refs_out,
-                        &storage, &storage, skins_out, NULL, NULL, error, error_cap);
+                        &storage, &storage, skins_out, NULL, NULL, NULL, NULL, error, error_cap);
 }
 int rmgui_style_decode_kdl(const char *text, size_t length, size_t max_bytes,
                             rmgui_style_snapshot_t *out, char *error, size_t error_cap)
@@ -783,7 +873,7 @@ int rmgui_style_decode_with_ext_kdl(const char *text, size_t length,
         return -1;
     }
     return decode_style(text, length, max_bytes, NULL, out, NULL,
-                        NULL, NULL, NULL, ext, scratch, error, error_cap);
+                        NULL, NULL, NULL, ext, scratch, NULL, NULL, error, error_cap);
 }
 
 int rmgui__style_palette_parse(const char *text,size_t length,size_t max_bytes,
@@ -798,4 +888,41 @@ int rmgui__style_palette_parse(const char *text,size_t length,size_t max_bytes,
     if(parse(&r)!=0) return -1;
     if(r.roots!=1 || r.slots!=0xffffu) return rmgui__style_fail(&d,"palette requires all sixteen Base16 slots");
     *out=r.palette; return 0;
+}
+
+int rmgui__style_decode_assets_reserved(const char *text, size_t length, size_t max_bytes,
+                                        rmgui_style_snapshot_t *out, rmgui_skin_set_t *skins_out,
+                                        rmgui__style_skin_reserve_t reserve, void *user,
+                                        char *error, size_t error_cap)
+{
+    return decode_style(text, length, max_bytes, NULL, out, NULL, NULL, NULL, skins_out,
+                        NULL, NULL, reserve, user, error, error_cap);
+}
+
+int rmgui__style_sheets_parse(const char *text, size_t length, size_t max_bytes,
+                              rmgui_skin_sheet_t *rows, size_t capacity,
+                              char *names, size_t names_capacity,
+                              size_t *count, size_t *names_used,
+                              char *error, size_t error_cap)
+{
+    style_decode_t d;
+    reader_t r;
+    rmgui__style_decode_begin(&d, RMGUI_STYLE_SCHEME_DEFAULT, error, error_cap);
+    if (max_bytes == 0) max_bytes = RMGUI_STYLE_DEFAULT_MAX_BYTES;
+    if (text == NULL || length > max_bytes || length > (size_t)PTRDIFF_MAX)
+        return rmgui__style_fail(&d, "missing or oversized KDL text");
+    if ((rows == NULL) != (names == NULL))
+        return rmgui__style_fail(&d, "invalid sheet storage");
+    reader_begin(&r, &d, text, length);
+    r.sheets_document = 1;
+    r.rows = rows;
+    r.rows_capacity = rows ? capacity : 0;
+    r.names = names;
+    r.names_capacity = names ? names_capacity : 0;
+    if (parse(&r) != 0) return -1;
+    if (!d.schema_seen || d.schema_version != 3)
+        return rmgui__style_fail(&d, "missing or mismatched schema");
+    *count = r.rows_count;
+    *names_used = r.names_count;
+    return 0;
 }

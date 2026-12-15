@@ -25,18 +25,23 @@ static FILE *open_file(const char *path)
     return file;
 }
 
-static char *read_kdl(const char *path, size_t *size)
+static char *read_file(const char *path, size_t *size, long limit)
 {
     FILE *file = open_file(path);
     CHECK(fseek(file, 0, SEEK_END) == 0);
     long length = ftell(file);
-    CHECK(length > 0 && length <= (long)RMGUI_STYLE_DEFAULT_MAX_BYTES);
+    CHECK(length > 0 && length <= limit);
     CHECK(fseek(file, 0, SEEK_SET) == 0);
     *size = (size_t)length;
     char *text = malloc(*size);
     CHECK(text != NULL && fread(text, 1, *size, file) == *size);
     CHECK(fclose(file) == 0);
     return text;
+}
+
+static char *read_kdl(const char *path, size_t *size)
+{
+    return read_file(path, size, (long)RMGUI_STYLE_DEFAULT_MAX_BYTES);
 }
 
 static int same_color(rmgui_color_t a, rmgui_color_t b)
@@ -460,6 +465,32 @@ static void check_bake(const rmgui_style_snapshot_t *style, int scale)
         CHECK(fclose(file) == 0);
     }
     free_recipes(&baked);
+
+    /* The same files as data: recipes, the manifest bake printed, raw sheets. */
+    stage = "standalone bake loaded as a skin pack";
+    rmgui_skin_sheet_t rows[3];
+    rmgui_skin_pack_bytes_t bytes[3];
+    size_t recipes_size, manifest_size;
+    char *recipes = read_kdl("baked/recipes.kdl", &recipes_size);
+    char *manifest = read_kdl("sheets.kdl", &manifest_size);
+    CHECK(rmgui_skin_builtin_sheets(reference, rows, COUNT(rows)) == COUNT(rows));
+    for (size_t i = 0; i < COUNT(rows); ++i) {
+        char path[80];
+        size_t size;
+        (void)snprintf(path, sizeof path, "baked/%s.rgba", rows[i].name);
+        bytes[i] = (rmgui_skin_pack_bytes_t){rows[i].name, read_file(path, &size, LONG_MAX), size};
+    }
+    rmgui_skin_pack_t *pack = rmgui_skin_pack_load(recipes, recipes_size, manifest, manifest_size,
+        0, bytes, COUNT(bytes), error, sizeof error);
+    if (!pack) fail(error, __LINE__);
+    compare_styles(rmgui_skin_pack_style(pack), style);
+    compare_bindings(rmgui_skin_pack_binding(pack), binding, SIZE_MAX, NULL);
+    for (size_t i = 0; i < COUNT(samples); ++i)
+        compare_paints(style, rmgui_skin_pack_binding(pack), binding, samples[i], scale);
+    rmgui_skin_pack_destroy(pack);
+    for (size_t i = 0; i < COUNT(bytes); ++i) free((void *)bytes[i].bytes);
+    free(manifest);
+    free(recipes);
     rmgui_skin_builtin_destroy(reference);
 }
 
@@ -504,6 +535,6 @@ int main(int argc, char **argv)
     rmgui_fb_free(&expected);
     rmgui_fb_free(&actual);
     printf("package-skins: %s: light 100, dark 50/125/175/400, accent %d, panel 100, "
-           "%zu states, KDL edits and CLI sheet parity PASS\n", provider, fractional, COUNT(samples));
+           "%zu states, KDL edits, CLI sheet and skin pack load parity PASS\n", provider, fractional, COUNT(samples));
     return 0;
 }

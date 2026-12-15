@@ -54,6 +54,17 @@ Enumerate entries' declaration-&gt;sheet names and sheet framebuffer pointers
 to discover every sheet; entries need not share a framebuffer.
 This getter performs no generation, allocation, or copying.
 
+## `rmgui_skin_builtin_sheets`
+
+* Export the owner's sheets as rows in strictly increasing tier order:
+write min(count, capacity) rows to out (NULL writes none) and return the
+count, 3 for an owner, 0 for NULL. Names equal the declarations' sheet
+names, so rows, the declarations encoded by
+rmgui_style_encode_with_assets_kdl and each row's width × height × 4 bytes
+form a pack for rmgui_skin_pack_load that paints exactly like the owner.
+Names and pixels are borrowed until destruction. No generation, allocation
+or copying.
+
 ## `rmgui_skin_builtin_destroy`
 
 * Release an owner; NULL is harmless. Before destruction retire all resolved

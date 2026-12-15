@@ -69,6 +69,8 @@ For integration order, go back to the [first frame guide](../index.md).
   [style_json.h](style_json.md), [style_palette.h](style_palette.md).
 - Paint a face with a recipe, skin or built-in art: [paint.h](paint.md),
   [recipe.h](recipe.md), [skin.h](skin.md), [skin_builtin.h](skin_builtin.md).
+- Export built-in art as data and load verified skin packs:
+  [skin_pack.h](skin_pack.md).
 
 ## Draw pixels, paths and images
 
