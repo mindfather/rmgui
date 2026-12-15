@@ -11,13 +11,26 @@
 #include <emmintrin.h>
 #endif
 
-typedef struct {
-    uint8_t symbol, length, ac_length;
-    int8_t amplitude;
-} jpeg_prefix_t;
+/* AVX2 paths are chosen at run time; every other build keeps SSE2. */
+#if defined(__x86_64__) && defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+#define JPEG_AVX2 1
+#include <immintrin.h>
+#define JPEG_TARGET_AVX2 __attribute__((target("avx2")))
+#endif
+
+/* Lookahead entries for the next JPEG_FAST_BITS bits of a scan:
+ *   bits 0-5   bits a one-lookup decode consumes, else 0: a DC difference,
+ *              an AC coefficient (code and amplitude), ZRL or end of block
+ *   bit 6      AC end of block
+ *   bits 8-15  symbol (run << 4 | size for AC)
+ *   bits 16-19 code length, zero when the code is longer
+ *   bits 20-31 the signed value of a one-lookup decode
+ * The consumed length sits in the low bits so a shift can use it as is. */
+#define JPEG_FAST_BITS 11
+#define JPEG_END 64
 
 typedef struct {
-    jpeg_prefix_t fast[256];
+    uint32_t *fast; /* 1 << JPEG_FAST_BITS lookahead entries */
     unsigned limit[17], first[17], index[17];
     const uint8_t *values;
 } jpeg_huffman_t;
@@ -41,6 +54,7 @@ typedef struct {
 typedef struct {
     jpeg_reader_t in;
     jpeg_huffman_t dc[4], ac[4];
+    uint32_t *fast; /* lookahead storage for all eight tables, from the first DHT */
     uint16_t quant[4][64];
     jpeg_component_t plane[4];
     unsigned count, hmax, vmax, interval;
@@ -180,6 +194,18 @@ static inline int extend(int value, unsigned bits)
     return value < (1 << (bits - 1)) ? value + 1 - (1 << bits) : value;
 }
 
+static void fill(uint32_t *entry, unsigned count, uint32_t value)
+{
+    unsigned i = 0;
+#if defined(__SSE2__)
+    __m128i v = _mm_set1_epi32((int)value);
+    for (; i + 4 <= count; i += 4)
+        _mm_storeu_si128((__m128i *)(entry + i), v);
+#endif
+    for (; i < count; ++i)
+        entry[i] = value;
+}
+
 static int huffman_tables(jpeg_t *j, const uint8_t *p, size_t n)
 {
     while (n) {
@@ -187,9 +213,14 @@ static int huffman_tables(jpeg_t *j, const uint8_t *p, size_t n)
         if (n < 17 || type > 1 || id >= 4)
             return 0;
         jpeg_huffman_t *t = type ? &j->ac[id] : &j->dc[id];
+        if (!j->fast) {
+            j->fast = malloc(sizeof *j->fast << (JPEG_FAST_BITS + 3));
+            if (!j->fast)
+                return 0;
+        }
+        t->fast = j->fast + ((type * 4 + id) << JPEG_FAST_BITS);
         t->values = p + 17;
-        memset(t->fast, 0, sizeof t->fast);
-        unsigned code = 0, count = 0;
+        unsigned code = 0, count = 0, covered = 0;
         for (unsigned len = 1; len <= 16; ++len) {
             unsigned entries = p[len];
             /* No code may consist solely of ones (the entropy padding). */
@@ -199,64 +230,122 @@ static int huffman_tables(jpeg_t *j, const uint8_t *p, size_t n)
             t->first[len] = code;
             t->limit[len] = code + entries;
             t->index[len] = count;
-            if (len <= 8) {
-                unsigned copies = 1u << (8 - len);
+            if (len <= JPEG_FAST_BITS) {
+                unsigned spare = JPEG_FAST_BITS - len;
                 for (unsigned i = 0; i < entries; ++i) {
-                    uint8_t sym = t->values[count + i];
-                    unsigned bits = sym & 15;
-                    /* Fuse short AC codes with the following amplitude. DC
-                     * and refinement scans only consume the code itself. */
-                    int complete = type && bits && len + bits <= 8;
-                    for (unsigned k = 0; k < copies; ++k) {
-                        jpeg_prefix_t *entry = &t->fast[(code + i) * copies + k];
-                        entry->symbol = sym;
-                        entry->length = (uint8_t)len;
-                        entry->ac_length = (uint8_t)(complete ? len + bits : len);
-                        if (complete)
-                            entry->amplitude = (int8_t)extend((int)(k >> (8 - len - bits)), bits);
+                    unsigned sym = t->values[count + i];
+                    unsigned size = type ? sym & 15 : sym;
+                    /* Other AC run codes, and values past the lookahead,
+                     * take the generic path. */
+                    unsigned fused = 0, flags = 0;
+                    if (type && !size) {
+                        if (sym == 0xf0 || !sym)
+                            fused = len;
+                        if (!sym)
+                            flags = JPEG_END;
+                    } else if (size <= spare) {
+                        fused = len + size;
                     }
+                    uint32_t e = fused | flags | sym << 8 | len << 16;
+                    uint32_t *entry = t->fast + ((code + i) << spare);
+                    if (!fused || !size) {
+                        fill(entry, 1u << spare, e);
+                        continue;
+                    }
+                    /* Each amplitude owns a run of the remaining lookahead. */
+                    unsigned run = 1u << (spare - size);
+                    for (unsigned a = 0; a < 1u << size; ++a)
+                        fill(entry + a * run, run, e | (uint32_t)extend((int)a, size) << 20);
                 }
+                if (len == JPEG_FAST_BITS)
+                    covered = code + entries;
             }
             count += entries;
             code = (code + entries) * 2;
         }
         if (!count)
             return 0;
+        /* Prefixes of longer codes and of the all-ones padding. */
+        fill(t->fast + covered, (1u << JPEG_FAST_BITS) - covered, 0);
         n -= 17 + count;
         p += 17 + count;
     }
     return 1;
 }
 
-/* The low 'bits' of cache are unread. Never consume a marker or invent
- * entropy at EOF. FF 00 encodes a literal FF inside a scan. */
-static void refill(jpeg_reader_t *r)
+/* The scan loops keep their reader in registers: every helper that takes
+ * its address is inlined, and the byte-wise path copies it by value. */
+#if defined(__GNUC__) || defined(__clang__)
+#define JPEG_INLINE static inline __attribute__((always_inline))
+#else
+#define JPEG_INLINE static inline
+#endif
+
+/* The next unread bit is the MSB of cache. Bits after the first 'bits' are
+ * zero or the stream's following bits, so a refill may OR them again.
+ * Never consume a marker or invent entropy at EOF. FF 00 encodes a
+ * literal FF inside a scan. */
+static jpeg_reader_t refill_bytes(jpeg_reader_t r)
 {
-    /* Every caller needs at most 16 bits. Bring in a whole word when it
-     * contains neither a marker nor a stuffed byte. */
-    if (r->end - r->p >= 4) {
-        uint32_t word = (be16(r->p) << 16) | be16(r->p + 2);
-        if (!((~word - UINT32_C(0x01010101)) & word & UINT32_C(0x80808080))) {
-            r->cache = (r->cache << 32) | word;
-            r->p += 4;
-            r->bits += 32;
-            return;
-        }
-    }
-    while (r->bits <= 56 && r->p < r->end) {
-        unsigned byte = *r->p;
+    while (r.bits < 56 && r.p < r.end) {
+        unsigned byte = *r.p;
         if (byte == 255) {
-            if (r->end - r->p < 2 || r->p[1] != 0)
+            if (r.end - r.p < 2 || r.p[1] != 0)
                 break;
-            ++r->p;
+            ++r.p;
         }
-        ++r->p;
-        r->cache = (r->cache << 8) | byte;
-        r->bits += 8;
+        ++r.p;
+        r.cache |= (uint64_t)byte << (56 - r.bits);
+        r.bits += 8;
     }
+    return r;
 }
 
-static inline int take(jpeg_reader_t *r, unsigned bits)
+static inline uint64_t be64(const uint8_t *p)
+{
+    return (uint64_t)p[0] << 56 | (uint64_t)p[1] << 48 | (uint64_t)p[2] << 40 |
+           (uint64_t)p[3] << 32 | (uint64_t)p[4] << 24 | (uint64_t)p[5] << 16 |
+           (uint64_t)p[6] << 8 | p[7];
+}
+
+/* Eight bytes without FF can only be entropy data: take whole bytes until
+ * the cache holds at least 56 bits. The byte-wise path also stops at 56,
+ * so bits stays below 64 and the shift is defined. */
+JPEG_INLINE int refill_word(jpeg_reader_t *r)
+{
+    if (r->end - r->p < 8)
+        return 0;
+    uint64_t word = be64(r->p);
+    if ((~word - UINT64_C(0x0101010101010101)) & word & UINT64_C(0x8080808080808080))
+        return 0;
+    r->cache |= word >> r->bits;
+    r->p += (63 - r->bits) >> 3;
+    r->bits |= 56;
+    return 1;
+}
+
+/* Fill to at least 56 bits unless a marker or the end of data is nearer. */
+JPEG_INLINE void refill(jpeg_reader_t *r)
+{
+    if (!refill_word(r))
+        *r = refill_bytes(*r);
+}
+
+/* Top up before every symbol: away from markers this has no
+ * data-dependent branch, unlike refilling below a threshold. */
+JPEG_INLINE void top_up(jpeg_reader_t *r)
+{
+    if (!refill_word(r) && r->bits < 26)
+        *r = refill_bytes(*r);
+}
+
+JPEG_INLINE void skip(jpeg_reader_t *r, unsigned bits)
+{
+    r->cache <<= bits;
+    r->bits -= bits;
+}
+
+JPEG_INLINE int take(jpeg_reader_t *r, unsigned bits)
 {
     if (!bits)
         return 0;
@@ -265,30 +354,32 @@ static inline int take(jpeg_reader_t *r, unsigned bits)
         if (r->bits < bits)
             return -1;
     }
-    r->bits -= bits;
-    return (int)((r->cache >> r->bits) & ((1u << bits) - 1));
+    int value = (int)(r->cache >> (64 - bits));
+    skip(r, bits);
+    return value;
 }
 
-static inline int symbol(jpeg_reader_t *r, const jpeg_huffman_t *t, int *amplitude)
+JPEG_INLINE uint32_t lookahead(const jpeg_reader_t *r, const jpeg_huffman_t *t)
+{
+    return t->fast[r->cache >> (64 - JPEG_FAST_BITS)];
+}
+
+JPEG_INLINE int symbol(jpeg_reader_t *r, const jpeg_huffman_t *t)
 {
     if (r->bits < 16)
         refill(r);
-    unsigned prefix = (uint16_t)(r->bits >= 16 ? r->cache >> (r->bits - 16)
-                                                : r->cache << (16 - r->bits));
-    jpeg_prefix_t entry = t->fast[prefix >> 8];
-    if (entry.length) {
-        unsigned len = amplitude ? entry.ac_length : entry.length;
-        if (amplitude)
-            *amplitude = entry.amplitude;
+    uint32_t entry = lookahead(r, t);
+    unsigned len = entry >> 16 & 15;
+    if (len) {
         if (len > r->bits)
             return -1;
-        r->bits -= len;
-        return entry.symbol;
+        skip(r, len);
+        return (int)(entry >> 8 & 255);
     }
-    for (unsigned len = 9; len <= 16 && len <= r->bits; ++len) {
-        unsigned code = prefix >> (16 - len);
+    for (len = JPEG_FAST_BITS + 1; len <= 16 && len <= r->bits; ++len) {
+        unsigned code = (unsigned)(r->cache >> (64 - len));
         if (code < t->limit[len]) {
-            r->bits -= len;
+            skip(r, len);
             return t->values[t->index[len] + code - t->first[len]];
         }
     }
@@ -381,7 +472,7 @@ static int dc_value(jpeg_reader_t *r, const jpeg_channel_t *ch, int16_t *block,
         block[0] = (int16_t)(block[0] + bit * step);
         return 1;
     }
-    int bits = symbol(r, ch->dc, NULL);
+    int bits = symbol(r, ch->dc);
     if (bits < 0 || bits > 11)
         return 0;
     if (bits) {
@@ -408,6 +499,8 @@ static int eob_run(jpeg_reader_t *r, jpeg_scan_t *s, unsigned bits)
     return 1;
 }
 
+/* Progressive first AC scans. Fused lookahead entries already hold the
+ * run and the unshifted coefficient. */
 static int ac_values(jpeg_reader_t *r, const jpeg_huffman_t *table, int16_t *block,
                      jpeg_scan_t *s)
 {
@@ -417,33 +510,45 @@ static int ac_values(jpeg_reader_t *r, const jpeg_huffman_t *table, int16_t *blo
     }
     unsigned k = s->first ? s->first : 1;
     while (k <= s->last) {
-        int v = 0;
-        int rs = symbol(r, table, &v);
-        if (rs < 0)
-            return 0;
-        unsigned run = (unsigned)rs >> 4, bits = rs & 15;
-        if (!bits) {
-            if (run == 15) {
-                k += 16;
-                if (k > s->last + 1)
-                    return 0;
-                continue;
-            }
-            if (!run)
+        if (r->bits < 26)
+            refill(r);
+        uint32_t entry = lookahead(r, table);
+        unsigned total = entry & 63;
+        int v;
+        if (total && total <= r->bits) {
+            skip(r, total);
+            if (entry & JPEG_END)
                 return 1;
-            if (!s->first || !eob_run(r, s, run))
+            k += entry >> 12 & 15;
+            if (k > s->last)
                 return 0;
-            --s->eob;
-            return 1;
-        }
-        k += run;
-        if (bits > 10 || k > s->last)
-            return 0;
-        if (!v) {
-            int extra = take(r, bits);
-            if (extra < 0)
+            v = (int32_t)entry >> 20;
+        } else {
+            int rs = symbol(r, table);
+            if (rs < 0)
                 return 0;
-            v = extend(extra, bits);
+            unsigned run = (unsigned)rs >> 4, bits = rs & 15;
+            if (!bits) {
+                if (run == 15) {
+                    k += 16;
+                    if (k > s->last + 1)
+                        return 0;
+                    continue;
+                }
+                if (!run)
+                    return 1;
+                if (!s->first || !eob_run(r, s, run))
+                    return 0;
+                --s->eob;
+                return 1;
+            }
+            k += run;
+            if (bits > 10 || k > s->last)
+                return 0;
+            v = take(r, bits);
+            if (v < 0)
+                return 0;
+            v = extend(v, bits);
         }
         v *= 1 << s->low;
         if (v < -INT16_MAX || v > INT16_MAX)
@@ -469,7 +574,7 @@ static int refine_ac(jpeg_reader_t *r, const jpeg_huffman_t *table, int16_t *blo
     unsigned k = s->first;
     int step = 1 << s->low;
     while (!s->eob && k <= s->last) {
-        int rs = symbol(r, table, NULL);
+        int rs = symbol(r, table);
         if (rs < 0 || (rs & 15) > 1)
             return 0;
         unsigned run = (unsigned)rs >> 4;
@@ -552,7 +657,7 @@ static inline __m128i dot_pair(__m128i pair, int a, int b)
 /* Four parallel transforms. Expand the rotations in idct_pass into pairs
  * of weights for PMADDWD. The largest absolute row sum is below 62,000,
  * so even full-range signed 16-bit inputs fit the rounded 32-bit sum. */
-static inline void idct_four(__m128i x04, __m128i x26, __m128i x13, __m128i x57,
+JPEG_INLINE void idct_four(__m128i x04, __m128i x26, __m128i x13, __m128i x57,
                              __m128i y[8], int shift)
 {
     __m128i bias = _mm_set1_epi32(1 << (shift - 1));
@@ -576,7 +681,7 @@ static inline void idct_four(__m128i x04, __m128i x26, __m128i x13, __m128i x57,
     }
 }
 
-static inline void idct_transpose(__m128i x[8], int shift)
+JPEG_INLINE void idct_transpose(__m128i x[8], int shift)
 {
     __m128i lo[8], hi[8], a[8], b[8];
     idct_four(_mm_unpacklo_epi16(x[0], x[4]), _mm_unpacklo_epi16(x[2], x[6]),
@@ -665,14 +770,296 @@ static void idct(const int16_t *block, const uint16_t *quant, uint8_t *out, unsi
     }
 }
 
+/* Explicit stores: GCC turns a 128-byte memset into rep stos, whose
+ * startup cost per block is larger than the stores themselves. */
+static inline void clear_block(int16_t *block)
+{
+#if defined(__SSE2__)
+#pragma GCC unroll 8
+    for (unsigned i = 0; i < 8; ++i)
+        _mm_storeu_si128((__m128i *)(block + 8 * i), _mm_setzero_si128());
+#else
+    memset(block, 0, 64 * sizeof *block);
+#endif
+}
+
+/* A block with only a DC term is flat: both passes of idct() reduce to
+ * rounding dc * quant / 8. */
+static void idct_dc(int dc, unsigned quant, uint8_t *out, unsigned stride)
+{
+    uint8_t value = clip((((int64_t)dc * quant + 4) >> 3) + 128);
+    for (unsigned row = 0; row < 8; ++row)
+        memset(out + row * stride, value, 8);
+}
+
+typedef struct {
+    const int16_t *block;
+    const uint16_t *quant;
+    uint8_t *out;
+    unsigned stride;
+} jpeg_idct_t;
+
+#if defined(JPEG_AVX2)
+static inline int jpeg_avx2(void)
+{
+    return __builtin_cpu_supports("avx2");
+}
+
+JPEG_TARGET_AVX2 static inline __m256i dot_pair2(__m256i pair, int a, int b)
+{
+    return _mm256_madd_epi16(pair, _mm256_set1_epi32((int)((uint32_t)(uint16_t)a | (uint32_t)(uint16_t)b << 16)));
+}
+
+/* idct_four with one block per 128-bit lane. */
+JPEG_TARGET_AVX2 JPEG_INLINE void idct_four2(__m256i x04, __m256i x26, __m256i x13, __m256i x57,
+                                               __m256i y[8], int shift)
+{
+    __m256i bias = _mm256_set1_epi32(1 << (shift - 1));
+    __m256i sum = _mm256_add_epi32(bias, dot_pair2(x04, 8192, 8192));
+    __m256i diff = _mm256_add_epi32(bias, dot_pair2(x04, 8192, -8192));
+    __m256i a = dot_pair2(x26, 10703, 4433), b = dot_pair2(x26, 4433, -10704);
+    __m256i even[4] = {
+        _mm256_add_epi32(sum, a), _mm256_add_epi32(diff, b),
+        _mm256_sub_epi32(diff, b), _mm256_sub_epi32(sum, a)
+    };
+    __m256i odd[4] = {
+        _mm256_add_epi32(dot_pair2(x13, 11363, 9633), dot_pair2(x57, 6437, 2260)),
+        _mm256_add_epi32(dot_pair2(x13, 9633, -2259), dot_pair2(x57, -11362, -6436)),
+        _mm256_add_epi32(dot_pair2(x13, 6437, -11362), dot_pair2(x57, 2261, 9633)),
+        _mm256_add_epi32(dot_pair2(x13, 2260, -6436), dot_pair2(x57, 9633, -11363))
+    };
+#pragma GCC unroll 4
+    for (unsigned k = 0; k < 4; ++k) {
+        y[k] = _mm256_srai_epi32(_mm256_add_epi32(even[k], odd[k]), shift);
+        y[7 - k] = _mm256_srai_epi32(_mm256_sub_epi32(even[k], odd[k]), shift);
+    }
+}
+
+JPEG_TARGET_AVX2 JPEG_INLINE void idct_transpose2(__m256i x[8], int shift)
+{
+    __m256i lo[8], hi[8], a[8], b[8];
+    idct_four2(_mm256_unpacklo_epi16(x[0], x[4]), _mm256_unpacklo_epi16(x[2], x[6]),
+               _mm256_unpacklo_epi16(x[1], x[3]), _mm256_unpacklo_epi16(x[5], x[7]), lo, shift);
+    idct_four2(_mm256_unpackhi_epi16(x[0], x[4]), _mm256_unpackhi_epi16(x[2], x[6]),
+               _mm256_unpackhi_epi16(x[1], x[3]), _mm256_unpackhi_epi16(x[5], x[7]), hi, shift);
+#pragma GCC unroll 4
+    for (unsigned i = 0; i < 8; i += 2) {
+        __m256i u = _mm256_packs_epi32(lo[i], hi[i]);
+        __m256i v = _mm256_packs_epi32(lo[i + 1], hi[i + 1]);
+        a[i] = _mm256_unpacklo_epi16(u, v);
+        a[i + 1] = _mm256_unpackhi_epi16(u, v);
+    }
+#pragma GCC unroll 2
+    for (unsigned i = 0; i < 8; i += 4) {
+        b[i] = _mm256_unpacklo_epi32(a[i], a[i + 2]);
+        b[i + 1] = _mm256_unpackhi_epi32(a[i], a[i + 2]);
+        b[i + 2] = _mm256_unpacklo_epi32(a[i + 1], a[i + 3]);
+        b[i + 3] = _mm256_unpackhi_epi32(a[i + 1], a[i + 3]);
+    }
+#pragma GCC unroll 4
+    for (unsigned i = 0; i < 4; ++i) {
+        x[2 * i] = _mm256_unpacklo_epi64(b[i], b[i + 4]);
+        x[2 * i + 1] = _mm256_unpackhi_epi64(b[i], b[i + 4]);
+    }
+}
+
+JPEG_TARGET_AVX2 static inline __m256i lanes(const void *low, const void *high)
+{
+    return _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)low)),
+                                   _mm_loadu_si128((const __m128i *)high), 1);
+}
+
+/* idct_sse2 for two blocks. Either lane's overflow sends both back. */
+JPEG_TARGET_AVX2 static int idct_pair_avx2(const jpeg_idct_t *p, const jpeg_idct_t *q)
+{
+    __m256i x[8], overflow = _mm256_setzero_si256();
+#pragma GCC unroll 8
+    for (unsigned i = 0; i < 8; ++i) {
+        __m256i v = lanes(p->block + 8 * i, q->block + 8 * i);
+        __m256i m = lanes(p->quant + 8 * i, q->quant + 8 * i);
+        x[i] = _mm256_mullo_epi16(v, m);
+        __m256i high = _mm256_mulhi_epi16(v, m);
+        overflow = _mm256_or_si256(overflow, _mm256_srai_epi16(m, 15));
+        overflow = _mm256_or_si256(overflow, _mm256_xor_si256(high, _mm256_srai_epi16(x[i], 15)));
+    }
+    idct_transpose2(x, 11);
+#pragma GCC unroll 8
+    for (unsigned i = 0; i < 8; ++i) {
+        __m256i magnitude = _mm256_xor_si256(x[i], _mm256_srai_epi16(x[i], 15));
+        overflow = _mm256_or_si256(overflow, _mm256_cmpeq_epi16(magnitude, _mm256_set1_epi16(32767)));
+    }
+    if (!_mm256_testz_si256(overflow, overflow))
+        return 0;
+    idct_transpose2(x, 18);
+#pragma GCC unroll 8
+    for (unsigned i = 0; i < 8; ++i) {
+        __m256i row = _mm256_add_epi16(x[i], _mm256_set1_epi16(128));
+        row = _mm256_packus_epi16(row, row);
+        _mm_storel_epi64((__m128i *)(p->out + i * p->stride), _mm256_castsi256_si128(row));
+        _mm_storel_epi64((__m128i *)(q->out + i * q->stride), _mm256_extracti128_si256(row, 1));
+    }
+    return 1;
+}
+#endif
+
+/* Transform blocks in pairs; a pending block waits for its partner. The
+ * pending block's storage must stay unchanged until it is paired or
+ * flushed. */
+static void queue_idct(jpeg_idct_t *pending, jpeg_idct_t next)
+{
+    if (!pending->block) {
+        *pending = next;
+        return;
+    }
+#if defined(JPEG_AVX2)
+    if (jpeg_avx2() && idct_pair_avx2(pending, &next)) {
+        pending->block = NULL;
+        return;
+    }
+#endif
+    idct(pending->block, pending->quant, pending->out, pending->stride);
+    idct(next.block, next.quant, next.out, next.stride);
+    pending->block = NULL;
+}
+
+static void flush_idct(jpeg_idct_t *pending)
+{
+    if (pending->block)
+        idct(pending->block, pending->quant, pending->out, pending->stride);
+    pending->block = NULL;
+}
+
+/* One sequential-scan block: the DC difference, then AC run/size codes.
+ * Short codes and their amplitudes take one lookup. Returns 1 when an AC
+ * coefficient or ZRL is present, 0 for a DC-only block and -1 for invalid
+ * data. */
+JPEG_INLINE int baseline_block(jpeg_reader_t *in, const jpeg_channel_t *ch, int16_t *block)
+{
+    top_up(in);
+    uint32_t entry = lookahead(in, ch->dc);
+    unsigned total = entry & 63;
+    int diff;
+    if (total && total <= in->bits) {
+        skip(in, total);
+        diff = (int32_t)entry >> 20;
+    } else {
+        int size = symbol(in, ch->dc);
+        if (size < 0 || size > 11)
+            return -1;
+        diff = take(in, (unsigned)size);
+        if (diff < 0)
+            return -1;
+        if (size)
+            diff = extend(diff, (unsigned)size);
+    }
+    int dc = ch->plane->predictor + diff;
+    if (dc < INT16_MIN || dc > INT16_MAX)
+        return -1;
+    ch->plane->predictor = dc;
+    block[0] = (int16_t)dc;
+
+    const jpeg_huffman_t *ac = ch->ac;
+    int any = 0;
+    for (unsigned k = 1; k < 64;) {
+        top_up(in);
+        entry = lookahead(in, ac);
+        total = entry & 63;
+        if (total && total <= in->bits) {
+            skip(in, total);
+            if (entry & JPEG_END)
+                break;
+            k += entry >> 12 & 15;
+            if (k > 63)
+                return -1;
+            block[zigzag[k++]] = (int16_t)((int32_t)entry >> 20);
+            any = 1;
+            continue;
+        }
+        int rs = symbol(in, ac);
+        if (rs < 0)
+            return -1;
+        unsigned run = (unsigned)rs >> 4, size = rs & 15;
+        if (!size) {
+            if (run != 15) {
+                if (run)
+                    return -1;
+                break;
+            }
+            k += 16;
+            if (k > 64)
+                return -1;
+            any = 1;
+            continue;
+        }
+        k += run;
+        if (size > 10 || k > 63)
+            return -1;
+        int v = take(in, size);
+        if (v < 0)
+            return -1;
+        block[zigzag[k++]] = (int16_t)extend(v, size);
+        any = 1;
+    }
+    return any;
+}
+
 static int marker(jpeg_reader_t *r)
 {
     if (r->p == r->end || *r->p != 255 || r->bits >= 8)
         return -1;
+    r->cache = 0;
     r->bits = 0;
     while (r->p < r->end && *r->p == 255)
         ++r->p;
     return r->p < r->end ? *r->p++ : -1;
+}
+
+/* Sequential scans keep the reader in registers across blocks. Only the
+ * rare restart marker goes through j->in. */
+static int baseline_scan(jpeg_t *j, jpeg_scan_t *s, unsigned cols, unsigned rows)
+{
+    jpeg_reader_t in = j->in;
+    unsigned since_restart = 0, restart = 0;
+    int16_t blocks[2][64];
+    jpeg_idct_t pending = {0};
+    for (unsigned y = 0; y < rows; ++y) {
+        for (unsigned x = 0; x < cols; ++x) {
+            if (j->interval && since_restart == j->interval) {
+                j->in = in;
+                if (marker(&j->in) != (int)(0xd0 + restart))
+                    return 0;
+                in = j->in;
+                restart = (restart + 1) & 7;
+                since_restart = 0;
+                for (unsigned i = 0; i < s->count; ++i)
+                    s->channel[i].plane->predictor = 0;
+            }
+            ++since_restart;
+            for (unsigned i = 0; i < s->count; ++i) {
+                const jpeg_channel_t *ch = &s->channel[i];
+                jpeg_component_t *c = ch->plane;
+                unsigned h = s->count == 1 ? 1 : c->h;
+                unsigned v = s->count == 1 ? 1 : c->v;
+                for (unsigned dy = 0; dy < v; ++dy) {
+                    uint8_t *out = c->samples + (size_t)(y * v + dy) * 8 * c->stride + x * h * 8;
+                    for (unsigned dx = 0; dx < h; ++dx, out += 8) {
+                        int16_t *block = blocks[pending.block != NULL];
+                        clear_block(block);
+                        int any = baseline_block(&in, ch, block);
+                        if (any < 0)
+                            return 0;
+                        if (any)
+                            queue_idct(&pending, (jpeg_idct_t){block, c->quant, out, c->stride});
+                        else
+                            idct_dc(block[0], c->quant[0], out, c->stride);
+                    }
+                }
+            }
+        }
+    }
+    flush_idct(&pending);
+    j->in = in;
+    return 1;
 }
 
 static int decode_scan(jpeg_t *j, const uint8_t *p, size_t n)
@@ -683,6 +1070,8 @@ static int decode_scan(jpeg_t *j, const uint8_t *p, size_t n)
     jpeg_component_t *first = s.channel[0].plane;
     unsigned cols = s.count == 1 ? (first->width + 7) / 8 : first->stride / (8 * first->h);
     unsigned rows = s.count == 1 ? (first->height + 7) / 8 : first->rows / (8 * first->v);
+    if (!j->progressive)
+        return baseline_scan(j, &s, cols, rows);
     unsigned since_restart = 0, restart = 0;
     for (unsigned y = 0; y < rows; ++y) {
         for (unsigned x = 0; x < cols; ++x) {
@@ -704,13 +1093,7 @@ static int decode_scan(jpeg_t *j, const uint8_t *p, size_t n)
                     for (unsigned dx = 0; dx < h; ++dx) {
                         unsigned bx = x * h + dx, by = y * v + dy;
                         size_t offset = (size_t)by * 8 * c->stride;
-                        int16_t scratch[64], *block;
-                        if (j->progressive) {
-                            block = c->blocks + offset + bx * 64;
-                        } else {
-                            memset(scratch, 0, sizeof scratch);
-                            block = scratch;
-                        }
+                        int16_t *block = c->blocks + offset + bx * 64;
                         if (!s.first && !dc_value(&j->in, ch, block, &s))
                             return 0;
                         if (s.last) {
@@ -719,8 +1102,6 @@ static int decode_scan(jpeg_t *j, const uint8_t *p, size_t n)
                             if (!ok)
                                 return 0;
                         }
-                        if (!j->progressive)
-                            idct(block, c->quant, c->samples + offset + bx * 8, c->stride);
                     }
                 }
             }
@@ -801,16 +1182,43 @@ static int finish_planes(jpeg_t *j)
         c->samples = malloc((size_t)c->stride * c->rows);
         if (!c->samples)
             return 0;
+        jpeg_idct_t pending = {0};
         for (unsigned y = 0; y < c->height; y += 8) {
             size_t offset = (size_t)y * c->stride;
             for (unsigned x = 0; x < c->width; x += 8)
-                idct(c->blocks + offset + 8 * x, c->quant, c->samples + offset + x, c->stride);
+                queue_idct(&pending, (jpeg_idct_t){c->blocks + offset + 8 * x, c->quant,
+                                                   c->samples + offset + x, c->stride});
         }
+        flush_idct(&pending);
         free(c->blocks);
         c->blocks = NULL;
     }
     return 1;
 }
+
+#if defined(JPEG_AVX2)
+/* The h == 2 loop of sample_row, sixteen chroma samples at a time. */
+JPEG_TARGET_AVX2 static unsigned upsample_avx2(uint8_t *row, const uint8_t *a, const uint8_t *b,
+                                               unsigned x, unsigned width, unsigned bias)
+{
+    const __m256i three = _mm256_set1_epi16(3);
+    const __m256i even = _mm256_set1_epi16((short)(15 - bias)), odd = _mm256_set1_epi16((short)bias);
+    for (; x + 16 <= width; x += 16) {
+        __m256i left = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(a + x - 1)));
+        __m256i right = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(a + x)));
+        __m256i u = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(b + x - 1)));
+        __m256i t = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(b + x)));
+        left = _mm256_add_epi16(_mm256_mullo_epi16(left, three), u);
+        right = _mm256_add_epi16(_mm256_mullo_epi16(right, three), t);
+        __m256i p = _mm256_add_epi16(_mm256_mullo_epi16(left, three), right);
+        __m256i q = _mm256_add_epi16(_mm256_mullo_epi16(right, three), left);
+        p = _mm256_srli_epi16(_mm256_add_epi16(p, even), 4);
+        q = _mm256_srli_epi16(_mm256_add_epi16(q, odd), 4);
+        _mm256_storeu_si256((__m256i *)(row + 2 * x - 1), _mm256_or_si256(p, _mm256_slli_epi16(q, 8)));
+    }
+    return x;
+}
+#endif
 
 /* A twofold expansion uses a centered 3:1 filter. Combine both directions
  * before rounding; replicate the last actual sample, not the MCU padding. */
@@ -841,6 +1249,10 @@ static const uint8_t *sample_row(const jpeg_t *j, const jpeg_component_t *c,
         unsigned bias = v == 2 ? 8 : 4;
         unsigned x = 1;
         row[0] = (uint8_t)((4 * (3 * a[0] + b[0]) + bias) >> 4);
+#if defined(JPEG_AVX2)
+        if (jpeg_avx2())
+            x = upsample_avx2(row, a, b, x, c->width, bias);
+#endif
 #if defined(__SSE2__)
         const __m128i zero = _mm_setzero_si128(), three = _mm_set1_epi16(3);
         for (; x + 8 <= c->width; x += 8) {
@@ -884,10 +1296,54 @@ static inline __m128i chroma(__m128i lo, __m128i hi, int cb, int cr)
 }
 #endif
 
+#if defined(JPEG_AVX2)
+JPEG_TARGET_AVX2 static inline __m256i chroma2(__m256i lo, __m256i hi, int cb, int cr)
+{
+    __m256i weights = _mm256_set1_epi32((int)((uint32_t)(uint16_t)cb | (uint32_t)(uint16_t)cr << 16));
+    __m256i half = _mm256_set1_epi32(32768);
+    lo = _mm256_add_epi32(_mm256_madd_epi16(lo, weights), half);
+    hi = _mm256_add_epi32(_mm256_madd_epi16(hi, weights), half);
+    return _mm256_packs_epi32(_mm256_srai_epi32(lo, 16), _mm256_srai_epi32(hi, 16));
+}
+
+/* ycbcr_row's SSE2 loop, sixteen pixels at a time. Unpacks and packs stay
+ * within 128-bit lanes, so the two stores reorder the halves. */
+JPEG_TARGET_AVX2 static unsigned ycbcr_avx2(uint8_t *dst, const uint8_t *y, const uint8_t *cb,
+                                            const uint8_t *cr, unsigned width)
+{
+    const __m256i center = _mm256_set1_epi16(128), alpha = _mm256_set1_epi8(-1);
+    unsigned x = 0;
+    for (; x + 16 <= width; x += 16, dst += 64) {
+        __m256i l = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(y + x)));
+        __m256i u = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(cb + x)));
+        __m256i v = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(cr + x)));
+        u = _mm256_sub_epi16(u, center);
+        v = _mm256_sub_epi16(v, center);
+        __m256i lo = _mm256_unpacklo_epi16(u, v), hi = _mm256_unpackhi_epi16(u, v);
+        __m256i r = _mm256_add_epi16(_mm256_add_epi16(l, v), chroma2(lo, hi, 0, 26345));
+        __m256i g = _mm256_add_epi16(_mm256_sub_epi16(l, v), chroma2(lo, hi, -22554, 18734));
+        __m256i b = _mm256_add_epi16(_mm256_add_epi16(l, _mm256_add_epi16(u, u)),
+                                     chroma2(lo, hi, -14942, 0));
+        __m256i rg = _mm256_unpacklo_epi8(_mm256_packus_epi16(r, r), _mm256_packus_epi16(g, g));
+        __m256i ba = _mm256_unpacklo_epi8(_mm256_packus_epi16(b, b), alpha);
+        __m256i first = _mm256_unpacklo_epi16(rg, ba), second = _mm256_unpackhi_epi16(rg, ba);
+        _mm256_storeu_si256((__m256i *)dst, _mm256_permute2x128_si256(first, second, 0x20));
+        _mm256_storeu_si256((__m256i *)(dst + 32), _mm256_permute2x128_si256(first, second, 0x31));
+    }
+    return x;
+}
+#endif
+
 static void ycbcr_row(uint8_t *dst, const uint8_t *y, const uint8_t *cb,
                       const uint8_t *cr, unsigned width)
 {
     unsigned x = 0;
+#if defined(JPEG_AVX2)
+    if (jpeg_avx2()) {
+        x = ycbcr_avx2(dst, y, cb, cr, width);
+        dst += 4 * x;
+    }
+#endif
 #if defined(__SSE2__)
     const __m128i zero = _mm_setzero_si128(), center = _mm_set1_epi16(128);
     for (; x + 8 <= width; x += 8, dst += 32) {
@@ -1031,6 +1487,7 @@ int rmgui_image_decode_jpeg(rmgui_fb_t *out, const uint8_t *bytes, size_t length
         free(j.plane[i].samples);
         free(j.plane[i].blocks);
     }
+    free(j.fast);
     if (!pixels || orient_pixels(&pixels, &j.width, &j.height, j.orientation) != 0) {
         free(pixels);
         return -1;

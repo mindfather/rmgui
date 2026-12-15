@@ -392,6 +392,75 @@ static int png_paeth(int left, int above, int corner)
     return corner ^ ((corner ^ hi) & -(t <= lo)) ^ ((corner ^ lo) & -(t >= hi));
 }
 
+#ifdef PNG_X86
+/* Sub, Average and Paeth depend on the reconstructed pixel to the left,
+ * so rebuild one 3- or 4-byte pixel per step and keep it in a register.
+ * The last 3-byte pixel moves exactly three bytes to stay inside the row. */
+static inline __m128i png_pixel(const uint8_t *row, unsigned bpp, size_t i, size_t count)
+{
+    uint32_t v = 0;
+    if (bpp == 4 || i + 1 < count)
+        memcpy(&v, row + i * bpp, 4);
+    else
+        memcpy(&v, row + i * bpp, 3);
+    return _mm_cvtsi32_si128((int)v);
+}
+
+static inline void png_put_pixel(uint8_t *row, unsigned bpp, size_t i, __m128i v)
+{
+    uint32_t w = (uint32_t)_mm_cvtsi128_si32(v);
+    memcpy(row + i * bpp, &w, bpp);
+}
+
+static inline void png_sub_pixels(uint8_t *cur, size_t count, unsigned bpp)
+{
+    __m128i left = _mm_setzero_si128();
+    for (size_t i = 0; i < count; ++i) {
+        left = _mm_add_epi8(png_pixel(cur, bpp, i, count), left);
+        png_put_pixel(cur, bpp, i, left);
+    }
+}
+
+/* Bytes zero-extended into 16-bit lanes: a byte add of two such lanes is
+ * their sum modulo 256 with the high byte still zero, so reconstructed
+ * pixels need no mask before the next step. */
+static inline void png_average_pixels(uint8_t *cur, const uint8_t *prev, size_t count,
+    unsigned bpp)
+{
+    const __m128i zero = _mm_setzero_si128();
+    __m128i left = zero;
+    for (size_t i = 0; i < count; ++i) {
+        __m128i above = _mm_unpacklo_epi8(png_pixel(prev, bpp, i, count), zero);
+        __m128i residual = _mm_unpacklo_epi8(png_pixel(cur, bpp, i, count), zero);
+        left = _mm_add_epi8(residual, _mm_srli_epi16(_mm_add_epi16(left, above), 1));
+        png_put_pixel(cur, bpp, i, _mm_packus_epi16(left, left));
+    }
+}
+
+/* png_paeth with 3 * corner - above computed off the chain through left.
+ * The saturating subtract never saturates; it only keeps the compiler
+ * from folding k - left back into 3 * corner - (left + above). */
+static inline void png_paeth_pixels(uint8_t *cur, const uint8_t *prev, size_t count,
+    unsigned bpp)
+{
+    const __m128i zero = _mm_setzero_si128();
+    __m128i left = zero, corner = zero;
+    for (size_t i = 0; i < count; ++i) {
+        __m128i above = _mm_unpacklo_epi8(png_pixel(prev, bpp, i, count), zero);
+        __m128i residual = _mm_unpacklo_epi8(png_pixel(cur, bpp, i, count), zero);
+        __m128i k = _mm_sub_epi16(_mm_add_epi16(corner, _mm_add_epi16(corner, corner)), above);
+        __m128i lo = _mm_min_epi16(left, above), hi = _mm_max_epi16(left, above);
+        __m128i t = _mm_subs_epi16(k, left);
+        __m128i to_hi = _mm_andnot_si128(_mm_cmpgt_epi16(t, lo), _mm_xor_si128(corner, hi));
+        __m128i to_lo = _mm_andnot_si128(_mm_cmpgt_epi16(hi, t), _mm_xor_si128(corner, lo));
+        __m128i predictor = _mm_xor_si128(corner, _mm_xor_si128(to_hi, to_lo));
+        left = _mm_add_epi8(residual, predictor);
+        png_put_pixel(cur, bpp, i, _mm_packus_epi16(left, left));
+        corner = above;
+    }
+}
+#endif
+
 static void png_unfilter(uint8_t *cur, const uint8_t *prev, size_t count,
     unsigned bpp, unsigned filter)
 {
@@ -418,6 +487,9 @@ static void png_unfilter(uint8_t *cur, const uint8_t *prev, size_t count,
                 _mm_storeu_si128((__m128i *)(cur + i), v);
             }
             if (!i) i = bpp;
+        } else if (bpp == 3) {
+            png_sub_pixels(cur, count / 3, 3);
+            break;
         }
 #endif
         for (; i < count; ++i)
@@ -438,6 +510,15 @@ static void png_unfilter(uint8_t *cur, const uint8_t *prev, size_t count,
         break;
     }
     case 3:
+#ifdef PNG_X86
+        if (prev != NULL && (bpp == 3 || bpp == 4)) {
+            if (bpp == 3)
+                png_average_pixels(cur, prev, count / 3, 3);
+            else
+                png_average_pixels(cur, prev, count / 4, 4);
+            break;
+        }
+#endif
         for (size_t i = 0; i < count; ++i) {
             unsigned left = i < bpp ? 0 : cur[i - bpp];
             unsigned above = prev == NULL ? 0 : prev[i];
@@ -445,6 +526,15 @@ static void png_unfilter(uint8_t *cur, const uint8_t *prev, size_t count,
         }
         break;
     case 4:
+#ifdef PNG_X86
+        if (bpp == 3 || bpp == 4) {
+            if (bpp == 3)
+                png_paeth_pixels(cur, prev, count / 3, 3);
+            else
+                png_paeth_pixels(cur, prev, count / 4, 4);
+            break;
+        }
+#endif
         for (size_t i = 0; i < bpp; ++i)
             cur[i] = (uint8_t)(cur[i] + prev[i]);
         for (size_t i = bpp; i < count; ++i)
@@ -538,7 +628,19 @@ static int png_scan_row(png_scan_t *scan)
     }
     if (dx == 1 && png->colour == PNG_RGB && depth == 8 && !png->has_key) {
         const uint8_t *src = scan->current;
-        for (size_t i = 0; i < scan->columns; ++i) {
+        size_t i = 0;
+#ifdef PNG_X86
+        /* Four pixels per 16-byte load: shift each pixel to the bottom,
+         * gather the low words and set alpha. Stop while 16 bytes remain. */
+        const __m128i alpha = _mm_set1_epi32((int)0xff000000u);
+        for (; scan->row_bytes - 3 * i >= 16; i += 4) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(src + 3 * i));
+            __m128i ab = _mm_unpacklo_epi32(v, _mm_srli_si128(v, 3));
+            __m128i cd = _mm_unpacklo_epi32(_mm_srli_si128(v, 6), _mm_srli_si128(v, 9));
+            _mm_storeu_si128((__m128i *)(row + 4 * i), _mm_or_si128(_mm_unpacklo_epi64(ab, cd), alpha));
+        }
+#endif
+        for (; i < scan->columns; ++i) {
             memcpy(row + 4 * i, src + 3 * i, 3);
             row[4 * i + 3] = 255;
         }
@@ -651,115 +753,203 @@ static int deflate_bits(png_input_t *input, unsigned count)
 
 enum { DEFLATE_MAX_BITS = 15, DEFLATE_LITERALS = 288, DEFLATE_DISTANCES = 32 };
 
+/* One 32-bit entry per table slot: bits 0-5 count the code and extra bits
+ * to consume, bits 8-11 the code length (or a subtable's index width),
+ * bits 12-15 flags and bits 16-31 the base value or subtable. Literal
+ * entries hold one or two literals from bit 16 and their count in bits 6-7,
+ * which shifts by the low six bits ignore. */
+enum {
+    DEFLATE_LITERAL = 0x8000,
+    DEFLATE_EXCEPTIONAL = 0x4000, /* End of block, subtable or invalid symbol. */
+    DEFLATE_SUBTABLE = 0x2000,
+    DEFLATE_END = 0x1000,
+    DEFLATE_LITERAL_ROOT = 11, DEFLATE_DISTANCE_ROOT = 8, DEFLATE_CODE_ROOT = 7,
+    /* zlib's examples/enough: the most main and subtable entries any
+     * complete code of 288 or 32 symbols up to 15 bits can need. */
+    DEFLATE_LITERAL_ENOUGH = 2342, DEFLATE_DISTANCE_ENOUGH = 402
+};
+
 typedef struct {
-    uint16_t counts[DEFLATE_MAX_BITS + 1];
-    uint16_t symbols[DEFLATE_LITERALS];
-    uint16_t prefix[1024]; /* Low four bits: code length; high bits: symbol. */
-    unsigned mask;
-    unsigned max_bits;
-} deflate_tree_t;
+    uint32_t literal[DEFLATE_LITERAL_ENOUGH];
+    uint32_t distance[DEFLATE_DISTANCE_ENOUGH]; /* Also the code length code. */
+} deflate_tables_t;
 
 typedef enum { HUFFMAN_CODE_LENGTH, HUFFMAN_LITERAL, HUFFMAN_DISTANCE } huffman_kind_t;
 
-static int deflate_tree(deflate_tree_t *tree, const uint8_t *lengths,
-    unsigned count, huffman_kind_t kind)
+static uint32_t deflate_entry(huffman_kind_t kind, unsigned symbol, unsigned length)
 {
-    memset(tree->counts, 0, sizeof tree->counts);
-    tree->max_bits = 0;
-    for (unsigned i = 0; i < count; ++i) {
-        if (lengths[i] != 0)
-            ++tree->counts[lengths[i]];
-        if (lengths[i] > tree->max_bits)
-            tree->max_bits = lengths[i];
+    static const uint16_t bases[] = {
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    };
+    uint32_t entry = (uint32_t)length << 8 | length;
+    if (kind == HUFFMAN_CODE_LENGTH)
+        return entry | (uint32_t)symbol << 16;
+    if (kind == HUFFMAN_LITERAL) {
+        if (symbol < 256)
+            return length | 1u << 6 | DEFLATE_LITERAL | (uint32_t)symbol << 16;
+        if (symbol == 256)
+            return entry | DEFLATE_EXCEPTIONAL | DEFLATE_END;
+        if (symbol > 285)
+            return entry | DEFLATE_EXCEPTIONAL;
+        unsigned code = symbol - 257, extra = code >= 8 && code < 28 ? (code >> 2) - 1 : 0;
+        return (entry + extra) | (uint32_t)bases[code] << 16;
     }
-    unsigned width = kind == HUFFMAN_LITERAL ? 10 : 8;
-    if (width > tree->max_bits) width = tree->max_bits;
-    tree->mask = (1u << width) - 1;
-    if (tree->max_bits == 0) {
-        tree->prefix[0] = 0;
-        return kind == HUFFMAN_DISTANCE; /* No distances in a literal-only block. */
+    if (symbol > 29)
+        return entry | DEFLATE_EXCEPTIONAL;
+    unsigned extra = symbol >= 4 ? (symbol >> 1) - 1 : 0;
+    unsigned base = symbol < 4 ? symbol + 1 : ((2u + (symbol & 1)) << extra) + 1;
+    return (entry + extra) | (uint32_t)base << 16;
+}
+
+/* Canonical codes in zlib's table layout: codes longer than the root
+ * share a subtable per root prefix, sized for the codes under it. Refuse
+ * over-subscribed and incomplete codes, except one one-bit literal or
+ * distance code. A block without matches may have no distance codes. */
+static int deflate_table(uint32_t *table, const uint8_t *lengths, unsigned count,
+    huffman_kind_t kind)
+{
+    unsigned root = kind == HUFFMAN_LITERAL ? DEFLATE_LITERAL_ROOT :
+                    kind == HUFFMAN_DISTANCE ? DEFLATE_DISTANCE_ROOT : DEFLATE_CODE_ROOT;
+    unsigned entries = 1u << root, counts[DEFLATE_MAX_BITS + 1] = {0}, max_bits = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        ++counts[lengths[i]];
+        if (lengths[i] > max_bits)
+            max_bits = lengths[i];
     }
     unsigned offsets[DEFLATE_MAX_BITS + 1], total = 0, slots = 1;
-    for (unsigned i = 1; i <= tree->max_bits; ++i) {
+    for (unsigned i = 1; i <= max_bits; ++i) {
         offsets[i] = total;
-        total += tree->counts[i];
+        total += counts[i];
         slots *= 2;
-        if (tree->counts[i] > slots)
+        if (counts[i] > slots)
             return 0; /* Oversubscribed. */
-        slots -= tree->counts[i];
+        slots -= counts[i];
     }
-    if (slots != 0 && !(kind != HUFFMAN_CODE_LENGTH && tree->max_bits == 1 && total == 1))
-        return 0;
-    if (slots || tree->max_bits > width)
-        memset(tree->prefix, 0, (tree->mask + 1) * sizeof tree->prefix[0]);
+    if (max_bits == 0 || slots != 0) {
+        if (max_bits == 0 ? kind != HUFFMAN_DISTANCE :
+            kind == HUFFMAN_CODE_LENGTH || max_bits != 1 || total != 1)
+            return 0;
+    }
+    uint16_t symbols[DEFLATE_LITERALS];
     for (unsigned i = 0; i < count; ++i)
         if (lengths[i] != 0)
-            tree->symbols[offsets[lengths[i]]++] = (uint16_t)i;
-    /* Replicate short codes across all possible trailing bits. The next
-     * code's first bit is the low bit of the input buffer. */
-    unsigned code = 0, symbol = 0;
-    for (unsigned bits = 1; bits <= width; ++bits) {
-        for (unsigned i = 0; i < tree->counts[bits]; ++i) {
-            uint16_t entry = (uint16_t)((tree->symbols[symbol++] << 4) | bits);
-            for (unsigned j = code; j <= tree->mask; j += 1u << bits)
-                tree->prefix[j] = entry;
-            /* Increment the canonical code in reverse bit order. */
-            unsigned bit = 1u << (bits - 1);
-            while (code & bit) {
-                code ^= bit;
-                bit >>= 1;
+            symbols[offsets[lengths[i]]++] = (uint16_t)i;
+    /* The next code's first bit is the low bit of the input buffer, so
+     * index tables by codes in reverse bit order. Codes up to each length
+     * fill the first 2^length entries; before longer codes, copy that
+     * prefix upwards. Slots no code covers keep the invalid first entry. */
+    unsigned code = 0, next = entries, prefix = entries, width = 0, start = 0, size = 1;
+    table[0] = DEFLATE_EXCEPTIONAL;
+    for (unsigned i = 0; i < total; ++i) {
+        unsigned symbol = symbols[i], bits = lengths[symbol];
+        uint32_t entry = deflate_entry(kind, symbol, bits);
+        unsigned filled = bits <= root ? 1u << bits : entries;
+        for (; size < filled; size *= 2)
+            memcpy(table + size, table, size * sizeof *table);
+        if (bits <= root) {
+            table[code] = entry;
+        } else {
+            if ((code & (entries - 1)) != prefix) {
+                /* Grow the subtable until the remaining codes fill it. */
+                prefix = code & (entries - 1);
+                width = bits - root;
+                int left = 1 << width;
+                while (width + root < max_bits) {
+                    left -= (int)counts[width + root];
+                    if (left <= 0)
+                        break;
+                    ++width;
+                    left <<= 1;
+                }
+                start = next;
+                next += 1u << width;
+                table[prefix] = (uint32_t)start << 16 | DEFLATE_EXCEPTIONAL |
+                                DEFLATE_SUBTABLE | width << 8;
             }
-            code |= bit;
+            for (unsigned j = code >> root; j < 1u << width; j += 1u << (bits - root))
+                table[start + j] = entry;
+        }
+        --counts[bits];
+        /* Increment the canonical code in reverse bit order. */
+        unsigned bit = 1u << (bits - 1);
+        while (code & bit) {
+            code ^= bit;
+            bit >>= 1;
+        }
+        code |= bit;
+    }
+    for (; size < entries; size *= 2)
+        memcpy(table + size, table, size * sizeof *table);
+    /* A literal whose code leaves room in the root index for a second
+     * literal code decodes both at once. Go downwards: the second entry's
+     * index i >> used is lower, so it is still a single literal. */
+    if (kind == HUFFMAN_LITERAL) {
+        for (unsigned i = entries; i-- > 0;) {
+            uint32_t first = table[i], used = first & 63u, second = table[i >> used];
+            uint32_t pair = (first & second & DEFLATE_LITERAL) >> 15 &
+                            (used + (second & 63u) <= root);
+            table[i] = first + (((second & 63u) + (1u << 6) + (second >> 16 << 24)) & -pair);
         }
     }
     return 1;
 }
 
-static int deflate_long_symbol(png_input_t *input, const deflate_tree_t *tree)
+/* Pull whole bytes across IDAT seams until at least 57 bits are buffered
+ * or the image data ends. Bits above bit_count stay zero. */
+static void deflate_pull(png_input_t *input)
 {
-    /* Canonical codes of each length occupy a contiguous range. Read code
-     * bits MSB first, even though non-code fields in DEFLATE are LSB first. */
-    unsigned code = 0, first = 0, offset = 0;
-    for (unsigned i = 1; i <= tree->max_bits; ++i) {
-        code = code * 2 + (unsigned)((input->bits >> (i - 1)) & 1);
-        unsigned count = tree->counts[i];
-        if (code - first < count) {
-            input->bits >>= i;
-            input->bit_count -= i;
-            return tree->symbols[offset + code - first];
-        }
-        first = (first + count) * 2;
-        offset += count;
+    while (input->bit_count <= 56) {
+        if (input->left == 0 && !png_input_chunk(input))
+            return;
+        input->bits |= (uint64_t)*input->cursor++ << input->bit_count;
+        --input->left;
+        input->bit_count += 8;
     }
-    return -1;
 }
 
-static inline int deflate_symbol(png_input_t *input, const deflate_tree_t *tree)
+/* The extra bits of a length or distance entry, from the bits before it
+ * was consumed. */
+static inline unsigned deflate_extra(uint64_t saved, uint32_t entry)
 {
-    /* Even the final end code is followed by four checksum bytes. */
-    if (input->bit_count < DEFLATE_MAX_BITS && !deflate_fill(input, DEFLATE_MAX_BITS))
-        return -1;
-    unsigned entry = tree->prefix[input->bits & tree->mask];
-    if (!entry)
-        return deflate_long_symbol(input, tree);
-    input->bits >>= entry & 15u;
-    input->bit_count -= entry & 15u;
-    return (int)(entry >> 4);
+    return (unsigned)((saved & ~(~UINT64_C(0) << (entry & 63u))) >> (entry >> 8 & 15u));
 }
 
-static void deflate_fixed(deflate_tree_t *lit, deflate_tree_t *dist)
+/* Consume an entry's code and extra bits and return its value. */
+static inline unsigned deflate_take(uint64_t *bits, unsigned *count, uint32_t entry)
+{
+    uint64_t saved = *bits;
+    *bits >>= entry & 63u;
+    *count -= entry & 63u;
+    return (entry >> 16) + deflate_extra(saved, entry);
+}
+
+/* Resolve one code without assuming more input; a code or its extra bits
+ * cut off by the end of the image data is refused. */
+static int deflate_lookup(png_input_t *input, const uint32_t *table, unsigned root,
+    uint32_t *entry)
+{
+    deflate_pull(input);
+    uint32_t e = table[input->bits & ((1u << root) - 1)];
+    if (e & DEFLATE_SUBTABLE)
+        e = table[(e >> 16) + ((input->bits >> root) & ((1u << (e >> 8 & 15u)) - 1))];
+    *entry = e;
+    return (e & 63u) <= input->bit_count;
+}
+
+static void deflate_fixed(deflate_tables_t *tables)
 {
     uint8_t lengths[DEFLATE_LITERALS];
     memset(lengths, 8, 144);
     memset(lengths + 144, 9, 112);
     memset(lengths + 256, 7, 24);
     memset(lengths + 280, 8, 8);
-    deflate_tree(lit, lengths, DEFLATE_LITERALS, HUFFMAN_LITERAL);
+    deflate_table(tables->literal, lengths, DEFLATE_LITERALS, HUFFMAN_LITERAL);
     memset(lengths, 5, DEFLATE_DISTANCES);
-    deflate_tree(dist, lengths, DEFLATE_DISTANCES, HUFFMAN_DISTANCE);
+    deflate_table(tables->distance, lengths, DEFLATE_DISTANCES, HUFFMAN_DISTANCE);
 }
 
-static int deflate_dynamic(png_input_t *input, deflate_tree_t *lit, deflate_tree_t *dist)
+static int deflate_dynamic(png_input_t *input, deflate_tables_t *tables)
 {
     static const uint8_t order[] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5,
                                    11, 4, 12, 3, 13, 2, 14, 1, 15};
@@ -778,15 +968,16 @@ static int deflate_dynamic(png_input_t *input, deflate_tree_t *lit, deflate_tree
             return 0;
         code_lengths[order[i]] = (uint8_t)length;
     }
-    /* Reuse the literal table until all code lengths have been read. */
-    if (!deflate_tree(lit, code_lengths, sizeof code_lengths, HUFFMAN_CODE_LENGTH))
+    /* Reuse the distance table until all code lengths have been read. */
+    if (!deflate_table(tables->distance, code_lengths, sizeof code_lengths, HUFFMAN_CODE_LENGTH))
         return 0;
     uint8_t lengths[DEFLATE_LITERALS + DEFLATE_DISTANCES];
     unsigned count = (unsigned)(literal_count + distance_count);
     for (unsigned i = 0; i < count;) {
-        int symbol = deflate_symbol(input, lit);
-        if (symbol < 0)
+        uint32_t entry;
+        if (!deflate_lookup(input, tables->distance, DEFLATE_CODE_ROOT, &entry))
             return 0;
+        unsigned symbol = deflate_take(&input->bits, &input->bit_count, entry);
         if (symbol < 16) {
             lengths[i++] = (uint8_t)symbol;
         } else {
@@ -804,28 +995,23 @@ static int deflate_dynamic(png_input_t *input, deflate_tree_t *lit, deflate_tree
         }
     }
     return lengths[256] != 0 &&
-           deflate_tree(lit, lengths, (unsigned)literal_count, HUFFMAN_LITERAL) &&
-           deflate_tree(dist, lengths + literal_count, (unsigned)distance_count, HUFFMAN_DISTANCE);
+           deflate_table(tables->literal, lengths, (unsigned)literal_count, HUFFMAN_LITERAL) &&
+           deflate_table(tables->distance, lengths + literal_count, (unsigned)distance_count,
+                         HUFFMAN_DISTANCE);
 }
+
+/* Inflate into a linear buffer: history, a chunk of new bytes, then slack
+ * for vector copies that run past a match. A full chunk is delivered to the
+ * scanlines and its last window of bytes becomes the next history. A stream
+ * that fits one chunk needs no history. */
+enum { DEFLATE_CHUNK = 32768, DEFLATE_SLACK = 32 };
 
 typedef struct {
     png_scan_t *scan;
-    uint8_t *window;
-    size_t mask, start, head, end;
-    int wrapped;
+    uint8_t *buffer, *origin, *out, *emitted, *limit;
+    size_t window, history;
     uint32_t a, b;
 } deflate_output_t;
-
-/* Use the history ring itself as a staging buffer. Never allow even one
- * byte past the last scanline; after that, end == head. */
-static void deflate_span(deflate_output_t *out)
-{
-    const png_scan_t *scan = out->scan;
-    size_t room = out->mask + 1 - out->head;
-    size_t need = scan->row_bytes ? scan->row_bytes + 1 - scan->used : 0;
-    out->start = out->head;
-    out->end = out->head + (room < need ? room : need);
-}
 
 #ifdef PNG_X86
 #ifndef RMGUI_PNG_NO_AVX512
@@ -1001,15 +1187,29 @@ static int deflate_emit(deflate_output_t *out, const uint8_t *p, size_t count)
     return 1;
 }
 
-static int deflate_flush(deflate_output_t *out)
+/* Bytes past the last scanline are an error. */
+static int deflate_deliver(deflate_output_t *out)
 {
-    if (!deflate_emit(out, out->window + out->start, out->head - out->start))
-        return 0;
-    if (out->head > out->mask) {
-        out->wrapped = 1;
-        out->head = 0;
+    while (out->emitted < out->out) {
+        const png_scan_t *scan = out->scan;
+        if (!scan->row_bytes)
+            return 0;
+        size_t n = (size_t)(out->out - out->emitted), room = scan->row_bytes + 1 - scan->used;
+        if (n > room) n = room;
+        if (!deflate_emit(out, out->emitted, n))
+            return 0;
+        out->emitted += n;
     }
-    deflate_span(out);
+    return 1;
+}
+
+static int deflate_room(deflate_output_t *out)
+{
+    if (!deflate_deliver(out) || !out->history)
+        return 0;
+    memcpy(out->buffer, out->out - out->history, out->history);
+    out->origin = out->buffer;
+    out->out = out->emitted = out->buffer + out->history;
     return 1;
 }
 
@@ -1053,7 +1253,7 @@ static int deflate_stored_stream(png_input_t *input, deflate_output_t *out)
     return 1;
 }
 
-static int deflate_stored(png_input_t *input, deflate_output_t *output)
+static int deflate_stored(png_input_t *input, deflate_output_t *out)
 {
     /* Only the partial byte is padding. Whole prefetched bytes are data. */
     deflate_bits(input, input->bit_count & 7u);
@@ -1062,25 +1262,19 @@ static int deflate_stored(png_input_t *input, deflate_output_t *output)
         return 0;
     unsigned length = (unsigned)size;
     while (length && input->bit_count) {
-        if (output->head == output->end)
+        if (out->out == out->limit && !deflate_room(out))
             return 0;
-        output->window[output->head++] = (uint8_t)deflate_bits(input, 8);
+        *out->out++ = (uint8_t)deflate_bits(input, 8);
         --length;
-        if (output->head == output->end && !deflate_flush(output))
-            return 0;
     }
     while (length) {
-        if (!png_input_chunk(input))
+        if (!png_input_chunk(input) || (out->out == out->limit && !deflate_room(out)))
             return 0;
-        size_t n = output->end - output->head;
-        if (!n)
-            return 0;
+        size_t n = (size_t)(out->limit - out->out);
         if (n > length) n = length;
         if (n > input->left) n = input->left;
-        memcpy(output->window + output->head, input->cursor, n);
-        output->head += n;
-        if (output->head == output->end && !deflate_flush(output))
-            return 0;
+        memcpy(out->out, input->cursor, n);
+        out->out += n;
         input->cursor += n;
         input->left -= n;
         length -= (unsigned)n;
@@ -1088,85 +1282,258 @@ static int deflate_stored(png_input_t *input, deflate_output_t *output)
     return 1;
 }
 
-static int deflate_compressed(png_input_t *input, deflate_output_t *output,
-    const deflate_tree_t *lit, const deflate_tree_t *dist)
+static inline uint64_t deflate_le64(const uint8_t *p)
 {
-    for (;;) {
-        int symbol = deflate_symbol(input, lit);
-        if (symbol < 0 || symbol > 285)
-            return 0;
-        if (symbol < 256) {
-            if (output->head == output->end)
-                return 0;
-            output->window[output->head++] = (uint8_t)symbol;
-            if (output->head == output->end && !deflate_flush(output))
-                return 0;
-        } else if (symbol == 256) {
-            return 1;
-        } else {
-            static const uint16_t bases[] = {
-                3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-                35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
-            };
-            unsigned code = (unsigned)symbol - 257;
-            unsigned length = bases[code];
-            if (code >= 8 && code < 28) {
-                int extra = deflate_bits(input, (code >> 2) - 1);
-                if (extra < 0)
-                    return 0;
-                length += (unsigned)extra;
-            }
-            symbol = deflate_symbol(input, dist);
-            if (symbol < 0 || symbol > 29)
-                return 0;
-            unsigned distance = (unsigned)symbol + 1;
-            if (symbol >= 4) {
-                unsigned bits = ((unsigned)symbol >> 1) - 1;
-                int extra = deflate_bits(input, bits);
-                if (extra < 0)
-                    return 0;
-                distance = ((2u + ((unsigned)symbol & 1)) << bits) + 1 + (unsigned)extra;
-            }
-            if (distance > output->mask + 1 || (!output->wrapped && distance > output->head))
-                return 0;
-            while (length) {
-                size_t from = (output->head - distance) & output->mask;
-                size_t n = output->end - output->head;
-                if (!n)
-                    return 0;
-                if (n > length) n = length;
-                if (n > output->mask + 1 - from) n = output->mask + 1 - from;
-                uint8_t *dst = output->window + output->head;
-                const uint8_t *src = output->window + from;
-                if (distance == 1) {
-                    memset(dst, *src, n);
-                } else if (distance >= n) {
-                    memmove(dst, src, n);
-                } else {
-                    /* Forward copies may read bytes produced by this match.
-                     * After one period, double the completed prefix each time. */
-                    size_t done = 0, step = distance;
-                    while (done < n) {
-                        if (step > n - done) step = n - done;
-                        memcpy(dst + done, src, step);
-                        done += step;
-                        step += step;
-                    }
-                }
-                output->head += n;
-                length -= (unsigned)n;
-                if (output->head == output->end && !deflate_flush(output))
-                    return 0;
-            }
-        }
-    }
+    return (uint64_t)p[0] | (uint64_t)p[1] << 8 | (uint64_t)p[2] << 16 |
+           (uint64_t)p[3] << 24 | (uint64_t)p[4] << 32 | (uint64_t)p[5] << 40 |
+           (uint64_t)p[6] << 48 | (uint64_t)p[7] << 56;
 }
 
-static int deflate_blocks(png_input_t *input, deflate_output_t *output)
+static inline void deflate_copy8(uint8_t *dst, const uint8_t *src)
 {
-    deflate_tree_t lit, dist;
+    uint64_t v;
+    memcpy(&v, src, 8);
+    memcpy(dst, &v, 8);
+}
+
+/* Copy a match that may overlap itself, writing up to 15 bytes past its
+ * end into bytes not produced yet or the slack. From eight bytes back,
+ * each word move reads only finished bytes. */
+static inline void deflate_copy(uint8_t *out, size_t distance, size_t length)
+{
+    const uint8_t *src = out - distance;
+    uint8_t *end = out + length;
+    if (distance >= 8) {
+        /* Most matches are short: two moves without a loop. */
+        deflate_copy8(out, src);
+        deflate_copy8(out + 8, src + 8);
+        if (length <= 16)
+            return;
+        out += 16;
+        src += 16;
+#ifdef PNG_X86
+        if (distance >= 16) {
+            do {
+                _mm_storeu_si128((__m128i *)out, _mm_loadu_si128((const __m128i *)src));
+                out += 16;
+                src += 16;
+            } while (out < end);
+            return;
+        }
+#endif
+        do {
+            deflate_copy8(out, src);
+            out += 8;
+            src += 8;
+        } while (out < end);
+        return;
+    }
+#ifdef PNG_X86
+    if (distance == 1) {
+        const __m128i v = _mm_set1_epi8((char)*src);
+        do {
+            _mm_storeu_si128((__m128i *)out, v);
+            out += 16;
+        } while (out < end);
+        return;
+    }
+#endif
+    /* Each overlapping move completes one more period. Once a multiple of
+     * the period reaches back eight bytes, copy whole words from there. */
+    size_t period = (7 + distance) / distance * distance;
+    const uint8_t *start = out;
+    do {
+        deflate_copy8(out, src);
+        out += distance;
+        src += distance;
+    } while (out < end && (size_t)(out - start) + distance < period);
+    for (; out < end; out += 8)
+        deflate_copy8(out, out - period);
+}
+
+/* Decode while every refill stays inside the current IDAT and every symbol
+ * fits the chunk: an iteration refills twice, reading at most 15 bytes,
+ * and writes two literal pairs and a 258-byte match at most. Returns 0 on
+ * error, 1 at the end of the block and 2 to continue on the careful path. */
+enum { DEFLATE_FAST_IN = 16, DEFLATE_FAST_OUT = 262 };
+
+/* Store one or two literals. A single one also writes the next byte, which
+ * the next symbol overwrites. */
+static inline uint8_t *deflate_literals(uint8_t *out, uint32_t entry)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    out[0] = (uint8_t)(entry >> 16);
+    out[1] = (uint8_t)(entry >> 24);
+#else
+    uint16_t pair = (uint16_t)(entry >> 16);
+    memcpy(out, &pair, 2);
+#endif
+    return out + (entry >> 6 & 3u);
+}
+
+static int deflate_fast(png_input_t *input, deflate_output_t *output,
+    const deflate_tables_t *tables)
+{
+    if (input->left < DEFLATE_FAST_IN || (size_t)(output->limit - output->out) < DEFLATE_FAST_OUT)
+        return 2;
+    const uint32_t *literals = tables->literal, *distances = tables->distance;
+    const uint8_t *in = input->cursor, *const in_last = in + (input->left - DEFLATE_FAST_IN);
+    uint8_t *out = output->out, *const out_last = output->limit - DEFLATE_FAST_OUT;
+    const uint8_t *const origin = output->origin;
+    const size_t window = output->window;
+    const unsigned literal_mask = (1u << DEFLATE_LITERAL_ROOT) - 1;
+    const unsigned distance_mask = (1u << DEFLATE_DISTANCE_ROOT) - 1;
+    uint64_t bits = input->bits;
+    /* Only the low six bits of count are exact: subtracting whole entries
+     * leaves the high bits undefined, as with the literal counts above. */
+    uint32_t count = input->bit_count;
+    int status = 2;
+    /* Account whole bytes only: the next refill ORs in the same bits again.
+     * Every iteration ends with at least 11 bits left, enough to look up
+     * the next literal or length before the refill rather than after it. */
+    bits |= deflate_le64(in) << (count & 63u);
+    in += 7 - (count >> 3 & 7u);
+    count |= 56;
+    uint32_t entry = literals[bits & literal_mask];
+    do {
+        /* Refill to at least 56 bits: three literal codes. */
+        bits |= deflate_le64(in) << (count & 63u);
+        in += 7 - (count >> 3 & 7u);
+        count |= 56;
+        if (entry & DEFLATE_LITERAL) {
+            bits >>= entry & 63u;
+            count -= entry;
+            out = deflate_literals(out, entry);
+            entry = literals[bits & literal_mask];
+            if (entry & DEFLATE_LITERAL) {
+                bits >>= entry & 63u;
+                count -= entry;
+                out = deflate_literals(out, entry);
+                entry = literals[bits & literal_mask];
+                if (entry & DEFLATE_LITERAL) {
+                    bits >>= entry & 63u;
+                    count -= entry;
+                    out = deflate_literals(out, entry);
+                    entry = literals[bits & literal_mask];
+                    continue;
+                }
+            }
+        }
+        if (entry & DEFLATE_EXCEPTIONAL) {
+            if (entry & DEFLATE_SUBTABLE) {
+                entry = literals[(entry >> 16) + ((bits >> DEFLATE_LITERAL_ROOT) &
+                                                  ((1u << (entry >> 8 & 15u)) - 1))];
+                if (entry & DEFLATE_LITERAL) {
+                    bits >>= entry & 63u;
+                    count -= entry;
+                    *out++ = (uint8_t)(entry >> 16);
+                    entry = literals[bits & literal_mask];
+                    continue;
+                }
+            }
+            if (entry & DEFLATE_EXCEPTIONAL) {
+                if (entry & DEFLATE_END) {
+                    bits >>= entry & 63u;
+                    count -= entry;
+                    status = 1;
+                } else {
+                    status = 0;
+                }
+                break;
+            }
+        }
+        /* A length code and its extra bits take at most 20 of the 26 bits
+         * left after two literals; refill again for the distance. */
+        uint64_t saved = bits;
+        bits >>= entry & 63u;
+        count -= entry;
+        size_t length = (entry >> 16) + deflate_extra(saved, entry);
+        bits |= deflate_le64(in) << (count & 63u);
+        in += 7 - (count >> 3 & 7u);
+        count |= 56;
+        entry = distances[bits & distance_mask];
+        if (entry & DEFLATE_EXCEPTIONAL) {
+            if (entry & DEFLATE_SUBTABLE)
+                entry = distances[(entry >> 16) + ((bits >> DEFLATE_DISTANCE_ROOT) &
+                                                   ((1u << (entry >> 8 & 15u)) - 1))];
+            if (entry & DEFLATE_EXCEPTIONAL) {
+                status = 0;
+                break;
+            }
+        }
+        saved = bits;
+        bits >>= entry & 63u;
+        count -= entry;
+        size_t distance = (entry >> 16) + deflate_extra(saved, entry);
+        if (distance > window || distance > (size_t)(out - origin)) {
+            status = 0;
+            break;
+        }
+        entry = literals[bits & literal_mask];
+        deflate_copy(out, distance, length);
+        out += length;
+    } while (in <= in_last && out <= out_last);
+    input->left -= (size_t)(in - input->cursor);
+    input->cursor = in;
+    input->bits = bits & ~(~UINT64_C(0) << (count & 63u));
+    input->bit_count = count & 63u;
+    output->out = out;
+    return status;
+}
+
+/* One symbol near an IDAT seam, the end of the chunk or the end of data. */
+static int deflate_slow(png_input_t *input, deflate_output_t *out, const deflate_tables_t *tables)
+{
+    uint32_t entry;
+    if (!deflate_lookup(input, tables->literal, DEFLATE_LITERAL_ROOT, &entry) ||
+        (entry & (DEFLATE_EXCEPTIONAL | DEFLATE_END)) == DEFLATE_EXCEPTIONAL)
+        return 0;
+    if (entry & (DEFLATE_LITERAL | DEFLATE_END)) {
+        input->bits >>= entry & 63u;
+        input->bit_count -= entry & 63u;
+        if (entry & DEFLATE_END)
+            return 1;
+        for (unsigned i = 0; i < (entry >> 6 & 3u); ++i) {
+            if (out->out == out->limit && !deflate_room(out))
+                return 0;
+            *out->out++ = (uint8_t)(entry >> (16 + 8 * i));
+        }
+        return 2;
+    }
+    size_t length = deflate_take(&input->bits, &input->bit_count, entry);
+    if (!deflate_lookup(input, tables->distance, DEFLATE_DISTANCE_ROOT, &entry) ||
+        (entry & DEFLATE_EXCEPTIONAL))
+        return 0;
+    size_t distance = deflate_take(&input->bits, &input->bit_count, entry);
+    if (distance > out->window || distance > (size_t)(out->out - out->origin))
+        return 0;
+    do {
+        if (out->out == out->limit && !deflate_room(out))
+            return 0;
+        size_t n = (size_t)(out->limit - out->out);
+        if (n > length) n = length;
+        length -= n;
+        deflate_copy(out->out, distance, n);
+        out->out += n;
+    } while (length);
+    return 2;
+}
+
+static int deflate_huffman(png_input_t *input, deflate_output_t *out,
+    const deflate_tables_t *tables)
+{
+    int status;
+    do {
+        status = deflate_fast(input, out, tables);
+        if (status == 2)
+            status = deflate_slow(input, out, tables);
+    } while (status == 2);
+    return status;
+}
+
+static int deflate_blocks(png_input_t *input, deflate_output_t *output, deflate_tables_t *tables)
+{
     int fixed_ready = 0;
-    deflate_span(output);
     int block;
     do {
         block = deflate_bits(input, 3);
@@ -1177,28 +1544,27 @@ static int deflate_blocks(png_input_t *input, deflate_output_t *output)
             break;
         case 1:
             if (!fixed_ready) {
-                deflate_fixed(&lit, &dist);
+                deflate_fixed(tables);
                 fixed_ready = 1;
             }
-            if (!deflate_compressed(input, output, &lit, &dist))
+            if (deflate_huffman(input, output, tables) != 1)
                 return 0;
             break;
         case 2:
             fixed_ready = 0;
-            if (!deflate_dynamic(input, &lit, &dist) ||
-                !deflate_compressed(input, output, &lit, &dist))
+            if (!deflate_dynamic(input, tables) || deflate_huffman(input, output, tables) != 1)
                 return 0;
             break;
         default:
             return 0;
         }
     } while ((block & 1) == 0);
-    return 1;
+    return deflate_deliver(output);
 }
 
-static int png_inflate(png_input_t *input, deflate_output_t *output)
+static int png_inflate(png_input_t *input, deflate_output_t *output, deflate_tables_t *tables)
 {
-    int ok = output->window ? deflate_blocks(input, output) : deflate_stored_stream(input, output);
+    int ok = tables ? deflate_blocks(input, output, tables) : deflate_stored_stream(input, output);
     if (!ok)
         return 0;
     if (output->scan->row_bytes != 0)
@@ -1214,6 +1580,20 @@ static int png_inflate(png_input_t *input, deflate_output_t *output)
     /* The PNG format permits unused trailing bytes in the final IDAT. */
     input->left = 0;
     return checksum == (output->b << 16 | output->a) && png_input_byte(input) < 0;
+}
+
+/* Filtered bytes of an image whose whole stream fits one chunk, else 0. */
+static size_t png_stream_size(const png_header_t *png)
+{
+    if (png->width > DEFLATE_CHUNK || png->height > DEFLATE_CHUNK)
+        return 0;
+    png_scan_t scan = {.png = png, .pass = png->interlace};
+    uint64_t total = 0;
+    for (png_scan_pass(&scan); scan.row_bytes; png_scan_pass(&scan)) {
+        total += (uint64_t)(scan.row_bytes + 1) * scan.rows;
+        scan.pass = scan.pass != 0 ? scan.pass + 1 : PNG_PASS_END;
+    }
+    return total <= DEFLATE_CHUNK ? (size_t)total : 0;
 }
 
 int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
@@ -1234,38 +1614,43 @@ int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
         (flg & 32) != 0 || (cmf * 256 + flg) % 31 != 0)
         return -1;
     png_input_t probe = input;
-    size_t window = deflate_stored_stream(&probe, NULL) ? 0 : (size_t)1 << (8 + (cmf >> 4));
+    int stored = deflate_stored_stream(&probe, NULL);
     /* Non-interlaced RGBA8 can be unfiltered in place in the output. */
     unsigned direct = !png.interlace && png.colour == PNG_RGBA && png.depth == 8;
     unsigned rows = direct ? 0 : png.height > (png.interlace ? 2u : 1u) ? 2u : 1u;
     uint64_t row_bytes = png_row_bytes(png.width, &png);
-    /* A match cannot refer back farther than the entire filtered image.
-     * For tiny icons, cap history at a power of two covering all passes. */
-    if (row_bytes < window) {
-        uint64_t bound = (row_bytes + 1) * png.height * (png.interlace ? 7u : 1u);
-        while (window / 2 >= bound)
-            window /= 2;
+    size_t whole = png_stream_size(&png), history = 0, buffer = 0;
+    if (!stored) {
+        history = whole ? 0 : (size_t)1 << (8 + (cmf >> 4));
+        buffer = sizeof(deflate_tables_t) + history + (whole ? whole : DEFLATE_CHUNK) + DEFLATE_SLACK;
     }
-    if (rows != 0 && row_bytes > (SIZE_MAX - window) / rows)
+    if (rows != 0 && row_bytes > (SIZE_MAX - buffer) / rows)
         return -1;
     size_t size = (size_t)png.width * png.height * RMGUI_FB_BYTES_PER_PIXEL;
     uint8_t *pixels = malloc(size);
     if (pixels == NULL)
         return -1;
-    size_t scratch_size = window + (size_t)row_bytes * rows;
+    size_t scratch_size = buffer + (size_t)row_bytes * rows;
     uint8_t *scratch = scratch_size ? malloc(scratch_size) : NULL;
     if (scratch_size && !scratch) {
         free(pixels);
         return -1;
     }
     png_scan_t scan = {.png = &png, .pixels = pixels, .direct = direct,
-                       .current = direct ? pixels : scratch + window, .pass = png.interlace};
+                       .current = direct ? pixels : scratch + buffer, .pass = png.interlace};
     if (rows == 2)
         scan.previous = scan.current + (size_t)row_bytes;
     png_scan_pass(&scan);
-    deflate_output_t output = {.scan = &scan, .window = window ? scratch : NULL,
-                               .mask = window ? window - 1 : 0, .a = 1};
-    int ok = png_inflate(&input, &output);
+    deflate_output_t output = {.scan = &scan, .window = (size_t)1 << (8 + (cmf >> 4)),
+                               .history = history, .a = 1};
+    deflate_tables_t *tables = NULL;
+    if (!stored) {
+        tables = (deflate_tables_t *)(void *)scratch;
+        output.buffer = scratch + sizeof *tables;
+        output.origin = output.out = output.emitted = output.buffer + history;
+        output.limit = output.origin + (whole ? whole : DEFLATE_CHUNK);
+    }
+    int ok = png_inflate(&input, &output, tables);
     free(scratch);
     if (!ok) {
         free(pixels);

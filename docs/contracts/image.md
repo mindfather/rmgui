@@ -89,8 +89,9 @@ an allocation size exceeds size_t, or an allocation fails.
 
 NULL limits select RMGUI_IMAGE_LIMITS_DEFAULT; otherwise both fields must be
 positive. The decoder streams consecutive IDAT chunks without assembling
-them or buffering the whole inflated image. Scratch space is bounded by
-the zlib history window (at most 32 KiB) and at most two scanlines.
+them or buffering the whole inflated image. Scratch space is at most 75 KiB
+(Huffman decoding tables, the zlib history window of at most 32 KiB and a
+32 KiB output chunk) plus at most two scanlines.
 
 ## `rmgui_image_prepare`
 

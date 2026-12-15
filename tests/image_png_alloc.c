@@ -76,10 +76,9 @@ static void check_allocations(const accepted_t *fixture)
     int rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length, NULL);
     size_t calls = allocation_calls;
     size_t logical = (size_t)fixture->width * fixture->height * BPP;
-    /* Even seven passes of one-pixel RGBA16 rows, including filter bytes
-     * and power-of-two rounding, need less than 128 bytes per pixel. */
-    size_t history = logical < 1024 ? logical * 32 : 32768;
-    size_t bound = logical + history + (size_t)fixture->width * 16;
+    /* Decoding tables, the 32 KiB history window and a 32 KiB output
+     * chunk, plus two scanlines of RGBA16 at the widest. */
+    size_t bound = logical + 75 * 1024 + (size_t)fixture->width * 16;
     expect(peak_bytes <= bound, fixture->name,
            "decoder allocated more than the output and bounded scratch");
     expect(rc == 0, fixture->name, "allocation baseline refused");
