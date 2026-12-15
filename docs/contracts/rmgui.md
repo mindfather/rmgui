@@ -13,7 +13,7 @@ scenes, animation and the optional CPU cel mesh painter.
 Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
 enum constants), and each header is also self-contained on its own.
 Consumers include it as &lt;rmgui/rmgui.h&gt; and link
-`librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
+`librmgui.a -lm`, in that order. The headers are C11 (not C++);
 each target's rmgui.target names any further flags its consumers need (the
 wasm-eh target: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
 
@@ -39,10 +39,10 @@ and the byte length does not bound its reads (see font.h).
 Images are bytes-in too: a caller-owned codec registry (image.h) sniffs
 trusted PNG, JPEG or WebP bytes and returns a straight-alpha RGBA8
 framebuffer, within limits the caller passes per call (documented defaults
-apply to NULL). The decoders (stb_image for PNG and JPEG, compiled private
-to the archive, and the in-house WebP decoder) are not hardened against
-hostile data: the limits bound the declared image, not what a crafted
-compressed stream can make a decoder allocate (see image.h).
+apply to NULL). The native PNG reader checks chunk and stream integrity
+and bounds expansion by the declared scanlines. Progressive JPEG retains
+coefficient planes. Dimension limits alone do not bound decoder work or all
+intermediate allocations for arbitrary compressed data (see image.h).
 
 A package built from a subset of the modules (see rmgui.mk) installs only
 their headers; each include below is taken when its header is installed.

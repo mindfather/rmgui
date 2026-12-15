@@ -8,7 +8,7 @@
 #
 # The archive holds a single directory of the same stem. A library target
 # (native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san) holds
-# exactly the package: README.md, include/rmgui/*.h, librmgui.a, libckdl.a, licenses/,
+# exactly the package: README.md, include/rmgui/*.h, librmgui.a, licenses/,
 # rmgui.target (the consumer contract: compile_flags, libraries,
 # consumer_link_flags).
 # A showcase target holds exactly the showcase linked from one library
@@ -61,7 +61,7 @@ checked=$*
 case $target in
     native|wasm|wasm-eh|windows-x86_64|macos-arm64|native-san)
         lib=$target make=$target
-        set -- "build/$lib/librmgui.a" "build/$lib/libckdl.a" ;;
+        set -- "build/$lib/librmgui.a" ;;
     showcase-linux-x86_64)
         lib=native make='showcase-native showcase-x11'
         set -- build/native/rmgui-showcase build/native/rmgui-showcase-window ;;
@@ -100,9 +100,10 @@ need() {
         [ -s "$f" ] || { echo "package: $f is missing; run make $make" >&2; exit 1; }
     done
 }
-need "$@" "$src/rmgui.target" "$src/licenses/LICENSE" \
-     "$src/licenses/ckdl-COPYING" "$src/licenses/stb_truetype-LICENSE" \
-     "$src/licenses/stb_image-LICENSE" "$src/licenses/unicode-LICENSE.txt"
+need "$@" "$src/rmgui.target"
+notices=$(sed -n 's/^licenses=//p' "$src/rmgui.target")
+[ -n "$notices" ] || { echo "package: $src/rmgui.target lists no licenses" >&2; exit 1; }
+for notice in $notices; do need "$src/$notice"; done
 [ "$target" != "$lib" ] || need README.md "$src/include/rmgui/rmgui.h"
 grep -qx "target=$lib" "$src/rmgui.target" ||
     { echo "package: $src/rmgui.target does not label target=$lib" >&2; exit 1; }
@@ -132,7 +133,7 @@ if [ "$target" = showcase-src ]; then
         cp "rmgui/core/skin/skin_builtin_$id.c" "$kit/$id/artwork.c"
         ${CC:-cc} -std=c11 -Wall -Wextra -Werror -pedantic -DRMGUI_SKIN_AUTHORING \
             -I"$kit" -I"$src/include/rmgui" -I"$src/include" \
-            "$kit/bake.c" "$kit/$id/artwork.c" -L"$src" -lrmgui -lckdl -lm -o "$dist/bake"
+            "$kit/bake.c" "$kit/$id/artwork.c" -L"$src" -lrmgui -lm -o "$dist/bake"
         "$dist/bake" --sources "$kit/$id"
     done
     rm "$dist/bake"
@@ -167,13 +168,13 @@ build/bin2c assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
     tests/fixtures/image_jpeg_showcase_lossless.webp > build/faces.c
 ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
     -Wframe-larger-than=4096 ${CFLAGS:-} -I"$package/include" -I"$package/include/rmgui" \
-    showcase/*.c build/faces.c -L"$package" -lrmgui -lckdl -lm \
+    showcase/*.c build/faces.c -L"$package" -lrmgui -lm \
     ${LDFLAGS:-} -o build/rmgui-showcase
 EOF
 else
     cp "$@" "$stage/"
 fi
-cp "$src"/licenses/* "$stage/licenses/"
+for notice in $notices; do cp "$src/$notice" "$stage/licenses/"; done
 if [ "$target" = showcase-macos-arm64 ]; then
     # The window host also ships as a double-clickable bundle: Finder
     # launches it without a terminal, and NSHighResolutionCapable keeps the

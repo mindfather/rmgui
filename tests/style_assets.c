@@ -423,8 +423,9 @@ static void sheet_name_storage(void)
     memset(long_name,'a',sizeof long_name-1);
     long_name[sizeof long_name-1]=0;
     n=(size_t)snprintf(input,sizeof input,
-        "schema 3\nskins { skin button face normal sheet=%s tier=100 { source 0 0 1 1; mode tile; } }\n",
-        long_name);
+        "schema 3\nskins { skin button face normal sheet=\"\"\"\r\n \t\\u{61}%s\r\n \t\"\"\""
+        " tier=1e2 { source 0 0 1 1; mode tile; } }\n",
+        long_name+1);
     CHECK(n<sizeof input);
     CHECK(rmgui_style_decode_with_assets_kdl(input,n, 0,NULL,&style,NULL,entry,1,
         storage,sizeof storage,&set,error,sizeof error)==0);

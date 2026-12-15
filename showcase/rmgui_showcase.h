@@ -2,7 +2,7 @@
  * rmgui_showcase.h — the RMGui showcase: a SECOND HOST of the library.
  *
  * The showcase is a consumer of the installed package, not part of it: it
- * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm.
+ * compiles against the installed <rmgui/...> headers and links librmgui.a -lm.
  * The default sheet is painted by the library's element painters from
  * records resolved by rmgui_style_resolve. A host can opt into borrowed
  * Desktop Environment mesh presentation without replacing the shared page or its input,

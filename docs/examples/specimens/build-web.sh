@@ -23,7 +23,7 @@ exports=$exports,_specimen_web_code_create,_specimen_web_code_size,_specimen_web
 exports=$exports,_specimen_web_code_input,_specimen_web_code_vertical_bar,_specimen_web_code_copy
 "${EMCC:-emcc}" -std=c11 -Oz -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$here/browser.c" "$here/paint.c" \
-    "$package/librmgui.a" "$package/libckdl.a" -lm --no-entry \
+    "$package/librmgui.a" -lm --no-entry \
     -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web -sFILESYSTEM=0 \
     -sMALLOC=emmalloc -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS="$exports" \

@@ -128,10 +128,9 @@ from this checkout. Build it against the checkout's native archive:
 ```sh
 make native
 cc -std=c11 -Ibuild/native/include \
-  docs/examples/widget-pilot.c build/native/librmgui.a \
-  build/native/libckdl.a -lm -o /tmp/rmgui-controls
-/tmp/rmgui-controls assets/fonts/NotoSans-Regular.ttf > /tmp/controls.rgba
-magick -size 360x120 -depth 8 rgba:/tmp/controls.rgba /tmp/controls.png
+  docs/examples/widget-pilot.c build/native/librmgui.a -lm -o build/rmgui-controls
+build/rmgui-controls assets/fonts/NotoSans-Regular.ttf > build/controls.rgba
+magick -size 360x120 -depth 8 rgba:build/controls.rgba build/controls.png
 ```
 
 The four controls keep their input state next to their labels or detents.

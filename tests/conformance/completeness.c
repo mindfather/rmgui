@@ -6,10 +6,6 @@
  * T2 mutates one painted colour per class; T9 round-trips the installed
  * declaration and independently changed class/desktop rows through schema 3.
  *
- * T9 decodes through the library's KDL codec (rmgui_style_roundtrip_check,
- * with the encoder), which is part of every link of this harness: the
- * consumer contract always links libckdl.a.
- *
  * State owner: none — the declaration under test is main's; every mutated
  * candidate is a local copy.
  *

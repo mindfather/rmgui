@@ -1,12 +1,10 @@
 /* Single bounded grammar authority for style, skin and palette documents. */
 #include "style_internal.h"
 #include "style_kdl.h"
+#include "style_kdl_lex.h"
 
-#include <kdl/kdl.h>
 #include <limits.h>
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -15,12 +13,13 @@ typedef struct {
     unsigned argc, props, children, seen;
     const rmgui_style_ext_class_t *extension_class;
     const rmgui_style_ext_property_t *extension_property;
-    const char *extension_enum;
+    int extension_enum;
 } frame_t;
 typedef struct {
     style_decode_t *decode;
-    const char *text;
-    size_t length, bytes, line, depth;
+    kdl_input_t input;
+    kdl_site_t site;
+    size_t depth;
     frame_t frames[STYLE_MAX_DEPTH];
     int preflight, palette_document;
     rmgui_style_palette_t palette;
@@ -41,37 +40,15 @@ static int named(const char *name, const char *const *names, size_t count)
     for (i = 0; i < count; ++i) if (same(name,names[i])) return (int)i;
     return -1;
 }
-static size_t input_read(void *data, char *buffer, size_t capacity)
-{
-    reader_t *r = data;
-    size_t n = r->length-r->bytes, i;
-    if (capacity > 64) capacity = 64;
-    if (n > capacity) n = capacity;
-    memcpy(buffer,r->text+r->bytes,n);
-    r->bytes += n;
-    for (i=0;i<n;++i) if (buffer[i]=='\n') ++r->line;
-    return n;
-}
-static int raw_name(const char *text, size_t length, char out[STYLE_NAME_CAP])
-{
-    if (text == NULL || length == 0 || length >= STYLE_NAME_CAP || memchr(text,0,length) != NULL) return -1;
-    memcpy(out,text,length); out[length]=0; return 0;
-}
-static int span_same(kdl_str span, const char *name)
-{
-    return span.data != NULL && strlen(name) == span.len &&
-           memcmp(span.data, name, span.len) == 0;
-}
-static int extension_string(reader_t *r, const kdl_value *v, style_value_t *out)
+static int extension_string(reader_t *r, const kdl_text_t *text, style_value_t *out)
 {
     frame_t *frame = &r->frames[r->depth - 1];
     size_t i;
-    out->kind = STYLE_VALUE_NAME;
     if (r->preflight) return 0;
     if (r->depth == 1) {
         if (r->extensions == NULL) return rmgui__style_fail(r->decode, "extension class requires registry");
         for (i = 0; i < r->extensions->class_count; ++i)
-            if (span_same(v->string, r->extensions->classes[i].name)) {
+            if (rmgui__kdl_text_equal(text, r->extensions->classes[i].name)) {
                 frame->extension_class = &r->extensions->classes[i];
                 return 0;
             }
@@ -80,16 +57,16 @@ static int extension_string(reader_t *r, const kdl_value *v, style_value_t *out)
     if (frame->extension_property != NULL &&
         frame->extension_property->kind == RMGUI_STYLE_EXT_ENUM) {
         for (i = 0; i < frame->extension_property->enum_count; ++i)
-            if (span_same(v->string, frame->extension_property->enum_names[i])) {
-                frame->extension_enum = frame->extension_property->enum_names[i];
+            if (rmgui__kdl_text_equal(text, frame->extension_property->enum_names[i])) {
+                frame->extension_enum = (int)i;
                 return 0;
             }
         return rmgui__style_fail(r->decode, "unknown extension enum value");
     }
-    return raw_name(v->string.data, v->string.len, out->name) == 0 ? 0 :
+    return rmgui__kdl_text_copy(text, out->name, sizeof out->name) == 0 ? 0 :
         rmgui__style_fail(r->decode, "invalid extension token name");
 }
-static int node_name(reader_t *r, frame_t *frame, kdl_str name)
+static int node_name(reader_t *r, frame_t *frame, const kdl_text_t *name)
 {
     if (r->depth && same(r->frames[0].name, "class")) {
         const rmgui_style_ext_class_t *class_ = r->frames[0].extension_class;
@@ -99,39 +76,28 @@ static int node_name(reader_t *r, frame_t *frame, kdl_str name)
             for (i = 0; i < class_->property_count; ++i) {
                 const rmgui_style_ext_property_t *property_ =
                     &r->extensions->properties[class_->property_offset + i].property;
-                if (span_same(name, property_->name)) {
+                if (rmgui__kdl_text_equal(name, property_->name)) {
                     frame->extension_property = property_;
                     return 0;
                 }
             }
         }
     }
-    return raw_name(name.data, name.len, frame->name);
+    return rmgui__kdl_text_copy(name, frame->name, sizeof frame->name);
 }
-static int scalar(reader_t *r, const kdl_value *v, style_value_t *out)
+static int scalar(reader_t *r, const kdl_atom_t *v, style_value_t *out)
 {
-    double n;
     int extension = r->depth != 0 && !r->palette_document &&
                     same(r->frames[0].name, "class");
     int minimum = extension ? INT_MIN : -4096;
     int maximum = extension ? INT_MAX : 4096;
     memset(out,0,sizeof *out);
-    if (v->type_annotation.len) return rmgui__style_fail(r->decode,"KDL annotations are not supported");
-    if (v->type == KDL_TYPE_STRING) {
+    if (v->kind == KDL_STRING) {
         out->kind=STYLE_VALUE_NAME;
-        if (extension) return extension_string(r, v, out);
-        if (raw_name(v->string.data,v->string.len,out->name)==0) return 0;
-    } else if (v->type == KDL_TYPE_NUMBER) {
-        if (v->number.type == KDL_NUMBER_TYPE_INTEGER) {
-            if (v->number.integer >= minimum && v->number.integer <= maximum) {
-                out->kind=STYLE_VALUE_INTEGER; out->integer=(int)v->number.integer; return 0;
-            }
-        } else if (v->number.type == KDL_NUMBER_TYPE_FLOATING_POINT) {
-            n=v->number.floating_point;
-            if (isfinite(n) && floor(n)==n && n>=minimum && n<=maximum) {
-                out->kind=STYLE_VALUE_INTEGER; out->integer=(int)n; return 0;
-            }
-        }
+        if (extension) return extension_string(r, &v->text, out);
+        if (rmgui__kdl_text_copy(&v->text, out->name, sizeof out->name)==0) return 0;
+    } else if (v->kind == KDL_INTEGER && v->integer >= minimum && v->integer <= maximum) {
+        out->kind=STYLE_VALUE_INTEGER; out->integer=v->integer; return 0;
     }
     return rmgui__style_fail(r->decode,"invalid or out-of-range KDL value");
 }
@@ -359,7 +325,6 @@ static int extension_end(reader_t *r, frame_t *f)
     const rmgui_style_ext_property_t *property_;
     rmgui_style_ext_value_t value = {0};
     style_value_t rgba;
-    size_t class_id, i;
     uint8_t state = 0;
     if (r->extensions == NULL || r->decode->schema_version != 3 ||
         root->argc != 1 || root->props ||
@@ -380,23 +345,14 @@ static int extension_end(reader_t *r, frame_t *f)
     }
     if (f->props || f->children)
         return rmgui__style_fail(r->decode, "extension property takes values only");
-    class_id = (size_t)RMGUI_STYLE_CLASS_COUNT +
-               (size_t)(class_ - r->extensions->classes);
-    property_ = f->extension_property != NULL ? f->extension_property :
-        rmgui_style_ext_find_property(r->extensions, class_id, f->name);
+    property_ = f->extension_property;
     if (property_ == NULL)
         return rmgui__style_fail(r->decode, "unknown extension property");
     value.kind = property_->kind;
     if (property_->kind == RMGUI_STYLE_EXT_ENUM) {
         if (f->argc != 1 || f->args[0].kind != STYLE_VALUE_NAME)
             return rmgui__style_fail(r->decode, "extension enum requires a name");
-        for (i = 0; i < property_->enum_count; ++i)
-            if (same(property_->enum_names[i], f->extension_enum != NULL ?
-                     f->extension_enum : f->args[0].name))
-                break;
-        if (i == property_->enum_count || i > (size_t)INT_MAX)
-            return rmgui__style_fail(r->decode, "unknown extension enum value");
-        value.integer = (int)i;
+        value.integer = f->extension_enum;
     } else if (f->argc == 1 && f->args[0].kind == STYLE_VALUE_NAME &&
                f->args[0].name[0] != '#') {
         const char *name = f->args[0].name;
@@ -462,39 +418,40 @@ static int end_node(reader_t *r)
     if(same(r->frames[0].name,"skins")) return skin_end(r,f);
     return style_end(r,f);
 }
-static int property(reader_t *r, const kdl_event_data *event)
+static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_atom_t *value)
 {
-    frame_t *f=&r->frames[r->depth-1];
+    int is_skin = !r->palette_document && r->depth==2 &&
+                  same(r->frames[0].name,"skins") && same(f->name,"skin");
     style_value_t v;
     char name[STYLE_NAME_CAP],root[STYLE_NAME_CAP];
-    if(raw_name(event->name.data,event->name.len,name)!=0) return rmgui__style_fail(r->decode,"invalid KDL property");
-    ++f->props;
-    /* Sheet strings bypass the grammar's bounded scalar-name representation. */
-    if(!r->palette_document && r->depth==2 && same(r->frames[0].name,"skins") && same(f->name,"skin") && same(name,"sheet")) {
-        const kdl_value *value=&event->value;
-        size_t n, i;
-        if(once(r,&f->seen,0x100u)!=0 || value->type!=KDL_TYPE_STRING ||
-           value->type_annotation.len)
+    if (rmgui__kdl_text_copy(key,name,sizeof name)!=0)
+        return rmgui__style_fail(r->decode,"invalid KDL property");
+    f->props = 1;
+    /* A sheet is validated and then written directly to caller work storage. */
+    if (is_skin && same(name,"sheet")) {
+        kdl_text_iter_t it;
+        int32_t c;
+        size_t n = 0, capacity = r->names_capacity - r->names_count;
+        if (once(r,&f->seen,0x100u)!=0 || value->kind!=KDL_STRING)
             return rmgui__style_fail(r->decode,"invalid sheet identifier");
-        n=value->string.len;
-        if(!n || memchr(value->string.data,0,n))
-            return rmgui__style_fail(r->decode,"invalid sheet identifier");
-        for(i=0;i<n;++i) {
-            unsigned char c=(unsigned char)value->string.data[i];
-            if(!((c>='a' && c<='z') || (i && ((c>='0' && c<='9') || c=='-'))))
+        it = rmgui__kdl_text_iter(&value->text);
+        while ((c = rmgui__kdl_text_next(&it)) >= 0) {
+            if (!((c>='a' && c<='z') || (n && ((c>='0' && c<='9') || c=='-'))))
                 return rmgui__style_fail(r->decode,"invalid sheet identifier");
+            ++n;
         }
-        if(r->preflight) return 0;
-        if(n>=r->names_capacity-r->names_count || !r->names)
+        if (!n || c != KDL_END) return rmgui__style_fail(r->decode,"invalid sheet identifier");
+        if (r->preflight) return 0;
+        if (!r->names || n>=capacity ||
+            rmgui__kdl_text_copy(&value->text, r->names+r->names_count, n+1)!=0)
             return rmgui__style_fail(r->decode,"skin name capacity exhausted");
-        r->skin.sheet=r->names+r->names_count;
-        memcpy(r->names+r->names_count,value->string.data,n);
-        r->names[r->names_count+n]=0; r->names_count+=n+1;
+        r->skin.sheet = r->names+r->names_count;
+        r->names_count += n+1;
         return 0;
     }
-    if(scalar(r,&event->value,&v)!=0) return -1;
+    if(scalar(r,value,&v)!=0) return -1;
     if(r->preflight) return 0;
-    if(!r->palette_document && r->depth==2 && same(r->frames[0].name,"skins") && same(f->name,"skin")) {
+    if(is_skin) {
         if(same(name,"tier")) {
             if(once(r,&f->seen,0x200u)!=0 || v.kind!=STYLE_VALUE_INTEGER || v.integer<0) return rmgui__style_fail(r->decode,"invalid skin tier");
             r->skin.tier_percent=(uint16_t)v.integer; return 0;
@@ -508,55 +465,169 @@ static int property(reader_t *r, const kdl_event_data *event)
     }
     return rmgui__style_fail(r->decode,"property not permitted here");
 }
+static int annotation(kdl_input_t *in, int *present)
+{
+    kdl_atom_t type;
+    *present = in->ch == '(';
+    if (!*present) return 0;
+    rmgui__kdl_next(in);
+    if (rmgui__kdl_node_space(in) < 0 || rmgui__kdl_atom(in, &type) != 0) return -1;
+    if (type.kind != KDL_STRING) return rmgui__kdl_error(in, "expected KDL annotation name");
+    if (rmgui__kdl_node_space(in) < 0) return -1;
+    if (in->ch != ')') return rmgui__kdl_error(in, "expected KDL annotation closer");
+    rmgui__kdl_next(in);
+    return rmgui__kdl_node_space(in) < 0 ? -1 : 0;
+}
+
+/* Look through node space for '=' only once. If this is an argument, that
+ * whitespace is the separator for the next entry. */
+static int entry(reader_t *r, frame_t *f, int *space)
+{
+    kdl_input_t *in = &r->input;
+    kdl_atom_t first;
+    int annotated;
+    r->site = in->site;
+    if (annotation(in, &annotated) != 0 || rmgui__kdl_atom(in, &first) != 0) return -1;
+    *space = rmgui__kdl_node_space(in);
+    if (*space < 0) return -1;
+    if (in->ch == '=') {
+        kdl_atom_t value;
+        if (annotated || first.kind != KDL_STRING)
+            return rmgui__kdl_error(in, "expected KDL property name");
+        rmgui__kdl_next(in);
+        if (rmgui__kdl_node_space(in) < 0) return -1;
+        r->site = in->site;
+        if (annotation(in, &annotated) != 0 || rmgui__kdl_atom(in, &value) != 0) return -1;
+        if (f != NULL) {
+            if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
+            if (property(r, f, &first.text, &value) != 0) return -1;
+        }
+        *space = rmgui__kdl_node_space(in);
+        return *space < 0 ? -1 : 0;
+    }
+    if (f == NULL) return 0;
+    if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
+    if (f->argc == STYLE_MAX_ARGUMENTS)
+        return rmgui__style_fail(r->decode, "KDL argument limit");
+    return scalar(r, &first, &f->args[f->argc++]);
+}
+
+static int slashdash(kdl_input_t *in)
+{
+    if (!rmgui__kdl_starts(in, '/', '-')) return 0;
+    rmgui__kdl_next(in);
+    rmgui__kdl_next(in);
+    return rmgui__kdl_line_space(in) == 0 ? 1 : -1;
+}
+
+static int nodes(reader_t *r, unsigned level, int kept);
+
+static int node(reader_t *r, unsigned level, int kept)
+{
+    kdl_input_t *in = &r->input;
+    kdl_site_t site = in->site;
+    kdl_atom_t name;
+    frame_t *f = NULL;
+    int annotated, space, blocks = 0, live_block = 0;
+    if (level >= STYLE_MAX_DEPTH) return rmgui__kdl_error(in, "KDL node depth limit");
+    if (annotation(in, &annotated) != 0 || rmgui__kdl_atom(in, &name) != 0) return -1;
+    r->site = site;
+    if (name.kind != KDL_STRING) return rmgui__style_fail(r->decode, "expected KDL node name");
+    if (kept) {
+        if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
+        f = &r->frames[r->depth];
+        memset(f,0,sizeof *f);
+        if (node_name(r,f,&name.text)!=0) return rmgui__style_fail(r->decode,"invalid KDL name");
+        if (r->depth) r->frames[r->depth-1].children = 1;
+        ++r->depth;
+        if (!r->preflight && !r->palette_document && same(r->frames[0].name,"skins")) {
+            if (r->decode->schema_version!=3) return rmgui__style_fail(r->decode,"schema 2 forbids skins");
+            if (!r->accept_skins) return rmgui__style_fail(r->decode,"skins require rmgui_style_decode_with_assets_kdl");
+            if (r->depth==2) memset(&r->skin,0,sizeof r->skin);
+        }
+    }
+    space = rmgui__kdl_node_space(in);
+    if (space < 0) return -1;
+    for (;;) {
+        int skip = slashdash(in);
+        if (skip < 0) return -1;
+        if (in->ch == '{') {
+            if (!skip && live_block) return rmgui__kdl_error(in, "extra KDL children block");
+            blocks = 1;
+            live_block |= !skip;
+            rmgui__kdl_next(in);
+            if (nodes(r, level + 1, kept && !skip) != 0) return -1;
+            space = rmgui__kdl_node_space(in);
+            if (space < 0) return -1;
+        } else {
+            if (!skip && (in->ch == KDL_END || in->ch == '\n' || in->ch == ';' ||
+                         (level && in->ch == '}') || rmgui__kdl_starts(in, '/', '/')))
+                break;
+            if (blocks) return rmgui__kdl_error(in, "unexpected KDL entry after children block");
+            if (!space && !skip) return rmgui__kdl_error(in, "expected KDL entry separator");
+            if (entry(r, skip ? NULL : f, &space) != 0) return -1;
+        }
+    }
+    if (in->ch == ';' || in->ch == '\n') rmgui__kdl_next(in);
+    if (f != NULL) {
+        r->site = site;
+        if (end_node(r) != 0) return -1;
+        --r->depth;
+    }
+    return 0;
+}
+
+static int nodes(reader_t *r, unsigned level, int kept)
+{
+    kdl_input_t *in = &r->input;
+    for (;;) {
+        int skip;
+        if (rmgui__kdl_line_space(in) != 0) return -1;
+        if (in->ch == KDL_END)
+            return level ? rmgui__kdl_error(in, "unterminated KDL children block") : 0;
+        if (in->ch == '}') {
+            if (!level) return rmgui__kdl_error(in, "unmatched KDL children closer");
+            rmgui__kdl_next(in);
+            return 0;
+        }
+        skip = slashdash(in);
+        if (skip < 0 || node(r, level, kept && !skip) != 0) return -1;
+    }
+}
+
 static int parse(reader_t *r)
 {
-    kdl_parser *parser=kdl_create_stream_parser(input_read,r,KDL_READ_VERSION_2);
-    int result=0;
-    if(!parser) return rmgui__style_fail(r->decode,"cannot allocate KDL parser");
-    for(;;) {
-        kdl_event_data *e=kdl_parser_next_event(parser);
-        frame_t *f;
-        if(!e) { result=rmgui__style_fail(r->decode,"KDL parser failed"); break; }
-        if(e->event==KDL_EVENT_EOF) break;
-        if(e->event==KDL_EVENT_START_NODE) {
-            if(r->depth>=STYLE_MAX_DEPTH || e->value.type_annotation.len) { result=rmgui__style_fail(r->decode,"KDL node/depth limit"); break; }
-            f=&r->frames[r->depth]; memset(f,0,sizeof *f);
-            if(node_name(r,f,e->name)!=0) { result=rmgui__style_fail(r->decode,"invalid KDL name"); break; }
-            if(r->depth) ++r->frames[r->depth-1].children;
-            ++r->depth;
-            if(!r->preflight && !r->palette_document && same(r->frames[0].name,"skins")) {
-                if(r->decode->schema_version!=3) { result=rmgui__style_fail(r->decode,"schema 2 forbids skins"); break; }
-                if(!r->accept_skins) { result=rmgui__style_fail(r->decode,"skins require rmgui_style_decode_with_assets_kdl"); break; }
-                if(r->depth==2) memset(&r->skin,0,sizeof r->skin);
-            }
-        } else if(e->event==KDL_EVENT_ARGUMENT) {
-            if(!r->depth) { result=rmgui__style_fail(r->decode,"KDL value limit"); break; }
-            f=&r->frames[r->depth-1];
-            if(f->argc>=STYLE_MAX_ARGUMENTS) { result=rmgui__style_fail(r->decode,"KDL argument limit"); break; }
-            result=scalar(r,&e->value,&f->args[f->argc++]);
-        } else if(e->event==KDL_EVENT_PROPERTY) {
-            result=r->depth?property(r,e):rmgui__style_fail(r->decode,"property outside node");
-        } else if(e->event==KDL_EVENT_END_NODE) {
-            result=r->depth?end_node(r):rmgui__style_fail(r->decode,"unbalanced node");
-            if(r->depth) --r->depth;
-        } else if(e->event==KDL_EVENT_PARSE_ERROR) result=rmgui__style_fail(r->decode,"parse error near line %u",(unsigned)r->line);
-        else if(e->event!=KDL_EVENT_COMMENT) result=rmgui__style_fail(r->decode,"unsupported KDL event");
-        if(result!=0) break;
+    style_decode_t *d = r->decode;
+    if (nodes(r, 0, 1) == 0) return 0;
+    if (r->input.error != NULL)
+        return rmgui__style_fail(d, "line %zu, column %zu: %s",
+                                 r->input.site.line, r->input.site.column, r->input.error);
+    if (d->error != NULL && d->error_cap != 0) {
+        char prefix[2 * sizeof(size_t) * CHAR_BIT + 17];
+        size_t n = (size_t)snprintf(prefix, sizeof prefix, "line %zu, column %zu: ",
+                                     r->site.line, r->site.column);
+        size_t m = strlen(d->error), capacity = d->error_cap - 1;
+        if (n > capacity) n = capacity;
+        if (m > capacity - n) m = capacity - n;
+        memmove(d->error + n, d->error, m);
+        memcpy(d->error, prefix, n);
+        d->error[n + m] = '\0';
     }
-    kdl_destroy_parser(parser);
-    if(result==0 && r->depth) result=rmgui__style_fail(r->decode,"unterminated KDL node");
-    return result;
+    return -1;
 }
 static void reader_begin(reader_t *r, style_decode_t *d, const char *text, size_t length)
 {
-    memset(r,0,sizeof *r); r->decode=d; r->text=text; r->length=length; r->line=1;
+    memset(r,0,sizeof *r);
+    r->decode=d;
+    rmgui__kdl_begin(&r->input, text, length);
 }
 static int preflight(reader_t *r, style_decode_t *d, const char *text, size_t length,
                      size_t max_bytes, int palette_document, char *error, size_t error_cap)
 {
     rmgui__style_decode_begin(d,RMGUI_STYLE_SCHEME_DEFAULT,error,error_cap);
     if(max_bytes==0) max_bytes=RMGUI_STYLE_DEFAULT_MAX_BYTES;
-    if(text==NULL || length>max_bytes) return rmgui__style_fail(d,"missing or oversized KDL text");
+    if(text==NULL || length>max_bytes || length>(size_t)PTRDIFF_MAX)
+        return rmgui__style_fail(d,"missing or oversized KDL text");
     reader_begin(r,d,text,length); r->preflight=1; r->palette_document=palette_document;
     if(parse(r)!=0) return -1;
     if(!d->schema_seen || (palette_document && d->schema_version!=3)) return rmgui__style_fail(d,"missing or mismatched schema");
@@ -567,6 +638,33 @@ static int skin_storage_valid(const rmgui_style_kdl_skin_storage_t *storage,
 {
     return (storage->entries ? set != NULL : storage->capacity == 0) &&
            (storage->names ? set != NULL : storage->names_capacity == 0);
+}
+
+static void skin_sift(rmgui_skin_t *entries, size_t root, size_t count)
+{
+    size_t start = root;
+    rmgui_skin_t entry = entries[root];
+    while (root < count / 2) {
+        size_t child = 2 * root + 1;
+        if (child + 1 < count && rmgui__skin_compare(&entries[child], &entries[child + 1]) < 0)
+            ++child;
+        if (rmgui__skin_compare(&entry, &entries[child]) >= 0) break;
+        entries[root] = entries[child];
+        root = child;
+    }
+    if (root != start) entries[root] = entry;
+}
+
+static void sort_skins(rmgui_skin_t *entries, size_t count)
+{
+    size_t i = count / 2;
+    while (i) skin_sift(entries, --i, count);
+    while (count > 1) {
+        rmgui_skin_t last = entries[--count];
+        entries[count] = entries[0];
+        entries[0] = last;
+        skin_sift(entries, 0, count);
+    }
 }
 
 static void publish_skin_storage(const reader_t *r,
@@ -621,7 +719,7 @@ static int decode_style(const char *text, size_t length, size_t max_bytes,
     r.names_capacity = skin_work->names_capacity < skin_storage->names_capacity ?
         skin_work->names_capacity : skin_storage->names_capacity;
     if (parse(&r) != 0 || rmgui__style_decode_finish(&d) != 0) return -1;
-    if (r.count > 1) qsort(r.scratch, r.count, sizeof *r.scratch, rmgui__skin_compare);
+    sort_skins(r.scratch, r.count);
     set = (rmgui_skin_set_t){r.scratch, r.count};
     if (!rmgui__skin_set_valid(&set)) return rmgui__style_fail(&d, "duplicate skin tuple");
     if (skin_storage != skin_work && r.names_count > (size_t)PTRDIFF_MAX)

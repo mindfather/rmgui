@@ -1,58 +1,14 @@
-/* image.c — PNG decoding (image.h): stb_image, compiled here with internal
- * linkage, so the archive exports no stbi_ symbol. */
+/* Caller-owned decoder registry and framebuffer preparation/painting. */
 #include "image.h"
 #include "fb_internal.h"
 #include "target_composite.h"
 
-#include <limits.h>
-#include <stdlib.h>
 #include <string.h>
-
-/* Must precede the stb include: the PNG decoder only, from memory, with no
- * file I/O, no float paths, no SIMD, no failure strings and no assert (a
- * damaged stream is a refusal, never an abort). STBI_NO_GIF is spelled out
- * because the header's declarations are filtered before STBI_ONLY_PNG takes
- * effect, and a declared-but-undefined static is an error under -Werror.
- * Per-call dimensions are validated before invoking the pixel decoder. */
-#define STB_IMAGE_STATIC
-#define STBI_ONLY_PNG
-#define STBI_NO_GIF
-#define STBI_NO_STDIO
-#define STBI_NO_LINEAR
-#define STBI_NO_HDR
-#define STBI_NO_SIMD
-#define STBI_NO_FAILURE_STRINGS
-#define STBI_MAX_DIMENSIONS INT_MAX
-#define STBI_ASSERT(condition) ((void)0)
-/* The transferred allocation must remain compatible with fb_free/resize,
- * regardless of allocator definitions supplied by a consumer's build. */
-#undef STBI_MALLOC
-#undef STBI_REALLOC
-#undef STBI_REALLOC_SIZED
-#undef STBI_FREE
-#define STBI_MALLOC(size) malloc(size)
-#define STBI_REALLOC(pointer, size) realloc(pointer, size)
-#define STBI_REALLOC_SIZED(pointer, old_size, size) realloc(pointer, size)
-#define STBI_FREE(pointer) free(pointer)
-#define STB_IMAGE_IMPLEMENTATION
-#include <stb_image.h>
 
 static int dimensions_fit(int width, int height)
 {
     return width > 0 && height > 0 &&
            (uint64_t)width * (uint64_t)height <= SIZE_MAX / RMGUI_FB_BYTES_PER_PIXEL;
-}
-
-static int dimensions_accepted(int width, int height,
-    const rmgui_image_limits_t *limits)
-{
-    const rmgui_image_limits_t defaults = RMGUI_IMAGE_LIMITS_DEFAULT;
-    if (limits == NULL)
-        limits = &defaults;
-    return dimensions_fit(width, height) && limits->max_dimension > 0 &&
-           limits->max_pixels > 0 && width <= limits->max_dimension &&
-           height <= limits->max_dimension &&
-           (uint64_t)width * (uint64_t)height <= limits->max_pixels;
 }
 
 int rmgui_image_codecs_init(rmgui_image_codecs_t *out,
@@ -97,74 +53,6 @@ int rmgui_image_decode(const rmgui_image_codecs_t *registry, rmgui_fb_t *out,
             return codec->decode(out, bytes, length, limits);
     }
     return -1;
-}
-
-static int png_sniff(const uint8_t *bytes, size_t length)
-{
-    return bytes != NULL && length >= 8 &&
-           memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) == 0;
-}
-
-const rmgui_image_codec_t rmgui_image_codec_png = {
-    "png", png_sniff, rmgui_image_decode_png
-};
-
-/* Check framing through IEND, not checksum values. Subtract before adding so
- * an untrusted chunk length cannot overflow a buffer offset. */
-static int png_chunks_complete(const uint8_t *bytes, size_t length)
-{
-    if (length < 8 ||
-        memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) != 0)
-        return 0;
-    size_t offset = 8;
-    while (length - offset >= 12) {
-        const uint8_t *chunk = bytes + offset;
-        uint32_t payload = (uint32_t)chunk[0] << 24 |
-                           (uint32_t)chunk[1] << 16 |
-                           (uint32_t)chunk[2] << 8 | chunk[3];
-        if (payload > length - offset - 12)
-            return 0;
-        if (memcmp(chunk + 4, "IEND", 4) == 0)
-            return payload == 0;
-        offset += (size_t)payload + 12;
-    }
-    return 0;
-}
-
-int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
-    const rmgui_image_limits_t *limits)
-{
-    int width, height, channels;
-    if (out == NULL || bytes == NULL || length > INT_MAX ||
-        !png_chunks_complete(bytes, length))
-        return -1;
-    /* Reads the header only: no pixel buffer exists yet. */
-    if (!stbi_info_from_memory(bytes, (int)length, &width, &height, &channels) ||
-        !dimensions_accepted(width, height, limits))
-        return -1;
-    stbi__context context;
-    stbi__result_info info = {0};
-    stbi__start_mem(&context, bytes, (int)length);
-    uint8_t *decoded = stbi__png_load(&context, &width, &height, &channels,
-                                    RMGUI_FB_BYTES_PER_PIXEL, &info);
-    if (decoded == NULL)
-        return -1;
-    if (!dimensions_accepted(width, height, limits) ||
-        (info.bits_per_channel != 8 && info.bits_per_channel != 16)) {
-        free(decoded);
-        return -1;
-    }
-    if (info.bits_per_channel == 16) {
-        /* The pinned private loader returns native uint16_t samples. Read
-         * each sample before overwriting its high-byte output in place.
-         * Keep the original allocation: shrinking must not add a refusal. */
-        const stbi__uint16 *samples = (const stbi__uint16 *)decoded;
-        size_t count = (size_t)width * (size_t)height * RMGUI_FB_BYTES_PER_PIXEL;
-        for (size_t i = 0; i < count; ++i)
-            decoded[i] = (uint8_t)(samples[i] >> 8);
-    }
-    *out = (rmgui_fb_t){width, height, decoded};
-    return 0;
 }
 
 static int valid_fb(const rmgui_fb_t *fb)

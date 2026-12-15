@@ -33,7 +33,7 @@ if [ "$mode" = native ]; then
 else
     "$emcc" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DSOKOL_GLES3 \
         -DRMGUI_GPU_MESH_WRAP_ALLOC -Ibuild/wasm/include -isystem vendor/sokol \
-        tests/gpu_mesh.c build/wasm/librmgui.a build/wasm/libckdl.a -lm \
+        tests/gpu_mesh.c build/wasm/librmgui.a -lm \
         -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
         -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sSINGLE_FILE=1 \

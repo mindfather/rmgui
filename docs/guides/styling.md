@@ -3,7 +3,7 @@
 | Module | Includes |
 | --- | --- |
 | `style` | Plain snapshots, schema access, extension classes, schemes and palette data. No codec. |
-| `style_kdl` | KDL read/write, the only style module requiring ckdl. |
+| `style_kdl` | Native KDL v2 reader and canonical writer. No heap allocation. |
 | `style_json` | Allocation-free strict RFC 8259 front end over the same schema. |
 
 | Attribute | Rule |
@@ -32,8 +32,8 @@ DEFAULT, INACTIVE, with later authored overlays winning independently.
 Register descriptors before decoding values. KDL authors
 `class "badge" { count 7; state hover { count 8; } }`; JSON authors
 `"classes":{"badge":{"values":{"count":7},"states":{"hover":{"count":8}}}}`.
-Extension decoding takes a disjoint caller-owned scratch registry to preserve
-transactional failure, including allocation failure inside the KDL reader.
+Extension decoding takes a disjoint caller-owned scratch registry so
+invalid input or exhausted capacity leaves the original registry unchanged.
 
 #### Paint recipes and registered faces
 

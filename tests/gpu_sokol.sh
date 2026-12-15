@@ -54,7 +54,7 @@ if [ "$mode" = native ]; then
 else
     "$emcc" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DSOKOL_GLES3 \
         -Ibuild/wasm/include -isystem vendor/sokol tests/gpu_sokol.c \
-        build/wasm/librmgui.a build/wasm/libckdl.a -lm \
+        build/wasm/librmgui.a -lm \
         -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sSINGLE_FILE=1 \
         -sEXIT_RUNTIME=1 --embed-file "$out/fixtures@/gpu-fixtures" \

@@ -2,6 +2,14 @@
 
 Optional KDL frontend for caller-owned style and palette data.
 
+The native reader accepts UTF-8 KDL v2. Decode does not allocate heap storage.
+The byte budget applies to the entire input, including comments. Nodes may
+nest to four levels, including in slashdash comments. Ignored items must
+still have valid KDL syntax, but do not participate in the RMGui schema.
+Within the schema, numeric fields accept only in-range integral values
+(including decimal and exponent forms that represent exact integers).
+Parse diagnostics report the one-based line and Unicode character column.
+
 ## `rmgui_style_decode_kdl`
 
 Decode schema-2/3 KDL, preserving authored references. max_bytes is the

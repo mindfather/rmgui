@@ -7,12 +7,14 @@
  * that breaks it.
  *
  * usage: test-image_png            run every check; exit 1 on any failure
+ *        test-image_png --generated   check pairs from image_png_fuzz.py
  *        test-image_png --digest   print digest=<fnv-1a 32, 8 hex digits> of
  *                                  the decoded accepted fixtures; the line
  *                                  must be equal on every target
  */
 #include "rmgui/rmgui.h"
 #include "rmgui/image.h"
+#include "image_fuzz.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -1069,48 +1071,309 @@ static void check_prefixes(const char *name, const uint8_t *png, size_t length)
     }
 }
 
+/* Tiny fixture builders for independent changes to chunk framing and stored
+ * DEFLATE. Recalculate CRCs when a test intends to reach the zlib layer. */
+enum { FIXTURE_IDAT = 33, FIXTURE_ZLIB = 41, FIXTURE_ZLIB_SIZE = 13,
+       FIXTURE_IEND = FIXTURE_ZLIB + FIXTURE_ZLIB_SIZE + 4 };
+
+static void fixture_be32(uint8_t *out, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        out[i] = (uint8_t)(value >> (24 - 8 * i));
+}
+
+static size_t fixture_chunk(uint8_t *out, const char type[4],
+    const uint8_t *data, size_t count)
+{
+    fixture_be32(out, (uint32_t)count);
+    memcpy(out + 4, type, 4);
+    if (count != 0)
+        memcpy(out + 8, data, count);
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 4; i < count + 8; ++i) {
+        crc ^= out[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? UINT32_C(0xedb88320) : 0);
+    }
+    fixture_be32(out + 8 + count, ~crc);
+    return count + 12;
+}
+
+static uint32_t fixture_adler(const uint8_t *data, size_t count)
+{
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < count; ++i) {
+        a = (a + data[i]) % 65521;
+        b = (b + a) % 65521;
+    }
+    return b << 16 | a;
+}
+
+static size_t fixture_block(uint8_t *out, const uint8_t *data, uint16_t count, int last)
+{
+    out[0] = (uint8_t)last;
+    out[1] = (uint8_t)count;
+    out[2] = (uint8_t)(count >> 8);
+    out[3] = out[1] ^ 255u;
+    out[4] = out[2] ^ 255u;
+    memcpy(out + 5, data, count);
+    return (size_t)count + 5;
+}
+
+/* A single final stored block plus the zlib header and Adler-32 trailer. */
+static size_t fixture_stored(uint8_t *out, const uint8_t *data, uint16_t count)
+{
+    out[0] = 0x78;
+    out[1] = 0x01;
+    size_t n = 2 + fixture_block(out + 2, data, count, 1);
+    fixture_be32(out + n, fixture_adler(data, count));
+    return n + 4;
+}
+
+static void expect_png_refusal(const char *name, const uint8_t *png, size_t length)
+{
+    rmgui_fb_t fb = sentinel();
+    int rc = rmgui_image_decode_png(&fb, png, length, NULL);
+    expect(rc == -1 && is_sentinel(&fb), name, "accepted or touched *out");
+    if (rc == 0)
+        rmgui_fb_free(&fb);
+}
+
+static void expect_png_pixels(const char *name, const uint8_t *png, size_t length,
+    int width, int height, const uint8_t *rgba)
+{
+    rmgui_fb_t fb = {0, 0, NULL};
+    int rc = rmgui_image_decode_png(&fb, png, length, NULL);
+    expect(rc == 0, name, "complete PNG refused");
+    if (rc == 0) {
+        expect(fb.width == width && fb.height == height && fb.pixels != NULL &&
+                   memcmp(fb.pixels, rgba, (size_t)width * height * BPP) == 0,
+               name, "wrong image dimensions or pixels");
+        rmgui_fb_free(&fb);
+    }
+}
+
 static void check_chunk_framing(void)
 {
-    uint8_t png[sizeof png_rgba_1x1 + 13];
-    memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
-    size_t iend = sizeof png_rgba_1x1 - 12;
-    /* A complete one-byte IEND payload is invalid, not just truncated. */
-    png[iend + 3] = 1;
-    memmove(png + iend + 9, png + iend + 8, 4);
-    png[iend + 8] = 0;
-    rmgui_fb_t fb = sentinel();
-    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1, NULL) == -1 &&
-               is_sentinel(&fb),
-           "nonzero IEND payload", "accepted or touched *out");
-    /* A chunk length that cannot fit must not wrap an offset. */
-    memset(png + 33, 255, 4);
-    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1, NULL) == -1 &&
-               is_sentinel(&fb),
-           "UINT32_MAX chunk length", "accepted or touched *out");
-    /* Insert a complete ancillary chunk and truncate every possible byte. */
-    memcpy(png, png_rgba_1x1, 33);
-    memcpy(png + 33, (const uint8_t[]){0, 0, 0, 1, 't', 'E', 'X', 't',
-                                     'x', 0, 0, 0, 0}, 13);
-    memcpy(png + 46, png_rgba_1x1 + 33, sizeof png_rgba_1x1 - 33);
-    check_prefixes("prefixes including ancillary metadata", png, sizeof png);
-    fb = (rmgui_fb_t){0, 0, NULL};
-    expect(rmgui_image_decode_png(&fb, png, sizeof png, NULL) == 0,
-           "ancillary framing", "complete metadata refused");
-    if (fb.pixels != NULL) {
-        expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
-               "ancillary framing", "metadata changed pixel bytes");
-        rmgui_fb_free(&fb);
+    uint8_t png[sizeof png_rgba_1x1 + 24];
+    memcpy(png, png_rgba_1x1, FIXTURE_IEND);
+    size_t length = FIXTURE_IEND + fixture_chunk(png + FIXTURE_IEND, "IEND",
+                                                 (const uint8_t[]){0}, 1);
+    expect_png_refusal("nonzero IEND payload", png, length);
+    memset(png + FIXTURE_IDAT, 255, 4);
+    expect_png_refusal("UINT32_MAX chunk length", png, length);
+
+    memcpy(png, png_rgba_1x1, FIXTURE_IDAT);
+    size_t next = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "tEXt",
+                                                (const uint8_t *)"test\0x", 6);
+    memcpy(png + next, png_rgba_1x1 + FIXTURE_IDAT, sizeof png_rgba_1x1 - FIXTURE_IDAT);
+    length = next + sizeof png_rgba_1x1 - FIXTURE_IDAT;
+    check_prefixes("prefixes including ancillary metadata", png, length);
+    expect_png_pixels("ancillary framing", png, length, 1, 1, rgba_rgba_1x1);
+    png[next - 1] ^= 1;
+    expect_png_refusal("ancillary CRC", png, length);
+
+    const size_t crc_ends[] = {FIXTURE_IDAT, FIXTURE_IEND, sizeof png_rgba_1x1};
+    const char *const names[] = {"IHDR CRC", "IDAT CRC", "IEND CRC"};
+    for (size_t i = 0; i < COUNT(crc_ends); ++i) {
+        memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
+        png[crc_ends[i] - 1] ^= 1;
+        expect_png_refusal(names[i], png, sizeof png_rgba_1x1);
     }
-    /* CRC values and bytes after a complete IEND are intentionally ignored. */
     memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
-    memset(png + iend + 8, 0, sizeof png - iend - 8);
-    expect(rmgui_image_decode_png(&fb, png, sizeof png, NULL) == 0,
-           "CRC values and trailing bytes", "complete PNG refused");
-    if (fb.pixels != NULL) {
-        expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
-               "CRC values and trailing bytes", "wrong pixel bytes");
-        rmgui_fb_free(&fb);
+    memset(png + sizeof png_rgba_1x1, 255, sizeof png - sizeof png_rgba_1x1);
+    expect_png_pixels("trailing bytes after IEND", png, sizeof png, 1, 1, rgba_rgba_1x1);
+}
+
+static void check_idat_stream(void)
+{
+    uint8_t png[FIXTURE_IDAT + 25 * FIXTURE_ZLIB_SIZE + 24];
+    const uint8_t *src = png_rgba_1x1 + FIXTURE_ZLIB;
+    memcpy(png, png_rgba_1x1, FIXTURE_IDAT);
+    size_t at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", NULL, 0);
+    for (size_t i = 0; i < FIXTURE_ZLIB_SIZE; ++i) {
+        at += fixture_chunk(png + at, "IDAT", src + i, 1);
+        at += fixture_chunk(png + at, "IDAT", NULL, 0);
     }
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_pixels("byte-at-a-time IDAT with empty chunks", png, at, 1, 1, rgba_rgba_1x1);
+
+    at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", src, 2);
+    at += fixture_chunk(png + at, "vpAg", NULL, 0);
+    at += fixture_chunk(png + at, "IDAT", src + 2, FIXTURE_ZLIB_SIZE - 2);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_refusal("nonconsecutive IDAT chunks", png, at);
+
+    uint8_t stream[32];
+    memcpy(stream, src, FIXTURE_ZLIB_SIZE);
+    stream[FIXTURE_ZLIB_SIZE - 1] ^= 1;
+    at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", stream, FIXTURE_ZLIB_SIZE);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_refusal("wrong Adler-32 with valid CRC", png, at);
+
+    memcpy(stream, src, FIXTURE_ZLIB_SIZE);
+    stream[FIXTURE_ZLIB_SIZE] = 0xa5;
+    at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", stream, FIXTURE_ZLIB_SIZE + 1);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_pixels("unused bytes in final IDAT", png, at, 1, 1, rgba_rgba_1x1);
+
+    /* A fixed block for the filter byte, then a stored RGBA pixel. Split
+     * the stream at each byte to exercise prefetched LEN/NLEN and Adler. */
+    const uint8_t mixed[] = {120, 1, 98, 0, 4, 4, 0, 251, 255, 10, 20, 30, 40, 0, 205, 0, 101};
+    for (size_t split = 0; split <= sizeof mixed; ++split) {
+        at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", mixed, split);
+        at += fixture_chunk(png + at, "IDAT", mixed + split, sizeof mixed - split);
+        at += fixture_chunk(png + at, "IEND", NULL, 0);
+        expect_png_pixels("fixed to stored across IDAT", png, at, 1, 1, rgba_rgba_1x1);
+    }
+
+    const uint8_t excess[] = {0, 10, 20, 30, 40, 0};
+    size_t count = fixture_stored(stream, excess, sizeof excess);
+    at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", stream, count);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_refusal("too many inflated bytes with valid checksums", png, at);
+}
+
+/* A stored block can end inside a pixel, independently of IDAT and row
+ * boundaries. The second row uses Up, so its checksum covers residuals,
+ * not the reconstructed pixels. */
+static void check_stored_rows(void)
+{
+    enum { WIDTH = 1537, ROW = WIDTH * BPP, SPLIT = ROW + 137, IDAT = 1023 };
+    static uint8_t raw[2 * (ROW + 1)], expected[2 * ROW];
+    static uint8_t stream[sizeof raw + 16], png[sizeof stream + 80];
+    uint8_t header[] = {0, 0, 0, 0, 0, 0, 0, 2, 8, 6, 0, 0, 0};
+    fixture_be32(header, WIDTH);
+    raw[ROW + 1] = 2;
+    for (size_t i = 0; i < ROW; ++i) {
+        expected[i] = raw[i + 1] = (uint8_t)(i * 97);
+        raw[ROW + 2 + i] = (uint8_t)(i >> 3);
+        expected[ROW + i] = (uint8_t)(expected[i] + raw[ROW + 2 + i]);
+    }
+    stream[0] = 0x78;
+    stream[1] = 0x01;
+    size_t count = 2 + fixture_block(stream + 2, raw, SPLIT, 0);
+    count += fixture_block(stream + count, raw + SPLIT, sizeof raw - SPLIT, 1);
+    fixture_be32(stream + count, fixture_adler(raw, sizeof raw));
+    count += 4;
+    memcpy(png, png_rgba_1x1, 8);
+    size_t at = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    at += fixture_chunk(png + at, "IDAT", stream, IDAT);
+    size_t end = at + fixture_chunk(png + at, "IDAT", stream + IDAT, count - IDAT);
+    end += fixture_chunk(png + end, "IEND", NULL, 0);
+    expect_png_pixels("stored rows across blocks and IDAT", png, end, WIDTH, 2, expected);
+    stream[count - 1] ^= 1;
+    fixture_chunk(png + at, "IDAT", stream + IDAT, count - IDAT);
+    expect_png_refusal("stored rows with invalid Adler-32", png, end);
+}
+
+static void check_deflate_history(void)
+{
+    enum { WINDOW = 32768, WIDTH = 8193 };
+    static uint8_t raw[1 + WIDTH * BPP], stream[WINDOW + 16], png[WINDOW + 80];
+    uint8_t header[] = {0, 0, 0, 0, 0, 0, 0, 1, 8, 6, 0, 0, 0};
+    fixture_be32(header, WIDTH);
+    memcpy(raw + 1, rgba_rgba_1x1, BPP);
+    /* Stress the Adler-32 accumulators at their reduction boundary. */
+    memset(raw + 1 + BPP, 255, WINDOW - 1 - BPP);
+    memcpy(raw + WINDOW, raw, 1 + BPP);
+    size_t count = fixture_stored(stream, raw, WINDOW) - 4;
+    stream[2] = 0; /* Non-final stored block. */
+    /* Final fixed Huffman block: length five, distance 32768, end of block. */
+    const uint8_t block[] = {0x03, 0xdf, 0xff, 0x0f, 0x00};
+    memcpy(stream + count, block, sizeof block);
+    count += sizeof block;
+    fixture_be32(stream + count, fixture_adler(raw, sizeof raw));
+    count += 4;
+    memcpy(png, png_rgba_1x1, 8);
+    size_t idat = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    size_t at = idat + fixture_chunk(png + idat, "IDAT", stream, count);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_pixels("maximum DEFLATE distance across blocks", png, at, WIDTH, 1, raw + 1);
+
+    png[idat + 8 + count] ^= 1;
+    expect_png_refusal("incorrect CRC of a long IDAT", png, at);
+    stream[count - 1] ^= 1;
+    fixture_chunk(png + idat, "IDAT", stream, count);
+    expect_png_refusal("long row with wrong Adler-32 and valid CRC", png, at);
+    stream[count - 1] ^= 1;
+
+    stream[0] = 0x68; /* 16 KiB window with a valid FCHECK, now too short. */
+    stream[1] = 0x05;
+    fixture_chunk(png + idat, "IDAT", stream, count);
+    expect_png_refusal("distance beyond declared zlib window", png, at);
+}
+
+static void check_apng_default(void)
+{
+    uint8_t png[200], frame_data[20] = {0};
+    const uint8_t animation[8] = {0, 0, 0, 1};
+    const uint8_t frame[26] = {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1};
+    const uint8_t frame_raw[] = {0, 11, 22, 33, 44};
+    /* IDAT is the default poster, not the sole animation frame. */
+    memcpy(png, png_rgba_1x1, FIXTURE_IDAT);
+    size_t at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "acTL", animation, sizeof animation);
+    at += fixture_chunk(png + at, "IDAT", png_rgba_1x1 + FIXTURE_ZLIB, FIXTURE_ZLIB_SIZE);
+    at += fixture_chunk(png + at, "fcTL", frame, sizeof frame);
+    frame_data[3] = 1;
+    at += fixture_chunk(png + at, "fdAT", frame_data,
+                        4 + fixture_stored(frame_data + 4, frame_raw, sizeof frame_raw));
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_pixels("APNG default poster", png, at, 1, 1, rgba_rgba_1x1);
+}
+
+static void check_sample_boundaries(void)
+{
+    uint8_t png[128], stream[32];
+    uint8_t header[] = {0, 0, 0, 2, 0, 0, 0, 1, 16, 2, 0, 0, 0};
+    const uint8_t key[] = {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc};
+    const uint8_t raw[] = {0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc,
+                              0x12, 0x35, 0x56, 0x78, 0x9a, 0xbc};
+    const uint8_t rgba[] = {0x12, 0x56, 0x9a, 0, 0x12, 0x56, 0x9a, 255};
+    memcpy(png, png_rgba_1x1, 8);
+    size_t at = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    at += fixture_chunk(png + at, "tRNS", key, sizeof key);
+    size_t count = fixture_stored(stream, raw, sizeof raw);
+    at += fixture_chunk(png + at, "IDAT", stream, count);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_pixels("tRNS compared before truncating 16-bit samples", png, at, 2, 1, rgba);
+
+    header[3] = 1;
+    header[8] = 1;
+    header[9] = 3;
+    at = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    at += fixture_chunk(png + at, "PLTE", (const uint8_t[]){10, 20, 30}, 3);
+    count = fixture_stored(stream, (const uint8_t[]){0, 0x80}, 2);
+    at += fixture_chunk(png + at, "IDAT", stream, count);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_refusal("indexed sample outside PLTE", png, at);
+
+    header[3] = 5;
+    header[8] = 4;
+    at = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    at += fixture_chunk(png + at, "PLTE", (const uint8_t[]){10, 20, 30, 40, 50, 60}, 6);
+    const uint8_t pixels[] = {10,20,30,255, 40,50,60,255, 40,50,60,255,
+                              10,20,30,255, 40,50,60,255};
+    uint8_t indices[] = {0, 0x01, 0x10, 0x1f}; /* Low nibble is padding. */
+    count = fixture_stored(stream, indices, sizeof indices);
+    size_t end = at + fixture_chunk(png + at, "IDAT", stream, count);
+    end += fixture_chunk(png + end, "IEND", NULL, 0);
+    expect_png_pixels("packed row with nonzero padding", png, end, 5, 1, pixels);
+    indices[2] = 0x12;
+    count = fixture_stored(stream, indices, sizeof indices);
+    fixture_chunk(png + at, "IDAT", stream, count);
+    expect_png_refusal("invalid packed index before the tail", png, end);
+
+    header[3] = 17;
+    header[8] = 8;
+    at = 8 + fixture_chunk(png + 8, "IHDR", header, sizeof header);
+    at += fixture_chunk(png + at, "PLTE", (const uint8_t[]){10, 20, 30}, 3);
+    uint8_t indexed[18] = {0};
+    indexed[16] = 255;
+    count = fixture_stored(stream, indexed, sizeof indexed);
+    at += fixture_chunk(png + at, "IDAT", stream, count);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    expect_png_refusal("out-of-range byte index before a valid tail", png, at);
 }
 
 /* NULL arguments and an empty or oversized length are refusals, not
@@ -1306,8 +1569,10 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--digest") == 0)
         return print_digest();
+    if (argc == 2 && strcmp(argv[1], "--generated") == 0)
+        return check_generated(&rmgui_image_codec_png);
     if (argc != 1) {
-        fprintf(stderr, "usage: test-image_png [--digest]\n");
+        fprintf(stderr, "usage: test-image_png [--digest | --generated]\n");
         return 2;
     }
     check_accepted();
@@ -1315,6 +1580,11 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < COUNT(accepted); ++i)
         check_prefixes(accepted[i].name, accepted[i].png, accepted[i].length);
     check_chunk_framing();
+    check_idat_stream();
+    check_stored_rows();
+    check_deflate_history();
+    check_apng_default();
+    check_sample_boundaries();
     check_bad_arguments();
     check_caps();
     check_custom_limits();

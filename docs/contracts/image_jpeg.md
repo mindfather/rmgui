@@ -8,8 +8,8 @@ Decode 8-bit baseline or progressive JPEG into straight RGBA8 (alpha 255).
 EXIF IFD0 orientation 1..8 is applied, including mirrored orientations;
 malformed/unsupported EXIF metadata is ignored. ICC profiles and EXIF color
 transforms are not applied. NULL limits selects RMGUI_IMAGE_LIMITS_DEFAULT.
-Non-NULL limits require positive fields; JPEG dimensions are 16-bit values
-and stb's signed output byte count limits RGBA pixels to INT_MAX / 4.
+Non-NULL limits require positive fields. JPEG dimensions are 16-bit values;
+the decoded RGBA byte count must fit in INT_MAX.
 NULL arguments, length above INT_MAX, incomplete or unsupported JPEG,
 exceeded limits and allocation failure return -1, leaving *out unchanged.
 Success returns 0 and transfers an allocation released with rmgui_fb_free;

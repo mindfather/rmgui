@@ -116,9 +116,54 @@ static void caller_limits(void)
     assert(rmgui_style_validate(&style, error, sizeof error) == 0);
     hash_text("caller byte budgets");
 }
+
+static void kdl_lexical_forms(void)
+{
+    static const char good[] =
+        "\xef\xbb\xbf/- kdl-version 2\r\n"
+        "schema/* outer /* inner */ end */ +0b11;\r\n"
+        "scheme ##\"\"\"\r\n\t nord\r\n\t \"\"\"##\xc2\x85"
+        "/- (ignored) \xe2\x98\x83 raw=###\"inside \"## quote\"### { nested #true; }\r"
+        "spacing #\"md\"# /* gap */ = \\ /* keep going */ // comment\r\n"
+        "1__000.000e-2 /- xs=#nan xs=+0o6 sm=8\r"
+        "button/-{ bad #null; } { \"pad\\u{64}ing-x\" \"m\\ \r\n   d\";"
+        "text-style \"\"\"\n\the\\\nading\n\t\\  \"\"\" }/-{ more -0x10; };\n"
+        "window { close-gap\xc2\xa0-10e-1; close-size 0e-999999999999999999999; }\n"
+        "font-size-delta body=1000000000000" "000000000000e-24";
+    static const struct { const char *text, *where; } bad[] = {
+        {"schema 3\r\n/-(type) \xe2\x98\x83 #bogus\n", "line 2, column 12:"},
+        {"schema 3\n/- bad \"x\\q\"\n", "line 2, column 11:"},
+        {"schema 3\n/- ignored \"\"\"\n  x\n\t\"\"\"\n", "line 3, column 1:"},
+        {"schema 3\r\n// \xc0\xaf\n", "line 2, column 4:"},
+        {"schema 3\nbutton {", "line 2, column 9:"},
+        {"schema 3\nspacing { md 10.00000000000000000000001; }\n", "line 2, column 14:"},
+        {"schema 3\n/- ignored 0x_1\n", "line 2, column 12:"},
+        {"schema 3\n/- ignored val=/- 1\n", "line 2, column 16:"},
+        {"schema 3\n/- ignored {} 2\n", "line 2, column 15:"},
+        {"schema 3\n/- ignored \"\\u{d800}\"\n", "line 2, column 14:"},
+        {"schema 3\n/- ignored \"\"\"\n  x\\\n  \"\"\"\n", "line 4, column 3:"},
+        {"schema 3\nspacing { md 1e999999999999999999999; }\n", "line 2, column 14:"}
+    };
+    rmgui_style_snapshot_t style, before;
+    char error[160];
+    size_t i;
+    assert(rmgui_style_decode_kdl(good, sizeof good - 1, 0, &style, error, sizeof error) == 0);
+    assert(style.scheme == RMGUI_STYLE_SCHEME_NORD && style.spacing.md == 10 && style.spacing.xs == 6);
+    assert(style.button.text_style == RMGUI_STYLE_TEXT_HEADING && style.font_size_delta.body == 1);
+    assert(style.window.close_gap == -1 && style.window.close_size == 0);
+    assert(rmgui_style_field_reference(&style, rmgui_style_schema_path("button.padding-x")) ==
+           rmgui_style_schema_path("spacing.md"));
+    before = style;
+    for (i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        assert(rmgui_style_decode_kdl(bad[i].text, strlen(bad[i].text), 0,
+                                      &style, error, sizeof error) == -1);
+        assert(strncmp(error, bad[i].where, strlen(bad[i].where)) == 0);
+        assert(memcmp(&style, &before, sizeof style) == 0);
+    }
+}
 int main(int argc, char **argv)
 {
-    accessors(); caller_limits();
+    accessors(); caller_limits(); kdl_lexical_forms();
     if (argc == 2 && strcmp(argv[1], "--digest") == 0) printf("%08x\n", digest);
     else puts("style_neutral: PASS");
     return 0;

@@ -782,8 +782,8 @@ static int read_atlas(mesh_reader *r)
     if (v->stride || v->target) return refuse(r, RMGUI_MESH_INVALID);
     const uint8_t *bytes = r->bin + v->offset;
     if (!png_bounds(r, bytes, v->length)) return 0;
-    /* The image API still requires trusted compressed PNG data: framing and
-     * dimensions do not harden its decoder or bound crafted-stream work. */
+    /* png_bounds enforces the exact view length and distinguishes budget
+     * failures from invalid data before the image decoder checks integrity. */
     size_t dimension = r->limits.png_dimension;
     const rmgui_image_limits_t image_limits = {
         dimension == 0 || dimension > INT_MAX ? INT_MAX : (int)dimension,

@@ -32,7 +32,7 @@ cp "$root/docs/examples/mixer.inc" "$root/docs/examples/telemetry.inc" "$tmp/"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
     -I"$package/include" -I"$tmp" "$root/docs/examples/gallery.c" \
     "$root/docs/examples/specimens/paint.c" \
-    "$package/librmgui.a" "$package/libckdl.a" -lm -o "$tmp/gallery"
+    "$package/librmgui.a" -lm -o "$tmp/gallery"
 (
     cd "$tmp"
     fonts=$root/assets/fonts

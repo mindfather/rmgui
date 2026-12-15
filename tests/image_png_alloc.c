@@ -8,7 +8,7 @@ static struct {
     void *pointer;
     size_t size;
 } allocations[128];
-static size_t allocation_calls, fail_at, live_allocations;
+static size_t allocation_calls, fail_at, live_allocations, live_bytes, peak_bytes;
 
 static size_t allocation_slot(void *pointer)
 {
@@ -29,23 +29,11 @@ static void *fault_malloc(size_t size)
         allocations[slot].pointer = pointer;
         allocations[slot].size = size;
         ++live_allocations;
+        live_bytes += size;
+        if (peak_bytes < live_bytes)
+            peak_bytes = live_bytes;
     }
     return pointer;
-}
-
-static void *fault_realloc(void *pointer, size_t size)
-{
-    if (pointer == NULL)
-        return fault_malloc(size);
-    size_t slot = allocation_slot(pointer);
-    if (++allocation_calls == fail_at)
-        return NULL;
-    void *resized = realloc(pointer, size);
-    if (resized != NULL) {
-        allocations[slot].pointer = resized;
-        allocations[slot].size = size;
-    }
-    return resized;
 }
 
 static void fault_free(void *pointer)
@@ -53,6 +41,7 @@ static void fault_free(void *pointer)
     if (pointer == NULL)
         return;
     size_t slot = allocation_slot(pointer);
+    live_bytes -= allocations[slot].size;
     allocations[slot].pointer = NULL;
     allocations[slot].size = 0;
     --live_allocations;
@@ -60,32 +49,15 @@ static void fault_free(void *pointer)
 }
 
 #define malloc fault_malloc
-#define realloc fault_realloc
 #define free fault_free
 #define rmgui_image_decode_png rmgui_fault_decode_png
 #define rmgui_image_codec_png rmgui_fault_codec_png
-#define rmgui_image_codecs_init rmgui_fault_codecs_init
-#define rmgui_image_codecs_add rmgui_fault_codecs_add
-#define rmgui_image_decode rmgui_fault_decode
-#define rmgui_image_paint rmgui_fault_image_paint
-#define rmgui_image_paint_to rmgui_fault_image_paint_to
-#define rmgui_image_prepare rmgui_fault_image_prepare
 int rmgui_fault_decode_png(rmgui_fb_t *out, const uint8_t *bytes, size_t length,
     const rmgui_image_limits_t *limits);
-#ifndef PNG_DECODER_SOURCE
-#define PNG_DECODER_SOURCE "image.c"
-#endif
-#include PNG_DECODER_SOURCE
+#include "../rmgui/core/image/png.c"
 #undef rmgui_image_decode_png
 #undef rmgui_image_codec_png
-#undef rmgui_image_codecs_init
-#undef rmgui_image_codecs_add
-#undef rmgui_image_decode
-#undef rmgui_image_paint
-#undef rmgui_image_paint_to
-#undef rmgui_image_prepare
 #undef malloc
-#undef realloc
 #undef free
 
 static void release_live_allocations(void)
@@ -95,13 +67,21 @@ static void release_live_allocations(void)
             fault_free(allocations[i].pointer);
 }
 
-static void check_allocations(const accepted_t *fixture, int depth)
+static void check_allocations(const accepted_t *fixture)
 {
     allocation_calls = 0;
     fail_at = 0;
+    peak_bytes = 0;
     rmgui_fb_t fb = sentinel();
     int rc = rmgui_fault_decode_png(&fb, fixture->png, fixture->length, NULL);
     size_t calls = allocation_calls;
+    size_t logical = (size_t)fixture->width * fixture->height * BPP;
+    /* Even seven passes of one-pixel RGBA16 rows, including filter bytes
+     * and power-of-two rounding, need less than 128 bytes per pixel. */
+    size_t history = logical < 1024 ? logical * 32 : 32768;
+    size_t bound = logical + history + (size_t)fixture->width * 16;
+    expect(peak_bytes <= bound, fixture->name,
+           "decoder allocated more than the output and bounded scratch");
     expect(rc == 0, fixture->name, "allocation baseline refused");
     if (rc == 0) {
         expect(fb.width == fixture->width && fb.height == fixture->height &&
@@ -112,12 +92,10 @@ static void check_allocations(const accepted_t *fixture, int depth)
                "final allocation was not transferred exclusively");
         if (live_allocations == 1) {
             size_t slot = allocation_slot(fb.pixels);
-            size_t logical = (size_t)fixture->width * fixture->height * BPP;
-            expect(allocations[slot].size == logical * (depth == 16 ? 2u : 1u),
+            expect(allocations[slot].size == logical,
                    fixture->name, "unexpected retained allocation size");
             fault_free(fb.pixels);
         } else {
-            rmgui_fb_free(&fb);
             release_live_allocations();
         }
     }
@@ -138,48 +116,70 @@ static void check_allocations(const accepted_t *fixture, int depth)
     }
     printf("allocation_prefix %s: %lu failed calls checked; retained=%lu bytes\n",
            fixture->name, (unsigned long)calls,
-           (unsigned long)((size_t)fixture->width * fixture->height * BPP *
-                           (depth == 16 ? 2u : 1u)));
+           (unsigned long)logical);
 }
 
-/* A one-pixel image with harmless extra inflated bytes forces both IDAT
- * growth and zlib-output growth. Stored deflate has no encoder dependency.
- * CRC and Adler values are zero, as permitted by the decoder contract. */
-static size_t growing_png(uint8_t *png)
+/* A tiny image in a large zlib stream of empty stored blocks. Joining IDAT
+ * or guessing an inflated size from the input would exceed the memory bound. */
+static size_t long_png(uint8_t *png)
 {
-    enum { RAW = 5000, ZLIB = RAW + 11, FIRST = 4096 };
-    uint8_t compressed[ZLIB];
-    memcpy(png, png_rgba_1x1, 33);
-    memset(compressed, 0, sizeof compressed);
-    memcpy(compressed, (const uint8_t[]){0x78, 0x01, 0x01,
-           RAW & 255, RAW >> 8, (~RAW) & 255, ((~RAW) >> 8) & 255}, 7);
-    memcpy(compressed + 8, rgba_rgba_1x1, BPP);
-    size_t offset = 33;
-    for (size_t start = 0; start < ZLIB; start += FIRST) {
-        size_t count = ZLIB - start;
-        if (count > FIRST)
-            count = FIRST;
-        png[offset] = (uint8_t)(count >> 24);
-        png[offset + 1] = (uint8_t)(count >> 16);
-        png[offset + 2] = (uint8_t)(count >> 8);
-        png[offset + 3] = (uint8_t)count;
-        memcpy(png + offset + 4, "IDAT", 4);
-        memcpy(png + offset + 8, compressed + start, count);
-        memset(png + offset + 8 + count, 0, 4);
-        offset += count + 12;
-    }
-    memcpy(png + offset, png_rgba_1x1 + sizeof png_rgba_1x1 - 12, 12);
-    return offset + 12;
+    enum { BLOCKS = 10000, FIRST = 25000 };
+    static uint8_t compressed[5 * BLOCKS + 16];
+    const uint8_t raw[] = {0, 10, 20, 30, 40};
+    size_t size = fixture_stored(compressed, raw, sizeof raw);
+    memmove(compressed + 2 + 5 * BLOCKS, compressed + 2, size - 2);
+    for (size_t i = 0; i < BLOCKS; ++i)
+        memcpy(compressed + 2 + i * 5, (const uint8_t[]){0, 0, 0, 255, 255}, 5);
+    size += 5 * BLOCKS;
+    memcpy(png, png_rgba_1x1, FIXTURE_IDAT);
+    size_t at = FIXTURE_IDAT + fixture_chunk(png + FIXTURE_IDAT, "IDAT", compressed, FIRST);
+    at += fixture_chunk(png + at, "IDAT", compressed + FIRST, size - FIRST);
+    at += fixture_chunk(png + at, "IEND", NULL, 0);
+    return at;
+}
+
+static void check_preflight(void)
+{
+    const rmgui_image_limits_t limits = {1, 4};
+    rmgui_fb_t fb = sentinel();
+    allocation_calls = 0;
+    fail_at = 0;
+    int rc = rmgui_fault_decode_png(&fb, png_rgba16_2x2, sizeof png_rgba16_2x2, &limits);
+    expect(rc == -1 && is_sentinel(&fb) && allocation_calls == 0,
+           "dimension limits", "decoder allocated before checking dimensions");
+    release_live_allocations();
+    fb = sentinel();
+
+    uint8_t png[sizeof png_rgba_1x1];
+    memcpy(png, png_rgba_1x1, sizeof png);
+    png[sizeof png - 1] ^= 1;
+    allocation_calls = 0;
+    rc = rmgui_fault_decode_png(&fb, png, sizeof png, NULL);
+    expect(rc == -1 && is_sentinel(&fb) && live_allocations == 0,
+           "IEND CRC", "invalid input changed output or leaked");
+    release_live_allocations();
+
+    uint8_t stream[FIXTURE_ZLIB_SIZE];
+    memcpy(stream, png_rgba_1x1 + FIXTURE_ZLIB, sizeof stream);
+    stream[sizeof stream - 1] ^= 1;
+    png[sizeof png - 1] ^= 1; /* Restore IEND CRC so the decoder reaches zlib. */
+    fixture_chunk(png + FIXTURE_IDAT, "IDAT", stream, sizeof stream);
+    fb = sentinel();
+    rc = rmgui_fault_decode_png(&fb, png, sizeof png, NULL);
+    expect(rc == -1 && is_sentinel(&fb) && live_allocations == 0,
+           "Adler-32 with valid CRCs", "invalid input changed output or leaked");
+    release_live_allocations();
 }
 
 int main(void)
 {
     for (size_t i = 0; i < COUNT(accepted); ++i)
-        check_allocations(&accepted[i], accepted[i].png[24]);
-    uint8_t png[5080];
-    accepted_t growth = {"IDAT and inflate reallocations", png,
-                        growing_png(png), 1, 1, rgba_rgba_1x1};
-    check_allocations(&growth, 8);
+        check_allocations(&accepted[i]);
+    static uint8_t png[50085];
+    accepted_t streamed = {"large split IDAT and small output", png,
+                           long_png(png), 1, 1, rgba_rgba_1x1};
+    check_allocations(&streamed);
+    check_preflight();
     for (size_t i = 0; i < COUNT(refused); ++i) {
         allocation_calls = 0;
         fail_at = 0;

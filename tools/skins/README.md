@@ -23,7 +23,7 @@ From `skins/`, with `sdk` set to the absolute path of the extracted native SDK:
 ```sh
 id=lion                 # or experience or remix
 cc -std=c11 -O2 -DRMGUI_SKIN_AUTHORING -I. -I"$sdk/include/rmgui" -I"$sdk/include" \
-   bake.c "$id/artwork.c" -L"$sdk" -lrmgui -lckdl -lm -o bake
+   bake.c "$id/artwork.c" -L"$sdk" -lrmgui -lm -o bake
 mkdir output
 ./bake "$id/light.kdl" 100 output "$id/recipes.kdl" >output/sheets.kdl
 mkdir custom

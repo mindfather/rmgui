@@ -106,13 +106,14 @@ and compile [docs/examples/meters.c](docs/examples/meters.c):
 ```sh
 package=/path/to/rmgui-0.18.1-native-a804856f4e71
 cc -std=c11 -I"$package/include" docs/examples/meters.c \
-    "$package/librmgui.a" "$package/libckdl.a" -lm -o meters
+    "$package/librmgui.a" -lm -o meters
 ./meters > meters.rgba
 ```
 
-Include `<rmgui/rmgui.h>` or individual headers, apply the target flags from
-`rmgui.target`, and verify `rmgui_abi_version() == RMGUI_ABI_VERSION` at
-startup.
+Source builds link `librmgui.a -lm`, including for KDL styles. For prebuilt
+packages, use the `libraries` list and target flags in `rmgui.target`.
+Include `<rmgui/rmgui.h>` or individual headers and verify
+`rmgui_abi_version() == RMGUI_ABI_VERSION` at startup.
 
 ---
 

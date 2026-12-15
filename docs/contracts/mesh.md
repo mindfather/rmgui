@@ -148,8 +148,8 @@ and omitted filter modes select nearest. Skins, sparse data, external URIs,
 required extensions and other sampler modes are refused.
 Named BadgeDigitOnes/Tens meshes must be unshared, with U in [0,1] confined
 to one atlas cell per primitive; unsupported badge layouts are refused.
-Embedded PNG decoding inherits image.h's trusted-compressed-stream contract;
-the loader additionally applies the caller's PNG budgets.
+Embedded PNGs must fill their buffer view through IEND and pass the image.h
+decoder's checksum and size checks. The loader also applies the caller's PNG budgets.
 
 ## `rmgui_mesh_release`
 

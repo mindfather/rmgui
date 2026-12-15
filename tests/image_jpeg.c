@@ -1,7 +1,7 @@
-/* Memory-only JPEG contract tests, using independent ImageMagick fixtures.
- * The build embeds the files with the showcase's bin2c mechanism so native,
- * wasm and sanitizer runs read exactly the same bytes without file I/O. */
+/* Memory-only JPEG contract tests. The build embeds the ImageMagick fixtures
+ * so native, wasm and sanitizer runs read the same bytes without file I/O. */
 #include "rmgui/image_jpeg.h"
+#include "image_fuzz.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -98,6 +98,84 @@ static void check_orientation(const rmgui_fb_t *base, int orientation, int littl
     free(bytes);
 }
 
+/* Minimal JPEG tables for DC-only blocks: quantizer 8 makes each DC
+ * coefficient an exact sample offset from 128. Both Huffman codes are 0:
+ * the DC symbol encodes a five-bit amplitude and the AC symbol is EOB. */
+static const uint8_t block_tables[] = {
+    0xff, 0xd8,
+    0xff, 0xdb, 0, 67, 0,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    0xff, 0xc4, 0, 38,
+    0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5,
+    0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+
+static void check_blocks(const uint8_t *bytes, size_t length, int width, int height,
+                         const uint8_t (*rgb)[3], const char *what)
+{
+    rmgui_fb_t out = {0};
+    int result = rmgui_image_decode_jpeg(&out, bytes, length, NULL);
+    int equal = result == 0 && out.width == width && out.height == height &&
+                out.pixels != NULL;
+    for (int y = 0; equal && y < height; ++y) {
+        for (int x = 0; equal && x < width; ++x) {
+            const uint8_t *p = out.pixels + 4 * (y * width + x);
+            const uint8_t *q = rgb[(y / 8) * ((width + 7) / 8) + x / 8];
+            equal = abs(p[0] - q[0]) <= 1 && abs(p[1] - q[1]) <= 1 &&
+                    abs(p[2] - q[2]) <= 1 && p[3] == 255;
+        }
+    }
+    expect(equal, what);
+    if (equal)
+        hash_pixels(&out);
+    rmgui_fb_free(&out);
+}
+
+static void check_known_blocks(void)
+{
+    const uint8_t color[] = {
+        0xff, 0xc0, 0, 17, 8, 0, 2, 0, 3, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0,
+        0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0,
+        0x2c, 0x39, 0x87, 0xff, 0xd9 /* Y=108, Cb=104, Cr=152. */
+    };
+    const uint8_t color_rgb[][3] = {{142, 99, 65}};
+    uint8_t color_jpeg[sizeof block_tables + sizeof color];
+    memcpy(color_jpeg, block_tables, sizeof block_tables);
+    memcpy(color_jpeg + sizeof block_tables, color, sizeof color);
+    check_blocks(color_jpeg, sizeof color_jpeg, 3, 2, color_rgb,
+                 "4:4:4 DC-only block decodes to known non-neutral RGB");
+
+    const uint8_t gray_header[] = {
+        0xff, 0xc0, 0, 11, 8, 0, 9, 0, 17, 1, 1, 0x11, 0,
+        0xff, 0xdd, 0, 4, 0, 1, /* One MCU per restart interval. */
+        0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0
+    };
+    const uint8_t gray_scan[] = {
+        57, 0xff, 0xd0, 29, 0xff, 0xd1, 1, 0xff, 0xd2,
+        65, 0xff, 0xd3, 93, 0xff, 0xd4, 121, 0xff, 0xd9
+    };
+    const uint8_t gray_rgb[][3] = {
+        {111, 111, 111}, {104, 104, 104}, {97, 97, 97},
+        {144, 144, 144}, {151, 151, 151}, {158, 158, 158}
+    };
+    uint8_t gray_jpeg[sizeof block_tables + sizeof gray_header + sizeof gray_scan];
+    uint8_t *scan = gray_jpeg + sizeof block_tables + sizeof gray_header;
+    memcpy(gray_jpeg, block_tables, sizeof block_tables);
+    memcpy(gray_jpeg + sizeof block_tables, gray_header, sizeof gray_header);
+    memcpy(scan, gray_scan, sizeof gray_scan);
+    check_blocks(gray_jpeg, sizeof gray_jpeg, 17, 9, gray_rgb,
+                 "grayscale restarts reset DC predictors across partial edge blocks");
+
+    scan[0] |= 0x80; /* No Huffman code starts with 1. */
+    refused(gray_jpeg, sizeof gray_jpeg, NULL);
+    scan[0] = gray_scan[0];
+    scan[2] = 0xd1; /* RST1 where RST0 is required. */
+    refused(gray_jpeg, sizeof gray_jpeg, NULL);
+}
+
 static void check_oversized_header(void)
 {
     size_t length = embedded_file_lengths[0];
@@ -108,7 +186,6 @@ static void check_oversized_header(void)
     memcpy(bytes, embedded_file_bytes[0], length);
     for (size_t pos = 2; pos + 8 < length; ++pos) {
         if (bytes[pos] == 0xff && bytes[pos + 1] == 0xc0) {
-            /* 65535 squared fits uint64_t but not stb's signed byte size. */
             memset(bytes + pos + 5, 0xff, 4);
             rmgui_image_limits_t limits = {INT_MAX, UINT64_MAX};
             refused(bytes, length, &limits);
@@ -122,6 +199,8 @@ static void check_oversized_header(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--generated") == 0)
+        return check_generated(&rmgui_image_codec_jpeg);
     int digest_only = argc == 2 && strcmp(argv[1], "--digest") == 0;
     rmgui_fb_t base = {0};
     expect(strcmp(rmgui_image_codec_jpeg.name, "jpeg") == 0 &&
@@ -173,6 +252,7 @@ int main(int argc, char **argv)
     refused(NULL, 0, NULL);
     refused(embedded_file_bytes[0], SIZE_MAX, NULL);
     check_oversized_header();
+    check_known_blocks();
     expect(rmgui_image_decode_jpeg(NULL, embedded_file_bytes[0],
                embedded_file_lengths[0], NULL) == -1, "NULL output refused");
     if (base.pixels != NULL) {

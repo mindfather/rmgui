@@ -1,11 +1,8 @@
 /*
  * A consumer that ships its own stb_image implementation (every format,
- * default switches, external linkage) and also uses the library's PNG
- * decoder. The archive's copy of stb_image must be private: if librmgui.a
- * exported any stbi_ symbol this program would fail to link with duplicate
- * definitions (or silently bind one copy for both). Both copies must then
- * work side by side on the same bytes, and stay different copies: the
- * consumer's decodes a PPM, the archive's PNG-only decoder refuses it.
+ * default switches, external linkage) and also uses RMGui's PNG reader
+ * and private stb JPEG codec. The host and native PNG readers must agree
+ * on straight alpha; only the host's general decoder accepts PPM.
  *
  * usage: stb_image_provider
  */
@@ -51,6 +48,10 @@ int main(void)
     stbi_image_free(own);
 
     rmgui_fb_t fb = {0, 0, NULL};
+    if (rmgui_image_codec_jpeg.sniff(png_2x2, sizeof png_2x2)) {
+        printf("FAIL JPEG codec claimed PNG bytes\n");
+        return 1;
+    }
     if (rmgui_image_decode_png(&fb, png_2x2, sizeof png_2x2, NULL) != 0 ||
         fb.width != 2 || fb.height != 2 ||
         memcmp(fb.pixels, rgba_2x2, sizeof rgba_2x2) != 0) {

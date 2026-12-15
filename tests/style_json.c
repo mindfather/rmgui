@@ -253,7 +253,7 @@ static void long_identifiers(void)
     rmgui_style_ext_t ext, scratch;
     rmgui_style_snapshot_t a, b;
     char class_name[601], property_name[602], enum_name[603], error[160];
-    const char *enum_names[1];
+    const char *enum_names[2];
     rmgui_style_ext_property_t property;
     rmgui_style_ext_value_t value;
     size_t n, id;
@@ -261,7 +261,8 @@ static void long_identifiers(void)
     memset(property_name, 'p', sizeof property_name - 1); property_name[sizeof property_name - 1] = '\0';
     memset(enum_name, 'e', sizeof enum_name - 1); enum_name[sizeof enum_name - 1] = '\0';
     enum_names[0] = enum_name;
-    property = (rmgui_style_ext_property_t){property_name, RMGUI_STYLE_EXT_ENUM, 0, 0, enum_names, 1};
+    enum_names[1] = enum_name + 1;
+    property = (rmgui_style_ext_property_t){property_name, RMGUI_STYLE_EXT_ENUM, 0, 0, enum_names, 2};
     memset(&value, 0, sizeof value); value.kind = RMGUI_STYLE_EXT_ENUM;
     CHECK(rmgui_style_ext_init(&ext, classes, 1, slots, 1) == 0);
     CHECK(rmgui_style_ext_init(&scratch, scratch_classes, 1, scratch_slots, 1) == 0);
@@ -281,6 +282,12 @@ static void long_identifiers(void)
     n = rmgui_style_encode_with_ext_json(&b, &ext, encoded, sizeof encoded);
     CHECK(n == strlen(second) && strcmp(encoded, second) == 0);
     hash_text(encoded, n);
+    n = (size_t)snprintf(input, sizeof input,
+        "schema 3\nclass #\"%s\"# { #\"\"\"\r\n\t%s\r\n\t\"\"\"# \"\\u{65}%s\" }\n",
+        class_name, property_name, enum_name + 2);
+    CHECK(n < sizeof input);
+    CHECK(rmgui_style_decode_with_ext_kdl(input, n, 0, &b, &ext, &scratch, error, sizeof error) == 0);
+    CHECK(slots[0].values[0].integer == 1);
 }
 static void fixture(const char *path)
 {

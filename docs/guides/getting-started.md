@@ -17,7 +17,7 @@ Check the archive against `SHA256SUMS`, then unpack it.
 | Package item | Use |
 | --- | --- |
 | `include/` | Add to the include path. Use `<rmgui/rmgui.h>` or individual headers. |
-| `librmgui.a libckdl.a -lm` | Link after your objects, in that order. |
+| `libraries` in `rmgui.target` | Link the listed archives and flags after your objects, in order. Source builds use `librmgui.a -lm`. |
 | `rmgui.target` | Use `compile_flags` and `consumer_link_flags` for this target. For sokol, supply your own implementation and match the listed commit and shader variant. |
 | ABI version | Use matching headers and archive. Check `rmgui_abi_version() == RMGUI_ABI_VERSION` at startup. |
 
@@ -28,7 +28,7 @@ From the repository root, point `package` to the unpacked Linux archive:
 ```sh
 package=/path/to/rmgui-0.18.1-native-a804856f4e71
 cc -std=c11 -I"$package/include" docs/examples/meters.c \
-    "$package/librmgui.a" "$package/libckdl.a" -lm -o meters
+    "$package/librmgui.a" -lm -o meters
 ./meters > meters.rgba
 magick -size 360x156 -depth 8 rgba:meters.rgba meters.png
 ```

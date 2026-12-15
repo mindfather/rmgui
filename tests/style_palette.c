@@ -35,7 +35,8 @@ static void reject(const char *input)
 static void palette_codec(void)
 {
     rmgui_style_palette_t p,q;
-    size_t n=palette_text("roles { panel 91 92 93 94; text \"#aabbccdd\"; }\nsyntax { keyword \"#123456\"; }",16);
+    size_t n=palette_text("roles { panel 0x5b 0o134 9_3 9.4e1; text #\"#aabbccdd\"#; }\n"
+                          "syntax { keyword \"\"\"\n  #123456\n  \"\"\"; }",16);
     char error[256],tiny[5];
     CHECK(rmgui_style_palette_decode_kdl(text,n, 0,&p,error,sizeof error)==0);
     CHECK(p.base[0].r==1 && p.base[15].r==16 && p.base[15].a==31);

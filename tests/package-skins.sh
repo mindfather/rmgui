@@ -31,7 +31,7 @@ for id in remix experience lion; do
         compile() {
             ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
                 -DRMGUI_SKIN_AUTHORING -Iskins -I"$sdk/include" -I"$sdk/include/rmgui" \
-                "skins/$id/artwork.c" "$@" "$sdk/librmgui.a" "$sdk/libckdl.a" -lm
+                "skins/$id/artwork.c" "$@" "$sdk/librmgui.a" -lm
         }
         compile skin_source.c -o skin_source
         compile skins/bake.c -o bake

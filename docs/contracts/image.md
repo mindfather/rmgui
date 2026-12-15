@@ -6,9 +6,14 @@ The library has no filesystem loader; the caller supplies the bytes.
 
 ## `rmgui_image_limits_t`
 
-Per-decode hostile-input safety limits, checked before pixel allocation.
+Per-decode output dimension and pixel limits, checked before pixel allocation.
 Both fields must be positive. NULL limits select RMGUI_IMAGE_LIMITS_DEFAULT.
 A caller may raise either limit; integer and allocation size limits remain.
+
+These limits do not cap encoded bytes, total memory or CPU time. For untrusted
+images, the host should bound the input before buffering it, enable only the
+required codecs and decode in an isolated process with memory and time limits.
+Validate the returned dimensions and exact RGBA8 byte count before use.
 
 ## `RMGUI_IMAGE_LIMITS_DEFAULT`
 
@@ -54,14 +59,14 @@ PNG descriptor for explicit registration; no automatic/global registration.
 Decode the PNG in bytes[0, length) into *out: an allocated framebuffer
 of the image's width x height, released only by rmgui_fb_free. *out must
 not hold an allocated framebuffer: it is overwritten, not released.
-The decoder transfers its final allocation without copying. For 16-bit
-input the RGBA8 pixels are compacted in place; the allocation retains
-its RGBA16 byte size (up to 128 MiB at the pixel cap).
+The decoder writes directly into an exact-size RGBA8 allocation, including
+for 16-bit input, and transfers it without copying.
 
-Every PNG colour type and bit depth is accepted: grey, grey + alpha,
-palette, RGB and RGBA at 1, 2, 4, 8 or 16 bits per channel, interlaced or
-not. The pixels are R, G, B, A bytes in straight (not premultiplied)
-alpha, as every fb.h blit and draw.h blend expects:
+Every PNG colour type is accepted at its standard bit depths: grey at 1, 2,
+4, 8 or 16 bits; palette at 1, 2, 4 or 8 bits; RGB, grey + alpha and RGBA
+at 8 or 16 bits. The image may be interlaced (Adam7) or not. The pixels are
+R, G, B, A bytes in straight (not premultiplied) alpha, as every fb.h blit
+and draw.h blend expects:
   - grey g becomes (g, g, g);
   - a 1/2/4-bit sample is scaled to 8 bits by replicating its bit
     pattern (so the largest sample is 255);
@@ -71,22 +76,21 @@ alpha, as every fb.h blit and draw.h blend expects:
     pixels that equal the key).
 Gamma, colour-profile and other ancillary chunks are ignored, and only the
 default image of an animated PNG is decoded. Every chunk through a
-zero-length IEND must include its complete header, payload and CRC bytes;
-trailing bytes after IEND are ignored. The PNG CRC values and the zlib
-checksum are not verified, so damage is detected only where it breaks the
-chunk structure or the compressed stream.
+zero-length IEND must be complete and have a valid CRC32. The zlib
+Adler-32 checksum must match, and the inflated data must contain exactly
+the scanlines declared by the image. Unused trailing bytes in the final
+IDAT chunk and trailing bytes after IEND are ignored.
 
 Returns 0. Returns -1, leaving *out unchanged, when out or bytes is NULL,
 length is 0 or above INT_MAX, the bytes are not a PNG, the PNG is
 truncated, corrupt or unsupported, its dimensions exceed the per-call
 limits (checked from the header before any pixel buffer is allocated),
-its allocation sizes exceed stb's signed int representation or size_t,
-or an allocation fails.
+an allocation size exceeds size_t, or an allocation fails.
 
 NULL limits select RMGUI_IMAGE_LIMITS_DEFAULT; otherwise both fields must be
-positive. Limits bound declared dimensions, not crafted-stream work or
-intermediate allocations. The private stb decoder is not a security sandbox;
-callers must establish a suitable trust boundary for compressed inputs.
+positive. The decoder streams consecutive IDAT chunks without assembling
+them or buffering the whole inflated image. Scratch space is bounded by
+the zlib history window (at most 32 KiB) and at most two scanlines.
 
 ## `rmgui_image_prepare`
 

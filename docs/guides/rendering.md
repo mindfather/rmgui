@@ -95,12 +95,15 @@ refusal leaves the output unchanged. Pass `rmgui_image_limits_t` on each
 decode to set dimension and pixel-count safety bounds, or NULL for the
 `RMGUI_IMAGE_LIMITS_DEFAULT` policy (16,384 pixels per side, 16,777,216 pixels).
 These defaults may be raised; positive `int` dimensions, representable byte
-counts and format-specific integer limits still apply. The limits do not
-bound intermediate allocations or CPU work of crafted compressed streams.
+counts and format-specific integer limits still apply. PNG validates chunk
+CRCs and the zlib checksum, limits decompression to the declared scanlines,
+and retains four bytes per pixel even for 16-bit input. Pixel limits alone
+do not bound CPU work or intermediate storage for all codecs.
 The Image formats showcase registers PNG, JPEG and WebP in one local registry.
 JPEG supports baseline/progressive scans and applies EXIF orientations 1–8;
 alpha is 255. Malformed EXIF and color profiles are ignored. Its encoded length
-and decoded RGBA byte count must fit stb's signed `int` representation.
+and decoded RGBA byte count must each fit in a signed `int`. Progressive
+images require additional storage for coefficients between scans.
 WebP supports still VP8L and VP8 with optional ALPH. VP8L and alpha are exact;
 lossy RGB uses centered bilinear chroma and integer BT.601, within 3 per channel
 of libwebp's default fancy-upsampled output. Different YUV-to-RGB upsamplers

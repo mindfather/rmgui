@@ -32,7 +32,9 @@ for the standalone website.
 | --- | --- |
 | `make check-native` | consumer contract, headers self-contained, symbol namespace, kernel, faces, conformance pixels, effects digests |
 | `make check-modules` | the module registry against the code: declared dependencies cover every cross-module reference, are acyclic, subsets build and run, a base-only program links no other module (also run by `check-native`) |
-| `make check-native-san` | the consumer and effects under ASan+UBSan, fatal |
+| `make check-native-san` | the consumer and effects under ASan+UBSan, fatal, including `fuzz-png` and `fuzz-jpeg` |
+| `make fuzz-png` | seeded PNG generation with Python 3.9+ (standard library), exact RGBA8 pixels and unchanged output on refusal under ASan+UBSan |
+| `make fuzz-jpeg` | seeded baseline and progressive JPEG generation with Python 3.9+ (standard library), exact RGBA8 pixels and unchanged output on refusal under ASan+UBSan |
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
 | `make check-lib` | all six archives, then the installed header set and the symbol namespace of native, wasm and wasm-eh |
 | `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
@@ -48,6 +50,17 @@ A public symbol added without a showcase demonstration fails
 `check-showcase` by construction, except the `rmgui_gpu_*` and `rmgui_native_*`
 symbols: optional GPU modules have their own GPU/native gates. A header drifting from the
 staged set fails `check-native`.
+
+`make fuzz-png` and `make fuzz-jpeg` each check 256 consecutive seeds
+starting at zero. Every seed generates one image and a damaged counterpart.
+JPEG cases cover grayscale, RGB, subsampled YCbCr, restart intervals,
+progressive refinement and EXIF orientation. They use a subset of DCT
+frequencies with exact integer samples, so no reference decoder is needed.
+
+Set `PNG_FUZZ_CASES` or `JPEG_FUZZ_CASES` for a longer run. Replay a
+single case with `make fuzz-png PNG_FUZZ_SEED=42 PNG_FUZZ_CASES=1` or
+`make fuzz-jpeg JPEG_FUZZ_SEED=42 JPEG_FUZZ_CASES=1`. Use the same Python
+version (and zlib version for PNG) to reproduce the encoded bytes.
 
 ## Native GPU benchmark
 

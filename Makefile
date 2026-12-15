@@ -10,7 +10,7 @@
 #                                       for JSPI hosts
 #   make windows-x86_64 build/windows-x86_64/  with x86_64-w64-mingw32-gcc
 #                                       and x86_64-w64-mingw32-ar and
-#                                       RMGUI_WINDOWS_CFLAGS (KDL_STATIC_LIB)
+#                                       RMGUI_WINDOWS_CFLAGS
 #   make macos-arm64    build/macos-arm64/  with aarch64-apple-darwin27-clang
 #                                       and aarch64-apple-darwin27-ar
 #                                       (osxcross), RMGUI_CFLAGS
@@ -35,7 +35,7 @@
 #                       from any directory
 #   make showcase-windows  build/windows-x86_64/rmgui-showcase.exe: the
 #                       same CLI host, statically linked against the
-#                       windows-x86_64 archives
+#                       windows-x86_64 archive
 #   make showcase-x11   build/native/rmgui-showcase-window: the showcase in
 #                       an X11 desktop window (links libX11, found with
 #                       pkg-config x11)
@@ -44,7 +44,7 @@
 #                       linked; it imports only system DLLs
 #   make showcase-macos-arm64-window  build/macos-arm64/rmgui-showcase-window:
 #                       the showcase in a Cocoa desktop window, linked
-#                       against the macos-arm64 archives and the Cocoa
+#                       against the macos-arm64 archive and the Cocoa
 #                       framework
 #   make showcase-web   build/showcase-web/: CPU and GPU pages, their JS/Wasm
 #                       modules and notices, linked from build/wasm-eh
@@ -56,6 +56,13 @@
 #                       display :57): its pixels, input, idle CPU, resize and
 #                       file dialogs against the CLI host; run locally, not
 #                       in CI
+#   make fuzz-png       Seeded PNG pixel and refusal checks under ASan+UBSan.
+#   make fuzz-jpeg      Seeded JPEG pixel and refusal checks under ASan+UBSan.
+#   make bench-jpeg     Compare native JPEG with stb_image and libjpeg-turbo.
+#   make bench-png      Compare PNG decode times and pixels with stb_image.
+#                       bench-png-extremes adds flat fills and random noise.
+#                       PNG_NO_AVX512=1 excludes the decoder's AVX-512 paths
+#                       from either benchmark. PNG_FILES adds input paths.
 #   make compile-commands  compile_commands.json for clangd: every source's
 #                       native compile flags plus the staged
 #                       build/native/include, which it stages first
@@ -63,14 +70,14 @@
 #   make docs          Public API declarations, contracts and guides as HTML
 #                       in build/docs/html/ (needs doxygen)
 #
-# Each target directory is a package: librmgui.a, libckdl.a,
+# Each target directory is a package: librmgui.a,
 # include/rmgui/*.h (public headers only), licenses/ (the notices of all code
-# in the archives) and rmgui.target (label: version, ABI, toolchain, flags).
+# in the archive) and rmgui.target (label: version, ABI, toolchain, flags).
 #
 # The consumer contract: compile as C11 with -I<target>/include and the
 # compile_flags rmgui.target names (windows-x86_64: RMGUI_WINDOWS_CFLAGS),
 # include <rmgui/rmgui.h> or any single public header, and link
-# `librmgui.a libckdl.a -lm` after the consumer's own objects, adding the
+# `librmgui.a -lm` after the consumer's own objects, adding the
 # consumer_link_flags rmgui.target names (wasm-eh: RMGUI_WASM_EH_LDFLAGS;
 # native-san: RMGUI_SAN_LDFLAGS).
 # Every test and the showcase are such consumers. GNU make; no other build
@@ -105,7 +112,7 @@ M = build/macos-arm64
 S = build/native-san
 
 # The native-san profile: the same sources for cc with AddressSanitizer and
-# UBSan instrumentation on every library and ckdl object. A codegen change,
+# UBSan instrumentation on every library object. A codegen change,
 # so it is a separate archive; its consumers compile with RMGUI_SAN_CFLAGS
 # and must link with RMGUI_SAN_LDFLAGS, which pulls in both runtimes.
 # -g1 (line tables, no full DWARF): the instrumented archive stays under
@@ -114,52 +121,41 @@ S = build/native-san
 RMGUI_SAN_CFLAGS = -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -g1
 RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined,float-cast-overflow
 
-# The windows-x86_64 profile: ckdl declares its API dllimport on _WIN32
-# unless KDL_STATIC_LIB is defined (vendor/ckdl/include/kdl/common-macros.h),
-# and libckdl.a is a static archive, so every library and ckdl object and
-# every consumer compiles with it.
-#
-# -fdata-sections is dropped for this profile: GCC for mingw-w64 then emits
+# The Windows profile drops -fdata-sections: GCC for mingw-w64 then emits
 # every zero-initialised static into a `.data$name` section, so the PE image
 # stores its zeros (a showcase with 60 MiB of static workspaces became a
 # 69 MB exe, past the release publisher's 64 MiB inflated-archive cap). With
 # the default placement they stay in .bss and cost no file space.
-RMGUI_WINDOWS_CFLAGS = $(filter-out -fdata-sections,$(RMGUI_CFLAGS)) -DKDL_STATIC_LIB
+RMGUI_WINDOWS_CFLAGS = $(filter-out -fdata-sections,$(RMGUI_CFLAGS))
 
-PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
-                 vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
+PACKAGE_INPUTS = rmgui/rmgui.h LICENSE \
+                 vendor/stb/stb_truetype.h \
                  assets/unicode/UNICODE-LICENSE.txt \
                  tools/stage-meta.sh rmgui.mk $(RMGUI_MANIFESTS)
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
-N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
 N_HEADERS = $(addprefix $(N)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-N_LINK = $(N)/librmgui.a $(N)/libckdl.a $(RMGUI_LDLIBS)
+N_LINK = $(N)/librmgui.a $(RMGUI_LDLIBS)
 
 W_LIB_OBJS = $(RMGUI_SRCS:%.c=$(W)/obj/%.o)
-W_CKDL_OBJS = $(CKDL_SRCS:%.c=$(W)/obj/%.o)
 W_HEADERS = $(addprefix $(W)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-W_LINK = $(W)/librmgui.a $(W)/libckdl.a $(RMGUI_LDLIBS)
+W_LINK = $(W)/librmgui.a $(RMGUI_LDLIBS)
 
 E_LIB_OBJS = $(RMGUI_SRCS:%.c=$(E)/obj/%.o)
-E_CKDL_OBJS = $(CKDL_SRCS:%.c=$(E)/obj/%.o)
 E_HEADERS = $(addprefix $(E)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-E_LINK = $(E)/librmgui.a $(E)/libckdl.a $(RMGUI_LDLIBS)
+E_LINK = $(E)/librmgui.a $(RMGUI_LDLIBS)
 
 X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
-X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
 X_HEADERS = $(addprefix $(X)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-X_LINK = $(X)/librmgui.a $(X)/libckdl.a $(RMGUI_LDLIBS)
+X_LINK = $(X)/librmgui.a $(RMGUI_LDLIBS)
 
 M_LIB_OBJS = $(RMGUI_SRCS:%.c=$(M)/obj/%.o)
-M_CKDL_OBJS = $(CKDL_SRCS:%.c=$(M)/obj/%.o)
 M_HEADERS = $(addprefix $(M)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-M_LINK = $(M)/librmgui.a $(M)/libckdl.a $(RMGUI_LDLIBS)
+M_LINK = $(M)/librmgui.a $(RMGUI_LDLIBS)
 
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
-S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
 S_HEADERS = $(addprefix $(S)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
-S_LINK = $(S)/librmgui.a $(S)/libckdl.a $(RMGUI_LDLIBS)
+S_LINK = $(S)/librmgui.a $(RMGUI_LDLIBS)
 
 # NODERAWFS: the wasm harness reads the font and fixture and writes its sheet
 # on the host filesystem, so parity compares the same bytes, not a loader.
@@ -180,7 +176,7 @@ W_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(W)/%.o)
 E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 
 # The showcase (showcase/) is a consumer like the tests: it compiles against
-# <target>/include and links the built archives. Its faces are the variant
+# <target>/include and links the built archive. Its faces are the variant
 # files the FONTS table in showcase/rmgui_showcase.c names, and this list must
 # name exactly those: tools/bin2c.c turns them into one generated source,
 # $(SHOWCASE_FACES_SRC), whose object every showcase target links, so each
@@ -287,21 +283,21 @@ SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
 
 all: native
 
-native: $(N)/librmgui.a $(N)/libckdl.a $(N_HEADERS) $(N)/rmgui.target
+native: $(N)/librmgui.a $(N_HEADERS) $(N)/rmgui.target
 
 .PHONY: native-core
 native-core:
 	$(MAKE) native N='$(N)-core' RMGUI_SELECT='$(RMGUI_CORE)'
 
-wasm: $(W)/librmgui.a $(W)/libckdl.a $(W_HEADERS) $(W)/rmgui.target
+wasm: $(W)/librmgui.a $(W_HEADERS) $(W)/rmgui.target
 
-wasm-eh: $(E)/librmgui.a $(E)/libckdl.a $(E_HEADERS) $(E)/rmgui.target
+wasm-eh: $(E)/librmgui.a $(E_HEADERS) $(E)/rmgui.target
 
-windows-x86_64: $(X)/librmgui.a $(X)/libckdl.a $(X_HEADERS) $(X)/rmgui.target
+windows-x86_64: $(X)/librmgui.a $(X_HEADERS) $(X)/rmgui.target
 
-macos-arm64: $(M)/librmgui.a $(M)/libckdl.a $(M_HEADERS) $(M)/rmgui.target
+macos-arm64: $(M)/librmgui.a $(M_HEADERS) $(M)/rmgui.target
 
-native-san: $(S)/librmgui.a $(S)/libckdl.a $(S_HEADERS) $(S)/rmgui.target
+native-san: $(S)/librmgui.a $(S_HEADERS) $(S)/rmgui.target
 
 # ------------------------------------------------------------- library
 
@@ -335,49 +331,25 @@ $(N)/librmgui.a: $(N_LIB_OBJS)
 	rm -f $@
 	$(NATIVE_AR) rcs $@ $(N_LIB_OBJS)
 
-$(N)/libckdl.a: $(N_CKDL_OBJS)
-	rm -f $@
-	$(NATIVE_AR) rcs $@ $(N_CKDL_OBJS)
-
 $(W)/librmgui.a: $(W_LIB_OBJS)
 	rm -f $@
 	$(WASM_AR) rcs $@ $(W_LIB_OBJS)
-
-$(W)/libckdl.a: $(W_CKDL_OBJS)
-	rm -f $@
-	$(WASM_AR) rcs $@ $(W_CKDL_OBJS)
 
 $(E)/librmgui.a: $(E_LIB_OBJS)
 	rm -f $@
 	$(WASM_AR) rcs $@ $(E_LIB_OBJS)
 
-$(E)/libckdl.a: $(E_CKDL_OBJS)
-	rm -f $@
-	$(WASM_AR) rcs $@ $(E_CKDL_OBJS)
-
 $(X)/librmgui.a: $(X_LIB_OBJS)
 	rm -f $@
 	$(WINDOWS_AR) rcs $@ $(X_LIB_OBJS)
-
-$(X)/libckdl.a: $(X_CKDL_OBJS)
-	rm -f $@
-	$(WINDOWS_AR) rcs $@ $(X_CKDL_OBJS)
 
 $(M)/librmgui.a: $(M_LIB_OBJS)
 	rm -f $@
 	$(MACOS_AR) rcs $@ $(M_LIB_OBJS)
 
-$(M)/libckdl.a: $(M_CKDL_OBJS)
-	rm -f $@
-	$(MACOS_AR) rcs $@ $(M_CKDL_OBJS)
-
 $(S)/librmgui.a: $(S_LIB_OBJS)
 	rm -f $@
 	$(NATIVE_AR) rcs $@ $(S_LIB_OBJS)
-
-$(S)/libckdl.a: $(S_CKDL_OBJS)
-	rm -f $@
-	$(NATIVE_AR) rcs $@ $(S_CKDL_OBJS)
 
 define rmgui_install_headers
 $(1)/include/rmgui/$(notdir $(2)): $(2)
@@ -449,7 +421,7 @@ $(E)/tests/stb_provider.o: tests/stb_provider.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
 	    -isystem vendor/stb -MMD -MP -c $< -o $@
 
-# The second stb_image provider, the same arrangement for the PNG decoder.
+# Check that a host stb_image and RMGui image decoding coexist.
 $(N)/tests/stb_image_provider.o: tests/stb_image_provider.c $(N_HEADERS)
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
@@ -465,46 +437,66 @@ $(E)/tests/stb_image_provider.o: tests/stb_image_provider.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
 	    -isystem vendor/stb -MMD -MP -c $< -o $@
 
-$(N)/test-consumer: $(N)/tests/consumer.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-consumer: $(N)/tests/consumer.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/consumer.o $(N_LINK)
 
 # Every archive member at once: no member may duplicate another's global or
-# need a symbol neither archive defines.
-$(N)/test-whole-archive: $(N)/tests/consumer.o $(N)/librmgui.a $(N)/libckdl.a
+# need an unresolved symbol.
+$(N)/test-whole-archive: $(N)/tests/consumer.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/consumer.o \
-	    -Wl,--whole-archive $(N)/librmgui.a $(N)/libckdl.a \
+	    -Wl,--whole-archive $(N)/librmgui.a \
 	    -Wl,--no-whole-archive $(RMGUI_LDLIBS)
 
-$(N)/test-kernel: $(N)/tests/kernel.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-kernel: $(N)/tests/kernel.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/kernel.o $(N_LINK)
 
-$(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/faces.o $(N_LINK)
 
-$(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_provider.o $(N_LINK)
 
-$(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_image_provider.o $(N_LINK)
+
+$(N)/tests/image_png_perf.o: private RMGUI_CFLAGS += -isystem vendor/stb
+$(N)/tests/image_png_perf.o: vendor/stb/stb_image.h
+# Keep the capped benchmark separate from the normal library and binary.
+PNG_PERF = $(N)/test-image_png_perf
+ifeq ($(PNG_NO_AVX512),1)
+PNG_PERF = $(N)/test-image_png_perf_no512
+PNG_PERF_DECODER = $(N)/tests/image_png_no512.o
+$(PNG_PERF_DECODER): rmgui/core/image/png.c rmgui.mk
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -DRMGUI_PNG_NO_AVX512 -MMD -MP -c $< -o $@
+endif
+$(PNG_PERF): $(N)/tests/image_png_perf.o $(N)/showcase/rmgui_showcase_assets.o \
+             $(N)/showcase/faces.o $(PNG_PERF_DECODER) $(N)/librmgui.a
+	$(NATIVE_CC) -o $@ $< $(N)/showcase/rmgui_showcase_assets.o $(N)/showcase/faces.o \
+	    $(PNG_PERF_DECODER) $(N_LINK)
+
+.PHONY: bench-png
+bench-png: $(PNG_PERF)
+	$< $(PNG_FILES)
+
+# Optional synthetic inputs; Python is not needed by the decoder or bench-png.
+.PHONY: bench-png-extremes
+bench-png-extremes: $(PNG_PERF)
+	python3 tools/png-bench-inputs.py $(N)/png-bench
+	$< $(addprefix $(N)/png-bench/,flat.png solid.png noise.png) $(PNG_FILES)
 
 # Fault injection compiles the private decoder with local substitutions;
 # every other PNG test remains an installed-header consumer.
-$(N)/tests/image_png_alloc.o: tests/image_png_alloc.c tests/image_png.c \
-                            rmgui/core/image/image.c vendor/stb/stb_image.h $(N_HEADERS)
-	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
-	    -MMD -MP -c $< -o $@
-
-$(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $< $(N_LINK)
 
 $(N)/tests/text_flow.o $(S)/tests/text_flow.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
-$(N)/test-text_flow: $(N)/tests/text_flow.o $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-text_flow: $(N)/tests/text_flow.o $(N)/librmgui.a
 	$(NATIVE_CC) -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern,--wrap=rmgui__font_face_token,--wrap=rmgui__font_face_advance \
 	    -o $@ $< $(N_LINK)
 
-$(S)/test-text_flow: $(S)/tests/text_flow.o $(S)/librmgui.a $(S)/libckdl.a
+$(S)/test-text_flow: $(S)/tests/text_flow.o $(S)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) \
 	    -Wl,--wrap=rmgui_text_flow_line_prefix,--wrap=rmgui__font_face_kern,--wrap=rmgui__font_face_token,--wrap=rmgui__font_face_advance \
 	    -o $@ $< $(S_LINK)
@@ -514,7 +506,7 @@ check-native: $(N)/test-text_flow
 
 check-native-san: $(S)/test-text_flow
 
-$(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+$(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
 # The pixel-contract tests. Each prints its contract result, and with
@@ -570,51 +562,51 @@ $(N)/tests/font_emoji.o $(W)/tests/font_emoji.o \
 $(E)/tests/font_emoji.o $(S)/tests/font_emoji.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
-                                        $(N)/libckdl.a Makefile
+                                        Makefile
 	$(NATIVE_CC) $(FX_LDFLAGS) -o $@ $< $(N_LINK)
 
-$(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a Makefile
+$(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o $(W_LINK)
 
-$(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
+$(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_provider.o $(W_LINK)
 
-$(W)/test-stb-image-provider.js: $(W)/tests/stb_image_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
+$(W)/test-stb-image-provider.js: $(W)/tests/stb_image_provider.o $(W)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_image_provider.o $(W_LINK)
 
-$(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a Makefile
+$(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
 
 $(FX_TESTS:%=$(W)/test-%.js): $(W)/test-%.js: $(W)/tests/%.o $(W)/librmgui.a \
-                                              $(W)/libckdl.a Makefile
+                                              Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) $(FX_LDFLAGS) -o $@ $< $(W_LINK)
 
-$(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a Makefile
+$(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/consumer.o $(E_LINK)
 
-$(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
+$(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_provider.o $(E_LINK)
 
-$(E)/test-stb-image-provider.js: $(E)/tests/stb_image_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
+$(E)/test-stb-image-provider.js: $(E)/tests/stb_image_provider.o $(E)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_image_provider.o $(E_LINK)
 
-$(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a Makefile
+$(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E_CONFORMANCE_OBJS) $(E_LINK)
 
 $(FX_TESTS:%=$(E)/test-%.js): $(E)/test-%.js: $(E)/tests/%.o $(E)/librmgui.a \
-                                              $(E)/libckdl.a Makefile
+                                              Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) \
 	    $(FX_LDFLAGS) -o $@ $< $(E_LINK)
 
-$(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefile
+$(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/consumer.o $(S_LINK)
 
 $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
-                                        $(S)/libckdl.a Makefile
+                                        Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) $(FX_LDFLAGS) -o $@ $< $(S_LINK)
 
 RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
@@ -622,11 +614,11 @@ RECORD_DRIVERS = core painters
 RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip target_mutations target_stream_image
 $(N)/test-target_record_core $(S)/test-target_record_core: rmgui/gpu/target/target_glyph_internal.h
 $(RECORD_DRIVERS:%=$(N)/test-target_record_%): $(N)/test-target_record_%: \
-        tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+        tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
 	    $< $(RECORD_WRAP) $(N_LINK) -o $@
 $(RECORD_DRIVERS:%=$(S)/test-target_record_%): $(S)/test-target_record_%: \
-        tests/target_record_%.c $(S_HEADERS) $(S)/librmgui.a $(S)/libckdl.a
+        tests/target_record_%.c $(S_HEADERS) $(S)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
 	    -I$(S)/include -I$(S)/include/rmgui $< $(RECORD_WRAP) \
 	    $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
@@ -637,7 +629,7 @@ NATIVE_METRICS_SRCS = tests/native_metrics.c tests/native_fixtures.c \
 NATIVE_METRICS_HEADERS = tests/native_metrics.h tests/native_tolerances.h \
                          tests/native_fixtures.h tests/native_controls.h
 $(N)/test-native-metrics: $(NATIVE_METRICS_SRCS) $(NATIVE_METRICS_HEADERS) \
-                         $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+                         $(N_HEADERS) $(N)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -I$(N)/include/rmgui $(NATIVE_METRICS_SRCS) \
 	    $(N_LINK) -o $@
@@ -653,7 +645,7 @@ check-record: native $(RMGUI_TEST_FONT) \
 	sh tests/target_record_core.sh '$(N)/test-target_record_core'
 	sh tests/target_record_painters.sh '$(N)/test-target_record_painters' '$(RMGUI_TEST_FONT)'
 	sh tests/target_record_package.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
-	    '$(N)/include' '$(N)/librmgui.a' '$(N)/libckdl.a' '$(RMGUI_LDLIBS)'
+	    '$(N)/include' '$(N)/librmgui.a' '$(RMGUI_LDLIBS)'
 	$(foreach t,$(RECORD_FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) &&) true
 	sh tests/target_record_showcase.sh native '$(N)/test-target_record_showcase'
 
@@ -759,7 +751,7 @@ check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 # run, and a program links only the modules it calls.
 .PHONY: print-modules check-modules
 print-modules:
-	@$(foreach m,$(RMGUI_SELECT),printf '%s|%s|%s|%s\n' '$(m)' '$(strip $(RMGUI_MOD_$(m)_DEPS))' '$(strip $(RMGUI_MOD_$(m)_EXTERNAL))' '$(strip $(RMGUI_MOD_$(m)_SRCS))';)
+	@$(foreach m,$(RMGUI_SELECT),printf '%s|%s|%s\n' '$(m)' '$(strip $(RMGUI_MOD_$(m)_DEPS))' '$(strip $(RMGUI_MOD_$(m)_SRCS))';)
 
 check-modules: native native-core $(RMGUI_TEST_FONT)
 	$(MAKE) -s --no-print-directory print-modules > $(N)/modules.table
@@ -771,9 +763,24 @@ check-modules: native native-core $(RMGUI_TEST_FONT)
 print-include-flags:
 	@printf '%s\n' '$(RMGUI_INCLUDE_FLAGS)'
 
+# The generators need only Python's standard library. Every seed stands alone.
+PNG_FUZZ_SEED ?= 0
+PNG_FUZZ_CASES ?= 256
+.PHONY: fuzz-png
+fuzz-png: $(S)/test-image_png
+	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    python3 -B tests/image_png_fuzz.py $< --seed "$(PNG_FUZZ_SEED)" --cases "$(PNG_FUZZ_CASES)"
+
+JPEG_FUZZ_SEED ?= 0
+JPEG_FUZZ_CASES ?= 256
+.PHONY: fuzz-jpeg
+fuzz-jpeg: $(S)/test-image_jpeg
+	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    python3 -B tests/image_jpeg_fuzz.py $< --seed "$(JPEG_FUZZ_SEED)" --cases "$(JPEG_FUZZ_CASES)"
+
 # The consumer and the effects tests under both sanitizers, each made fatal:
 # UBSan recovers and exits 0 unless halt_on_error is set.
-check-native-san: native-san $(RMGUI_TEST_FONT) $(S)/test-consumer \
+check-native-san: native-san fuzz-png fuzz-jpeg $(RMGUI_TEST_FONT) $(S)/test-consumer \
                   $(FX_TESTS:%=$(S)/test-%)
 	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 	    $(S)/test-consumer
@@ -817,18 +824,18 @@ $(E)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) \
 	    -c $(SHOWCASE_FACES_SRC) -o $@
 
-$(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+$(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
 
 N_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
 S_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(S)/%.o) $(S)/showcase/faces.o
 $(N)/test-target_record_showcase: tests/target_record_showcase.c \
-        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
 	    $(SHOWCASE_CPPFLAGS) $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
 
 $(N)/test-showcase_report: tests/showcase_report.c \
-        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(N_LINK) -o $@
 
@@ -842,13 +849,13 @@ $(S)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) -c $< -o $@
 $(S)/test-target_record_showcase: tests/target_record_showcase.c \
-        $(S_RECORD_SHOWCASE_OBJS) $(S)/librmgui.a $(S)/libckdl.a
+        $(S_RECORD_SHOWCASE_OBJS) $(S)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
 	    -Ishowcase -I$(S)/include -I$(S)/include/rmgui $(SHOWCASE_CPPFLAGS) \
 	    $< $(S_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
 # The showcase's CLI host on windows-x86_64: the same driver sources, faces
-# and archives, statically linked (no MinGW runtime DLL beside the exe).
+# and archive, statically linked (no MinGW runtime DLL beside the exe).
 X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
                   $(X)/obj/showcase/faces.o
 
@@ -866,12 +873,12 @@ $(X)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) -c $(SHOWCASE_FACES_SRC) -o $@
 
-$(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
+$(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a \
                          Makefile
 	$(WINDOWS_CC) -static -o $@ $(X_SHOWCASE_OBJS) $(X_LINK)
 
 # The showcase's CLI host on macos-arm64: the same driver sources, faces
-# and archives. Nothing per-platform: no -static (Mach-O images are
+# and archive. Nothing per-platform: no -static (Mach-O images are
 # self-contained; the linker's default ad-hoc arm64 signature stays).
 MS_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o) \
                    $(M)/obj/showcase/faces.o
@@ -886,7 +893,7 @@ $(M)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
 	$(MACOS_CC) $(RMGUI_CFLAGS) -c $(SHOWCASE_FACES_SRC) -o $@
 
-$(M)/rmgui-showcase: $(MS_SHOWCASE_OBJS) $(M)/librmgui.a $(M)/libckdl.a \
+$(M)/rmgui-showcase: $(MS_SHOWCASE_OBJS) $(M)/librmgui.a \
                      Makefile
 	$(MACOS_CC) -o $@ $(MS_SHOWCASE_OBJS) $(M_LINK)
 
@@ -926,15 +933,15 @@ $(M)/obj/showcase/window/rmgui_host_cocoa.o: showcase/window/rmgui_host_cocoa.m 
 	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
 	    $(SHOWCASE_CPPFLAGS) -MMD -MP -c $< -o $@
 
-$(N)/rmgui-showcase-window: $(N_WINDOW_OBJS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/rmgui-showcase-window: $(N_WINDOW_OBJS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -s -o $@ $(N_WINDOW_OBJS) $(N_LINK) $(X11_LIBS)
 
-$(X)/rmgui-showcase-window.exe: $(X_WINDOW_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
+$(X)/rmgui-showcase-window.exe: $(X_WINDOW_OBJS) $(X)/librmgui.a \
                                 Makefile
 	$(WINDOWS_CC) -static -s -mwindows -municode -o $@ $(X_WINDOW_OBJS) $(X_LINK) \
 	    -luser32 -lgdi32 -lcomdlg32
 
-$(M)/rmgui-showcase-window: $(M_WINDOW_OBJS) $(M)/librmgui.a $(M)/libckdl.a Makefile
+$(M)/rmgui-showcase-window: $(M_WINDOW_OBJS) $(M)/librmgui.a Makefile
 	$(MACOS_CC) -o $@ $(M_WINDOW_OBJS) $(M_LINK) -framework Cocoa -lobjc
 
 # The window gate's probe: plain Xlib (no XTest) and Xfixes, which reads the
@@ -947,7 +954,7 @@ $(N)/window-probe: tests/window_probe.c
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/rmgui-showcase.wasm &: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a showcase/rmgui_showcase.h $(SHOWCASE_TEST_OBJS) Makefile
+                                   showcase/rmgui_showcase.h $(SHOWCASE_TEST_OBJS) Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $(SHOWCASE_WEB)/rmgui-showcase.js \
 	    $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
@@ -966,7 +973,7 @@ $(E)/showcase/gpu/%.o: showcase/gpu/%.c \
 	    -I$(E)/include -isystem vendor/sokol -MMD -MP -c $< -o $@
 
 $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/rmgui-gpu.wasm &: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
-                             $(E_SHOWCASE_OBJS) $(E)/librmgui.a $(E)/libckdl.a \
+                             $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
@@ -979,11 +986,14 @@ $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
 	cp $< $@
 
-# The notices of everything the module carries: the archives' and the faces'.
+# Ship the library and font notices named by this build.
 $(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
                                        $(E)/rmgui.target
 	@mkdir -p $(@D)
-	cp $(E)/licenses/* $(@D)/
+	rm -f $(@D)/stb_image-LICENSE
+	for file in $$(sed -n 's/^licenses=//p' $(E)/rmgui.target); do \
+	    cp "$(E)/$$file" $(@D)/ || exit 1; \
+	done
 	cp assets/fonts/OFL.txt $@
 
 showcase-native: $(N)/rmgui-showcase
@@ -999,20 +1009,20 @@ showcase-web-gate:
 
 $(N)/test-skin_styles: $(N)/tests/skin_styles.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint,--wrap=rmgui_skin_paint_to,--wrap=rmgui__skin_dropdown_face_to -o $@ \
 	    $(N)/tests/skin_styles.o $(SHOWCASE_SRCS:%.c=$(N)/%.o) \
 	    $(N)/showcase/faces.o $(N_LINK)
 
 $(N)/test-skin_chrome: $(N)/tests/skin_chrome.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -o $@ $(N)/tests/skin_chrome.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
 $(N)/test-skin_perf: $(N)/tests/skin_perf.o \
                     $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
-                    $(N)/librmgui.a $(N)/libckdl.a Makefile
+                    $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui__fill_sprite,--wrap=rmgui_skin_cache_create,--wrap=rmgui_skin_cache_clear \
 	    -Wl,--wrap=rmgui_layout_arrange,--wrap=rmgui_font_measure_layout,--wrap=paint_frame,--wrap=paint_whole,--wrap=build_page \
 	    -Wl,--wrap=rmgui_fb_blit_filtered,--wrap=rmgui__blur_cpu,--wrap=rmgui__fb_composite \
@@ -1039,13 +1049,13 @@ check-skins-damage: showcase-native $(N)/test-skin_perf
 
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -Wl,--wrap=rmgui_skin_paint_to -o $@ $(N)/tests/skin_arrange.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
 $(N)/test-tray_icons: $(N)/tests/tray_icons.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_fb_fill_rect,--wrap=desktop_tiger_arrange,--wrap=desktop_vista_arrange -o $@ $(N)/tests/tray_icons.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
@@ -1092,7 +1102,7 @@ showcase-win32: $(X)/rmgui-showcase-window.exe
 # showcase include as <rmgui/...>. Depending on $(N_HEADERS) stages them
 # before the database names them. Convenience only - the build never
 # reads it.
-COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
+COMPILE_COMMAND_SRCS = $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
                        showcase/window/rmgui_host_x11.c tests/window_probe.c \
                        tests/consumer.c tests/kernel.c tests/faces.c \
                        tests/stb_provider.c tests/stb_image_provider.c \
@@ -1131,12 +1141,12 @@ docs:
         compile-commands docs clean
 .DELETE_ON_ERROR:
 
--include $(N_LIB_OBJS:.o=.d) $(N_CKDL_OBJS:.o=.d) \
-         $(W_LIB_OBJS:.o=.d) $(W_CKDL_OBJS:.o=.d) \
-         $(E_LIB_OBJS:.o=.d) $(E_CKDL_OBJS:.o=.d) \
-         $(X_LIB_OBJS:.o=.d) $(X_CKDL_OBJS:.o=.d) \
-         $(M_LIB_OBJS:.o=.d) $(M_CKDL_OBJS:.o=.d) \
-         $(S_LIB_OBJS:.o=.d) $(S_CKDL_OBJS:.o=.d) \
+-include $(N_LIB_OBJS:.o=.d) \
+         $(W_LIB_OBJS:.o=.d) \
+         $(E_LIB_OBJS:.o=.d) \
+         $(X_LIB_OBJS:.o=.d) \
+         $(M_LIB_OBJS:.o=.d) \
+         $(S_LIB_OBJS:.o=.d) \
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
@@ -1146,6 +1156,7 @@ docs:
          $(M)/obj/showcase/window/rmgui_host_cocoa.d \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(N)/tests/stb_image_provider.d \
+         $(N)/tests/image_png_perf.d $(N)/tests/image_png_no512.d \
          $(W)/tests/consumer.d $(W)/tests/stb_provider.d \
          $(W)/tests/stb_image_provider.d $(E)/tests/consumer.d \
          $(E)/tests/stb_provider.d $(E)/tests/stb_image_provider.d \
@@ -1245,35 +1256,35 @@ $(M)/tests/%.o: tests/%.c $(M_HEADERS)
 	$(MACOS_CC) $(RMGUI_CFLAGS) -I$(M)/include -MMD -MP -c $< -o $@
 
 $(W)/test-whole-archive.js: $(W)/tests/consumer.o $(W)/tests/gpu_sokol_provider.o \
-                            $(W)/librmgui.a $(W)/libckdl.a
+                            $(W)/librmgui.a
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o \
-	    -Wl,--whole-archive $(W)/librmgui.a $(W)/libckdl.a \
+	    -Wl,--whole-archive $(W)/librmgui.a \
 	    -Wl,--no-whole-archive $(W)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
 
 $(E)/test-whole-archive.js: $(E)/tests/consumer.o $(E)/tests/gpu_sokol_provider.o \
-                            $(E)/librmgui.a $(E)/libckdl.a
+                            $(E)/librmgui.a
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
-	    $(E)/tests/consumer.o -Wl,--whole-archive $(E)/librmgui.a $(E)/libckdl.a \
+	    $(E)/tests/consumer.o -Wl,--whole-archive $(E)/librmgui.a \
 	    -Wl,--no-whole-archive $(E)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
 
 $(X)/test-whole-archive.exe: $(X)/tests/consumer.o $(X)/tests/gpu_sokol_provider.o \
-                             $(X)/librmgui.a $(X)/libckdl.a
+                             $(X)/librmgui.a
 	$(WINDOWS_CC) -o $@ $(X)/tests/consumer.o \
-	    -Wl,--whole-archive $(X)/librmgui.a $(X)/libckdl.a \
+	    -Wl,--whole-archive $(X)/librmgui.a \
 	    -Wl,--no-whole-archive $(X)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
 
 $(M)/test-whole-archive: $(M)/tests/consumer.o $(M)/tests/gpu_sokol_provider.o \
-                         $(M)/librmgui.a $(M)/libckdl.a
+                         $(M)/librmgui.a
 	$(MACOS_CC) -o $@ $(M)/tests/consumer.o -Wl,-all_load \
-	    $(M)/librmgui.a $(M)/libckdl.a $(M)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
+	    $(M)/librmgui.a $(M)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
 
 $(N)/test-gpu-sokol: tests/gpu_sokol.c $(N_HEADERS) \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/sokol \
 	    -o $@ tests/gpu_sokol.c $(N_LINK) -lEGL -lGL
 
 $(N)/test-gpu-sokol-gles3: tests/gpu_sokol.c $(N_HEADERS) \
-                           $(N)/librmgui.a $(N)/libckdl.a Makefile
+                           $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -I$(N)/include \
 	    -isystem vendor/sokol -o $@ tests/gpu_sokol.c $(N_LINK) -lEGL -lGLESv2
 
@@ -1313,12 +1324,12 @@ GPU_MESH_ALLOC_WRAP = -DRMGUI_GPU_MESH_WRAP_ALLOC \
     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
 
 $(N)/test-gpu-mesh: tests/gpu_mesh.c $(N_HEADERS) \
-                    $(N)/librmgui.a $(N)/libckdl.a Makefile
+                    $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(GPU_MESH_ALLOC_WRAP) -I$(N)/include \
 	    -isystem vendor/sokol -o $@ tests/gpu_mesh.c $(N_LINK) -lEGL -lGL
 
 $(N)/test-gpu-mesh-gles3: tests/gpu_mesh.c $(N_HEADERS) \
-                          $(N)/librmgui.a $(N)/libckdl.a Makefile
+                          $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(GPU_MESH_ALLOC_WRAP) -DSOKOL_GLES3 \
 	    -I$(N)/include -isystem vendor/sokol -o $@ tests/gpu_mesh.c \
 	    $(N_LINK) -lEGL -lGLESv2
@@ -1339,7 +1350,7 @@ check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
 ifeq ($(RMGUI_NATIVE_GPU),1)
 $(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_harness.c \
                          showcase/gpu/rmgui_showcase_gpu_pools.h $(N_HEADERS) \
-                         $(N)/librmgui.a $(N)/libckdl.a Makefile
+                         $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include \
 	    -isystem vendor/sokol -DGPU_WRAP_ALLOC \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1349,11 +1360,11 @@ check-native-skeleton: native $(N)/test-native-skeleton
 	$(N)/test-native-skeleton
 
 $(N)/test-native-source-generation: tests/native_source_generation.c tests/gpu_harness.c \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+        $(N_HEADERS) $(N)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include \
 	    -isystem vendor/sokol $< $(N_LINK) -lEGL -lGL -ldl -o $@
 $(S)/test-native-source-generation: tests/native_source_generation.c tests/gpu_harness.c \
-        $(S_HEADERS) $(S)/librmgui.a $(S)/libckdl.a
+        $(S_HEADERS) $(S)/librmgui.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(RMGUI_CPPFLAGS) \
 	    -I$(S)/include -isystem vendor/sokol $< $(S_LINK) $(RMGUI_SAN_LDFLAGS) \
 	    -lEGL -lGL -ldl -o $@
@@ -1369,7 +1380,7 @@ check-source-generation: $(N)/test-native-source-generation
 
 $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_surfaces.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1377,7 +1388,7 @@ $(N)/test-native-frame: tests/native_frame.c tests/gpu_harness.c \
 
 $(N)/test-native-frame-gles3: tests/native_frame.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_surfaces.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1389,7 +1400,7 @@ check-native-frame: native $(N)/test-native-frame $(N)/test-native-frame-gles3
 
 $(N)/test-native-text: tests/native_text.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1397,7 +1408,7 @@ $(N)/test-native-text: tests/native_text.c tests/gpu_harness.c \
 
 $(N)/test-native-text-gles3: tests/native_text.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1409,7 +1420,7 @@ check-native-text: native $(N)/test-native-text $(N)/test-native-text-gles3
 
 $(N)/test-native-gradients: tests/native_gradients.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1417,7 +1428,7 @@ $(N)/test-native-gradients: tests/native_gradients.c tests/gpu_harness.c \
 
 $(N)/test-native-gradients-gles3: tests/native_gradients.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1429,10 +1440,10 @@ check-native-gradients: native $(N)/test-native-gradients $(N)/test-native-gradi
 
 .PHONY: check-native-gradients
 
-$(N)/test-native-images: tests/native_images.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-images: tests/native_images.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_images.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
 
-$(N)/test-native-images-gles3: tests/native_images.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-images-gles3: tests/native_images.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_images.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
 
 check-native-images: native $(N)/test-native-images $(N)/test-native-images-gles3
@@ -1445,13 +1456,13 @@ NATIVE_MESH_HEADERS = showcase/gpu/rmgui_showcase_native_mesh.h \
     showcase/rmgui_showcase.h tests/gpu_harness.c rmgui/mesh/mesh_paint.c \
     rmgui/mesh/mesh_render.h $(NATIVE_METRICS_HEADERS)
 
-$(N)/test-native-mesh: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-mesh: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol \
 	    -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_mesh_paint,--wrap=rmgui_mesh_paint_surface \
 	    -o $@ $(NATIVE_MESH_SOURCES) $(N_LINK) -lEGL -lGL -ldl
 
-$(N)/test-native-mesh-gles3: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-mesh-gles3: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DSOKOL_GLES3 \
 	    -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_mesh_paint,--wrap=rmgui_mesh_paint_surface \
@@ -1463,10 +1474,10 @@ check-native-mesh: native $(N)/test-native-mesh $(N)/test-native-mesh-gles3 $(SH
 
 .PHONY: check-native-mesh
 
-$(N)/test-native-geometry: tests/native_geometry.c tests/gpu_harness.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-geometry: tests/native_geometry.c tests/gpu_harness.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_geometry.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
 
-$(N)/test-native-geometry-gles3: tests/native_geometry.c tests/gpu_harness.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-geometry-gles3: tests/native_geometry.c tests/gpu_harness.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_geometry.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
 
 check-native-geometry: native $(N)/test-native-geometry $(N)/test-native-geometry-gles3
@@ -1475,7 +1486,7 @@ check-native-geometry: native $(N)/test-native-geometry $(N)/test-native-geometr
 
 $(N)/test-native-mixed: tests/native_mixed.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1483,7 +1494,7 @@ $(N)/test-native-mixed: tests/native_mixed.c tests/gpu_harness.c \
 
 $(N)/test-native-mixed-gles3: tests/native_mixed.c tests/gpu_harness.c \
         tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
-        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
 	    -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
@@ -1492,19 +1503,19 @@ $(N)/test-native-mixed-gles3: tests/native_mixed.c tests/gpu_harness.c \
 check-native-mixed: native $(RMGUI_TEST_FONT) $(N)/test-native-mixed $(N)/test-native-mixed-gles3
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed-gles3
-$(N)/test-native-blur-cpu: tests/native_blur_cpu.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-blur-cpu: tests/native_blur_cpu.c $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -o $@ tests/native_blur_cpu.c $(N_LINK)
 
-$(N)/test-native-effects: tests/native_effects.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-effects: tests/native_effects.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effects.c tests/native_metrics.c tests/native_controls.c $(N_LINK) -lEGL -lGL -ldl
 
-$(N)/test-native-effects-gles3: tests/native_effects.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-effects-gles3: tests/native_effects.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effects.c tests/native_metrics.c tests/native_controls.c $(N_LINK) -lEGL -lGLESv2 -ldl
 
-$(N)/test-native-effect-fields: tests/native_effect_fields.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-effect-fields: tests/native_effect_fields.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effect_fields.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
 
-$(N)/test-native-effect-fields-gles3: tests/native_effect_fields.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+$(N)/test-native-effect-fields-gles3: tests/native_effect_fields.c tests/gpu_harness.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DGPU_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effect_fields.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
 
 check-native-effects: native $(N)/test-native-blur-cpu $(N)/test-native-effects $(N)/test-native-effects-gles3 $(N)/test-native-effect-fields $(N)/test-native-effect-fields-gles3
@@ -1555,7 +1566,7 @@ $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
                      tests/gpu_showcase_mesh.c showcase/gpu/rmgui_showcase_native_mesh.c \
                      showcase/gpu/rmgui_showcase_native_mesh.h \
                      showcase/gpu/rmgui_showcase_native.c showcase/gpu/rmgui_showcase_native.h \
-                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+                     $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
 	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< tests/native_bench_trace.c \
 	    tests/native_metrics.c tests/gpu_showcase_mesh.c \
@@ -1571,7 +1582,7 @@ $(N)/test-gpu-attribution: tests/gpu_attribution.c tests/gpu_bench.c tests/targe
         tests/gpu_showcase_mesh.c rmgui/mesh/mesh_paint.c \
         showcase/gpu/rmgui_showcase_native_mesh.c showcase/gpu/rmgui_showcase_native_mesh.h \
         showcase/gpu/rmgui_showcase_native.c showcase/gpu/rmgui_showcase_native.h \
-        $(N)/librmgui.a $(N)/libckdl.a Makefile
+        $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
 	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< tests/native_bench_trace.c \
 	    tests/native_metrics.c tests/gpu_showcase_mesh.c \
@@ -1690,12 +1701,12 @@ check-gui-compare-reconcile: $(N)/test-gui-compare-reconcile
 # -------------------------------------------------------- Volumetric orb
 
 $(N)/test-gpu-cloud-orb: tests/gpu_cloud_orb.c $(N_HEADERS) \
-                         $(N)/librmgui.a $(N)/libckdl.a Makefile
+                         $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/sokol \
 	    -o $@ tests/gpu_cloud_orb.c $(N_LINK) -lEGL -lGL
 
 $(N)/test-gpu-cloud-orb-gles3: tests/gpu_cloud_orb.c $(N_HEADERS) \
-                               $(N)/librmgui.a $(N)/libckdl.a Makefile
+                               $(N)/librmgui.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -I$(N)/include \
 	    -isystem vendor/sokol -o $@ tests/gpu_cloud_orb.c $(N_LINK) -lEGL -lGLESv2
 

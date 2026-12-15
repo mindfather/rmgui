@@ -1,17 +1,13 @@
 #!/bin/sh
-# stage-meta.sh — writes what travels with one target's archives besides the
-# archives and headers: the license notices of everything compiled into them
+# stage-meta.sh — writes what travels with one target's archive besides the
+# archive and headers: the license notices of everything compiled into it
 # and a plain-text label naming the target, the toolchain and the flags a
 # consumer must use.
 #
 #   <dir>/licenses/LICENSE                  RMGui (BSD-3-Clause), verbatim
-#   <dir>/licenses/ckdl-COPYING             ckdl (MIT), in libckdl.a, verbatim
 #   <dir>/licenses/stb_truetype-LICENSE     stb_truetype (MIT or public
 #                                           domain), in librmgui.a; the
 #                                           license block of the header
-#   <dir>/licenses/stb_image-LICENSE        stb_image (MIT or public domain),
-#                                           in librmgui.a; the license block
-#                                           of the header
 #   <dir>/licenses/unicode-LICENSE.txt     Unicode data (Unicode License V3),
 #                                           in bidi, verbatim
 #   <dir>/rmgui.target                      key=value lines, see below
@@ -74,16 +70,12 @@ toolchain=$($cc --version | sed -n 1p)
 
 mkdir -p "$dir/licenses"
 cp LICENSE "$dir/licenses/LICENSE"
-cp vendor/ckdl/COPYING "$dir/licenses/ckdl-COPYING"
 cp assets/unicode/UNICODE-LICENSE.txt "$dir/licenses/unicode-LICENSE.txt"
 sed -n '/^This software is available under 2 licenses/,$p' \
     vendor/stb/stb_truetype.h | sed '$d' > "$dir/licenses/stb_truetype-LICENSE"
 [ -s "$dir/licenses/stb_truetype-LICENSE" ] ||
     { echo "stage-meta: no license block found in vendor/stb/stb_truetype.h" >&2; exit 1; }
-sed -n '/^This software is available under 2 licenses/,$p' \
-    vendor/stb/stb_image.h | sed '$d' > "$dir/licenses/stb_image-LICENSE"
-[ -s "$dir/licenses/stb_image-LICENSE" ] ||
-    { echo "stage-meta: no license block found in vendor/stb/stb_image.h" >&2; exit 1; }
+rm -f "$dir/licenses/stb_image-LICENSE"
 sed -n '/^    zlib\/libpng license$/,/^\*\//p' vendor/sokol/sokol_gfx.h |
     sed '$d; s/^    //' > "$dir/licenses/sokol_gfx-LICENSE"
 [ -s "$dir/licenses/sokol_gfx-LICENSE" ] ||
@@ -99,9 +91,9 @@ language=C11
 compile_flags=$cflags
 include=include
 headers=include/rmgui/rmgui.h
-libraries=librmgui.a libckdl.a -lm
+libraries=librmgui.a -lm
 consumer_link_flags=$link_flags
-licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE licenses/stb_image-LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
+licenses=licenses/LICENSE licenses/stb_truetype-LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
 sokol_gfx_commit=8c2732dc1d9cfbe98d52fd647c75938c5e226bbe
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader

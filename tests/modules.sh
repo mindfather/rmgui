@@ -4,11 +4,10 @@
 # Every library object belongs to one module. For each module, every global
 # symbol its objects reference that some other library module defines must be
 # defined by the module itself or by a module in its declared dependency
-# closure. The declared dependencies must exist and form a DAG, and ckdl
-# (kdl_*) may be referenced only by a module declaring it EXTERNAL.
+# closure. The declared dependencies must exist and form a DAG.
 #
 # usage: modules.sh <nm> <object-dir> <table>
-#   <table> has one line per module: name|deps|external|sources, as printed
+#   <table> has one line per module: name|deps|sources, as printed
 #   by `make print-modules`; <object-dir> holds <source>.o for every source.
 set -eu
 
@@ -24,11 +23,10 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 : > "$work/def"
 : > "$work/und"
 : > "$work/mods"
-while IFS='|' read -r name deps external sources; do
+while IFS='|' read -r name deps sources; do
     [ -n "$name" ] || continue
     printf '%s\n' "$name" >> "$work/mods"
     printf '%s\n' "$deps" | tr ' ' '\n' | sed "/^\$/d; s/^/$name /" >> "$work/deps"
-    printf '%s %s\n' "$name" "$external" >> "$work/external"
     for src in $sources; do
         obj="$objdir/${src%.c}.o"
         [ -f "$obj" ] || { echo "modules: FAIL $name: no object $obj" >&2; exit 1; }
@@ -100,13 +98,6 @@ sort -u "$work/und" | awk '
         bad = 1
     }
     END { exit bad }' "$work/owner" "$work/clo" - || status=1
-
-# ckdl only where declared.
-sort -u "$work/und" | awk '$2 ~ /^kdl_/ { print $1 }' | sort -u | while read -r name; do
-    awk -v m="$name" '$1 == m { for (i = 2; i <= NF; i++) if ($i == "ckdl") ok = 1 } END { exit !ok }' \
-        "$work/external" ||
-        { echo "modules: FAIL $name references ckdl without declaring it EXTERNAL" >&2; exit 1; }
-done || status=1
 
 if [ "$status" -ne 0 ]; then exit 1; fi
 echo "modules: PASS $(wc -l < "$work/mods" | tr -d ' ') modules, $(wc -l < "$work/deps" | tr -d ' ') declared edges"

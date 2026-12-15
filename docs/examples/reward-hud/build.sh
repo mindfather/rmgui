@@ -18,5 +18,4 @@ else
 fi
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
     -I"$package/include" "$here/main.c" "$here/hud.c" "$here/paint.c" \
-    "$here/faces.c" "$here/replay.c" "$@" "$package/librmgui.a" \
-    "$package/libckdl.a" -lm -o "$out"
+    "$here/faces.c" "$here/replay.c" "$@" "$package/librmgui.a" -lm -o "$out"

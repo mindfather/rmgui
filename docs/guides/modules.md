@@ -28,9 +28,8 @@ adds schema/extension projections and depends only on `tracks style`.
 Directories group files for reading; modules are what depend on each other
 (`render` replays glyphs, so the font cache lives in `text` and its drawing
 in `render`; the directories do not show that). `make check-modules` fails
-when an object calls into a module its entry does not declare, when the
-declared graph has a cycle or an unknown name, or when ckdl is reached from
-a module that does not list it.
+when an object calls into an undeclared dependency or the declared graph
+contains a cycle or an unknown module.
 
 Using less costs nothing to configure:
 
