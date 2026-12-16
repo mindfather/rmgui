@@ -37,7 +37,9 @@ typedef struct {
     uint32_t length;
     uint32_t glyphs;            /* maxp.numGlyphs, 65535 without maxp */
     int32_t ascent, descent;    /* hhea, font units; ascent > descent */
+    int32_t line_gap;           /* hhea lineGap, font units */
     uint32_t hmtx, metrics;     /* hmtx offset, numberOfHMetrics >= 1 */
+    uint32_t hmtx_end;          /* hmtx table end */
     uint32_t cmap, cmap_end;    /* the chosen subtable, its table's end */
     uint16_t cmap_format;
     uint8_t cff;                /* 1: CFF outlines, 0: glyf */
@@ -74,6 +76,9 @@ uint32_t rmgui__ttf_next(const rmgui_ttf_t *face, uint32_t *cp, uint32_t last);
 /* hmtx advance width of `glyph`, font units (signed 16-bit, as stored). */
 int rmgui__ttf_advance(const rmgui_ttf_t *face, uint32_t glyph);
 
+/* hmtx left side bearing of `glyph`, font units; 0 when hmtx holds none. */
+int rmgui__ttf_lsb(const rmgui_ttf_t *face, uint32_t glyph);
+
 /* Horizontal kerning of `first` followed by `second`, font units. */
 int rmgui__ttf_kern(const rmgui_ttf_t *face, uint32_t first, uint32_t second);
 
@@ -105,12 +110,37 @@ int rmgui__ttf_box(const rmgui_ttf_t *face, uint32_t glyph, int box[4]);
  * is (x0, y0) in pixel space, y down: rmgui__ttf_box scaled, floored and
  * ceiled. Writes every pixel of the bitmap when the glyph has an outline.
  * Returns 1, or 0 when scratch could not be allocated or the outline
- * exceeds the per-glyph bounds (RMGUI_TTF_EDGES_MAX edges, work in
- * proportion to the bitmap); the bitmap is then unspecified. */
+ * exceeds the per-glyph bounds; the bitmap is then unspecified. The bounds:
+ * RMGUI_TTF_OUTLINE_WORK outline steps, RMGUI_TTF_EDGES_MAX edges, a sort of
+ * at most RMGUI_TTF_SORT_WORK(edges) compares and a raster of at most
+ * RMGUI_TTF_RASTER_WORK(width, height) span steps. Scratch up to 4096 bytes
+ * is on the stack; more is allocated. */
 int rmgui__ttf_render(const rmgui_ttf_t *face, uint32_t glyph, float scale,
                       int x0, int y0, unsigned char *out, int width,
                       int height, int stride);
 
+/* The scratch rmgui__ttf_render_into needs for `glyph` at `scale` drawn
+ * `width` pixels wide: 0 when the glyph has no outline, SIZE_MAX when the
+ * outline exceeds the bounds. Measures without storing or allocating. The
+ * count includes RMGUI_TTF_SCRATCH_ALIGN - 1 bytes for aligning the block. */
+size_t rmgui__ttf_scratch(const rmgui_ttf_t *face, uint32_t glyph, float scale,
+                          int width);
+
+/* rmgui__ttf_render with `scratch[0, size)` as its only memory: never
+ * allocates, and returns 0 when the scratch, cut to RMGUI_TTF_SCRATCH_ALIGN,
+ * is smaller than rmgui__ttf_scratch reports less its alignment slack. */
+int rmgui__ttf_render_into(const rmgui_ttf_t *face, uint32_t glyph,
+                           float scale, int x0, int y0, unsigned char *out,
+                           int width, int height, int stride, void *scratch,
+                           size_t size);
+
+#define RMGUI_TTF_SCRATCH_ALIGN 4u
+
 #define RMGUI_TTF_EDGES_MAX 131072u
+#define RMGUI_TTF_OUTLINE_WORK (1u << 22)
+#define RMGUI_TTF_SORT_WORK(edges) \
+    (64u * (uint64_t)(edges) * 18u + 4096u)
+#define RMGUI_TTF_RASTER_WORK(width, height) \
+    ((1u << 26) + 16u * (uint64_t)(width) * (uint64_t)(height))
 
 #endif /* RMGUI_TTF_INTERNAL_H */

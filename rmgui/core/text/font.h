@@ -60,6 +60,24 @@ void rmgui_font_set_images(rmgui_font_t *font, rmgui_font_image_fn image, void *
 
 int rmgui_font_covers(const rmgui_font_t *font, uint32_t codepoint, int font_px);
 
+uint32_t rmgui_font_glyph_index(const rmgui_font_t *font, uint32_t codepoint);
+int rmgui_font_vmetrics(const rmgui_font_t *font, int *ascent, int *descent,
+                        int *line_gap);
+float rmgui_font_scale_for_pixel_height(const rmgui_font_t *font,
+                                        float pixel_height);
+int rmgui_font_glyph_hmetrics(const rmgui_font_t *font, uint32_t glyph,
+                              int *advance, int *left_bearing);
+int rmgui_font_glyph_kern(const rmgui_font_t *font, uint32_t left,
+                          uint32_t right);
+int rmgui_font_glyph_box(const rmgui_font_t *font, uint32_t glyph, float scale,
+                         int *x0, int *y0, int *x1, int *y1);
+size_t rmgui_font_glyph_scratch_bytes(const rmgui_font_t *font, uint32_t glyph,
+                                      float scale);
+int rmgui_font_glyph_render(const rmgui_font_t *font, uint32_t glyph,
+                            float scale, unsigned char *out, int width,
+                            int height, int stride, void *scratch,
+                            size_t scratch_bytes);
+
 int rmgui_font_measure(const rmgui_font_t *font, const char *text,
                        size_t length, int font_px);
 int rmgui_font_line_height(int font_px);

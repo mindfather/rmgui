@@ -38,6 +38,7 @@ enum {
     CELL_VIEWPORT,
     CELL_IMAGES,
     CELL_PROVIDER,
+    CELL_GLYPH,
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
 };
@@ -334,6 +335,61 @@ static int build_dropped(int column, rmgui_layout_node_t *node)
                    2 * rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD), node) != 0)
         return -1;
     return readout((int)p, 1, "tofu is drawn; only cache refusals count");
+}
+
+/* ---- per-glyph access: one glyph of font B through rmgui_font_glyph_*,
+ * drawn in caller scratch and shown magnified, one cell per pixel. */
+
+#define GLYPH_PX 24
+#define GLYPH_SIDE 32
+#define GLYPH_ZOOM 4
+static unsigned char glyph_coverage[GLYPH_SIDE * GLYPH_SIDE];
+static union {
+    float align;
+    unsigned char bytes[16384];
+} glyph_scratch;
+static int glyph_w, glyph_h, glyph_drawn;
+
+static int build_glyph(int column, rmgui_layout_node_t *node)
+{
+    size_t p = 0, need = 0;
+    int ascent = 0, descent = 0, gap = 0, advance = 0, bearing = 0;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    uint32_t glyph;
+    float scale;
+
+    if (panel(column, 25, "rmgui_font_glyph_* (caller scratch)", &p, node) != 0)
+        return -1;
+    glyph = SHOW(rmgui_font_glyph_index)(font_b, 'g');
+    (void)SHOW(rmgui_font_vmetrics)(font_b, &ascent, &descent, &gap);
+    scale = SHOW(rmgui_font_scale_for_pixel_height)(font_b, (float)GLYPH_PX);
+    (void)SHOW(rmgui_font_glyph_hmetrics)(font_b, glyph, &advance, &bearing);
+    glyph_w = glyph_h = glyph_drawn = 0;
+    if (SHOW(rmgui_font_glyph_box)(font_b, glyph, scale, &x0, &y0, &x1, &y1) == 0 &&
+        x1 - x0 <= GLYPH_SIDE && y1 - y0 <= GLYPH_SIDE) {
+        glyph_w = x1 - x0;
+        glyph_h = y1 - y0;
+        need = SHOW(rmgui_font_glyph_scratch_bytes)(font_b, glyph, scale);
+        glyph_drawn = need <= sizeof glyph_scratch.bytes &&
+                      SHOW(rmgui_font_glyph_render)(font_b, glyph, scale, glyph_coverage,
+                                                    glyph_w, glyph_h, glyph_w,
+                                                    glyph_scratch.bytes, need) == 0;
+    }
+    if (add_canvas((int)p, CELL_GLYPH,
+                   (glyph_h > 0 ? glyph_h : GLYPH_PX) * dpx(GLYPH_ZOOM) +
+                       2 * dpx(CANVAS_PAD) + 2, node) != 0)
+        return -1;
+    if (readout((int)p, 1, "'g' = glyph %u: advance %d, bearing %d; kern AV %d",
+                (unsigned)glyph, advance, bearing,
+                SHOW(rmgui_font_glyph_kern)(font_b, rmgui_font_glyph_index(font_b, 'A'),
+                                            rmgui_font_glyph_index(font_b, 'V'))) != 0 ||
+        readout((int)p, 1, "ascent %d, descent %d, line gap %d (font units)",
+                ascent, descent, gap) != 0)
+        return -1;
+    if (!glyph_drawn)
+        return readout((int)p, 1, "glyph render refused (%zu scratch bytes)", need);
+    return readout((int)p, 1, "%dx%d at %d px, drawn in %zu scratch bytes",
+                   glyph_w, glyph_h, GLYPH_PX, need);
 }
 
 /* ---- colour images: two procedurally drawn sprites for rmgui_font_set_images */
@@ -863,7 +919,8 @@ static int build_text(int parent)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP),
                 side_by_side, &c, &node) != 0 ||
-        build_flow((int)c, &node) != 0 || build_paragraph((int)c, &node) != 0)
+        build_flow((int)c, &node) != 0 || build_paragraph((int)c, &node) != 0 ||
+        build_glyph((int)c, &node) != 0)
         return -1;
     return 0;
 }
@@ -981,6 +1038,34 @@ static void paint_text_roles(rmgui_target_t *target, int prepare, rmgui_rect_t c
     }
 }
 
+/* The glyph's coverage magnified, each run of equal pixels one fill of the
+ * text colour at that coverage, inside a frame. */
+static void paint_glyph(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
+{
+    int zoom = dpx(GLYPH_ZOOM);
+    rmgui_rect_t frame = {x - 1, y - 1, glyph_w * zoom + 2, glyph_h * zoom + 2};
+    if (!glyph_drawn)
+        return;
+    showcase_rmgui_draw_rect(target, prepare, rmgui_rect_intersect(frame, clip),
+                             g.style.colors.border);
+    for (int j = 0; j < glyph_h; ++j) {
+        const unsigned char *row = glyph_coverage + (size_t)j * (size_t)glyph_w;
+        for (int i = 0; i < glyph_w;) {
+            int run = 1;
+            while (i + run < glyph_w && row[i + run] == row[i])
+                ++run;
+            if (row[i] != 0) {
+                rmgui_color_t ink = g.style.colors.text;
+                ink.a = (uint8_t)(ink.a * row[i] / 255);
+                fill(target, prepare, (rmgui_rect_t){x + i * zoom, y + j * zoom,
+                                                     run * zoom, zoom},
+                     clip, ink);
+            }
+            i += run;
+        }
+    }
+}
+
 /* The label canvas `rect` split into the LAND half (top) and the WIPE half,
  * each LABEL_ROWS lines tall and as wide as the canvas's inner width. */
 static void label_halves(rmgui_rect_t rect, rmgui_rect_t *land, rmgui_rect_t *wipe)
@@ -1065,6 +1150,9 @@ static void paint_text(rmgui_target_t *target, int prepare, size_t index, const 
         break;
     case CELL_TEXT_ROLES:
         paint_text_roles(target, prepare, clip, x, y);
+        break;
+    case CELL_GLYPH:
+        paint_glyph(target, prepare, clip, x, y);
         break;
     default:
         break;

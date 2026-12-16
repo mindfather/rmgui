@@ -202,6 +202,92 @@ controls count as covered without a glyph. Does not substitute replacement
 glyphs or fill raster caches. Image callbacks must remain deterministic and
 read-only throughout a fallback request.
 
+## `rmgui_font_glyph_index`
+
+Glyph of `codepoint` in the face rmgui_font_init installed: the glyph its
+cmap maps the codepoint to, or 0 when it maps none (stb_truetype's
+FindGlyphIndex). The per-glyph calls below read faces from rmgui_font_init
+only: they answer as for an absent face for a NULL font, a font holding no
+face and a provider font (rmgui_font_init_provider). None of them
+allocates, and all only read the font.
+
+## `rmgui_font_vmetrics`
+
+Sets `*ascent`, `*descent` and `*line_gap` to the face's hhea ascender
+(positive), descender (negative) and line gap, in font units; NULL pointers
+are skipped. Returns 0, or -1 with the outputs unwritten for a font without
+a face from rmgui_font_init.
+
+## `rmgui_font_scale_for_pixel_height`
+
+Pixels per font unit at which ascent - descent spans `pixel_height`
+pixels: `pixel_height / (ascent - descent)` in float, as stb_truetype's
+ScaleForPixelHeight. 0 for a font without a face from rmgui_font_init.
+
+## `rmgui_font_glyph_hmetrics`
+
+Sets `*advance` and `*left_bearing` to `glyph`'s hmtx advance width and
+left side bearing in font units: glyphs past the long metrics share its
+last advance and read their bearing from the short list, and a bearing the
+table does not hold reads 0. NULL pointers are skipped. Returns 0, or -1
+with the outputs unwritten when `glyph` is not below the face's glyph count
+or the font has no face from rmgui_font_init.
+
+## `rmgui_font_glyph_kern`
+
+Horizontal kerning of `left` followed by `right` in font units: the face's
+GPOS pair adjustment when it has any, else its kern table, as
+rmgui_font_draw applies them. 0 for an unkerned pair, glyphs past the face
+and a font without a face from rmgui_font_init.
+
+## `rmgui_font_glyph_box`
+
+The pixels `glyph` covers at `scale`, y down, as stb_truetype's
+GetGlyphBitmapBox: x0 = floor(xMin * scale), y0 = floor(-yMax * scale),
+x1 = ceil(xMax * scale), y1 = ceil(-yMin * scale) over the glyph's box in
+font units (a CFF glyph's is its charstring's points); all 0 for a glyph
+without outline. NULL pointers are skipped. Returns 0, or -1 with the
+outputs unwritten when `glyph` is not below the face's glyph count, `scale`
+is not a positive number up to 3e38, a corner falls outside int, or the
+font has no face from rmgui_font_init.
+
+## `rmgui_font_glyph_scratch_bytes`
+
+The scratch rmgui_font_glyph_render needs to draw `glyph` at `scale`, for
+any bitmap: 0 for a glyph without outline, else 44 * E + 8 * W + 7 bytes
+for an outline of E edges (at most 131072) and a box W pixels wide,
+including 3 bytes for aligning any scratch address. SIZE_MAX when
+rmgui_font_glyph_box refuses or the outline passes the edge or outline-step
+bound. Walks the outline once without storing it.
+
+## `rmgui_font_glyph_render`
+
+Writes `glyph`'s 8-bit coverage at `scale` into the `width` x `height`
+bitmap `out` (rows `stride` bytes apart) whose top-left pixel is the
+(x0, y0) of rmgui_font_glyph_box. Inside the box the coverage is
+stb_truetype's MakeGlyphBitmap byte for byte, except that components placed
+with a scale or turn draw as specified; outside it the bitmap is 0. Every
+pixel of the bitmap is written; bytes between `width` and `stride` are left
+alone.
+
+`scratch[0, scratch_bytes)`, at any alignment, is all the memory the call
+uses: it never allocates and keeps no pointer, and concurrent renders of
+one font need separate scratch. A glyph without outline needs none (NULL,
+0). The work per call is bounded by the glyph and the bitmap: at most
+4194304 outline operations (moves, lines and curves), at most 131072
+edges E after flattening, an edge sort of at most 1152 * E + 4096 visits
+and a scan of at most 2^26 + 16 * w * h span steps for the w x h part of
+the box drawn. A glyph past a bound is refused, never drawn in part.
+
+Returns 0, or -1 when the outline passes a bound, when `scratch_bytes` is
+less than rmgui_font_glyph_scratch_bytes reports less its 3 alignment
+bytes, or for invalid arguments: `glyph` not below the face's glyph count,
+a `scale` rmgui_font_glyph_box refuses, a negative `width` or `height`,
+`stride` &lt; `width` with more than one row, NULL `out` for a non-empty
+bitmap, or a font without a face from rmgui_font_init. Invalid arguments
+leave the bitmap untouched; after a refused draw its pixels are
+unspecified.
+
 ## `rmgui_font_measure`
 
 Width in pixels of `text[0, length)` at `font_px`, saturating at INT_MAX;

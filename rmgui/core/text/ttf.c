@@ -281,6 +281,16 @@ int rmgui__ttf_advance(const rmgui_ttf_t *face, uint32_t glyph)
     return sext16(rd16(face->data + face->hmtx + 4 * i));
 }
 
+int rmgui__ttf_lsb(const rmgui_ttf_t *face, uint32_t glyph)
+{
+    uint32_t at = glyph < face->metrics
+                      ? face->hmtx + 4 * glyph + 2
+                      : face->hmtx + 4 * face->metrics + 2 * (glyph - face->metrics);
+    if (glyph > 0xffffu || !fits(face->hmtx_end, at, 2))
+        return 0;
+    return sext16(rd16(face->data + at));
+}
+
 /* ----------------------------------------------------------- kerning */
 
 /* Coverage index of `glyph` in the coverage table at `at`, or -1. */
@@ -905,22 +915,29 @@ typedef struct {
 } active_t;
 
 /* Outline work per glyph: flattening steps and outline operations. */
-#define OUTLINE_WORK (1u << 22)
+#define OUTLINE_WORK RMGUI_TTF_OUTLINE_WORK
 #define COMPOSITE_DEPTH 8
 #define CHARSTRING_WORK (1u << 20)
+
+/* How a sink holds its edges: SINK_GROW starts in the caller's stack block
+ * and grows onto the heap; SINK_FIXED keeps to the caller's block, and once
+ * that is full (or absent) only counts the rest and marks `overflow`. A
+ * glyph whose outline turns out empty (a charstring failing before endchar)
+ * then still draws blank; any other overflowed glyph is refused, and the
+ * count says how much block it needed. */
+enum { SINK_GROW, SINK_FIXED };
 
 /* The flattener: stb_truetype's FlattenCurves and the edge construction of
  * its rasterize, fused. Points are in font units, y up; an edge from the
  * previous point to the new one is emitted unless both share y. The edge
  * closing a contour comes first among the contour's edges, as in
- * stb_truetype's edge list. Edges fill `block`: the caller's stack buffer
- * until they outgrow it, then a heap block of twice the size. */
+ * stb_truetype's edge list. Edges fill `block` as `mode` says. */
 typedef struct {
-    edge_t *edges;
+    edge_t *edges;              /* NULL once a fixed block overflowed */
     uint32_t count, capacity;
     unsigned char *block;
     size_t size;
-    int heap;
+    int mode, heap, overflow;
     float scale, flat2;
     float vx, vy;               /* the last vertex: where curves start */
     float px, py;               /* the last point */
@@ -947,11 +964,16 @@ static int sink_spend(sink_t *s)
     return 1;
 }
 
-/* Makes `block` at least `size` bytes, keeping the edges; 0 on failure. */
+/* Makes `block` at least `size` bytes, keeping the edges; 0 on failure.
+ * Only a growing sink allocates. */
 static int sink_reserve(sink_t *s, size_t size)
 {
     if (size <= s->size)
         return 1;
+    if (s->mode != SINK_GROW) {
+        sink_fail(s);
+        return 0;
+    }
     unsigned char *block = malloc(size);
     if (block == NULL) {
         sink_fail(s);
@@ -968,12 +990,19 @@ static int sink_reserve(sink_t *s, size_t size)
     return 1;
 }
 
-/* Grows the edges up to RMGUI_TTF_EDGES_MAX; 0 past it. */
+/* Grows the edges up to RMGUI_TTF_EDGES_MAX; 0 past it. A fixed block
+ * cannot grow: the sink counts on without storing. */
 static int sink_grow(sink_t *s)
 {
     if (s->count >= RMGUI_TTF_EDGES_MAX) {
         sink_fail(s);
         return 0;
+    }
+    if (s->mode == SINK_FIXED) {
+        s->overflow = 1;
+        s->edges = NULL;
+        s->capacity = RMGUI_TTF_EDGES_MAX;
+        return 1;
     }
     size_t size = s->size * 2, most = RMGUI_TTF_EDGES_MAX * sizeof *s->edges;
     if (!sink_reserve(s, size < most ? size : most))
@@ -1006,8 +1035,11 @@ static edge_t sink_edge(float sx0, float sy0, float y0, float sx1, float sy1,
 static void sink_point(sink_t *s, float x, float y)
 {
     float sx = x * s->scale + 0.0f, sy = y * -s->scale + 0.0f;
-    if (y != s->py && sink_room(s))
-        s->edges[s->count++] = sink_edge(s->sx, s->sy, s->py, sx, sy, y);
+    if (y != s->py && sink_room(s)) {
+        if (s->edges != NULL)
+            s->edges[s->count] = sink_edge(s->sx, s->sy, s->py, sx, sy, y);
+        ++s->count;
+    }
     s->px = x, s->py = y, s->sx = sx, s->sy = sy;
 }
 
@@ -1018,9 +1050,12 @@ static void sink_close(sink_t *s)
     s->open = 0;
     if (s->fy == s->py || !sink_room(s))
         return;
-    memmove(s->edges + s->contour + 1, s->edges + s->contour,
-            (s->count - s->contour) * sizeof *s->edges);
-    s->edges[s->contour] = sink_edge(s->sx, s->sy, s->py, s->fsx, s->fsy, s->fy);
+    if (s->edges != NULL) {
+        memmove(s->edges + s->contour + 1, s->edges + s->contour,
+                (s->count - s->contour) * sizeof *s->edges);
+        s->edges[s->contour] =
+            sink_edge(s->sx, s->sy, s->py, s->fsx, s->fsy, s->fy);
+    }
     ++s->count;
 }
 
@@ -1204,13 +1239,45 @@ static void glyf_close(glyf_walk_t *w, int was_off, int start_off, int32_t sx,
         glyf_vertex(w, V_LINE, sx, sy, 0, 0);
 }
 
-/* A decoded point of a simple glyph: its flags and 16-bit coordinates. */
+/* A simple glyph's points, one at a time, from its three streams: the flags
+ * (a flag with bit 3 covers one more point per count in the byte after it)
+ * and the x and y deltas, whose sizes the flags give. Coordinates are the
+ * running sums cut to 16 bits, as stb_truetype stores them. Decoding needs
+ * no storage, so a glyph of any size draws without allocating. */
 typedef struct {
-    int16_t x, y;
-    uint8_t flag;
-} gpoint_t;
+    const unsigned char *flags, *xs, *ys;
+    uint32_t flag, left;        /* the current flag, the points it still covers */
+    int32_t vx, vy;             /* the running sums */
+} gpoints_t;
 
-#define GLYF_STACK_POINTS 512
+static void gpoints_next(gpoints_t *p, uint32_t *flag, int32_t *x, int32_t *y)
+{
+    if (p->left == 0) {
+        p->flag = *p->flags++;
+        p->left = 1;
+        if (p->flag & 8)
+            p->left += *p->flags++;
+    }
+    --p->left;
+    uint32_t f = p->flag;
+    if (f & 2) {
+        int32_t d = *p->xs++;
+        p->vx += f & 16 ? d : -d;
+    } else if (!(f & 16)) {
+        p->vx += sext16(rd16(p->xs));
+        p->xs += 2;
+    }
+    if (f & 4) {
+        int32_t d = *p->ys++;
+        p->vy += f & 32 ? d : -d;
+    } else if (!(f & 32)) {
+        p->vy += sext16(rd16(p->ys));
+        p->ys += 2;
+    }
+    *flag = f;
+    *x = sext16((uint32_t)p->vx);
+    *y = sext16((uint32_t)p->vy);
+}
 
 /* A simple glyph's contours as stb_truetype's vertices: contours start on
  * their first on-curve point (or the midpoint of two leading off-curve
@@ -1233,76 +1300,56 @@ static void glyf_simple(glyf_walk_t *w, uint32_t start, uint32_t end,
     if (!fits(end, at, rd16(data + at - 2)))
         return;
     at += rd16(data + at - 2);      /* instructions */
-    gpoint_t local[GLYF_STACK_POINTS], *pts = local;
-    if (n > GLYF_STACK_POINTS && (pts = malloc(n * sizeof *pts)) == NULL) {
-        sink_fail(w->sink);
-        return;
-    }
     /* Flags, sizing the coordinate streams before reading any of them. */
-    uint32_t xsize = 0, ysize = 0;
+    uint32_t flags_at = at, xsize = 0, ysize = 0;
     for (uint32_t i = 0; i < n;) {
         if (at >= end)
-            goto done;
+            return;
         uint32_t f = data[at++], run = 1;
         if (f & 8) {
             if (at >= end)
-                goto done;
+                return;
             run += data[at++];
         }
         if (run > n - i)
             run = n - i;
         xsize += run * (f & 2 ? 1u : f & 16 ? 0u : 2u);
         ysize += run * (f & 4 ? 1u : f & 32 ? 0u : 2u);
-        for (; run != 0; --run)
-            pts[i++].flag = (uint8_t)f;
+        i += run;
     }
     if (!fits(end, at, xsize) || !fits(end, at + xsize, ysize))
-        goto done;
-    const unsigned char *p = data + at;
-    int32_t v = 0;
-    for (uint32_t i = 0; i < n; ++i) {
-        uint32_t f = pts[i].flag;
-        if (f & 2) {
-            int32_t d = *p++;
-            v += f & 16 ? d : -d;
-        } else if (!(f & 16)) {
-            v += sext16(rd16(p));
-            p += 2;
-        }
-        pts[i].x = (int16_t)sext16((uint32_t)v);
-    }
-    v = 0;
-    for (uint32_t i = 0; i < n; ++i) {
-        uint32_t f = pts[i].flag;
-        if (f & 4) {
-            int32_t d = *p++;
-            v += f & 32 ? d : -d;
-        } else if (!(f & 32)) {
-            v += sext16(rd16(p));
-            p += 2;
-        }
-        pts[i].y = (int16_t)sext16((uint32_t)v);
-    }
+        return;
+    gpoints_t pts = {data + flags_at, data + at, data + at + xsize, 0, 0, 0, 0};
     int32_t sx = 0, sy = 0, cx = 0, cy = 0, scx = 0, scy = 0;
     int was_off = 0, start_off = 0;
     uint32_t next_move = 0, contour = 0;
     for (uint32_t i = 0; i < n; ++i) {
-        int32_t x = pts[i].x, y = pts[i].y;
+        uint32_t f;
+        int32_t x, y;
+        gpoints_next(&pts, &f, &x, &y);
         if (i == next_move) {
             if (i != 0)
                 glyf_close(w, was_off, start_off, sx, sy, scx, scy, cx, cy);
             uint32_t last = rd16(data + ends + 2 * contour);
-            start_off = !(pts[i].flag & 1);
+            start_off = !(f & 1);
             if (start_off) {
                 scx = x, scy = y;
                 if (i == last) {
                     sx = x, sy = y;
-                } else if (!(pts[i + 1].flag & 1)) {
-                    sx = half(x + pts[i + 1].x);
-                    sy = half(y + pts[i + 1].y);
                 } else {
-                    sx = pts[i + 1].x, sy = pts[i + 1].y;
-                    ++i;
+                    /* The contour's second point decides where it starts. */
+                    gpoints_t ahead = pts;
+                    uint32_t nf;
+                    int32_t nx, ny;
+                    gpoints_next(&ahead, &nf, &nx, &ny);
+                    if (!(nf & 1)) {
+                        sx = half(x + nx);
+                        sy = half(y + ny);
+                    } else {
+                        sx = nx, sy = ny;
+                        pts = ahead;
+                        ++i;
+                    }
                 }
             } else {
                 sx = x, sy = y;
@@ -1311,7 +1358,7 @@ static void glyf_simple(glyf_walk_t *w, uint32_t start, uint32_t end,
             was_off = 0;
             next_move = last + 1;
             ++contour;
-        } else if (!(pts[i].flag & 1)) {
+        } else if (!(f & 1)) {
             if (was_off)
                 glyf_vertex(w, V_CURVE, half(cx + x), half(cy + y), cx, cy);
             cx = x, cy = y;
@@ -1324,12 +1371,9 @@ static void glyf_simple(glyf_walk_t *w, uint32_t start, uint32_t end,
             was_off = 0;
         }
         if (w->sink->failed)
-            goto done;
+            return;
     }
     glyf_close(w, was_off, start_off, sx, sy, scx, scy, cx, cy);
-done:
-    if (pts != local)
-        free(pts);
 }
 
 static void glyf_outline(glyf_walk_t *w, uint32_t glyph);
@@ -1773,9 +1817,16 @@ static void sort_insertion(edge_t *p, int n)
     }
 }
 
-static void sort_quick(edge_t *p, int n)
+/* Each partition of n edges spends n from `*work`; 0 once it runs out, the
+ * order then unspecified. Ordinary outlines spend a small part of the
+ * RMGUI_TTF_SORT_WORK budget; it stops orders built to make the pivot
+ * choice quadratic. */
+static int sort_quick(edge_t *p, int n, uint64_t *work)
 {
     while (n > 12) {
+        if (*work < (uint64_t)n)
+            return 0;
+        *work -= (uint64_t)n;
         edge_t t;
         int m = n >> 1;
         int c01 = EDGE_LESS(&p[0], &p[m]);
@@ -1807,14 +1858,17 @@ static void sort_quick(edge_t *p, int n)
             --j;
         }
         if (j < n - i) {
-            sort_quick(p, j);
+            if (!sort_quick(p, j, work))
+                return 0;
             p = p + i;
             n = n - i;
         } else {
-            sort_quick(p + i, n - i);
+            if (!sort_quick(p + i, n - i, work))
+                return 0;
             n = j;
         }
     }
+    return 1;
 }
 
 static void activate(active_t *z, const edge_t *e, int off_x, float start)
@@ -2059,7 +2113,7 @@ static int rasterize(edge_t *edges, uint32_t n, active_t *active, float *rows,
                      int off_y)
 {
     float *scanline = rows, *scanline2 = rows + w;
-    uint64_t budget = (1u << 26) + 16u * (uint64_t)w * (uint64_t)h;
+    uint64_t budget = RMGUI_TTF_RASTER_WORK(w, h);
     uint32_t next = 0, count = 0;
     memset(rows, 0, ((size_t)w * 2 + 1) * sizeof *rows);
     for (int j = 0; j < h; ++j) {
@@ -2107,62 +2161,157 @@ static int rasterize(edge_t *edges, uint32_t n, active_t *active, float *rows,
  * interface sizes fit, so they rasterize without allocating. */
 #define RENDER_STACK_BYTES 4096
 
+/* What a raster's scratch is aligned to: its edges, active edges and rows. */
+#define SCRATCH_ALIGN RMGUI_TTF_SCRATCH_ALIGN
+_Static_assert(SCRATCH_ALIGN % _Alignof(edge_t) == 0 &&
+                   SCRATCH_ALIGN % _Alignof(active_t) == 0 &&
+                   SCRATCH_ALIGN % _Alignof(float) == 0,
+               "scratch alignment holds edges, active edges and rows");
+_Static_assert(sizeof(edge_t) == 20 && sizeof(active_t) == 24 && sizeof(float) == 4,
+               "font.md documents rmgui_font_glyph_scratch_bytes as 44 bytes an "
+               "edge and 8 a column");
+
+/* 1 when `scale` and a raster `width` wide are in range. */
+static int render_args(float scale, int width)
+{
+    return scale > 0.0f && scale <= 3.0e38f &&
+           (size_t)width <= SIZE_MAX / (4 * sizeof(float)) - RMGUI_TTF_EDGES_MAX * 2;
+}
+
+/* A sink of `mode` over block[0, size) at `scale`, with the outline work
+ * budget. */
+static void sink_start(sink_t *s, int mode, unsigned char *block, size_t size,
+                       float scale)
+{
+    float flatness = 0.35f / scale;
+    memset(s, 0, sizeof *s);
+    s->mode = mode;
+    s->block = block;
+    s->size = size;
+    size_t capacity = size / sizeof(edge_t);
+    s->edges = (edge_t *)(void *)block;
+    s->capacity = (uint32_t)(capacity < RMGUI_TTF_EDGES_MAX ? capacity
+                                                            : RMGUI_TTF_EDGES_MAX);
+    s->scale = scale;
+    s->flat2 = flatness * flatness;
+    s->work = OUTLINE_WORK;
+}
+
+/* The outline of `glyph` into `s`, closed. */
+static void sink_outline(sink_t *s, const rmgui_ttf_t *face, uint32_t glyph)
+{
+    if (face->cff) {
+        /* A charstring that fails before endchar has no outline, as in
+         * stb_truetype; one that outgrew the bounds fails the glyph. */
+        cs_t c = {s, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        if (!cs_run(face, glyph, &c) && !s->failed)
+            s->contours = 0;
+    } else {
+        glyf_walk_t walk;
+        walk.face = face;
+        walk.sink = s;
+        walk.depth = walk.general = 0;
+        walk.ox = walk.oy = 0;
+        glyf_outline(&walk, glyph);
+    }
+    sink_close(s);
+}
+
+/* Scratch for rasterizing `count` edges `width` pixels wide. */
+static size_t raster_bytes(uint32_t count, int width)
+{
+    return (size_t)count * (sizeof(edge_t) + sizeof(active_t)) +
+           ((size_t)width * 2 + 1) * sizeof(float);
+}
+
+/* Sorts the edges and rasterizes them into `out`, the active edges and rows
+ * past the edges in the block; 0 when the block or a budget runs out. */
+static int sink_raster(sink_t *s, unsigned char *out, int width, int height,
+                       int stride, int x0, int y0)
+{
+    size_t edges = (size_t)s->count * sizeof(edge_t);
+    size_t actives = (size_t)s->count * sizeof(active_t);
+    if (!sink_reserve(s, raster_bytes(s->count, width)))
+        return 0;
+    if (s->count > 1) {
+        uint64_t work = RMGUI_TTF_SORT_WORK(s->count);
+        if (!sort_quick(s->edges, (int)s->count, &work))
+            return 0;
+        sort_insertion(s->edges, (int)s->count);
+    }
+    return rasterize(s->edges, s->count, (active_t *)(void *)(s->block + edges),
+                     (float *)(void *)(s->block + edges + actives), out, width,
+                     height, stride, x0, y0);
+}
+
 int rmgui__ttf_render(const rmgui_ttf_t *face, uint32_t glyph, float scale,
                       int x0, int y0, unsigned char *out, int width,
                       int height, int stride)
 {
     if (width <= 0 || height <= 0)
         return 1;
-    if (!(scale > 0.0f && scale <= 3.0e38f) ||
-        (size_t)width > SIZE_MAX / (4 * sizeof(float)) - RMGUI_TTF_EDGES_MAX * 2)
+    if (!render_args(scale, width))
         return 0;
     union {
         float align;
         unsigned char bytes[RENDER_STACK_BYTES];
     } stack;
-    float flatness = 0.35f / scale;
     sink_t sink;
-    memset(&sink, 0, sizeof sink);
-    sink.block = stack.bytes;
-    sink.size = sizeof stack.bytes;
-    sink.edges = (edge_t *)(void *)stack.bytes;
-    sink.capacity = (uint32_t)(sizeof stack.bytes / sizeof(edge_t));
-    sink.scale = scale;
-    sink.flat2 = flatness * flatness;
-    sink.work = OUTLINE_WORK;
-    if (face->cff) {
-        /* A charstring that fails before endchar has no outline, as in
-         * stb_truetype; one that outgrew the bounds fails the glyph. */
-        cs_t c = {&sink, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-        if (!cs_run(face, glyph, &c) && !sink.failed)
-            sink.contours = 0;
-    } else {
-        glyf_walk_t walk;
-        walk.face = face;
-        walk.sink = &sink;
-        walk.depth = walk.general = 0;
-        walk.ox = walk.oy = 0;
-        glyf_outline(&walk, glyph);
-    }
-    sink_close(&sink);
-    if (!sink.failed && sink.contours != 0) {
-        size_t edges = (size_t)sink.count * sizeof(edge_t);
-        size_t actives = (size_t)sink.count * sizeof(active_t);
-        size_t rows = ((size_t)width * 2 + 1) * sizeof(float);
-        if (sink_reserve(&sink, edges + actives + rows)) {
-            if (sink.count > 1) {
-                sort_quick(sink.edges, (int)sink.count);
-                sort_insertion(sink.edges, (int)sink.count);
-            }
-            if (!rasterize(sink.edges, sink.count,
-                           (active_t *)(void *)(sink.block + edges),
-                           (float *)(void *)(sink.block + edges + actives), out,
-                           width, height, stride, x0, y0))
-                sink.failed = 1;
-        }
-    }
+    sink_start(&sink, SINK_GROW, stack.bytes, sizeof stack.bytes, scale);
+    sink_outline(&sink, face, glyph);
+    if (!sink.failed && sink.contours != 0 &&
+        !sink_raster(&sink, out, width, height, stride, x0, y0))
+        sink.failed = 1;
     if (sink.heap)
         free(sink.block);
+    return !sink.failed;
+}
+
+size_t rmgui__ttf_scratch(const rmgui_ttf_t *face, uint32_t glyph, float scale,
+                          int width)
+{
+    if (width <= 0)
+        return 0;
+    if (!render_args(scale, width))
+        return SIZE_MAX;
+    /* A fixed sink without a block counts every edge. */
+    sink_t sink;
+    sink_start(&sink, SINK_FIXED, NULL, 0, scale);
+    sink_outline(&sink, face, glyph);
+    if (sink.failed)
+        return SIZE_MAX;
+    if (sink.contours == 0)
+        return 0;
+    return raster_bytes(sink.count, width) + SCRATCH_ALIGN - 1;
+}
+
+int rmgui__ttf_render_into(const rmgui_ttf_t *face, uint32_t glyph,
+                           float scale, int x0, int y0, unsigned char *out,
+                           int width, int height, int stride, void *scratch,
+                           size_t size)
+{
+    if (width <= 0 || height <= 0)
+        return 1;
+    if (!render_args(scale, width))
+        return 0;
+    unsigned char *block = NULL;
+    size_t skip = scratch == NULL
+                      ? 0
+                      : (SCRATCH_ALIGN - (uintptr_t)scratch % SCRATCH_ALIGN) %
+                            SCRATCH_ALIGN;
+    if (scratch != NULL && size > skip) {
+        block = (unsigned char *)scratch + skip;
+        size -= skip;
+    } else {
+        size = 0;
+    }
+    sink_t sink;
+    sink_start(&sink, SINK_FIXED, block, size, scale);
+    sink_outline(&sink, face, glyph);
+    if (!sink.failed && sink.contours != 0 &&
+        (sink.overflow ||
+         !sink_raster(&sink, out, width, height, stride, x0, y0)))
+        sink.failed = 1;
     return !sink.failed;
 }
 
@@ -2206,8 +2355,10 @@ int rmgui__ttf_init(rmgui_ttf_t *out, const unsigned char *data, size_t length)
     face.length = size;
     face.ascent = sext16(rd16(data + hhea.offset + 4));
     face.descent = sext16(rd16(data + hhea.offset + 6));
+    face.line_gap = sext16(rd16(data + hhea.offset + 8));
     face.metrics = rd16(data + hhea.offset + 34);
     face.hmtx = hmtx.offset;
+    face.hmtx_end = hmtx.end;
     if (face.ascent <= face.descent || face.metrics == 0 ||
         span_size(hmtx) / 4 < face.metrics)
         return -1;

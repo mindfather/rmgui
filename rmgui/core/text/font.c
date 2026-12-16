@@ -334,6 +334,140 @@ int rmgui_font_covers(const rmgui_font_t *font, uint32_t cp, int font_px)
     return rmgui__ttf_glyph(&state->face.backend.ttf, cp) != 0;
 }
 
+/* ---- per-glyph access: TrueType/OpenType faces only */
+
+/* The face `font` opened with rmgui_font_init; NULL for none and for a
+ * provider. */
+static const rmgui_font_face_t *glyph_face(const rmgui_font_t *font)
+{
+    if (font == NULL)
+        return NULL;
+    const rmgui_font_face_t *face =
+        &((const font_state_t *)(const void *)font->bytes)->face;
+    return !face->is_provider && face->backend.ttf.data != NULL ? face : NULL;
+}
+
+/* The face when `glyph` is one of its glyphs, else NULL. */
+static const rmgui_font_face_t *glyph_of(const rmgui_font_t *font,
+                                         uint32_t glyph)
+{
+    const rmgui_font_face_t *face = glyph_face(font);
+    return face != NULL && glyph < face->backend.ttf.glyphs ? face : NULL;
+}
+
+static int glyph_scale_ok(float scale)
+{
+    return scale > 0.0f && scale <= 3.0e38f;
+}
+
+uint32_t rmgui_font_glyph_index(const rmgui_font_t *font, uint32_t codepoint)
+{
+    const rmgui_font_face_t *face = glyph_face(font);
+    return face != NULL ? rmgui__ttf_glyph(&face->backend.ttf, codepoint) : 0;
+}
+
+int rmgui_font_vmetrics(const rmgui_font_t *font, int *ascent, int *descent,
+                        int *line_gap)
+{
+    const rmgui_font_face_t *face = glyph_face(font);
+    if (face == NULL)
+        return -1;
+    if (ascent != NULL)
+        *ascent = face->backend.ttf.ascent;
+    if (descent != NULL)
+        *descent = face->backend.ttf.descent;
+    if (line_gap != NULL)
+        *line_gap = face->backend.ttf.line_gap;
+    return 0;
+}
+
+float rmgui_font_scale_for_pixel_height(const rmgui_font_t *font,
+                                        float pixel_height)
+{
+    const rmgui_font_face_t *face = glyph_face(font);
+    return face != NULL ? rmgui__font_face_scale(face, pixel_height) : 0.0f;
+}
+
+int rmgui_font_glyph_hmetrics(const rmgui_font_t *font, uint32_t glyph,
+                              int *advance, int *left_bearing)
+{
+    const rmgui_font_face_t *face = glyph_of(font, glyph);
+    if (face == NULL)
+        return -1;
+    if (advance != NULL)
+        *advance = rmgui__ttf_advance(&face->backend.ttf, glyph);
+    if (left_bearing != NULL)
+        *left_bearing = rmgui__ttf_lsb(&face->backend.ttf, glyph);
+    return 0;
+}
+
+int rmgui_font_glyph_kern(const rmgui_font_t *font, uint32_t left,
+                          uint32_t right)
+{
+    const rmgui_font_face_t *face = glyph_face(font);
+    return face != NULL ? rmgui__ttf_kern(&face->backend.ttf, left, right) : 0;
+}
+
+int rmgui_font_glyph_box(const rmgui_font_t *font, uint32_t glyph, float scale,
+                         int *x0, int *y0, int *x1, int *y1)
+{
+    const rmgui_font_face_t *face = glyph_of(font, glyph);
+    int box[4];
+    if (face == NULL || !glyph_scale_ok(scale) ||
+        !rmgui__font_face_glyph_box(face, (int)glyph, scale, &box[0], &box[1],
+                                    &box[2], &box[3]))
+        return -1;
+    if (x0 != NULL)
+        *x0 = box[0];
+    if (y0 != NULL)
+        *y0 = box[1];
+    if (x1 != NULL)
+        *x1 = box[2];
+    if (y1 != NULL)
+        *y1 = box[3];
+    return 0;
+}
+
+size_t rmgui_font_glyph_scratch_bytes(const rmgui_font_t *font, uint32_t glyph,
+                                      float scale)
+{
+    int x0, y0, x1, y1;
+    if (rmgui_font_glyph_box(font, glyph, scale, &x0, &y0, &x1, &y1) != 0)
+        return SIZE_MAX;
+    int64_t w = (int64_t)x1 - x0;
+    if (w <= 0 || y1 <= y0)
+        return 0;
+    if (w > INT_MAX)
+        return SIZE_MAX;
+    return rmgui__ttf_scratch(&glyph_face(font)->backend.ttf, glyph, scale,
+                              (int)w);
+}
+
+int rmgui_font_glyph_render(const rmgui_font_t *font, uint32_t glyph,
+                            float scale, unsigned char *out, int width,
+                            int height, int stride, void *scratch,
+                            size_t scratch_bytes)
+{
+    int x0, y0, x1, y1;
+    if (width < 0 || height < 0 || (height > 1 && stride < width) ||
+        (out == NULL && width > 0 && height > 0) ||
+        rmgui_font_glyph_box(font, glyph, scale, &x0, &y0, &x1, &y1) != 0)
+        return -1;
+    for (int j = 0; j < height; ++j)
+        memset(out + (size_t)j * (size_t)stride, 0, (size_t)width);
+    /* Only the box holds coverage: draw the part of it the bitmap shows. */
+    int64_t bw = (int64_t)x1 - x0, bh = (int64_t)y1 - y0;
+    int w = bw < width ? (int)bw : width;
+    int h = bh < height ? (int)bh : height;
+    if (w <= 0 || h <= 0)
+        return 0;
+    return rmgui__ttf_render_into(&glyph_face(font)->backend.ttf, glyph, scale,
+                                  x0, y0, out, w, h, stride, scratch,
+                                  scratch_bytes)
+               ? 0
+               : -1;
+}
+
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
 {
     if (font == NULL)

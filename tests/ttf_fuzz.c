@@ -65,11 +65,16 @@ static unsigned char *load(const char *path, size_t *length)
     return data;
 }
 
-static unsigned char bitmap[256 * 256];
+static unsigned char bitmap[256 * 256], fixed_bitmap[256 * 256];
+static union {
+    float align;
+    unsigned char bytes[(size_t)RMGUI_TTF_EDGES_MAX * 48u + 4096u];
+} scratch;
 
 /* Draws `glyph` at `scale` into a window of at most 256 x 256 pixels: the
  * glyph's own box when it fits, else a window at its top-left corner, so
- * outlines leaving the bitmap are walked too. */
+ * outlines leaving the bitmap are walked too. Again in exactly the scratch
+ * rmgui__ttf_scratch measures: the same outcome, and the same coverage. */
 static void raster(const rmgui_ttf_t *face, uint32_t glyph, float scale)
 {
     int box[4] = {0, 0, 0, 0};
@@ -81,10 +86,26 @@ static void raster(const rmgui_ttf_t *face, uint32_t glyph, float scale)
     double fw = fx1 - fx0, fh = fy1 - fy0;
     int w = fw < 1 ? 1 : fw > 256 ? 256 : (int)fw;
     int h = fh < 1 ? 1 : fh > 256 ? 256 : (int)fh;
-    if (rmgui__ttf_render(face, glyph, scale, x0, y0, bitmap, w, h, w))
+    memset(bitmap, 0, (size_t)w * (size_t)h);
+    int grown = rmgui__ttf_render(face, glyph, scale, x0, y0, bitmap, w, h, w);
+    if (grown)
         ++drawn;
     else
         ++bounded;
+    size_t need = rmgui__ttf_scratch(face, glyph, scale, w);
+    CHECK(need == SIZE_MAX || need <= sizeof scratch.bytes,
+          "glyph %u: scratch %zu past the edge bound", glyph, need);
+    if (need == SIZE_MAX || need > sizeof scratch.bytes) {
+        CHECK(!grown, "glyph %u: drawn, but measured past the bounds", glyph);
+        return;
+    }
+    memset(fixed_bitmap, 0, (size_t)w * (size_t)h);
+    int fixed = rmgui__ttf_render_into(face, glyph, scale, x0, y0, fixed_bitmap,
+                                       w, h, w, scratch.bytes, need);
+    CHECK(fixed == grown && (!fixed || memcmp(bitmap, fixed_bitmap,
+                                              (size_t)w * (size_t)h) == 0),
+          "glyph %u at %g, %dx%d: in %zu measured scratch bytes drawn %d, growing %d",
+          glyph, (double)scale, w, h, need, fixed, grown);
 }
 
 static const char sample[] =
@@ -322,8 +343,11 @@ static void named_glyphs(void)
     put16(copy + g5 + 12, 5);
     exercise(copy, length, 1);
     CHECK(rmgui__ttf_init(&face, copy, length) == 0 &&
-          !rmgui__ttf_render(&face, 5, 1e7f, 0, 0, bitmap, 16, 16, 16),
-          "an outline past the edge bound rendered");
+          !rmgui__ttf_render(&face, 5, 1e7f, 0, 0, bitmap, 16, 16, 16) &&
+          rmgui__ttf_scratch(&face, 5, 1e7f, 16) == SIZE_MAX &&
+          !rmgui__ttf_render_into(&face, 5, 1e7f, 0, 0, bitmap, 16, 16, 16,
+                                  scratch.bytes, sizeof scratch.bytes),
+          "an outline past the edge bound rendered or measured");
     memcpy(copy, data, length);
     put16(copy + g5 + 12, 6);
     put16(copy + g6 + 12, 5);
@@ -457,8 +481,9 @@ static void named_charstrings(void)
     int box[4];
     for (uint32_t g = 0; g < 3; ++g) {
         CHECK(rmgui__ttf_box(&face, g, box) == 1, "CFF glyph %u has no box", g);
-        CHECK(!rmgui__ttf_render(&face, g, 0.05f, 0, 0, bitmap, 64, 64, 64) || g < 2,
-              "CFF glyph %u past the edge bound rendered", g);
+        CHECK((!rmgui__ttf_render(&face, g, 0.05f, 0, 0, bitmap, 64, 64, 64) &&
+               rmgui__ttf_scratch(&face, g, 0.05f, 64) == SIZE_MAX) || g < 2,
+              "CFF glyph %u past the edge bound rendered or measured", g);
     }
     exercise_copy(data, length, 1);
     free(data);

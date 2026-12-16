@@ -97,6 +97,9 @@ static const float sizes[] = {7, 9, 11, 12, 14, 16, 18, 22, 24, 32, 48};
 
 #define BITMAP_MAX (1 << 20)
 static unsigned char expected[BITMAP_MAX], actual[BITMAP_MAX];
+static unsigned char fixed_out[BITMAP_MAX];
+static union { float align; unsigned char bytes[8 << 20]; } scratch;
+static long scratch_rasters;
 
 /* The glyph's bitmap box at `scale`, as the font service computes it. */
 static int bitmap_box(const rmgui_ttf_t *face, uint32_t glyph, float scale,
@@ -129,6 +132,11 @@ static void compare(const unsigned char *data, size_t length, int fixture,
     CHECK(stb_ok && ok, "init: stb %d, native %d", stb_ok, ok);
     if (!stb_ok || !ok)
         return;
+    int ascent, descent, line_gap;
+    stbtt_GetFontVMetrics(&stb, &ascent, &descent, &line_gap);
+    CHECK(ascent == face.ascent && descent == face.descent && line_gap == face.line_gap,
+          "vmetrics: stb %d %d %d, native %d %d %d", ascent, descent, line_gap,
+          face.ascent, face.descent, face.line_gap);
     uint32_t at = 0, mapped = rmgui__ttf_next(&face, &at, 0x10ffff);
     for (uint32_t cp = 0; cp < 0x110000; ++cp) {
         uint32_t mine = rmgui__ttf_glyph(&face, cp);
@@ -146,9 +154,16 @@ static void compare(const unsigned char *data, size_t length, int fixture,
     }
     codepoints += 0x110000;
     for (int g = 0; g < stb.numGlyphs; ++g) {
-        int advance = 0, box[4] = {0, 0, 0, 0}, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        stbtt_GetGlyphHMetrics(&stb, g, &advance, NULL);
+        int advance = 0, lsb = 0, box[4] = {0, 0, 0, 0}, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetGlyphHMetrics(&stb, g, &advance, &lsb);
         CHECK(advance == rmgui__ttf_advance(&face, (uint32_t)g), "glyph %d advance", g);
+        /* stb_truetype reads past a short hmtx; the reader answers 0. */
+        uint32_t lsb_at = (uint32_t)g < face.metrics
+                              ? face.hmtx + 4u * (uint32_t)g + 2u
+                              : face.hmtx + 4u * face.metrics + 2u * ((uint32_t)g - face.metrics);
+        int mine = rmgui__ttf_lsb(&face, (uint32_t)g);
+        CHECK(lsb_at + 2u <= face.hmtx_end ? lsb == mine : mine == 0,
+              "glyph %d left side bearing: stb %d, native %d", g, lsb, mine);
         int stb_box = stbtt_GetGlyphBox(&stb, g, &x0, &y0, &x1, &y1);
         int has_box = rmgui__ttf_box(&face, (uint32_t)g, box);
         CHECK(stb_box == has_box && (!has_box || (box[0] == x0 && box[1] == y0 &&
@@ -212,6 +227,29 @@ static void compare(const unsigned char *data, size_t length, int fixture,
             CHECK(drawn && memcmp(expected, actual, bytes) == 0,
                   "glyph %d at %gpx: coverage differs", g, (double)sizes[s]);
             ++rasters;
+            /* The same coverage in exactly the scratch the query reports,
+             * at any alignment, and a refusal one byte short of it. */
+            size_t need = rmgui__ttf_scratch(&face, (uint32_t)g, scale, w);
+            CHECK(need != SIZE_MAX && need <= sizeof scratch.bytes - 3,
+                  "glyph %d at %gpx: scratch %zu", g, (double)sizes[s], need);
+            if (need == SIZE_MAX || need > sizeof scratch.bytes - 3)
+                continue;
+            unsigned skew = (unsigned)(g % 4);
+            memset(fixed_out, 0, bytes);
+            int fixed = rmgui__ttf_render_into(&face, (uint32_t)g, scale, x0, y0,
+                                               fixed_out, w, h, w,
+                                               scratch.bytes + skew, need);
+            CHECK(fixed && memcmp(expected, fixed_out, bytes) == 0,
+                  "glyph %d at %gpx: coverage in %zu scratch bytes (+%u) differs",
+                  g, (double)sizes[s], need, skew);
+            size_t least = need - (RMGUI_TTF_SCRATCH_ALIGN - 1u);
+            if (need != 0)
+                CHECK(!rmgui__ttf_render_into(&face, (uint32_t)g, scale, x0, y0,
+                                              fixed_out, w, h, w, scratch.bytes,
+                                              least - 1u),
+                      "glyph %d at %gpx: drew in %zu scratch bytes", g,
+                      (double)sizes[s], least - 1u);
+            ++scratch_rasters;
         }
     }
 }
@@ -303,9 +341,10 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("ttf_reference: %d faces: %ld codepoints, %ld glyphs, %ld pairs (%ld kerned) "
-           "and %ld rasters agree with stb_truetype 1.26 bit for bit; scaled and "
-           "turned components, format 4 idDelta and GPOS extension and placement "
-           "records read as specified PASS\n",
-           faces, codepoints, glyphs, pairs, kerned, rasters);
+           "and %ld rasters agree with stb_truetype 1.26 bit for bit, %ld of them "
+           "again in exactly the measured scratch; scaled and turned components, "
+           "format 4 idDelta and GPOS extension and placement records read as "
+           "specified PASS\n",
+           faces, codepoints, glyphs, pairs, kerned, rasters, scratch_rasters);
     return 0;
 }
