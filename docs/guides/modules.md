@@ -41,7 +41,8 @@ Using less costs nothing to configure:
   or mesh code (`make check-modules` links one against the full archive and
   asserts it). The `windows-x86_64` profile omits `-fdata-sections`: GCC for
   mingw-w64 would otherwise store every zero-initialised static as zeros in
-  the PE image.
+  the PE image. The `native-san` archive omits it too, to keep its
+  instrumented globals within the release asset size cap.
 - `make native-core` builds `build/native-core/` with geometry, paths, drawing, text,
   style, skin, scrolling, layout and focus, without stock widgets. A host can
   supply any repeating tile to `rmgui_backdrop_tile`. Use premultiplied RGBA

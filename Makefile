@@ -120,6 +120,11 @@ S = build/native-san
 # library frames.
 RMGUI_SAN_CFLAGS = -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -g1
 RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined,float-cast-overflow
+# Its library objects also drop -fdata-sections: ASan pads every global, and
+# a section (with its own relocations) per padded global kept the archive
+# over the release publisher's 8 MiB asset cap. Functions keep their
+# sections, so --gc-sections still drops unused code.
+RMGUI_SAN_BASE_CFLAGS = $(filter-out -fdata-sections,$(RMGUI_CFLAGS))
 
 # The Windows profile drops -fdata-sections: GCC for mingw-w64 then emits
 # every zero-initialised static into a `.data$name` section, so the PE image
@@ -323,7 +328,7 @@ $(M)/obj/%.o: %.c rmgui.mk
 
 $(S)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
+	$(NATIVE_CC) $(RMGUI_SAN_BASE_CFLAGS) $(RMGUI_SAN_CFLAGS) \
 	    -MMD -MP -c $< -o $@
 
 $(N)/librmgui.a: $(N_LIB_OBJS)
@@ -379,7 +384,7 @@ $(M)/rmgui.target: $(PACKAGE_INPUTS)
 
 $(S)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(S) native-san '$(NATIVE_CC)' \
-	    '$(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS)' '$(RMGUI_SAN_LDFLAGS)'
+	    '$(RMGUI_SAN_BASE_CFLAGS) $(RMGUI_SAN_CFLAGS)' '$(RMGUI_SAN_LDFLAGS)'
 
 # --------------------------------------------------------------- tests
 
