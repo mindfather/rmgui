@@ -774,8 +774,8 @@ check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
 	@set -e; for dir in $(N) $(W) $(E) $(X) $(M) $(S); do \
-	    cmp assets/unicode/UNICODE-LICENSE.txt $$dir/licenses/unicode-LICENSE.txt; \
-	    grep -Eq '^licenses=(.* )?licenses/unicode-LICENSE\.txt( |$$)' \
+	    cmp assets/unicode/UNICODE-LICENSE.txt $$dir/licenses/rmgui-unicode-LICENSE.txt; \
+	    grep -Eq '^licenses=(.* )?licenses/rmgui-unicode-LICENSE\.txt( |$$)' \
 	        $$dir/rmgui.target; \
 	done
 
@@ -1035,7 +1035,7 @@ $(SHOWCASE_WEB)/%: web/%
 $(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
                                        $(E)/rmgui.target
 	@mkdir -p $(@D)
-	rm -f $(@D)/stb_image-LICENSE $(@D)/stb_truetype-LICENSE
+	rm -f $(@D)/stb_image-LICENSE $(@D)/stb_truetype-LICENSE $(@D)/unicode-LICENSE.txt
 	for file in $$(sed -n 's/^licenses=//p' $(E)/rmgui.target); do \
 	    cp "$(E)/$$file" $(@D)/ || exit 1; \
 	done

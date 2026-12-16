@@ -18,17 +18,19 @@ inflated=$(gzip -dc "$archive" | wc -c)
 label=$(tar -xzOf "$archive" "$stem/rmgui.target") || fail 'missing rmgui.target'
 target=$(printf '%s\n' "$label" | sed -n 's/^target=//p')
 unicode_license=$(dirname "$0")/../assets/unicode/UNICODE-LICENSE.txt
-printf '%s\n' "$members" | grep -Fx "$stem/licenses/unicode-LICENSE.txt" >/dev/null ||
-    fail 'missing licenses/unicode-LICENSE.txt'
+printf '%s\n' "$members" | grep -Fx "$stem/licenses/rmgui-unicode-LICENSE.txt" >/dev/null ||
+    fail 'missing licenses/rmgui-unicode-LICENSE.txt'
 printf '%s\n' "$label" |
-    grep -Eq '^licenses=(.* )?licenses/unicode-LICENSE\.txt( |$)' ||
-    fail 'rmgui.target does not list licenses/unicode-LICENSE.txt'
-tar -xzOf "$archive" "$stem/licenses/unicode-LICENSE.txt" |
+    grep -Eq '^licenses=(.* )?licenses/rmgui-unicode-LICENSE\.txt( |$)' ||
+    fail 'rmgui.target does not list licenses/rmgui-unicode-LICENSE.txt'
+tar -xzOf "$archive" "$stem/licenses/rmgui-unicode-LICENSE.txt" |
     cmp - "$unicode_license" || fail 'Unicode notice differs from the source'
 sums=$(tar -xzOf "$archive" "$stem/SHA256SUMS") || fail 'missing SHA256SUMS'
 printf '%s\n' "$sums" |
-    grep -Eq '^[[:xdigit:]]{64}  licenses/unicode-LICENSE\.txt$' ||
-    fail 'SHA256SUMS does not list licenses/unicode-LICENSE.txt'
+    grep -Eq '^[[:xdigit:]]{64}  licenses/rmgui-unicode-LICENSE\.txt$' ||
+    fail 'SHA256SUMS does not list licenses/rmgui-unicode-LICENSE.txt'
+! printf '%s\n' "$members" | grep -Fx "$stem/licenses/unicode-LICENSE.txt" >/dev/null ||
+    fail 'ships the Unicode notice under its old name too'
 case $target in
     native|native-san|wasm|wasm-eh|windows-x86_64|macos-arm64)
         printf '%s\n' "$members" | grep -Fx "$stem/README.md" >/dev/null ||

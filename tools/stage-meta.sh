@@ -5,8 +5,11 @@
 # consumer must use.
 #
 #   <dir>/licenses/LICENSE                  RMGui (BSD-3-Clause), verbatim
-#   <dir>/licenses/unicode-LICENSE.txt     Unicode data (Unicode License V3),
-#                                           in bidi, verbatim
+#   <dir>/licenses/rmgui-unicode-LICENSE.txt
+#                                           Unicode data (Unicode License V3),
+#                                           in bidi, verbatim; named for RMGui
+#                                           so it cannot meet a consumer's own
+#                                           Unicode notice in one directory
 #   <dir>/rmgui.target                      key=value lines, see below
 #
 # usage: stage-meta.sh <dir> <target> <cc> <compile flags> [<link flags>]
@@ -67,8 +70,9 @@ toolchain=$($cc --version | sed -n 1p)
 
 mkdir -p "$dir/licenses"
 cp LICENSE "$dir/licenses/LICENSE"
-cp assets/unicode/UNICODE-LICENSE.txt "$dir/licenses/unicode-LICENSE.txt"
-rm -f "$dir/licenses/stb_image-LICENSE" "$dir/licenses/stb_truetype-LICENSE"
+cp assets/unicode/UNICODE-LICENSE.txt "$dir/licenses/rmgui-unicode-LICENSE.txt"
+rm -f "$dir/licenses/stb_image-LICENSE" "$dir/licenses/stb_truetype-LICENSE" \
+    "$dir/licenses/unicode-LICENSE.txt"
 sed -n '/^    zlib\/libpng license$/,/^\*\//p' vendor/sokol/sokol_gfx.h |
     sed '$d; s/^    //' > "$dir/licenses/sokol_gfx-LICENSE"
 [ -s "$dir/licenses/sokol_gfx-LICENSE" ] ||
@@ -86,7 +90,7 @@ include=include
 headers=include/rmgui/rmgui.h
 libraries=librmgui.a -lm
 consumer_link_flags=$link_flags
-licenses=licenses/LICENSE licenses/sokol_gfx-LICENSE licenses/unicode-LICENSE.txt
+licenses=licenses/LICENSE licenses/sokol_gfx-LICENSE licenses/rmgui-unicode-LICENSE.txt
 sokol_gfx_commit=8c2732dc1d9cfbe98d52fd647c75938c5e226bbe
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader
