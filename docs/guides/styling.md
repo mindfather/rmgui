@@ -167,3 +167,25 @@ baker prints the same manifest. Authenticate the files, then
 `rmgui_skin_pack_load` verifies the documents, sheet sizes, tiers and source
 bounds in one allocation and returns a style and binding that paint exactly
 like the built-in, on native and wasm alike. No artwork code runs.
+
+### Rounded window openings
+
+A window style's `opening-radius` (0 to 64 px) rounds the four corners of
+the content opening. A skin carries it like any other window row.
+`rmgui_window_frame_arrange` clamps it to half the content's smaller side in
+`opening_radius`, and `rmgui_window_frame_paint` bends the frame's own inner
+edge around it. The side and bottom bands sweep around each bottom corner out
+to the frame's corner, and the title bar fills the top corners. Strokes and
+bevels follow the curve without new artwork.
+
+Round the content itself in one of two ways:
+
+- Paint it square, then call `rmgui_window_frame_paint_opening` (or
+  `rmgui_window_frame_draw_opening`), which lays the frame's corners over it.
+- Composite it through `rmgui_fb_composite_to` with the content rect as the
+  rounded mask and `opening_radius` as its radius. Translucent frames need
+  this, because content painted under them shows through their corners.
+
+For corners concentric with the art, choose the face's corner radius minus
+the border width. Effects drawn behind a window, such as blur or glass, round
+their inner edge at `opening_radius` too.

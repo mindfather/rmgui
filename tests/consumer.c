@@ -182,11 +182,11 @@ static void check_schema_versions(void)
 static void check_schema(void)
 {
     static const size_t spans[RMGUI_STYLE_SECTION_COUNT] =
-        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 58, 29, 27, 31, 35, 30};
+        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 59, 29, 27, 31, 35, 30};
     static const size_t added[RMGUI_STYLE_SECTION_COUNT] =
-        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 31, 35, 0};
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 31, 35, 0};
     size_t i, j, sum = 0, added_sum = 0;
-    expect(rmgui_style_schema_field_count() == 379, "379 schema rows");
+    expect(rmgui_style_schema_field_count() == 380, "380 schema rows");
     expect(sizeof ((rmgui_style_snapshot_t *)0)->token_ref == 384,
            "384 token reference slots");
     expect(RMGUI_STYLE_CLASS_COUNT == 12 && RMGUI_STYLE_SECTION_COUNT == 16,
@@ -212,9 +212,9 @@ static void check_schema(void)
                    rows + j == rmgui_style_schema_field(sum - n + j),
                    "section rows are contiguous across row 255");
     }
-    expect(sum == 379, "section spans cover entire table");
-    expect(added_sum == 88 && 291 + added_sum == sum,
-           "WINDOW 22, PROGRESS 31 and SCROLLBAR 35 rows were added to the 291");
+    expect(sum == 380, "section spans cover entire table");
+    expect(added_sum == 89 && 291 + added_sum == sum,
+           "WINDOW 23, PROGRESS 31 and SCROLLBAR 35 rows were added to the 291");
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
         expect(rmgui_style_schema_class_section((rmgui_style_class_t)i) ==
                (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + i),

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "draw_math.h"
 #include "font.h"
 #include "paint_internal.h"
 #include "skin.h"
@@ -13,9 +14,12 @@
 #include "rounded.h"
 #include "target_font.h"
 #include "target_layer.h"
+#include "target_source_internal.h"
 #include "ui_internal.h"
 
 #define CARD_RADIUS 12
+/* The largest opening radius, device px: 64 px at 400%. */
+#define OPENING_RADIUS_MAX 256
 
 #define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
 
@@ -80,6 +84,7 @@ static int64_t controls_w(const rmgui_window_frame_metrics_t *m, unsigned flags)
 static int window_metrics_valid(const rmgui_window_frame_metrics_t *m)
 {
     return m->border_width > 0 && m->inner_border_inset > 0 &&
+           m->opening_radius >= 0 && m->opening_radius <= OPENING_RADIUS_MAX &&
            m->title_height > 0 &&
            (int64_t)m->content_top >=
                (int64_t)m->border_width + m->title_height &&
@@ -248,6 +253,11 @@ static int arrange_standard(const rmgui_window_frame_metrics_t *m,
         (int)((int64_t)wd->min_content_w + 2 * (int64_t)m->border_width);
     w->min_frame_h =
         (int)((int64_t)wd->min_content_h + m->content_top + m->border_width);
+    w->opening_radius = m->opening_radius;
+    if (w->opening_radius > w->content.w / 2)
+        w->opening_radius = w->content.w / 2;
+    if (w->opening_radius > w->content.h / 2)
+        w->opening_radius = w->content.h / 2;
     return 0;
 }
 
@@ -667,6 +677,8 @@ static void style_metrics(const rmgui_style_resolved_t *rs,
     m->minimize_gap = rs->minimize_gap;
     m->maximize_gap = rs->maximize_gap;
     m->title_alignment = rs->title_alignment;
+    m->opening_radius = rs->opening_radius < 0 ? 0 :
+        rs->opening_radius > OPENING_RADIUS_MAX ? OPENING_RADIUS_MAX : rs->opening_radius;
 }
 
 void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
@@ -763,6 +775,11 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
 }
 
 /* ------------------------------------------------------------ painter */
+
+static int clamp_int(int64_t n)
+{
+    return n < INT_MIN ? INT_MIN : n > INT_MAX ? INT_MAX : (int)n;
+}
 
 static rmgui_color_t opaque(rmgui_color_t color)
 {
@@ -958,35 +975,379 @@ static void paint_caption_control(rmgui_target_t *fb,
     }
 }
 
-void rmgui_window_frame_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
-                              const rmgui_style_resolved_t *rs,
-                              const rmgui_window_frame_window_t *window,
-                              rmgui_rect_t clip, const char *title,
-                              const rmgui_window_frame_t *self)
+/* The frame band: FACE art or the procedural outlines, then the title bar. */
+static void paint_band(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t frame, rmgui_rect_t frame_inner,
+                       rmgui_rect_t title, rmgui_rect_t bound)
 {
-    rmgui_rect_t bound, ink;
-    int width, i;
-    if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
-        return;
-    bound = rmgui_rect_intersect(window->frame, clip);
+    int width = rs->frame_stroke_width > 0 ? rs->frame_stroke_width : 1, i;
     if (is_empty(bound))
         return;
-    width = rs->frame_stroke_width > 0 ? rs->frame_stroke_width : 1;
-    if (skin(fb, rs, RMGUI_SKIN_PART_FACE, rs->states, window->frame, bound) != 1) {
-        for (i = 0; i < width && 2 * (int64_t)i < window->frame.w &&
-                    2 * (int64_t)i < window->frame.h; ++i) {
-            rmgui_rect_t r = window->frame;
+    if (skin(fb, rs, RMGUI_SKIN_PART_FACE, rs->states, frame, bound) != 1) {
+        for (i = 0; i < width && 2 * (int64_t)i < frame.w &&
+                    2 * (int64_t)i < frame.h; ++i) {
+            rmgui_rect_t r = frame;
             r.x += i; r.y += i; r.w -= 2 * i; r.h -= 2 * i;
             stroke_rect(fb, r, bound, opaque(rs->border), opaque(rs->border));
-            r = window->frame_inner;
+            r = frame_inner;
             if (2 * (int64_t)i < r.w && 2 * (int64_t)i < r.h) {
                 r.x += i; r.y += i; r.w -= 2 * i; r.h -= 2 * i;
                 stroke_rect(fb, r, bound, opaque(rs->inner_border), opaque(rs->inner_border));
             }
         }
     }
-    if (skin(fb, rs, RMGUI_SKIN_PART_TITLE, rs->states, window->title, bound) != 1)
-        paint_title_bar(fb, rs, window->title, bound);
+    if (skin(fb, rs, RMGUI_SKIN_PART_TITLE, rs->states, title, bound) != 1)
+        paint_title_bar(fb, rs, title, bound);
+}
+
+/* ------------------------------------------------------------ opening */
+
+/* Band pixels a corner joint reaches beyond a content edge, and the joint
+ * pixels one composited tile holds. */
+#define JOINT_BAND_MAX 64
+#define JOINT_TILE_PIXELS 4096
+
+/*
+ * The frame around one content corner of a rounded opening. sx and sy are
+ * -1 for a left or top corner, +1 for a right or bottom one; edge_x and
+ * edge_y are the content edges the corner joins; rect spans `radius` px of
+ * content each way plus the bands the joint re-lays.
+ *
+ * A bottom joint re-lays the band beside the content's vertical edge (`side`
+ * px deep) and the band below it (`cap` px) out to the frame's edges, where
+ * it closes on an arc of radius `outer` (the face's corner_radius) when one
+ * is set. A top joint re-lays only the `cap` rows of title bar above the
+ * content corner: the side band runs on straight past the title bar, so its
+ * edge meets the opening's arc where the arc meets the side, and side is 0.
+ * side_band and cap_band hold the bands as the straight frame paints them,
+ * premultiplied, listed outward from the content.
+ */
+typedef struct {
+    rmgui_rect_t rect;
+    int sx, sy, radius, side, cap, outer;
+    int64_t edge_x, edge_y;
+    uint8_t side_band[JOINT_BAND_MAX * 4], cap_band[JOINT_BAND_MAX * 4];
+} joint_t;
+
+static int band_depth(int64_t depth)
+{
+    return depth < 0 ? 0 : depth > JOINT_BAND_MAX ? JOINT_BAND_MAX : (int)depth;
+}
+
+/* Corner `corner` (0 top left, then clockwise) of an arranged window, without
+ * its bands; 0 when the opening is square. */
+static int joint_geometry(const rmgui_style_resolved_t *rs,
+                          const rmgui_window_frame_window_t *w, int corner,
+                          joint_t *j)
+{
+    const rmgui_rect_t f = w->frame, c = w->content;
+    const int64_t left = (int64_t)c.x - f.x, top = (int64_t)c.y - f.y;
+    const int64_t right = (int64_t)f.x + f.w - c.x - c.w;
+    const int64_t bottom = (int64_t)f.y + f.h - c.y - c.h;
+    int64_t beside;
+    if (w->opening_radius <= 0 || is_empty(c))
+        return 0;
+    j->radius = w->opening_radius;
+    j->sx = corner == 1 || corner == 2 ? 1 : -1;
+    j->sy = corner >= 2 ? 1 : -1;
+    beside = j->sx < 0 ? left : right;
+    j->side = j->sy > 0 ? band_depth(beside) : 0;
+    j->cap = band_depth(j->sy > 0 ? bottom : top < j->radius ? top : j->radius);
+    j->edge_x = j->sx < 0 ? c.x : (int64_t)c.x + c.w;
+    j->edge_y = j->sy < 0 ? c.y : (int64_t)c.y + c.h;
+    j->rect.x = (int)(j->sx < 0 ? j->edge_x - j->side : j->edge_x - j->radius);
+    j->rect.y = (int)(j->sy < 0 ? j->edge_y - j->cap : j->edge_y - j->radius);
+    j->rect.w = j->side + j->radius;
+    j->rect.h = j->cap + j->radius;
+    j->outer = 0;
+    if (j->sy > 0 && j->side == beside && j->cap == bottom && rs->corner_radius > 0) {
+        int limit = (j->side < j->cap ? j->side : j->cap) + j->radius;
+        j->outer = rs->corner_radius < limit ? rs->corner_radius : limit;
+    }
+    return 1;
+}
+
+static rmgui_rect_t moved(rmgui_rect_t r, int64_t x, int64_t y)
+{
+    r.x = clamp_int((int64_t)r.x - x);
+    r.y = clamp_int((int64_t)r.y - y);
+    return r;
+}
+
+/* The band as the frame paints it onto transparent pixels over the
+ * width x height device rect at (x, y): premultiplied, as every band paint
+ * blends over its destination. */
+static void sample_band(const rmgui_style_resolved_t *rs,
+                        const rmgui_window_frame_window_t *w, int64_t x,
+                        int64_t y, int width, int height, uint8_t *pixels)
+{
+    rmgui_style_resolved_t shifted = *rs;
+    rmgui_fb_t fb = {width, height, pixels};
+    rmgui_target_t target = rmgui_target_cpu(&fb);
+    memset(pixels, 0, (size_t)width * (size_t)height * 4u);
+    shifted.skin_origin_x = clamp_int((int64_t)rs->skin_origin_x - x);
+    shifted.skin_origin_y = clamp_int((int64_t)rs->skin_origin_y - y);
+    paint_band(&target, &shifted, moved(w->frame, x, y), moved(w->frame_inner, x, y),
+               moved(w->title, x, y), (rmgui_rect_t){0, 0, width, height});
+}
+
+/* Joint j's bands: the side along the first row past the opening's arc,
+ * the cap along the first column past it. */
+static void sample_joint(const rmgui_style_resolved_t *rs,
+                         const rmgui_window_frame_window_t *w, joint_t *j)
+{
+    const rmgui_rect_t c = w->content;
+    const int64_t row = j->sy < 0 ? (int64_t)c.y + j->radius :
+                        (int64_t)c.y + c.h - 1 - j->radius;
+    const int64_t column = j->sx < 0 ? (int64_t)c.x + j->radius :
+                           (int64_t)c.x + c.w - 1 - j->radius;
+    uint8_t strip[JOINT_BAND_MAX * 4];
+    int k;
+    if (j->side != 0) {
+        sample_band(rs, w, j->sx < 0 ? j->edge_x - j->side : j->edge_x, row,
+                    j->side, 1, strip);
+        for (k = 0; k < j->side; ++k)
+            memcpy(j->side_band + 4 * k, strip + 4 * (j->sx < 0 ? j->side - 1 - k : k), 4);
+    }
+    if (j->cap != 0) {
+        sample_band(rs, w, column, j->sy < 0 ? j->edge_y - j->cap : j->edge_y,
+                    1, j->cap, strip);
+        for (k = 0; k < j->cap; ++k)
+            memcpy(j->cap_band + 4 * k, strip + 4 * (j->sy < 0 ? j->cap - 1 - k : k), 4);
+    }
+}
+
+/* The band colour `depth` (Q8) px out from the content, pixel centres at
+ * k + 1/2 interpolated: premultiplied channels in 1/256 units. */
+static void band_at(const uint8_t *band, int count, int64_t depth, uint32_t out[4])
+{
+    int64_t t = depth - COVER_Q8_ONE / 2, i = t > 0 ? t / COVER_Q8_ONE : 0;
+    uint32_t f = t > 0 ? (uint32_t)(t % COVER_Q8_ONE) : 0;
+    if (count == 0) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        return;
+    }
+    if (i >= count - 1) {
+        i = count - 1;
+        f = 0;
+    }
+    for (int c = 0; c < 4; ++c)
+        out[c] = band[4 * i + c] * (COVER_Q8_ONE - f) +
+                 (f ? band[4 * (i + 1) + c] * f : 0u);
+}
+
+/* Samples of pixel column x on one sample row whose Q8 x is in [lo, hi]. */
+static int samples_between(int64_t x, int64_t lo, int64_t hi)
+{
+    const int64_t first_x = x * COVER_Q8_ONE + COVER_STEP / 2;
+    int64_t first = ceil_div(lo - first_x, COVER_STEP);
+    int64_t last = floor_div(hi - first_x, COVER_STEP);
+    if (first < 0)
+        first = 0;
+    if (last > COVER_SUB - 1)
+        last = COVER_SUB - 1;
+    return last < first ? 0 : (int)(last - first + 1);
+}
+
+/*
+ * Row y of joint j over columns [x0, x0 + width) as straight RGBA. A pixel's
+ * colour is the bands at its depth: the distance from the opening's arc,
+ * stretched so the bands' outer edge lands on the joint's outer edge, which
+ * is exact where the joint meets the straight band. A bottom joint mixes
+ * side and cap by how near the pixel lies to the joint's side boundaries
+ * (the straight side and the frame's side edge) against its cap boundaries,
+ * so each edge keeps its own band. Coverage is draw.h's sample count: c of
+ * the content's rounded rect, rmgui_fb_composite_to's rounded mask, and that
+ * of the outer arc. The frame pass (`opening` 0) paints every pixel c leaves
+ * partly uncovered whole, under any content composited through that mask;
+ * the pass over content takes 256 - c.
+ */
+static void joint_row(const joint_t *j, int y, int x0, int width, int opening,
+                      uint8_t *out)
+{
+    const int64_t one = COVER_Q8_ONE, far = (int64_t)1 << 50;
+    const int64_t radius = (int64_t)j->radius * one, outer_r = (int64_t)j->outer * one;
+    const int64_t arc_x = (j->edge_x - (int64_t)j->sx * j->radius) * one;
+    const int64_t arc_y = (j->edge_y - (int64_t)j->sy * j->radius) * one;
+    const int64_t corner_x = (j->edge_x + (int64_t)j->sx * (j->side - j->outer)) * one;
+    const int64_t corner_y = (j->edge_y + (int64_t)j->sy * (j->cap - j->outer)) * one;
+    const int64_t ly = (int64_t)j->sy * ((int64_t)y * one + one / 2 - j->edge_y * one);
+    int64_t inner_h[COVER_SUB], outer_h[COVER_SUB];
+    for (int s = 0; s < COVER_SUB; ++s) {
+        int64_t sy = cover_sample_y(y, s), dy = sy - arc_y;
+        inner_h[s] = dy > -radius && dy < radius ?
+            isqrt_bounded(radius * radius - dy * dy - 1, (int)radius) : -1;
+        dy = sy - corner_y;
+        outer_h[s] = j->outer == 0 || j->sy * dy <= 0 ? far :
+            dy > -outer_r && dy < outer_r ?
+            isqrt_bounded(outer_r * outer_r - dy * dy - 1, (int)outer_r) : -1;
+    }
+    for (int i = 0; i < width; ++i, out += 4) {
+        const int64_t x = (int64_t)x0 + i;
+        const int64_t lx = (int64_t)j->sx * (x * one + one / 2 - j->edge_x * one);
+        const int64_t ax = lx + radius, ay = ly + radius;
+        int64_t inner, outer, across, span, side_depth, cap_depth, weight = one;
+        uint32_t side[4], cap[4], mix[4];
+        int covered = 0, inside = 0, cover;
+        for (int s = 0; s < COVER_SUB; ++s) {
+            if (inner_h[s] >= 0)
+                covered += samples_between(x, arc_x - inner_h[s], arc_x + inner_h[s]);
+            inside += j->sx < 0 ? samples_between(x, corner_x - outer_h[s], far) :
+                                  samples_between(x, -far, corner_x + outer_h[s]);
+        }
+        cover = opening ? COVER_FULL - covered : covered == COVER_FULL ? 0 : COVER_FULL;
+        memset(out, 0, 4);
+        if (cover == 0 || inside == 0)
+            continue;
+        inner = isqrt_bounded(ax * ax + ay * ay, (int)(ax + ay)) - radius;
+        across = (int64_t)j->cap * one - ly;
+        outer = j->side != 0 && (int64_t)j->side * one - lx < across ?
+                (int64_t)j->side * one - lx : across;
+        if (j->outer != 0) {
+            const int64_t ux = lx - (int64_t)(j->side - j->outer) * one;
+            const int64_t uy = ly - (int64_t)(j->cap - j->outer) * one;
+            if (ux > 0 && uy > 0)
+                outer = outer_r - isqrt_bounded(ux * ux + uy * uy, (int)(ux + uy));
+        }
+        if (inner < 0)
+            inner = 0;
+        if (outer < 0)
+            outer = 0;
+        span = inner + outer;
+        side_depth = span ? (int64_t)j->side * one * inner / span : 0;
+        cap_depth = span ? (int64_t)j->cap * one * inner / span : 0;
+        if (j->side != 0) {
+            int64_t near_side = (int64_t)j->side * one - lx, near_cap = ax;
+            if (ay < near_side)
+                near_side = ay;
+            if (across < near_cap)
+                near_cap = across;
+            if (near_side < 0)
+                near_side = 0;
+            if (near_cap < 0)
+                near_cap = 0;
+            weight = near_side + near_cap ? near_side * one / (near_side + near_cap) : one / 2;
+        }
+        band_at(j->side_band, j->side, side_depth, side);
+        band_at(j->cap_band, j->cap, cap_depth, cap);
+        for (int c = 0; c < 4; ++c)
+            mix[c] = (side[c] * (uint32_t)(one - weight) + cap[c] * (uint32_t)weight) >> 8;
+        if (mix[3] == 0)
+            continue;
+        out[3] = (uint8_t)(((uint64_t)mix[3] * (uint64_t)(cover * inside) +
+                            ((uint64_t)1 << 23)) >> 24);
+        if (out[3] == 0)
+            continue;
+        for (int c = 0; c < 3; ++c) {
+            uint32_t v = (mix[c] * 255u + mix[3] / 2) / mix[3];
+            out[c] = (uint8_t)(v > 255 ? 255 : v);
+        }
+    }
+}
+
+/* Composites joint j inside clip, a tile of whole rows at a time. */
+static void paint_joint(rmgui_target_t *fb, const joint_t *j, rmgui_rect_t clip,
+                        int opening)
+{
+    static const rmgui_color_t plain = {255, 255, 255, 255};
+    uint8_t pixels[JOINT_TILE_PIXELS * 4];
+    const rmgui_rect_t area = rmgui_rect_intersect(j->rect, clip);
+    const int64_t end = (int64_t)area.y + area.h;
+    int rows;
+    if (is_empty(area))
+        return;
+    rows = JOINT_TILE_PIXELS / area.w;
+    for (int64_t y = area.y; y < end; y += rows) {
+        const int height = end - y < rows ? (int)(end - y) : rows;
+        const rmgui_fb_t tile = {area.w, height, pixels};
+        const rmgui_rect_t at = {area.x, (int)y, area.w, height};
+        int painted = 0;
+        for (int row = 0; row < height; ++row)
+            joint_row(j, (int)y + row, area.x, area.w, opening,
+                      pixels + (size_t)row * (size_t)area.w * 4u);
+        for (size_t p = 0; p < (size_t)area.w * (size_t)height && !painted; ++p)
+            painted = pixels[4 * p + 3] != 0;
+        if (painted)
+            rmgui__fb_composite_snapshot_to(fb, &tile, (rmgui_rect_t){0, 0, area.w, height},
+                at, at, at, 0, NULL, at, 1, plain);
+    }
+}
+
+/* The band inside bound less the joints: horizontal slabs between joint
+ * edges, each painted around the joints that span it. */
+static void paint_band_around(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                              const rmgui_window_frame_window_t *w,
+                              const joint_t *joints, int count, rmgui_rect_t bound)
+{
+    const int64_t top = bound.y, bottom = (int64_t)bound.y + bound.h;
+    const int64_t right = (int64_t)bound.x + bound.w;
+    int64_t edges[2 + 2 * 4];
+    int n = 0;
+    edges[n++] = top;
+    edges[n++] = bottom;
+    for (int i = 0; i < count; ++i) {
+        const int64_t a = joints[i].rect.y, b = (int64_t)joints[i].rect.y + joints[i].rect.h;
+        edges[n++] = a < top ? top : a > bottom ? bottom : a;
+        edges[n++] = b < top ? top : b > bottom ? bottom : b;
+    }
+    for (int i = 1; i < n; ++i)
+        for (int k = i; k > 0 && edges[k - 1] > edges[k]; --k) {
+            const int64_t t = edges[k];
+            edges[k] = edges[k - 1];
+            edges[k - 1] = t;
+        }
+    for (int i = 0; i + 1 < n; ++i) {
+        const int64_t y0 = edges[i], y1 = edges[i + 1];
+        int64_t x = bound.x, cuts[4][2];
+        int m = 0;
+        if (y1 <= y0)
+            continue;
+        for (int k = 0; k < count; ++k) {
+            const rmgui_rect_t r = joints[k].rect;
+            if (r.y <= y0 && (int64_t)r.y + r.h >= y1) {
+                int at = m++;
+                for (; at > 0 && cuts[at - 1][0] > r.x; --at) {
+                    cuts[at][0] = cuts[at - 1][0];
+                    cuts[at][1] = cuts[at - 1][1];
+                }
+                cuts[at][0] = r.x;
+                cuts[at][1] = (int64_t)r.x + r.w;
+            }
+        }
+        for (int k = 0; k <= m; ++k) {
+            const int64_t stop = k < m ? cuts[k][0] : right;
+            if (stop > x)
+                paint_band(fb, rs, w->frame, w->frame_inner, w->title,
+                           (rmgui_rect_t){(int)x, (int)y0, (int)(stop - x), (int)(y1 - y0)});
+            if (k < m && cuts[k][1] > x)
+                x = cuts[k][1];
+        }
+    }
+}
+
+void rmgui_window_frame_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_window_frame_window_t *window,
+                              rmgui_rect_t clip, const char *title,
+                              const rmgui_window_frame_t *self)
+{
+    joint_t joints[4];
+    rmgui_rect_t bound, ink;
+    int count = 0, i;
+    if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
+        return;
+    bound = rmgui_rect_intersect(window->frame, clip);
+    if (is_empty(bound))
+        return;
+    for (i = 0; i < 4; ++i)
+        if (joint_geometry(rs, window, i, &joints[count]) &&
+            !is_empty(rmgui_rect_intersect(joints[count].rect, bound)))
+            ++count;
+    paint_band_around(fb, rs, window, joints, count, bound);
+    for (i = 0; i < count; ++i) {
+        sample_joint(rs, window, &joints[i]);
+        paint_joint(fb, &joints[i], bound, 0);
+    }
     ink = rmgui_rect_intersect(title_interval(window), bound);
     if (font && title)
         (void)fitted_text_to(fb, font, window->title_label.x, window->title_label.y,
@@ -1044,9 +1405,43 @@ int rmgui_window_frame_draw(const rmgui_ui_t *ui, const rmgui_window_frame_view_
     return 0;
 }
 
-static int clamp_int(int64_t n)
+void rmgui_window_frame_paint_opening_to(rmgui_target_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
 {
-    return n < INT_MIN ? INT_MIN : n > INT_MAX ? INT_MAX : (int)n;
+    joint_t joint;
+    rmgui_rect_t bound;
+    if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
+        return;
+    bound = rmgui_rect_intersect(rmgui_rect_intersect(window->content, window->frame), clip);
+    if (is_empty(bound))
+        return;
+    for (int i = 0; i < 4; ++i)
+        if (joint_geometry(rs, window, i, &joint) &&
+            !is_empty(rmgui_rect_intersect(joint.rect, bound))) {
+            sample_joint(rs, window, &joint);
+            paint_joint(fb, &joint, bound, 1);
+        }
+}
+
+void rmgui_window_frame_paint_opening(rmgui_fb_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_window_frame_paint_opening_to(&target, rs, window, clip);
+}
+
+int rmgui_window_frame_draw_opening(const rmgui_ui_t *ui,
+    const rmgui_window_frame_view_t *frame, const rmgui_window_frame_window_t *window)
+{
+    rmgui_style_resolved_t style;
+    if (ui == NULL || ui->target == NULL || frame == NULL || window == NULL ||
+        window->card_radius != 0 ||
+        rmgui__ui_resolve(ui, RMGUI_STYLE_CLASS_WINDOW, frame->state.states, &style) != 0)
+        return -1;
+    rmgui_window_frame_paint_opening_to(ui->target, &style, window, ui->clip);
+    return 0;
 }
 
 static rmgui_rect_t shadow_silhouette(const rmgui_style_resolved_t *rs,

@@ -1,10 +1,11 @@
 #include "target_composite.h"
 #include "fb_internal.h"
 #include "target_substream_internal.h"
+#include "target_source_internal.h"
 
 #include <string.h>
 
-void rmgui_fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
+static void composite(rmgui_target_t *target,const rmgui_fb_t *src,int snapshot,
     rmgui_rect_t src_rect,rmgui_rect_t rect,rmgui_rect_t clip,rmgui_rect_t mask,
     int radius,const rmgui_mask_t *shape,rmgui_rect_t shape_rect,
     int nearest,rmgui_color_t tint)
@@ -16,7 +17,7 @@ void rmgui_fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
                             mask,radius,shape,shape_rect,nearest,tint);
         return;
     }
-    uint32_t source=rmgui_target_source(target,src,0);
+    uint32_t source=rmgui_target_source(target,src,snapshot);
     if (source==UINT32_MAX)
         return;
     uint32_t shape_id=UINT32_MAX;
@@ -38,6 +39,22 @@ void rmgui_fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
         command->clip=clip;
         memcpy(command->data,&data,sizeof data);
     }
+}
+
+void rmgui_fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
+    rmgui_rect_t src_rect,rmgui_rect_t rect,rmgui_rect_t clip,rmgui_rect_t mask,
+    int radius,const rmgui_mask_t *shape,rmgui_rect_t shape_rect,
+    int nearest,rmgui_color_t tint)
+{
+    composite(target,src,0,src_rect,rect,clip,mask,radius,shape,shape_rect,nearest,tint);
+}
+
+void rmgui__fb_composite_snapshot_to(rmgui_target_t *target,const rmgui_fb_t *src,
+    rmgui_rect_t src_rect,rmgui_rect_t rect,rmgui_rect_t clip,rmgui_rect_t mask,
+    int radius,const rmgui_mask_t *shape,rmgui_rect_t shape_rect,
+    int nearest,rmgui_color_t tint)
+{
+    composite(target,src,1,src_rect,rect,clip,mask,radius,shape,shape_rect,nearest,tint);
 }
 
 int rmgui_fb_composite_stream_to(rmgui_target_t *parent, rmgui_target_t *child,

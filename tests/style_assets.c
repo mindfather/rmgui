@@ -52,7 +52,7 @@ static const expected_t window_rows[]={
  {"close-gap",-1,16,-1},{"minimize-gap",-1,16,-1},{"maximize-gap",-1,16,-1},
  {"title-alignment",0,1,0},{"glyph-hover-only",0,1,0},{"shadow-offset-x",-64,64,0},
  {"shadow-offset-y",-64,64,0},{"shadow-blur",0,16,0},{"shadow-inset",-32,32,0},
- {"shadow-radius",0,64,0},{"frame-stroke-width",0,8,0}
+ {"shadow-radius",0,64,0},{"frame-stroke-width",0,8,0},{"opening-radius",0,64,0}
 };
 static const expected_t progress_rows[]={
  {"min-length",1,1024,24},{"preferred-length",1,1024,160},{"min-thickness",1,128,4},
@@ -115,7 +115,7 @@ static void schema(void)
     static const char *const pr[]={"background","accent","border-strong","border","text"};
     static const char *const sc[]={"track","border","thumb","thumb-hover","thumb-pressed","thumb-disabled","arrow","arrow-hover","arrow-pressed","arrow-disabled","glyph","glyph-disabled","grip"};
     static const char *const sr[]={"panel","border","border-strong","border-strong","border-strong","border","raised","hover","pressed","panel","text","border-strong","text-muted"};
-    CHECK(rmgui_style_schema_field_count()==379 && sizeof rmgui_style_builtin()->token_ref==384);
+    CHECK(rmgui_style_schema_field_count()==380 && sizeof rmgui_style_builtin()->token_ref==384);
     CHECK(RMGUI_STYLE_CLASS_COUNT==12 && RMGUI_STYLE_SECTION_COUNT==16);
     for(i=0;i<RMGUI_STYLE_SECTION_COUNT;++i) {
         const rmgui_style_field_t *rows=rmgui_style_schema_section_fields((rmgui_style_section_t)i,&n);
@@ -125,7 +125,7 @@ static void schema(void)
             for(k=rows[j].offset;k<rows[j].offset+width;++k) { CHECK(!covered[k]); covered[k]=1; }
         }
     }
-    CHECK(total==379);
+    CHECK(total==380);
     for(i=0;i<offsetof(rmgui_style_snapshot_t,token_ref);++i) CHECK(covered[i]);
     numeric_rows(RMGUI_STYLE_SECTION_WINDOW,window_rows,sizeof window_rows/sizeof window_rows[0]);
     numeric_rows(RMGUI_STYLE_SECTION_PROGRESS,progress_rows,sizeof progress_rows/sizeof progress_rows[0]);

@@ -148,6 +148,10 @@ caller-supplied tray array count
 
 0 frame-centred then clamped, 1 free-interval left
 
+## `rmgui_window_frame_metrics_t.opening_radius`
+
+content opening corner radius, 0..256; 0 keeps the opening square
+
 ## `rmgui_window_frame_window_decl_t`
 
 One declared window of a catalog.
@@ -221,6 +225,11 @@ frame size that holds the content minimum
 ## `rmgui_window_frame_window_t.card_radius`
 
 nonzero only for CARD chrome
+
+## `rmgui_window_frame_window_t.opening_radius`
+
+metrics opening_radius clamped to half the content's smaller side; 0 for
+CARD. Hosts round content and any effect behind it at this radius.
 
 ## `rmgui_window_frame_catalog_t`
 
@@ -319,11 +328,24 @@ center source sample; other titles retain rs-&gt;text. Body ink is unchanged.
 A CARD paints nothing. No pixel outside window-&gt;frame intersect clip is
 written. NULL fb/rs/window paints nothing; NULL font paints no title.
 
+With opening_radius &gt; 0 the content opening's corners are rounded. Each
+bottom corner re-lays the bands beside and below the content around the
+opening's arc out to the frame's edges, closing on the face's
+rs-&gt;corner_radius; each top corner re-lays the title bar rows above the
+content corner, leaving the side bands straight. The bands are the frame's
+own paint, read from its straight edges, so strokes and bevels follow the
+curve with any skin. In each corner, pixels the content's rounded rect
+(content, opening_radius) covers whole are left untouched, and pixels it
+covers in part are painted whole, under content composited through that
+rect; everywhere else the paint is the square opening's.
+
 ## `rmgui_window_frame_paint_to`
 
 Explicit destination STANDARD chrome, preserving CPU geometry and order.
 RECORD titles require prepared glyphs, including "..."; sheets remain
 immutable until submit/discard. No allocation; stream failures latch.
+A rounded opening's corners are snapshotted into the payload as nearest
+composites, at most (64 + opening_radius)^2 * 4 bytes per corner.
 
 ## `rmgui_window_frame_activate`
 
@@ -350,6 +372,22 @@ No allocation or pixels outside shadow_bounds are permitted.
 
 Explicit shadow destination; skin dispatch precedes the procedural shadow.
 RECORD pins skin sheets and appends bounded commands; failures latch.
+
+## `rmgui_window_frame_paint_opening`
+
+Lay the rounded opening's corners over content painted since the frame:
+inside window-&gt;content, each corner pixel of the frame at 256 - c of the
+content's rounded rect coverage c (draw.h's sample count), so square content
+takes the anti-aliased corners rmgui_window_frame_paint drew. Translucent
+bands show that content beneath; composite such content instead through
+rmgui_fb_composite_to with rounded_mask content and radius opening_radius,
+which the frame's corners already lie under. Square opening, CARD or NULL
+arguments paint nothing. No pixel outside content intersect clip is written.
+
+## `rmgui_window_frame_paint_opening_to`
+
+Explicit destination; RECORD snapshots corners as rmgui_window_frame_paint_to
+does. No allocation; stream failures latch.
 
 ## `rmgui_window_frame_input`
 

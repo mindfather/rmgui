@@ -9,6 +9,14 @@
 uint32_t rmgui__target_source_owned(rmgui_target_t *, const rmgui_fb_t *,
     const rmgui_source_stamp_t *);
 
+/* rmgui_fb_composite_to for transient pixels: RECORD snapshots src's bytes
+ * into the payload instead of pinning them, so src may change or die once
+ * this returns. */
+void rmgui__fb_composite_snapshot_to(rmgui_target_t *, const rmgui_fb_t *src,
+    rmgui_rect_t src_rect, rmgui_rect_t rect, rmgui_rect_t clip,
+    rmgui_rect_t rounded_mask, int radius, const rmgui_mask_t *shape,
+    rmgui_rect_t shape_rect, int nearest, rmgui_color_t tint);
+
 /* Pinned RGBA resources have no payload offset. Use it for the private tag
  * without changing the public resource layout. */
 static inline int rmgui__target_owned_source(const rmgui_draw_resource_t *r)

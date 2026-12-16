@@ -103,6 +103,9 @@ of the skin's FACE art; PROGRESS takes its authored `radius`; every other
 class, and any face drawn square, is 0. A host that paints its own face
 sets the field to that face's radius.
 
+opening_radius is WINDOW's opening-radius in device px: the radius
+window_frame.h rounds the content opening's corners by. Other classes are 0.
+
 ## `rmgui_style_resolved_t.recipes`
 
 Borrowed registered-class recipes and resolved property storage.

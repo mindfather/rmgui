@@ -61,6 +61,7 @@ typedef struct {
     int close_size, minimize_size, maximize_size;
     int close_gap, minimize_gap, maximize_gap;
     int title_alignment;
+    int opening_radius;
 } rmgui_window_frame_metrics_t;
 
 typedef struct {
@@ -98,6 +99,7 @@ typedef struct {
     rmgui_rect_t resize_l, resize_t, resize_r, resize_b;
     int min_frame_w, min_frame_h;
     int card_radius;
+    int opening_radius;
     uint8_t flags, maximized, controls_side, controls_order, title_alignment;
 } rmgui_window_frame_window_t;
 
@@ -208,6 +210,12 @@ void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
 void rmgui_window_frame_paint_shadow_to(rmgui_target_t *,
     const rmgui_style_resolved_t *, const rmgui_window_frame_window_t *, rmgui_rect_t);
 
+void rmgui_window_frame_paint_opening(rmgui_fb_t *fb,
+    const rmgui_style_resolved_t *rs,
+    const rmgui_window_frame_window_t *window, rmgui_rect_t clip);
+void rmgui_window_frame_paint_opening_to(rmgui_target_t *,
+    const rmgui_style_resolved_t *, const rmgui_window_frame_window_t *, rmgui_rect_t);
+
 rmgui_input_result_t rmgui_window_frame_input(
     rmgui_window_frame_t *self, const rmgui_window_frame_window_t *window,
     const rmgui_input_t *in);
@@ -247,5 +255,11 @@ int rmgui_window_frame_prepare(const rmgui_ui_t *ui, const rmgui_window_frame_vi
  * invalid arguments or style, otherwise 0; check the target for paint errors. */
 int rmgui_window_frame_draw(const rmgui_ui_t *ui, const rmgui_window_frame_view_t *frame,
                              const rmgui_window_frame_window_t *window);
+
+/** Lay the arranged normal frame's rounded opening corners over content drawn
+ * since rmgui_window_frame_draw. Returns -1 for invalid arguments or style,
+ * otherwise 0; check the target for paint errors. */
+int rmgui_window_frame_draw_opening(const rmgui_ui_t *ui,
+    const rmgui_window_frame_view_t *frame, const rmgui_window_frame_window_t *window);
 
 #endif /* RMGUI_WINDOW_FRAME_H */

@@ -1555,6 +1555,28 @@ static void paint_live_menu(rmgui_target_t *target, int prepare, const rmgui_lay
                     ? actions[action].text_disabled : g.style.colors.text_muted);
 }
 
+/* Frame, skinned body, then the rounded opening over it. Kept out of
+ * class_paint_specimen: each wrapper's RECORD window copy would otherwise
+ * share its frame. */
+__attribute__((noinline))
+static void paint_window_specimen(rmgui_target_t *target, int prepare,
+                                  const rmgui_style_resolved_t *rs, rmgui_rect_t clip)
+{
+    if (!g.frame_chrome_valid)
+        return;
+    if (g.skin != 0)
+        showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, &g.frame_chrome, clip);
+    ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, rs, &g.frame_chrome,
+                                   clip, WINDOW_TITLE,
+                                   g.skin != 0 ? &g.frame : NULL);
+    if (g.skin != 0)
+        (void)showcase_rmgui_skin_paint(target, prepare, rs, RMGUI_SKIN_TARGET_WINDOW,
+            RMGUI_SKIN_PART_BODY, rs->states, g.frame_chrome.content, clip,
+            rs->skin_origin_x, rs->skin_origin_y);
+    ((void)SHOW(rmgui_window_frame_paint_opening), showcase_rmgui_window_frame_paint_opening)(
+        target, prepare, rs, &g.frame_chrome, clip);
+}
+
 void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const rmgui_specimen_t *spec,
                           const rmgui_style_resolved_t *rs,
                           const rmgui_layout_snapshot_node_t *node)
@@ -1652,18 +1674,7 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
     default:
-        if (g.frame_chrome_valid) {
-            if (g.skin != 0) {
-                showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, &g.frame_chrome, node->clip);
-            }
-            ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, rs, &g.frame_chrome,
-                                           node->clip, WINDOW_TITLE,
-                                           g.skin != 0 ? &g.frame : NULL);
-            if (g.skin != 0)
-                (void)showcase_rmgui_skin_paint(target, prepare, rs, RMGUI_SKIN_TARGET_WINDOW,
-                    RMGUI_SKIN_PART_BODY, rs->states, g.frame_chrome.content, node->clip,
-                    rs->skin_origin_x, rs->skin_origin_y);
-        }
+        paint_window_specimen(target, prepare, rs, node->clip);
         break;
     }
 }

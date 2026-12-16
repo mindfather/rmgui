@@ -1348,6 +1348,22 @@ static inline void showcase_rmgui_window_frame_paint_shadow(rmgui_target_t *targ
     } else rmgui_window_frame_paint_shadow_to(target, rs, window, clip);
 }
 
+/* Explicit destination; preparation stages nothing. */
+static inline void showcase_rmgui_window_frame_paint_opening(rmgui_target_t *target, int prepare,
+    const rmgui_style_resolved_t *rs,
+    const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
+{
+    if (prepare)
+        return;
+    exhibit("rmgui_window_frame_paint_opening_to");
+    if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_window_frame_window_t local;
+        show_local_window(&local, target, window);
+        rmgui_window_frame_paint_opening_to(target, rs, &local, show_scope_clip(target, clip));
+    } else rmgui_window_frame_paint_opening_to(target, rs, window, clip);
+}
+
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_backdrop_radial(rmgui_target_t *target, int prepare,
     rmgui_rect_t rect,

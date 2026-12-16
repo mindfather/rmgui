@@ -773,7 +773,8 @@ static void paint_window_specimen(rmgui_target_t *target, int prepare,
         rmgui_target_refuse(target, "window specimen preparation failed");
         return;
     }
-    if (!prepare && SHOW(rmgui_window_frame_draw)(&ui, &ap.window, &local) != 0)
+    if (!prepare && (SHOW(rmgui_window_frame_draw)(&ui, &ap.window, &local) != 0 ||
+                     SHOW(rmgui_window_frame_draw_opening)(&ui, &ap.window, &local) != 0))
         rmgui_target_refuse(target, "window specimen draw failed");
 }
 
