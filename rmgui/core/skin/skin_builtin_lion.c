@@ -280,6 +280,17 @@ static void stripes(rmgui_fb_t *fb, const rmgui_skin_t *e,
         if ((x + y) % period < period / 3) sk_put(fb, r.x + x, r.y + y, c);
 }
 
+/* Coverage at (x, y) of window art inside its bw px border: a rect of corner
+ * radius rad - bw, concentric with the outline. A title has no border below
+ * and rounds only its top. */
+static int metal_inner(int x, int y, int w, int h, int bw, int rad, int title)
+{
+    if (x < bw || y < bw || x >= w - bw || (!title && y >= h - bw))
+        return 0;
+    return sk_global_cover(SK_LION, x - bw, y - bw, w - 2 * bw, h - 2 * bw,
+                           rad > bw ? rad - bw : 0, title);
+}
+
 static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
                  const sk_material_palette_t *p, sk_material_spec_t s)
 {
@@ -291,24 +302,35 @@ static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
     s.radius_px = s.border_px = 0;
     s.rounded_corners = 0;
     if (rmgui__skin_metal(fb, r, &palette, &s) != 0) return -1;
+    const int title = e->part == RMGUI_SKIN_PART_TITLE;
+    const int band = e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS;
+    const int rad = radius(e);
+    const rmgui_color_t rule = blend(p->background, palette.base, 64);
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
-        int title = e->part == RMGUI_SKIN_PART_TITLE;
-        int band = e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS;
-        int a = band ? 255 : sk_global_cover(SK_LION, x, y, r.w, r.h, radius(e), title);
+        int a = band ? 255 : sk_global_cover(SK_LION, x, y, r.w, r.h, rad, title);
+        /* The border is the outline less the art inside it, and the title's
+         * rule is that inside less itself one px lower: both run on around
+         * the corner arcs rather than stopping where they begin. Along
+         * straight edges they are the bw outer rows and the row below. */
+        int inner = band ? 255 : metal_inner(x, y, r.w, r.h, bw, rad, title);
+        int lit = title ? inner - metal_inner(x, y - 1, r.w, r.h, bw, rad, title) : 0;
         uint8_t *pixel = fb->pixels + ((size_t)(r.y + y) * (size_t)fb->width + (size_t)(r.x + x)) * 4;
+        rmgui_color_t c;
         if (band && (x == 0 || y == 0)) {
             const uint8_t *sample = fb->pixels + ((size_t)(r.y + (y ? y : 1)) *
                 (size_t)fb->width + (size_t)(r.x + (x ? x : 1))) * 4;
             pixel[0] = sample[0]; pixel[1] = sample[1]; pixel[2] = sample[2];
         }
-        if ((title && y == bw) || (e->part == RMGUI_SKIN_PART_TOOLBAR && y == r.h - 1)) {
-            rmgui_color_t c = blend(p->background, palette.base, 64);
-            pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b;
-        }
-        if (!band && (x < bw || x >= r.w - bw || (title && y < bw) ||
-            (!title && (y < bw || y >= r.h - bw)))) {
-            pixel[0] = p->border.r; pixel[1] = p->border.g; pixel[2] = p->border.b;
-        }
+        c = (rmgui_color_t){pixel[0], pixel[1], pixel[2], 255};
+        if (lit > 0)
+            c = blend(c, rule, lit * 256 / 255);
+        if (e->part == RMGUI_SKIN_PART_TOOLBAR && y == r.h - 1)
+            c = rule;
+        if (inner == 0)
+            c = p->border;
+        else if (inner < a)
+            c = blend(p->border, c, inner * 256 / a);
+        pixel[0] = c.r; pixel[1] = c.g; pixel[2] = c.b;
         pixel[3] = (uint8_t)(pixel[3] * a / 255);
     }
     return 0;

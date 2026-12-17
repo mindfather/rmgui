@@ -696,6 +696,20 @@ static inline int sk_art_rounded(int x, int y, int w, int h, int radius, unsigne
     return (hit * 255 + 32) / 64;
 }
 
+/* Coverage at (x, y) of sk_art_material's face inside its `inset` px border, a
+ * rect of corner radius inner_radius; joined_left carries it out of the left
+ * edge, where a capsule segment joins its neighbour. */
+static inline int sk_art_inner(int x, int y, int w, int h, int inset, int inner_radius,
+                               unsigned corners, int joined_left)
+{
+    if (inset > w / 2 || inset > h / 2 || y < inset || y >= h - inset || x >= w - inset)
+        return 0;
+    if (x < inset)
+        return joined_left ? 255 : 0;
+    return sk_art_rounded(x - inset, y - inset, w - 2 * inset, h - 2 * inset,
+                          inner_radius, corners);
+}
+
 static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t *p,
                     const sk_material_spec_t *s, sk_material_id_t id)
 {
@@ -726,12 +740,15 @@ static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_mater
             int t = span > 1 ? axis * 256 / (span - 1) : 128;
             int joined_left = id == SK_MATERIAL_AQUA_CAPSULE &&
                 !(s->rounded_corners & (SK_MATERIAL_CORNER_TL | SK_MATERIAL_CORNER_BL));
-            int inset = s->border_px, inner = 0;
-            if (inset <= r.w / 2 && inset <= r.h / 2 &&
-                (joined_left || x >= inset) && y >= inset && x < r.w - inset && y < r.h - inset)
-                inner = joined_left && x < inset ? 255 :
-                    sk_art_rounded(x-inset, y-inset, r.w-2*inset, r.h-2*inset,
-                        radius > inset ? radius-inset : 0, s->rounded_corners);
+            int inset = s->border_px, inner_radius = radius > inset ? radius - inset : 0;
+            int inner = sk_art_inner(x, y, r.w, r.h, inset, inner_radius,
+                s->rounded_corners, joined_left);
+            /* The lit edge: the face less itself moved one px right and down,
+             * so the highlight runs on around the corner arcs rather than
+             * stopping where they begin. Along straight edges it is the face's
+             * first row and column. */
+            int lit = inner - sk_art_inner(x - 1, y - 1, r.w, r.h, inset, inner_radius,
+                s->rounded_corners, joined_left);
             rmgui_color_t c = base;
             if (id == SK_MATERIAL_METAL) {
                 uint32_t row = (uint32_t)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
@@ -780,7 +797,7 @@ static inline int sk_art_material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_mater
                     c = sk_art_blend(c, hi, 110 - t / 2);
                 } else if (t > 208) c = sk_art_blend(c, hi, (t - 208) / 2);
             }
-            if (y == inset || (x == inset && !joined_left)) c = sk_art_blend(c, hi, 100);
+            if (lit > 0) c = sk_art_blend(c, hi, 100 * lit / 255);
             if (alpha && inner < alpha) c = sk_art_blend(p->border, c, inner * 256 / alpha);
             c.a = (uint8_t)(c.a * alpha / 255);
             sk_art_pixel(fb, r.x + x, r.y + y, c);
