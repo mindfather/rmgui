@@ -306,6 +306,10 @@ static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
     const int band = e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS;
     const int rad = radius(e);
     const rmgui_color_t rule = blend(p->background, palette.base, 64);
+    /* The title's rule is a highlight below its border. Where the scheme's
+     * background is darker than the metal it would be a dark rule cutting the
+     * border off as a separate bar, so the title goes without. */
+    const int title_rule = title && sk_art_luminance(rule) > sk_art_luminance(palette.base);
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int a = band ? 255 : sk_global_cover(SK_LION, x, y, r.w, r.h, rad, title);
         /* The border is the outline less the art inside it, and the title's
@@ -313,7 +317,7 @@ static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
          * the corner arcs rather than stopping where they begin. Along
          * straight edges they are the bw outer rows and the row below. */
         int inner = band ? 255 : metal_inner(x, y, r.w, r.h, bw, rad, title);
-        int lit = title ? inner - metal_inner(x, y - 1, r.w, r.h, bw, rad, title) : 0;
+        int lit = title_rule ? inner - metal_inner(x, y - 1, r.w, r.h, bw, rad, title) : 0;
         uint8_t *pixel = fb->pixels + ((size_t)(r.y + y) * (size_t)fb->width + (size_t)(r.x + x)) * 4;
         rmgui_color_t c;
         if (band && (x == 0 || y == 0)) {
