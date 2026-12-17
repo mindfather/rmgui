@@ -14,7 +14,13 @@ Every primitive shares these invariants:
     blended exactly once per call with color = (r, g, b, a), every color
     channel becoming round((a*src + (255-a)*dst) / 255) and alpha becoming
     a + round(dst_alpha * (255-a) / 255). a == 255 writes (r, g, b, 255);
-    a == 0 paints nothing.
+    a == 0 paints nothing. On an opaque pixel this is ordinary source-over.
+    A translucent pixel's colour is read as premultiplied and left
+    premultiplied, so painting onto transparent black yields premultiplied
+    RGBA, as layer.h's surfaces rely on. Composite such a canvas with a
+    premultiplied OVER (rmgui_layer_composite, RMGUI_GPU_ALPHA_PREMULTIPLIED,
+    or ONE, ONE_MINUS_SRC_ALPHA), not as a straight image (rmgui_fb_blit_*,
+    rmgui_fb_composite_to), which darkens its partly covered pixels.
   - Refusal, never a crash: a NULL fb (or any other NULL pointer
     argument) paints nothing.
 Rects and colors pass by value (geom.h); a rect with non-positive w or h
