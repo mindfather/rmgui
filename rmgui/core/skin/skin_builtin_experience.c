@@ -210,13 +210,23 @@ static int chrome(const rmgui__skin_build_t *context, rmgui_fb_t *fb, const rmgu
             c.a = alpha;
         }
         if (e->part == RMGUI_SKIN_PART_FACE || e->part == RMGUI_SKIN_PART_TITLE) {
-            int rim = e->part == RMGUI_SKIN_PART_FACE &&
-                (x < sk_px(2, e->tier_percent) || x >= r.w - sk_px(2, e->tier_percent) ||
-                 y < sk_px(2, e->tier_percent) || y >= r.h - sk_px(2, e->tier_percent));
-            c.a = (uint8_t)((unsigned)c.a * (rim ? 208u : 88u) / 255u);
+            /* The face's rim is the glass outline less the glass inside it,
+             * a rect concentric with the outline, so the rim keeps its width
+             * around the corners instead of thinning out along the arcs. */
+            int rim = sk_px(2, e->tier_percent);
+            unsigned inner = e->part == RMGUI_SKIN_PART_FACE ?
+                (unsigned)sk_art_inner(x, y, r.w, r.h, rim,
+                    s.radius_px > rim ? s.radius_px - rim : 0, SK_MATERIAL_CORNERS_ALL, 0) : 255u;
+            c.a = (uint8_t)((unsigned)c.a * (208u * (255u - inner) + 88u * inner) / (255u * 255u));
         }
-        if (e->part == RMGUI_SKIN_PART_FACE && x >= border && x < r.w - border &&
-            y >= border && y < r.h - border) c.a = 0;
+        if (e->part == RMGUI_SKIN_PART_FACE) {
+            /* The face is open inside its glass ring. The opening is
+             * concentric with the outline, so the ring keeps its width around
+             * the corners and translucent title glass shows no square edge. */
+            unsigned hole = (unsigned)sk_art_inner(x, y, r.w, r.h, border,
+                s.radius_px > border ? s.radius_px - border : 0, SK_MATERIAL_CORNERS_ALL, 0);
+            c.a = (uint8_t)((unsigned)c.a * (255u - hole) / 255u);
+        }
         if ((e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS) &&
             y == r.h - 1) c = p.border;
         sk_put(fb, r.x + x, r.y + y, c);
