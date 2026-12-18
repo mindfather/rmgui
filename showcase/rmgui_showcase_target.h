@@ -768,6 +768,21 @@ static inline void showcase_rmgui_paint_box_clipped(rmgui_target_t *target, int 
     rmgui_paint_box_clipped_to(target, show_local_rect(target, r), show_scope_clip(target, clip), style);
 }
 
+/* Explicit destination; preparation captures glyphs without painting. */
+static inline void showcase_rmgui_paint_skin_box(rmgui_target_t *target, int prepare,
+    rmgui_rect_t r,
+    rmgui_rect_t clip,
+    rmgui_skin_target_t skin_target,
+    const rmgui_style_resolved_t *style)
+{
+    if (prepare) {
+        return;
+    }
+    exhibit("rmgui_paint_skin_box_to");
+    rmgui_paint_skin_box_to(target, show_local_rect(target, r), show_scope_clip(target, clip),
+                            skin_target, style);
+}
+
 
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_backdrop_tile(rmgui_target_t *target, int prepare,

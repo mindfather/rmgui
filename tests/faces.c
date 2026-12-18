@@ -1447,6 +1447,32 @@ static void check_menu_item_hover(rmgui_fb_t *fb, uint8_t *before)
     rmgui_skin_builtin_destroy(lion);
 }
 
+/* A host painting a text field's face itself names its skin target and gets
+ * the face rmgui_field_paint draws, not the panel art rmgui_paint_box draws
+ * for the same record. */
+static void check_lion_field_face(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_skin_builtin_t *lion = rmgui_skin_builtin_create("lion", rmgui_style_builtin(), NULL, 0);
+    rmgui_style_resolved_t rs;
+    if (lion == NULL || rmgui_style_resolve_with_skins(rmgui_style_builtin(),
+            rmgui_skin_builtin_binding(lion), RMGUI_STYLE_CLASS_TEXT_FIELD,
+            RMGUI_STYLE_STATE_FOCUSED, 14, 100, &rs) != 0) {
+        EXPECT(0, "Lion text field resolve");
+        rmgui_skin_builtin_destroy(lion);
+        return;
+    }
+    blank(fb);
+    rmgui_field_paint(fb, &g_font, &rs, WIDGET, WIDGET, NULL, NULL, RMGUI_FIELD_CARET_HIDDEN);
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_skin_box(fb, WIDGET, WIDGET, RMGUI_SKIN_TARGET_TEXT_FIELD, &rs);
+    EXPECT(!differs(fb, before), "the TEXT_FIELD skin box differs from the field's face");
+    blank(fb);
+    rmgui_paint_box_clipped(fb, WIDGET, WIDGET, &rs);
+    EXPECT(differs(fb, before), "Lion's panel box paints the field's face");
+    rmgui_skin_builtin_destroy(lion);
+}
+
 static void check_lion_dropdown_well(rmgui_fb_t *fb, uint8_t *before)
 {
     const rmgui_style_snapshot_t *theme = rmgui_style_builtin();
@@ -1894,6 +1920,7 @@ int main(int argc, char **argv)
     check_dropdown_chevron(&fb, before);
     check_lion_dropdown_well(&fb, before);
     check_menu_item_hover(&fb, before);
+    check_lion_field_face(&fb, before);
     check_lion_dropdown_chevron_contrast(&fb, before);
     check_remix_selected_tab_seam(&fb);
     check_dropdown_label(&fb, before);

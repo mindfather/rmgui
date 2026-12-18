@@ -513,7 +513,7 @@ static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_s
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    ((void)SHOW(rmgui_paint_box_clipped), showcase_rmgui_paint_box_clipped)(target, prepare, node->rect, node->clip, &rs);
     plot_rects(node->rect, &legend, &plot);
     if (plot.h <= 0)
         return;

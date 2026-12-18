@@ -145,14 +145,15 @@ void rmgui__paint_outline_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t cl
         rmgui__paint_rule_to(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
 }
 
-void rmgui_paint_box_clipped_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+void rmgui_paint_skin_box_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                             rmgui_skin_target_t skin_target,
                              const rmgui_style_resolved_t *style)
 {
     int inset;
 
     if (fb == NULL || style == NULL)
         return;
-    if (rmgui_skin_paint_to(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+    if (rmgui_skin_paint_to(fb, style, skin_target, RMGUI_SKIN_PART_FACE,
         style->states, r, clip, style->skin_origin_x, style->skin_origin_y))
         return;
     rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, style->background);
@@ -163,6 +164,12 @@ void rmgui_paint_box_clipped_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t
                              (rmgui_rect_t){r.x + inset, r.y + inset,
                                             r.w - 2 * inset, r.h - 2 * inset},
                              clip, style->border);
+}
+
+void rmgui_paint_box_clipped_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *style)
+{
+    rmgui_paint_skin_box_to(fb, r, clip, RMGUI_SKIN_TARGET_PANEL, style);
 }
 
 static unsigned ground_coverage(const uint8_t *pixel, const uint8_t *centre)
@@ -353,6 +360,14 @@ void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_paint_box_clipped_to(&target, r, clip, style);
+}
+
+void rmgui_paint_skin_box(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                          rmgui_skin_target_t skin_target,
+                          const rmgui_style_resolved_t *style)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_paint_skin_box_to(&target, r, clip, skin_target, style);
 }
 
 void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,

@@ -49,6 +49,18 @@ clip's edge. With `clip` covering `r` the result equals
 rmgui_paint_box(fb, r, style). NULL `fb` or `style`, or an empty overlap
 of `r` and `clip`, paints nothing.
 
+## `rmgui_paint_skin_box`
+
+rmgui_paint_box_clipped with the FACE of `skin_target`, one of
+rmgui_skin_target_t, in place of PANEL's: the face an element of that
+target paints for style-&gt;states. Where no art is bound for that FACE, the
+same fill and rings as rmgui_paint_box_clipped, so with
+RMGUI_SKIN_TARGET_PANEL the two are the same painter. A host painting a
+text field's face itself passes RMGUI_SKIN_TARGET_TEXT_FIELD and the
+record resolved for RMGUI_STYLE_CLASS_TEXT_FIELD: the face
+rmgui_field_paint draws under its text. NULL `fb` or `style`, or an empty
+overlap of `r` and `clip`, paints nothing.
+
 ## `rmgui_paint_box_ground`
 
 Replaces *ground (zero-initialized, or filled by an earlier call) with the
@@ -104,6 +116,11 @@ failures latch on the stream, without allocation or implicit preparation.
 ## `rmgui_paint_box_clipped_to`
 
 Paint a box through clip, with the same target failure contract above.
+
+## `rmgui_paint_skin_box_to`
+
+Paint a box with `skin_target`'s face through clip, with the same target
+failure contract above.
 
 ## `rmgui_paint_text_to`
 

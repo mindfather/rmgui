@@ -1418,22 +1418,6 @@ static void paint_outline(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
     }
 }
 
-static void paint_face(rmgui_target_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t r,
-                       rmgui_rect_t clip)
-{
-    int inset;
-
-    if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE,
-        rs->states, r, clip, rs->skin_origin_x, rs->skin_origin_y))
-        return;
-
-    rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, rs->background);
-    for (inset = 0; inset < rs->border_width && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
-        rmgui_rect_t ring = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
-        paint_outline(fb, ring, clip, rs->border);
-    }
-}
-
 /* Invert RGB of every pixel in `box`; `box` lies inside the framebuffer. */
 static void invert(rmgui_target_t *target, rmgui_rect_t box)
 {
@@ -1698,7 +1682,7 @@ static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_styl
     surface.h = fb->height;
     visible = rmgui_rect_intersect(rmgui_rect_intersect(rect, clip), surface);
     if (visible.w <= 0 || visible.h <= 0) return;
-    paint_face(fb, rs, rect, visible);
+    rmgui_paint_skin_box_to(fb, rect, visible, RMGUI_SKIN_TARGET_TEXT_FIELD, rs);
     if (self == NULL || layout == NULL || self->text == NULL || !layout_current(layout, self) ||
         font != layout->metrics.font)
         return;

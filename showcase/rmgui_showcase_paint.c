@@ -124,7 +124,8 @@ static void paint_kernel_specimen(rmgui_target_t *target, int prepare, int slot,
     }
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0)
         return;
-    ((void)SHOW(rmgui_paint_box_clipped), showcase_rmgui_paint_box_clipped)(target, prepare, spec->rect, node->clip, &box);
+    ((void)SHOW(rmgui_paint_skin_box), showcase_rmgui_paint_skin_box)(target, prepare, spec->rect, node->clip,
+                                                                     RMGUI_SKIN_TARGET_TEXT_FIELD, &box);
     switch (demo->id) {
     case DEMO_PARAGRAPH:
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
