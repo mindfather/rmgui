@@ -298,11 +298,11 @@
 #endif
 
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 19
-#define RMGUI_VERSION_PATCH 3
-#define RMGUI_VERSION_STRING "0.19.3"
+#define RMGUI_VERSION_MINOR 20
+#define RMGUI_VERSION_PATCH 0
+#define RMGUI_VERSION_STRING "0.20.0"
 
-#define RMGUI_ABI_VERSION 19
+#define RMGUI_ABI_VERSION 20
 
 const char *rmgui_version(void);
 
