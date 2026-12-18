@@ -491,13 +491,16 @@ static inline rmgui_color_t sk_grey(int value, int alpha)
     return (rmgui_color_t){v, v, v, sk_u8(alpha)};
 }
 
-/* A hard stair mask for retro, a subpixel circular mask for sk_art_rounded styles. */
+/* A hard stair mask for retro, a subpixel circular mask for sk_art_rounded
+ * styles. Points outside the w x h rect are uncovered. */
 static inline int sk_global_cover(int skin, int x, int y, int w, int h, int radius,
                            int top_only)
 {
     int ex = x < w - 1 - x ? x : w - 1 - x;
     int ey = top_only ? y : y < h - 1 - y ? y : h - 1 - y;
     int dx, dy, distance;
+    if (x < 0 || y < 0 || x >= w || y >= h)
+        return 0;
     if (radius <= 0 || ex >= radius || ey >= radius)
         return 255;
     if (skin == SK_RETRO)
@@ -515,13 +518,9 @@ static inline void sk_global_caption_ring(rmgui_fb_t *fb, rmgui_rect_t r, int ti
         for (x = bw; x < r.w - bw; ++x) {
             int outer = sk_global_cover(SK_EXPERIENCE, x - bw, y - bw,
                 r.w - 2 * bw, r.h - 2 * bw, sk_px(2, tier), 0);
-            int inner = 0;
-            int alpha;
-            if (x >= 2 * bw && y >= 2 * bw &&
-                x < r.w - 2 * bw && y < r.h - 2 * bw)
-                inner = sk_global_cover(SK_EXPERIENCE, x - 2 * bw, y - 2 * bw,
-                    r.w - 4 * bw, r.h - 4 * bw, bw, 0);
-            alpha = outer * (255 - inner) / 255;
+            int inner = sk_global_cover(SK_EXPERIENCE, x - 2 * bw, y - 2 * bw,
+                r.w - 4 * bw, r.h - 4 * bw, bw, 0);
+            int alpha = outer * (255 - inner) / 255;
             if (alpha != 0)
                 sk_put(fb, r.x + x, r.y + y, sk_grey(255, alpha));
         }

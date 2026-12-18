@@ -920,6 +920,54 @@ static void lion_inactive_captions(void)
 }
 
 /*
+ * Focus recolours Lion's art and never reshapes it: each FOCUSED face, track,
+ * fill, thumb and indicator keeps its unfocused silhouette, alpha for alpha,
+ * under every scheme and tier. Catches focus art that cuts the outline, such
+ * as a halo drawn only where its rings meet the corners.
+ */
+static void lion_focus_keeps_silhouette(void)
+{
+    static const struct { rmgui_skin_target_t target; rmgui_skin_part_t part; } parts[] = {
+        {RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_TRACK},
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_FILL},
+        {RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_PART_THUMB},
+        {RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_INDICATOR},
+        {RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_RADIO_INDICATOR}
+    };
+    static const int tiers[] = {100, 150, 200};
+    static unsigned char pixels[2][80 * 44 * 4];
+    for (size_t scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme)
+        for (size_t tier = 0; tier < sizeof tiers / sizeof tiers[0]; ++tier) {
+            rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+            rmgui_skin_builtin_t *owner;
+            rmgui_style_resolved_t resolved;
+            rmgui_rect_t face = {0, 0, 40 * tiers[tier] / 100, 22 * tiers[tier] / 100};
+            size_t count = (size_t)face.w * (size_t)face.h;
+            CHECK(rmgui_style_scheme_apply(&snapshot, schemes[scheme]) == 0);
+            owner = rmgui_skin_builtin_create_scaled("lion", &snapshot, tiers[tier], NULL, 0);
+            CHECK(owner != NULL);
+            CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+                RMGUI_STYLE_CLASS_WINDOW, 0, 12, tiers[tier], &resolved) == 0);
+            for (size_t part = 0; part < sizeof parts / sizeof parts[0]; ++part) {
+                for (int focused = 0; focused < 2; ++focused) {
+                    rmgui_fb_t fb = {face.w, face.h, pixels[focused]};
+                    memset(pixels[focused], 0, count * 4);
+                    CHECK(rmgui_skin_paint(&fb, &resolved, parts[part].target, parts[part].part,
+                        focused ? RMGUI_STYLE_STATE_FOCUSED : 0, face, face, 0, 0) == 1);
+                }
+                CHECK(memcmp(pixels[0], pixels[1], count * 4) != 0);
+                for (size_t i = 0; i < count; ++i)
+                    CHECK(pixels[0][i * 4 + 3] == pixels[1][i * 4 + 3]);
+            }
+            rmgui_skin_builtin_destroy(owner);
+        }
+}
+
+/*
  * Every nine-patch declaration of every built-in skin has a centre to
  * stretch at every scale: where rounding left none, a destination wider than
  * the source had a column or row nothing painted. Lion's scrollbar thumb is
@@ -1179,6 +1227,7 @@ int main(void)
     native_frame_rings();
     steady_frames_and_retirement();
     lion_inactive_captions();
+    lion_focus_keeps_silhouette();
     scroll_thumb_art();
     selected_choice_marks();
     directional_steppers();

@@ -128,8 +128,6 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
 
 static int coverage(int x, int y, int w, int h, int radius)
 {
-    if (x < 0 || y < 0 || x >= w || y >= h)
-        return 0;
     if (radius > w / 2) radius = w / 2;
     if (radius > h / 2) radius = h / 2;
     return sk_global_cover(SK_FLAT, x, y, w, h, radius, 0);

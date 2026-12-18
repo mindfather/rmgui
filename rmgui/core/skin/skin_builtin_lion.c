@@ -157,32 +157,6 @@ static int radius(const rmgui_skin_t *e)
     return sk_px(r, e->tier_percent);
 }
 
-static void focus(rmgui_fb_t *fb, const rmgui_skin_t *e, const sk_material_palette_t *p)
-{
-    rmgui_rect_t r = e->source;
-    int x, y, unit = sk_px(1, e->tier_percent), rad = radius(e);
-    if (!(e->states & GF) || (e->states & GD) || e->target == RMGUI_SKIN_TARGET_TAB ||
-        e->target == RMGUI_SKIN_TARGET_WINDOW || e->part == RMGUI_SKIN_PART_MENU_ITEM ||
-        sk_global_caption(e->part)) return;
-    for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
-        int outer = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
-        int ring = sk_global_cover(SK_LION, x - 2 * unit, y - 2 * unit,
-            r.w - 4 * unit, r.h - 4 * unit, rad > 2 * unit ? rad - 2 * unit : 0, 0);
-        int face = sk_global_cover(SK_LION, x - 3 * unit, y - 3 * unit,
-            r.w - 6 * unit, r.h - 6 * unit, rad > 3 * unit ? rad - 3 * unit : 0, 0);
-        if (ring < outer) {
-            rmgui_color_t c = content(e) ? sk_grey(0, (outer - ring) / 2) :
-                blend(p->focus, p->background, 128);
-            if (!content(e)) c.a = (uint8_t)(c.a * (outer - ring) / 510);
-            sk_put(fb, r.x + x, r.y + y, c);
-        } else if (face < ring) {
-            uint8_t *pixel = fb->pixels + ((size_t)(r.y + y) * (size_t)fb->width +
-                (size_t)(r.x + x)) * 4;
-            pixel[3] = (uint8_t)(pixel[3] * face / 255);
-        }
-    }
-}
-
 static int content_paint(const rmgui__skin_build_t *context, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
@@ -201,9 +175,8 @@ static int content_paint(const rmgui__skin_build_t *context, rmgui_fb_t *fb, con
     }
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int a = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
-        int inner = x >= bw && y >= bw && x < r.w - bw && y < r.h - bw ?
-            sk_global_cover(SK_LION, x - bw, y - bw, r.w - 2 * bw,
-                r.h - 2 * bw, rad > bw ? rad - bw : 0, 0) : 0;
+        int inner = sk_global_cover(SK_LION, x - bw, y - bw, r.w - 2 * bw,
+            r.h - 2 * bw, rad > bw ? rad - bw : 0, 0);
         int value = plain || inner >= 128 ? 255 : 0;
         if (e->part == RMGUI_SKIN_PART_BODY && inner >= 128)
             value = (y / sk_px(1, e->tier_percent)) % 4 == 0 ? 226 : 244;
@@ -285,10 +258,8 @@ static void stripes(rmgui_fb_t *fb, const rmgui_skin_t *e,
  * and rounds only its top. */
 static int metal_inner(int x, int y, int w, int h, int bw, int rad, int title)
 {
-    if (x < bw || y < bw || x >= w - bw || (!title && y >= h - bw))
-        return 0;
-    return sk_global_cover(SK_LION, x - bw, y - bw, w - 2 * bw, h - 2 * bw,
-                           rad > bw ? rad - bw : 0, title);
+    return sk_global_cover(SK_LION, x - bw, y - bw, w - 2 * bw,
+                           title ? h - bw : h - 2 * bw, rad > bw ? rad - bw : 0, title);
 }
 
 static int metal(rmgui_fb_t *fb, const rmgui_skin_t *e,
@@ -411,11 +382,8 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     int scrollbar_track = e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
         (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL);
     (void)skin;
-    if (content(e)) {
-        if (content_paint(context, fb, e) != 0) return -1;
-        focus(fb, e, &context->palette);
-        return 0;
-    }
+    if (content(e))
+        return content_paint(context, fb, e);
     if (sk_global_glyph(e->part)) { glyph(fb, e); return 0; }
     if (sk_global_arrow(e->part)) { sk_global_draw_arrow(SK_LION, fb, e); return 0; }
     if (e->part == RMGUI_SKIN_PART_SHADOW) {
@@ -484,7 +452,6 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
     s.smooth_gloss = scrollbar_thumb;
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         selection(fb, e, &p);
-        focus(fb, e, &p);
         return 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB || e->target == RMGUI_SKIN_TARGET_BUTTON) {
         result = toolbar_glass(fb, e, &p, &s);
@@ -513,6 +480,5 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
                 pixel[2] = (uint8_t)((4 * pixel[2] + p.background.b) / 5);
             }
     }
-    focus(fb, e, &p);
     return 0;
 }
