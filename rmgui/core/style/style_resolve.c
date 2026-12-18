@@ -233,6 +233,7 @@ static int resolve_window_parts(const rmgui_style_snapshot_t *style, int percent
     out->shadow_inset = scale_signed(I(WINDOW, shadow_inset), percent);
     out->shadow_radius = scale(I(WINDOW, shadow_radius), percent);
     out->opening_radius = scale(I(WINDOW, opening_radius), percent);
+    out->title_button_alignment = I(WINDOW, title_button_alignment);
     out->shadow = C(WINDOW, shadow);
     out->title_button_hover = C(WINDOW, title_button_hover);
     out->title_button_pressed = C(WINDOW, title_button_pressed);

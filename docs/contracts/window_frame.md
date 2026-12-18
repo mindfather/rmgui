@@ -405,7 +405,10 @@ self, window or in NULL returns NONE.
 Fills `out` from a WINDOW and a DESKTOP resolved record, plus the host's
 taskbar height, measured clock label width and cursor size; tray_count is
 0. NULL window, desktop or out writes nothing. The host sizes are pixel
-dimensions and must not be scaled again.
+dimensions and must not be scaled again. title_button_top equals
+title_label_top unless the record's title_button_alignment is 1: then it
+centres the band of the tallest control in the title bar, and the same inset
+is added to title_button_margin_right.
 
 ## `rmgui_window_frame_part_at`
 

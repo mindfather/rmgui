@@ -56,6 +56,10 @@ Every class carries the same flat eleven motion fields; zero amplitudes disable 
 Window chrome metrics: title_height=0 inherits line height plus extra height;
 control size=0 and gap=-1 inherit title-button size/gap. A zero frame stroke
 means one device pixel at every DPI. Transparent shadow disables its paint.
+title_button_alignment 0 tops the caption controls level with the title
+text's line; 1 centres the band of the tallest control in the title bar and
+insets the controls from the bar's control-side edge by the same distance
+plus title_button_margin_right. A band taller than the bar sits at its top.
 
 ## `rmgui_chart_style_t`
 
@@ -142,7 +146,7 @@ without changing out.
 
 ## `rmgui_style_validate`
 
-Validates all 379 fields, references, metadata, and cross-field invariants;
+Validates all 381 fields, references, metadata, and cross-field invariants;
 null/invalid returns -1 with bounded error; success writes empty error.
 
 ## `rmgui_style_resolve`

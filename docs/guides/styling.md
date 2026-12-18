@@ -189,3 +189,13 @@ Round the content itself in one of two ways:
 For corners concentric with the art, choose the face's corner radius minus
 the border width. Effects drawn behind a window, such as blur or glass, round
 their inner edge at `opening_radius` too.
+
+### Caption control alignment
+
+A window style's `title-button-alignment` places the caption controls. At 0,
+the default, the controls' top is level with the title text's line. At 1, the
+band of the style's tallest control is centred in the title bar, and the
+controls sit as far in from the bar's control-side edge as from its top, plus
+`title-button-margin-right`. Set that margin to 0 for equal gaps. Every window
+of the style shares the band, whichever controls it shows, and the title stops
+short of the moved controls. A band taller than the bar sits at its top edge.

@@ -258,6 +258,7 @@
     INT(S, shadow_radius, "shadow-radius", window.shadow_radius, 0, 64, 0u) \
     INT(S, frame_stroke_width, "frame-stroke-width", window.frame_stroke_width, 0, 8, 0u) \
     INT(S, opening_radius, "opening-radius", window.opening_radius, 0, 64, 0u) \
+    INT(S, title_button_alignment, "title-button-alignment", window.title_button_alignment, 0, 1, RMGUI_STYLE_FIELD_LITERAL) \
     COLOR(S, shadow, "shadow", window.shadow, 0u) \
     COLOR(S, title_button_hover, "title-button-hover", window.title_button_hover, 0u) \
     COLOR(S, title_button_pressed, "title-button-pressed", window.title_button_pressed, 0u) \
@@ -442,7 +443,7 @@
 #define STYLE_ROW_INDEX_SPRING(S, name, spelling, member, lo, hi, flags) STYLE_ROW_##S##_##name,
 #define STYLE_ROW_INDEX(S) STYLE_ROWS_##S(S, STYLE_ROW_INDEX_INT, STYLE_ROW_INDEX_COLOR, STYLE_ROW_INDEX_TEXT, STYLE_ROW_INDEX_SPRING)
 enum { STYLE_SECTIONS(STYLE_ROW_INDEX) STYLE_ROW_COUNT };
-_Static_assert(STYLE_ROW_COUNT == 380, "schema-3 has exactly 380 rows");
+_Static_assert(STYLE_ROW_COUNT == 381, "schema-3 has exactly 381 rows");
 _Static_assert(STYLE_ROW_COUNT <= 384, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u

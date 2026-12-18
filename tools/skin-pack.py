@@ -59,7 +59,7 @@ METRICS = {
         style-metric "window.close-size" "window.minimize-size" "window.maximize-size" min=0 max=48
         style-metric "window.title-button-gap" "window.title-button-margin-right" "window.title-button-bevel-width" min=0 max=16
         style-metric "window.close-gap" "window.minimize-gap" "window.maximize-gap" min=-1 max=16
-        style-metric "window.controls-side" "window.title-alignment" min=0 max=1
+        style-metric "window.controls-side" "window.title-alignment" "window.title-button-alignment" min=0 max=1
         style-metric "window.controls-order" min=0 max=5
         note "A per-control size of 0 or gap of -1 uses the shared style setting. Explicit sizes must fit twice the bevel width."
     }

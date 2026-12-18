@@ -145,7 +145,7 @@ static void check_schema_versions(void)
         "schema 3\n",
         "schema 3\nprogress {\n min-length 30\n fill-mode 2\n}\n",
         "schema 3\nscrollbar {\n arrow-layout 1\n track-action 1\n}\n",
-        "schema 3\nwindow {\n title-height 32\n controls-side 1\n controls-order 5\n shadow 0 0 0 96\n}\n",
+        "schema 3\nwindow {\n title-height 32\n controls-side 1\n controls-order 5\n title-button-alignment 1\n shadow 0 0 0 96\n}\n",
     };
     static char encoded[RMGUI_STYLE_DEFAULT_MAX_BYTES];
     char error[RMGUI_STYLE_ERROR_CAP];
@@ -182,11 +182,11 @@ static void check_schema_versions(void)
 static void check_schema(void)
 {
     static const size_t spans[RMGUI_STYLE_SECTION_COUNT] =
-        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 59, 29, 27, 31, 35, 30};
+        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 60, 29, 27, 31, 35, 30};
     static const size_t added[RMGUI_STYLE_SECTION_COUNT] =
-        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 31, 35, 0};
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 31, 35, 0};
     size_t i, j, sum = 0, added_sum = 0;
-    expect(rmgui_style_schema_field_count() == 380, "380 schema rows");
+    expect(rmgui_style_schema_field_count() == 381, "381 schema rows");
     expect(sizeof ((rmgui_style_snapshot_t *)0)->token_ref == 384,
            "384 token reference slots");
     expect(RMGUI_STYLE_CLASS_COUNT == 12 && RMGUI_STYLE_SECTION_COUNT == 16,
@@ -212,9 +212,9 @@ static void check_schema(void)
                    rows + j == rmgui_style_schema_field(sum - n + j),
                    "section rows are contiguous across row 255");
     }
-    expect(sum == 380, "section spans cover entire table");
-    expect(added_sum == 89 && 291 + added_sum == sum,
-           "WINDOW 23, PROGRESS 31 and SCROLLBAR 35 rows were added to the 291");
+    expect(sum == 381, "section spans cover entire table");
+    expect(added_sum == 90 && 291 + added_sum == sum,
+           "WINDOW 24, PROGRESS 31 and SCROLLBAR 35 rows were added to the 291");
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
         expect(rmgui_style_schema_class_section((rmgui_style_class_t)i) ==
                (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + i),
@@ -230,6 +230,7 @@ static void check_schema(void)
            "removed aliases have no schema row");
     expect(field(RMGUI_STYLE_SECTION_WINDOW, "title-height") != NULL &&
            field(RMGUI_STYLE_SECTION_WINDOW, "title-button-inactive") != NULL &&
+           field(RMGUI_STYLE_SECTION_WINDOW, "title-button-alignment") != NULL &&
            field(RMGUI_STYLE_SECTION_PROGRESS, "fill-mode") != NULL &&
            field(RMGUI_STYLE_SECTION_SCROLLBAR, "track-action") != NULL,
            "the added rows are addressable by section and name");

@@ -127,15 +127,15 @@ fi
 printf 'settings: offered renderer popup busiest %s of RMGUI_SHOWCASE_NODE_CAPACITY=%s nodes\n' \
     "$renderer_busiest" "$NODE_CAP"
 
-# - Schema 3 rows: the inspector enumerates the whole schema, 380 rows, and
+# - Schema 3 rows: the inspector enumerates the whole schema, 381 rows, and
 #   the census of the page that owns each new class lists every added WINDOW,
 #   PROGRESS and SCROLLBAR row in its own section with its declared range and
 #   default. Catches a row dropped from enumeration, a range or default that
 #   drifted from the declaration, a row filed under another section, and a
 #   new class whose group the Settings window omits.
 schema_fields=$(field_of "$out/settings-open-0.txt" PLAY 1 schema-fields)
-[ "$schema_fields" = 380 ] ||
-    fail "settings: the schema enumerates ${schema_fields:-no} rows, not 380"
+[ "$schema_fields" = 381 ] ||
+    fail "settings: the schema enumerates ${schema_fields:-no} rows, not 381"
 # settings_int <census> <section> <name> <min> <max> <default>: the census
 # lists the integer row <section>.<name> with that range and value
 settings_int() {
@@ -179,6 +179,7 @@ settings_int "$census" window shadow-inset -32 32 0
 settings_int "$census" window shadow-radius 0 64 0
 settings_int "$census" window frame-stroke-width 0 8 0
 settings_int "$census" window opening-radius 0 64 0
+settings_int "$census" window title-button-alignment 0 1 0
 for row in shadow title-button-hover title-button-pressed title-button-disabled \
     title-button-inactive; do
     settings_kind "$census" window "$row" color

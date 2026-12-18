@@ -120,7 +120,7 @@ typedef struct {
     int16_t close_gap, minimize_gap, maximize_gap;
     int16_t title_alignment, glyph_hover_only;
     int16_t shadow_offset_x, shadow_offset_y, shadow_blur, shadow_inset,
-            shadow_radius, frame_stroke_width, opening_radius;
+            shadow_radius, frame_stroke_width, opening_radius, title_button_alignment;
     rmgui_color_t title_highlight_focused, title_top_focused,
                   title_bottom_focused, title_highlight, title_top, title_bottom,
                   inner_border, border, bevel_light, bevel_dark, title_button,
@@ -234,6 +234,7 @@ typedef struct {
     int close_size, minimize_size, maximize_size;
     int close_gap, minimize_gap, maximize_gap;
     int title_alignment, glyph_hover_only, frame_stroke_width, opening_radius;
+    int title_button_alignment;
     int shadow_offset_x, shadow_offset_y, shadow_blur, shadow_inset, shadow_radius;
     rmgui_color_t shadow;
     rmgui_color_t title_button_hover, title_button_pressed;

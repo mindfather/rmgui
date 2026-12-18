@@ -646,6 +646,19 @@ int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *d,
 
 /* ------------------------------------------------------------ element */
 
+/* Height of the style's tallest control; a size of 0 inherits the button size. */
+static int control_band(const rmgui_style_resolved_t *rs)
+{
+    int sizes[3] = {rs->close_size, rs->minimize_size, rs->maximize_size};
+    int band = 0, i;
+    for (i = 0; i < 3; ++i) {
+        int size = sizes[i] ? sizes[i] : rs->title_button_size;
+        if (size > band)
+            band = size;
+    }
+    return band;
+}
+
 /* Window-only metrics shared by standalone and catalog arrangement. */
 static void style_metrics(const rmgui_style_resolved_t *rs,
                           rmgui_window_frame_metrics_t *m)
@@ -668,6 +681,13 @@ static void style_metrics(const rmgui_style_resolved_t *rs,
     m->title_label_top =
         rs->border_width + (rs->min_height - rs->line_height) / 2;
     m->title_button_top = m->title_label_top;
+    if (rs->title_button_alignment) {
+        int inset = (rs->min_height - control_band(rs)) / 2;
+        if (inset < 0)
+            inset = 0;
+        m->title_button_top = rs->border_width + inset;
+        m->title_button_margin_right += inset;
+    }
     m->controls_side = rs->controls_side;
     m->controls_order = rs->controls_order;
     m->close_size = rs->close_size;

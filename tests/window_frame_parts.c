@@ -206,6 +206,48 @@ static void layouts(int scale)
         assert(rmgui_window_frame_part_at(&max,60,60) == RMGUI_WINDOW_FRAME_PART_NONE);
     }
 }
+/* title-button-alignment 1 centres the band of the style's tallest control in
+ * the title bar, insets the group from the control-side edge by the same
+ * distance plus the margin, and ends the title's free interval at the group.
+ * sized 1 omits the tallest control, which still sets the band; sized 2 is
+ * taller than the bar and sits at its top. */
+static void centred(int scale)
+{
+    rmgui_style_resolved_t rs = resolve(scale, 0);
+    int side, sized;
+    rs.title_button_alignment = 1;
+    for (sized = 0; sized < 3; ++sized) for (side = 0; side < 2; ++side) {
+        rmgui_window_frame_window_t w, long_title, min;
+        rmgui_size_t size;
+        rmgui_rect_t g;
+        int band = rs.title_button_size, inset;
+        rs.controls_side = side;
+        if (sized == 1) {
+            rs.close_size = 12 * scale / 100;
+            rs.minimize_size = 16 * scale / 100;
+            rs.maximize_size = band = 20 * scale / 100;
+        } else if (sized == 2) {
+            rs.close_size = rs.minimize_size = rs.maximize_size = band = rs.min_height + 4;
+        }
+        inset = band > rs.min_height ? 0 : (rs.min_height - band) / 2;
+        w = arrange(&rs, LEGACY, 0);
+        g = w.control_group;
+        assert(g.y == w.title.y + inset && w.close_button.y == g.y);
+        if (side)
+            assert(g.x == w.title.x + inset + rs.title_button_margin_right);
+        else
+            assert(g.x + g.w == w.title.x + w.title.w - inset - rs.title_button_margin_right);
+        assert(rmgui_window_frame_arrange(&rs, w.frame, 5000, LEGACY, 0, &long_title) == 0);
+        if (side)
+            assert(long_title.title_label.x == g.x + g.w);
+        else
+            assert(long_title.title_label.x + long_title.title_label.w == g.x);
+        size = rmgui_window_frame_measure(&rs, 100, (rmgui_size_t){80, 60}, LEGACY);
+        assert(rmgui_window_frame_arrange(&rs, (rmgui_rect_t){0, 0, size.w, size.h},
+                                         100, LEGACY, 0, &min) == 0);
+        assert(min.content.w >= 80 && min.content.h >= 60 && min.title_label.w == 100);
+    }
+}
 static void activation(void)
 {
     rmgui_style_resolved_t rs = resolve(100,0);
@@ -394,6 +436,7 @@ int main(int argc, char **argv)
     style = *rmgui_style_builtin();
     legacy(100); legacy(200);
     layouts(100); layouts(200);
+    centred(100); centred(200);
     activation(); painting(); skins();
     rmgui_fb_free(&actual); rmgui_fb_free(&expected); rmgui_font_fini(&font);
     free(bytes);

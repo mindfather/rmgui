@@ -24,7 +24,7 @@ Read-only row; offset addresses a declared snapshot member.
 
 ## `rmgui_style_schema_field_count`
 
-Number of schema rows (379), including eleven motion rows per class.
+Number of schema rows (381), including eleven motion rows per class.
 
 ## `rmgui_style_schema_field`
 

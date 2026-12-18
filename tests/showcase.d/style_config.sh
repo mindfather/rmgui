@@ -8,8 +8,8 @@ show x-style-config --size 1180x1200 --page "$style_page" \
     --pointer style-badge --press --receipt --release \
     --click style-badge-overlay --click style-user-scheme --receipt ||
     fail "style config editor, runtime class or user scheme refused"
-receipt_has "$f" 1 'EMIT .*event=style-config value=KDL applied: same snapshot, 380 schema rows, badge class 12$' &&
-receipt_has "$f" 2 'EMIT .*event=style-config value=JSON applied: same snapshot, 380 schema rows, badge class 12$' &&
+receipt_has "$f" 1 'EMIT .*event=style-config value=KDL applied: same snapshot, 381 schema rows, badge class 12$' &&
+receipt_has "$f" 2 'EMIT .*event=style-config value=JSON applied: same snapshot, 381 schema rows, badge class 12$' &&
 receipt_has "$f" 3 'EMIT .*event=style-badge value=hover=1 pressed=1$' &&
 receipt_has "$f" 4 'EMIT .*event=style-config value=User scheme: eleven role colours and syntax, authored at runtime through JSON$' ||
     fail "style config did not commit both encodings or drive badge state overlays"
