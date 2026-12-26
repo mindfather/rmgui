@@ -446,7 +446,9 @@ enum { STYLE_SECTIONS(STYLE_ROW_INDEX) STYLE_ROW_COUNT };
 _Static_assert(STYLE_ROW_COUNT == 381, "schema-3 has exactly 381 rows");
 _Static_assert(STYLE_ROW_COUNT <= 384, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
-#define STYLE_MAX_DEPTH 4u
+#define STYLE_MAX_DEPTH 5u
+/* Documents without skin declarations keep the schema older readers accept. */
+#define STYLE_PLAIN_SCHEMA 3u
 #define STYLE_MAX_ARGUMENTS 24u
 extern const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8];
 extern const char rmgui__style_spring_names[RMGUI_STYLE_SPRING_COUNT][9];
@@ -515,6 +517,8 @@ extern const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT];
 int rmgui__skin_valid(const rmgui_skin_t *skin);
 int rmgui__skin_compare(const void *a, const void *b);
 int rmgui__skin_set_valid(const rmgui_skin_set_t *set);
+/* A schema-4 length given at the base tier, at tier, rounding halves up. */
+int rmgui__skin_scaled(int value, unsigned tier, unsigned base);
 /* Nonzero for a valid sheet row, or rows with unique names and at most
  * RMGUI_SKIN_MAX_SHEETS of them. */
 int rmgui__skin_sheet_valid(const rmgui_skin_sheet_t *sheet);

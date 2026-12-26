@@ -15,6 +15,22 @@ typedef struct {
     const rmgui_style_ext_property_t *extension_property;
     int extension_enum;
 } frame_t;
+/* A schema-4 sheets row: its name, copied to name storage, and tier. */
+typedef struct {
+    const char *name;
+    uint16_t tier;
+} skin_sheet_t;
+/* The schema-4 part being read. Each state row appends one declaration per
+ * column from first on; the part's end applies its draw, size, insets and
+ * tints. columns is zero unless a sheets line chose them. */
+typedef struct {
+    rmgui_skin_t look, tints[14];
+    size_t first;
+    unsigned seen, columns, size_count, insets_count;
+    int size[STYLE_MAX_ARGUMENTS], insets[STYLE_MAX_ARGUMENTS];
+    uint8_t column[STYLE_MAX_ARGUMENTS];
+    uint16_t rows, tinted;
+} skin_part_t;
 typedef struct {
     style_decode_t *decode;
     kdl_input_t input;
@@ -36,8 +52,33 @@ typedef struct {
     rmgui_skin_sheet_t row, *rows;
     size_t rows_capacity, rows_count, row_name_length;
     kdl_text_t row_name;
+    skin_sheet_t sheet_table[RMGUI_SKIN_MAX_SHEETS];
+    size_t sheet_count;
+    int sheet_tier;
+    skin_part_t part;
 } reader_t;
+static const char *const skin_part_lines[] = {"draw", "size", "insets", "tint", "tints", "sheets"};
+enum { PART_DRAW = 1u, PART_SIZE = 2u, PART_INSETS = 4u };
 static int same(const char *a, const char *b) { return strcmp(a,b) == 0; }
+/* Sheet names are [a-z][a-z0-9-]* of any length: the length, or 0. */
+static size_t sheet_identifier(const kdl_text_t *text)
+{
+    kdl_text_iter_t it = rmgui__kdl_text_iter(text);
+    int32_t c;
+    size_t n = 0;
+    while ((c = rmgui__kdl_text_next(&it)) >= 0) {
+        if (!((c >= 'a' && c <= 'z') || (n && ((c >= '0' && c <= '9') || c == '-'))))
+            return 0;
+        ++n;
+    }
+    return c == KDL_END ? n : 0;
+}
+/* Inside a style document's skins root. */
+static int in_skins(const reader_t *r)
+{
+    return !r->palette_document && !r->sheets_document && r->depth &&
+           same(r->frames[0].name, "skins");
+}
 static int named(const char *name, const char *const *names, size_t count)
 {
     size_t i;
@@ -164,13 +205,54 @@ static int state_selector(const char *text, uint8_t *out)
     if(index<0 || (plus && (!same(plus+1,"inactive") || index==7))) return -1;
     *out=bits[index] | (plus?RMGUI_STYLE_STATE_INACTIVE:0); return 0;
 }
+/* One of the fourteen valid state sets: interaction 0..6, +7 if inactive. */
+static unsigned state_slot(uint8_t states)
+{
+    unsigned slot = (states & RMGUI_STYLE_STATE_INACTIVE) ? 7u : 0u;
+    unsigned bits = states & ~RMGUI_STYLE_STATE_INACTIVE & 0xffu;
+    for (; bits; bits >>= 1) ++slot;
+    return slot;
+}
+/* tint none | ROLE | ramp LOW HIGH | bevel EDGE FACE EDGE | R G B A */
+static int skin_tint(reader_t *r, frame_t *f, rmgui_skin_t *out)
+{
+    style_value_t v;
+    if(f->argc==3 && f->args[0].kind==STYLE_VALUE_NAME &&
+       same(f->args[0].name,"ramp") && f->args[1].kind==STYLE_VALUE_NAME &&
+       f->args[2].kind==STYLE_VALUE_NAME) {
+        int low=named(f->args[1].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        int high=named(f->args[2].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        if(low<0 || high<0) return rmgui__style_fail(r->decode,"unknown tint ramp role");
+        out->tint_kind=RMGUI_SKIN_TINT_ROLE_RAMP;
+        out->tint_role=(uint8_t)high;
+        out->tint=(rmgui_color_t){(uint8_t)low,0,0,255};
+    } else if(f->argc==4 && f->args[0].kind==STYLE_VALUE_NAME &&
+              same(f->args[0].name,"bevel") && f->args[1].kind==STYLE_VALUE_NAME &&
+              f->args[2].kind==STYLE_VALUE_NAME && f->args[3].kind==STYLE_VALUE_NAME) {
+        int a=named(f->args[1].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        int face=named(f->args[2].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        int b=named(f->args[3].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        if(a<0 || face<0 || b<0) return rmgui__style_fail(r->decode,"unknown tint bevel role");
+        out->tint_kind=RMGUI_SKIN_TINT_ROLE_BEVEL;
+        out->tint_role=(uint8_t)face;
+        out->tint=(rmgui_color_t){(uint8_t)a,(uint8_t)b,0,255};
+    } else if(f->argc==1 && f->args[0].kind==STYLE_VALUE_NAME) {
+        int role=named(f->args[0].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        if(same(f->args[0].name,"none")) out->tint_kind=RMGUI_SKIN_TINT_NONE;
+        else if(role>=0) { out->tint_kind=RMGUI_SKIN_TINT_ROLE; out->tint_role=(uint8_t)role; }
+        else return rmgui__style_fail(r->decode,"unknown tint role");
+    } else {
+        if(color(r,f,&v,0)!=0 || v.kind!=STYLE_VALUE_COLOR) return -1;
+        out->tint_kind=RMGUI_SKIN_TINT_LITERAL; out->tint=v.color;
+    }
+    return 0;
+}
 static int skin_child(reader_t *r, frame_t *f)
 {
     static const char *const names[]={"source","insets","mode","tile-edges","tile-center","skip-center","tint"};
     frame_t *parent=&r->frames[1];
     int index=named(f->name,names,7);
     unsigned i;
-    style_value_t v;
     if(r->depth!=3 || f->children || f->props || index<0 || once(r,&parent->seen,1u<<index)!=0) return rmgui__style_fail(r->decode,"invalid skin child %s",f->name);
     if(index<=1) {
         if(f->argc!=4) return rmgui__style_fail(r->decode,"%s requires four integers",f->name);
@@ -191,41 +273,201 @@ static int skin_child(reader_t *r, frame_t *f)
         if(index==3) r->skin.tile_edges=flag;
         if(index==4) r->skin.tile_center=flag;
         if(index==5) r->skin.skip_center=flag;
-    } else if(f->argc==3 && f->args[0].kind==STYLE_VALUE_NAME &&
-              same(f->args[0].name,"ramp") && f->args[1].kind==STYLE_VALUE_NAME &&
-              f->args[2].kind==STYLE_VALUE_NAME) {
-        int low=named(f->args[1].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        int high=named(f->args[2].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        if(low<0 || high<0) return rmgui__style_fail(r->decode,"unknown tint ramp role");
-        r->skin.tint_kind=RMGUI_SKIN_TINT_ROLE_RAMP;
-        r->skin.tint_role=(uint8_t)high;
-        r->skin.tint=(rmgui_color_t){(uint8_t)low,0,0,255};
-    } else if(f->argc==4 && f->args[0].kind==STYLE_VALUE_NAME &&
-              same(f->args[0].name,"bevel") && f->args[1].kind==STYLE_VALUE_NAME &&
-              f->args[2].kind==STYLE_VALUE_NAME && f->args[3].kind==STYLE_VALUE_NAME) {
-        int a=named(f->args[1].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        int face=named(f->args[2].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        int b=named(f->args[3].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        if(a<0 || face<0 || b<0) return rmgui__style_fail(r->decode,"unknown tint bevel role");
-        r->skin.tint_kind=RMGUI_SKIN_TINT_ROLE_BEVEL;
-        r->skin.tint_role=(uint8_t)face;
-        r->skin.tint=(rmgui_color_t){(uint8_t)a,(uint8_t)b,0,255};
-    } else if(f->argc==1 && f->args[0].kind==STYLE_VALUE_NAME) {
-        int role=named(f->args[0].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
-        if(same(f->args[0].name,"none")) r->skin.tint_kind=RMGUI_SKIN_TINT_NONE;
-        else if(role>=0) { r->skin.tint_kind=RMGUI_SKIN_TINT_ROLE; r->skin.tint_role=(uint8_t)role; }
-        else return rmgui__style_fail(r->decode,"unknown tint role");
-    } else {
-        if(color(r,f,&v,0)!=0 || v.kind!=STYLE_VALUE_COLOR) return -1;
-        r->skin.tint_kind=RMGUI_SKIN_TINT_LITERAL; r->skin.tint=v.color;
+    } else return skin_tint(r,f,&r->skin);
+    return 0;
+}
+/* sheets { NAME tier=T } rows; names go to name storage once each. */
+static int skin_sheet_end(reader_t *r, frame_t *f)
+{
+    size_t n = r->row_name_length, i;
+    char *name;
+    if (r->depth != 3 || f->argc || f->children || !f->seen)
+        return rmgui__style_fail(r->decode, "a sheet row takes only tier=");
+    if (r->sheet_tier < 50 || r->sheet_tier > 400)
+        return rmgui__style_fail(r->decode, "invalid sheet tier");
+    if (r->sheet_count == RMGUI_SKIN_MAX_SHEETS)
+        return rmgui__style_fail(r->decode, "too many sheets");
+    if (r->names == NULL || n >= r->names_capacity - r->names_count ||
+        rmgui__kdl_text_copy(&r->row_name, r->names + r->names_count, n + 1) != 0)
+        return rmgui__style_fail(r->decode, "skin name capacity exhausted");
+    name = r->names + r->names_count;
+    for (i = 0; i < r->sheet_count; ++i)
+        if (same(r->sheet_table[i].name, name))
+            return rmgui__style_fail(r->decode, "duplicate sheet %s", name);
+    r->sheet_table[r->sheet_count++] = (skin_sheet_t){name, (uint16_t)r->sheet_tier};
+    r->names_count += n + 1;
+    return 0;
+}
+/* A part's sheets line picks its columns from the sheets block by name. */
+static int part_sheet(reader_t *r, frame_t *f, const kdl_atom_t *value)
+{
+    size_t i = 0;
+    if (f->argc == STYLE_MAX_ARGUMENTS)
+        return rmgui__style_fail(r->decode, "KDL argument limit");
+    if (value->kind != KDL_STRING)
+        return rmgui__style_fail(r->decode, "sheets takes sheet names");
+    if (!r->preflight) {
+        while (i < r->sheet_count && !rmgui__kdl_text_equal(&value->text, r->sheet_table[i].name))
+            ++i;
+        if (i == r->sheet_count)
+            return rmgui__style_fail(r->decode, "sheets names an undeclared sheet");
+        r->part.column[f->argc] = (uint8_t)i;
+    }
+    ++f->argc;
+    return 0;
+}
+/* STATE x y ...: one source position per column, in column order. */
+static int skin_row(reader_t *r, frame_t *f, uint8_t states)
+{
+    skin_part_t *p = &r->part;
+    unsigned k = p->columns ? p->columns : (unsigned)r->sheet_count;
+    unsigned slot = state_slot(states), c;
+    if (f->props || f->children)
+        return rmgui__style_fail(r->decode, "state row %s takes positions only", f->name);
+    if (!k) return rmgui__style_fail(r->decode, "state rows need a sheets block first");
+    if (f->argc != 2u * k)
+        return rmgui__style_fail(r->decode, "%s needs one x y per sheet", f->name);
+    if (p->rows & (1u << slot))
+        return rmgui__style_fail(r->decode, "duplicate state row %s", f->name);
+    for (c = 0; c < f->argc; ++c)
+        if (f->args[c].kind != STYLE_VALUE_INTEGER || f->args[c].integer < 0)
+            return rmgui__style_fail(r->decode, "invalid source position");
+    if (r->capacity - r->count < k) return rmgui__style_fail(r->decode, "skin capacity exhausted");
+    p->rows |= (uint16_t)(1u << slot);
+    for (c = 0; c < k; ++c) {
+        const skin_sheet_t *sheet = &r->sheet_table[p->columns ? p->column[c] : c];
+        rmgui_skin_t *s = &r->scratch[r->count++];
+        memset(s, 0, sizeof *s);
+        s->sheet = sheet->name;
+        s->tier_percent = sheet->tier;
+        s->states = states;
+        s->source.x = f->args[2u * c].integer;
+        s->source.y = f->args[2u * c + 1u].integer;
     }
     return 0;
 }
-static int skin_end(reader_t *r, frame_t *f)
+/* draw, size, insets, tint, tints, sheets or a state row of a part. */
+static int skin_part_child(reader_t *r, frame_t *f)
+{
+    static const char *const modes[] = {"nine-patch", "tile", "dropdown-patch"};
+    static const char *const flags[] = {"tile-edges", "tile-center", "skip-center"};
+    skin_part_t *p = &r->part;
+    int index = named(f->name, skin_part_lines, 6), mode;
+    unsigned i;
+    uint8_t states;
+    if (index < 0) {
+        if (state_selector(f->name, &states) != 0)
+            return rmgui__style_fail(r->decode, "unknown skin part line %s", f->name);
+        return skin_row(r, f, states);
+    }
+    if (f->props || (f->children && index != 4) || once(r, &p->seen, 1u << index) != 0)
+        return rmgui__style_fail(r->decode, "invalid skin part line %s", f->name);
+    if (index == 0) {
+        if (!f->argc || f->args[0].kind != STYLE_VALUE_NAME ||
+            (mode = named(f->args[0].name, modes, 3)) < 0)
+            return rmgui__style_fail(r->decode, "invalid skin mode");
+        p->look.mode = (uint8_t)mode;
+        for (i = 1; i < f->argc; ++i) {
+            int flag = f->args[i].kind == STYLE_VALUE_NAME ? named(f->args[i].name, flags, 3) : -1;
+            uint8_t *bit = flag == 0 ? &p->look.tile_edges :
+                           flag == 1 ? &p->look.tile_center : &p->look.skip_center;
+            if (flag < 0 || *bit) return rmgui__style_fail(r->decode, "invalid or repeated draw flag");
+            *bit = 1;
+        }
+    } else if (index <= 2) {
+        int *values = index == 1 ? p->size : p->insets;
+        if (!f->argc) return rmgui__style_fail(r->decode, "%s requires integers", f->name);
+        for (i = 0; i < f->argc; ++i) {
+            if (f->args[i].kind != STYLE_VALUE_INTEGER || f->args[i].integer < 0)
+                return rmgui__style_fail(r->decode, "invalid %s", f->name);
+            values[i] = f->args[i].integer;
+        }
+        *(index == 1 ? &p->size_count : &p->insets_count) = f->argc;
+    } else if (index == 3) {
+        return skin_tint(r, f, &p->look);
+    } else if (index == 4) {
+        if (f->argc) return rmgui__style_fail(r->decode, "tints takes state lines");
+    } else {
+        if (!f->argc || p->rows)
+            return rmgui__style_fail(r->decode, "sheets names sheets before the state rows");
+        p->columns = f->argc;
+    }
+    return 0;
+}
+/* tints { STATE TINT }: a state's tint instead of the part's. */
+static int skin_tint_entry(reader_t *r, frame_t *f)
+{
+    skin_part_t *p = &r->part;
+    uint8_t states;
+    unsigned slot;
+    if (!same(r->frames[3].name, "tints") || f->props || f->children ||
+        state_selector(f->name, &states) != 0)
+        return rmgui__style_fail(r->decode, "invalid tints line %s", f->name);
+    slot = state_slot(states);
+    if (p->tinted & (1u << slot))
+        return rmgui__style_fail(r->decode, "duplicate tints line %s", f->name);
+    p->tinted |= (uint16_t)(1u << slot);
+    return skin_tint(r, f, &p->tints[slot]);
+}
+/* A part's declarations take its draw, size, insets and tints. A single
+ * size pair or one or four insets give the first column, scaled by tier. */
+static int skin_part_end(reader_t *r, frame_t *f)
+{
+    const skin_part_t *p = &r->part;
+    int target = named(r->frames[1].name, rmgui__skin_target_names, RMGUI_SKIN_TARGET_COUNT);
+    int part = named(f->name, rmgui__skin_part_names, RMGUI_SKIN_PART_COUNT);
+    unsigned k = p->columns ? p->columns : (unsigned)r->sheet_count, base, j;
+    size_t i;
+    if (target < 0 || part < 0 || f->argc || f->props)
+        return rmgui__style_fail(r->decode, "invalid skin target/part");
+    if ((p->seen & (PART_DRAW | PART_SIZE)) != (PART_DRAW | PART_SIZE) || !p->rows)
+        return rmgui__style_fail(r->decode, "%s needs draw, size and a state row", f->name);
+    if (p->tinted & ~p->rows)
+        return rmgui__style_fail(r->decode, "tints names a state without a row");
+    if (p->size_count != 2u && p->size_count != 2u * k)
+        return rmgui__style_fail(r->decode, "size takes one pair or one per sheet");
+    if (p->insets_count > 1u && p->insets_count != 4u && p->insets_count != 4u * k)
+        return rmgui__style_fail(r->decode, "insets takes 1, 4 or 4 per sheet values");
+    if (p->look.mode == RMGUI_SKIN_TILE && ((p->seen & PART_INSETS) || p->look.tile_edges ||
+                                            p->look.tile_center || p->look.skip_center))
+        return rmgui__style_fail(r->decode, "tile rejects insets and patch flags");
+    base = r->scratch[p->first].tier_percent;
+    for (i = p->first; i < r->count; ++i) {
+        rmgui_skin_t *s = &r->scratch[i];
+        unsigned c = (unsigned)((i - p->first) % k), tier = s->tier_percent;
+        unsigned slot = state_slot(s->states);
+        const rmgui_skin_t *tint = (p->tinted >> slot) & 1u ? &p->tints[slot] : &p->look;
+        uint16_t *sides[4];
+        s->target = (uint8_t)target;
+        s->part = (uint8_t)part;
+        s->mode = p->look.mode;
+        s->tile_edges = p->look.tile_edges;
+        s->tile_center = p->look.tile_center;
+        s->skip_center = p->look.skip_center;
+        if (p->size_count == 2u) {
+            s->source.w = rmgui__skin_scaled(p->size[0], tier, base);
+            s->source.h = rmgui__skin_scaled(p->size[1], tier, base);
+        } else {
+            s->source.w = p->size[2u * c];
+            s->source.h = p->size[2u * c + 1u];
+        }
+        sides[0] = &s->left; sides[1] = &s->top; sides[2] = &s->right; sides[3] = &s->bottom;
+        for (j = 0; j < 4u && p->insets_count; ++j)
+            *sides[j] = (uint16_t)(p->insets_count == 1u ? rmgui__skin_scaled(p->insets[0], tier, base) :
+                                   p->insets_count == 4u ? rmgui__skin_scaled(p->insets[j], tier, base) :
+                                   p->insets[4u * c + j]);
+        s->tint_kind = tint->tint_kind;
+        s->tint_role = tint->tint_role;
+        s->tint = tint->tint;
+        if (!rmgui__skin_valid(s))
+            return rmgui__style_fail(r->decode, "invalid skin tuple or bounds");
+    }
+    return 0;
+}
+static int skin_flat_end(reader_t *r, frame_t *f)
 {
     int target,part;
-    if(r->depth==3) return skin_child(r,f);
-    if(r->depth!=2 || !same(f->name,"skin") || f->argc!=3 ||
+    if(f->argc!=3 ||
        f->args[0].kind!=STYLE_VALUE_NAME || f->args[1].kind!=STYLE_VALUE_NAME || f->args[2].kind!=STYLE_VALUE_NAME ||
        (f->seen & 0x305u)!=0x305u) return rmgui__style_fail(r->decode,"incomplete skin declaration");
     target=named(f->args[0].name,rmgui__skin_target_names,RMGUI_SKIN_TARGET_COUNT);
@@ -236,6 +478,30 @@ static int skin_end(reader_t *r, frame_t *f)
     if(!rmgui__skin_valid(&r->skin)) return rmgui__style_fail(r->decode,"invalid skin tuple or bounds");
     if(r->count>=r->capacity) return rmgui__style_fail(r->decode,"skin capacity exhausted");
     r->scratch[r->count++]=r->skin; return 0;
+}
+/* Schema 3 has skin rows; schema 4 adds a sheets block and target objects
+ * of part objects. Children end before their parents. */
+static int skin_end(reader_t *r, frame_t *f)
+{
+    const char *group = r->frames[1].name;
+    if (r->depth == 2) {
+        if (same(f->name, "skin")) return skin_flat_end(r, f);
+        if (f->argc || f->props)
+            return rmgui__style_fail(r->decode, "%s takes no values", f->name);
+        if (same(f->name, "sheets")) return once(r, &r->frames[0].seen, 1u);
+        if (named(f->name, rmgui__skin_target_names, RMGUI_SKIN_TARGET_COUNT) < 0)
+            return rmgui__style_fail(r->decode, "unknown skin target %s", f->name);
+        return 0;
+    }
+    if (same(group, "skin"))
+        return r->depth == 3 ? skin_child(r, f) :
+               rmgui__style_fail(r->decode, "invalid skin child %s", f->name);
+    if (same(group, "sheets"))
+        return r->depth == 3 ? skin_sheet_end(r, f) :
+               rmgui__style_fail(r->decode, "sheet rows take no children");
+    if (r->depth == 3) return skin_part_end(r, f);
+    if (r->depth == 4) return skin_part_child(r, f);
+    return skin_tint_entry(r, f);
 }
 static int palette_end(reader_t *r, frame_t *f)
 {
@@ -330,7 +596,7 @@ static int extension_end(reader_t *r, frame_t *f)
     rmgui_style_ext_value_t value = {0};
     style_value_t rgba;
     uint8_t state = 0;
-    if (r->extensions == NULL || r->decode->schema_version != 3 ||
+    if (r->extensions == NULL || r->decode->schema_version < 3 ||
         root->argc != 1 || root->props ||
         root->args[0].kind != STYLE_VALUE_NAME)
         return rmgui__style_fail(r->decode, "invalid or unsupported extension class");
@@ -384,18 +650,11 @@ static int extension_end(reader_t *r, frame_t *f)
 /* Manifest rows: sheet "name" tier=... width=... height=... bytes=... */
 static int sheet_argument(reader_t *r, frame_t *f, const kdl_atom_t *value)
 {
-    kdl_text_iter_t it;
-    int32_t c;
-    size_t n = 0;
+    size_t n;
     if (f->argc || value->kind != KDL_STRING)
         return rmgui__style_fail(r->decode, "sheet requires one name");
-    it = rmgui__kdl_text_iter(&value->text);
-    while ((c = rmgui__kdl_text_next(&it)) >= 0) {
-        if (!((c >= 'a' && c <= 'z') || (n && ((c >= '0' && c <= '9') || c == '-'))))
-            return rmgui__style_fail(r->decode, "invalid sheet identifier");
-        ++n;
-    }
-    if (!n || c != KDL_END) return rmgui__style_fail(r->decode, "invalid sheet identifier");
+    if ((n = sheet_identifier(&value->text)) == 0)
+        return rmgui__style_fail(r->decode, "invalid sheet identifier");
     f->argc = 1;
     r->row_name = value->text;
     r->row_name_length = n;
@@ -448,7 +707,7 @@ static int root_end(reader_t *r, frame_t *f)
     char name[STYLE_NAME_CAP];
     if(same(f->name,"schema")) {
         if(d->schema_seen || f->argc!=1 || f->props || f->children || f->args[0].kind!=STYLE_VALUE_INTEGER ||
-           (f->args[0].integer!=2 && f->args[0].integer!=3)) return rmgui__style_fail(d,"invalid or unknown schema version");
+           f->args[0].integer<2 || f->args[0].integer>(int)RMGUI_STYLE_SCHEMA_VERSION) return rmgui__style_fail(d,"invalid or unknown schema version");
         d->schema_seen=1; d->schema_version=(uint8_t)f->args[0].integer; return 0;
     }
     if(r->sheets_document) return sheet_end(r,f);
@@ -478,8 +737,13 @@ static int end_node(reader_t *r)
 {
     frame_t *f=&r->frames[r->depth-1];
     if(r->depth==1) return root_end(r,f);
+    /* The preflight sizes storage: declarations and sheet name bytes. */
     if(r->preflight) {
-        if(r->depth==2 && !r->palette_document && same(r->frames[0].name,"skins")) ++r->count;
+        if(in_skins(r)) {
+            if(r->depth==2 && same(f->name,"skin")) ++r->count;
+            else if(r->depth==3 && same(r->frames[1].name,"sheets")) r->names_count+=r->row_name_length+1;
+            else if(r->depth==4 && named(f->name,skin_part_lines,6)<0) r->count+=f->argc/2;
+        }
         return 0;
     }
     if(r->sheets_document) return rmgui__style_fail(r->decode,"sheet rows take no children");
@@ -490,8 +754,8 @@ static int end_node(reader_t *r)
 }
 static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_atom_t *value)
 {
-    int is_skin = !r->palette_document && r->depth==2 &&
-                  same(r->frames[0].name,"skins") && same(f->name,"skin");
+    int is_skin = in_skins(r) && r->depth==2 && same(f->name,"skin");
+    int is_sheet = in_skins(r) && r->depth==3 && same(r->frames[1].name,"sheets");
     style_value_t v;
     char name[STYLE_NAME_CAP],root[STYLE_NAME_CAP];
     if (rmgui__kdl_text_copy(key,name,sizeof name)!=0)
@@ -500,18 +764,10 @@ static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_at
     if (r->sheets_document) return sheet_property(r, f, name, value);
     /* A sheet is validated and then written directly to caller work storage. */
     if (is_skin && same(name,"sheet")) {
-        kdl_text_iter_t it;
-        int32_t c;
-        size_t n = 0, capacity = r->names_capacity - r->names_count;
-        if (once(r,&f->seen,0x100u)!=0 || value->kind!=KDL_STRING)
+        size_t n, capacity = r->names_capacity - r->names_count;
+        if (once(r,&f->seen,0x100u)!=0 || value->kind!=KDL_STRING ||
+            (n = sheet_identifier(&value->text)) == 0)
             return rmgui__style_fail(r->decode,"invalid sheet identifier");
-        it = rmgui__kdl_text_iter(&value->text);
-        while ((c = rmgui__kdl_text_next(&it)) >= 0) {
-            if (!((c>='a' && c<='z') || (n && ((c>='0' && c<='9') || c=='-'))))
-                return rmgui__style_fail(r->decode,"invalid sheet identifier");
-            ++n;
-        }
-        if (!n || c != KDL_END) return rmgui__style_fail(r->decode,"invalid sheet identifier");
         if (r->preflight) {
             r->names_count += n+1;
             return 0;
@@ -525,6 +781,11 @@ static int property(reader_t *r, frame_t *f, const kdl_text_t *key, const kdl_at
     }
     if(scalar(r,value,&v)!=0) return -1;
     if(r->preflight) return 0;
+    if(is_sheet) {
+        if(!same(name,"tier") || v.kind!=STYLE_VALUE_INTEGER) return rmgui__style_fail(r->decode,"invalid sheet tier");
+        if(once(r,&f->seen,1u)!=0) return -1;
+        r->sheet_tier=v.integer; return 0;
+    }
     if(is_skin) {
         if(same(name,"tier")) {
             if(once(r,&f->seen,0x200u)!=0 || v.kind!=STYLE_VALUE_INTEGER || v.integer<0) return rmgui__style_fail(r->decode,"invalid skin tier");
@@ -583,6 +844,8 @@ static int entry(reader_t *r, frame_t *f, int *space)
     if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
     if (r->sheets_document && r->depth == 1 && same(f->name, "sheet"))
         return sheet_argument(r, f, &first);
+    if (r->depth == 4 && in_skins(r) && same(f->name, "sheets"))
+        return part_sheet(r, f, &first);
     if (f->argc == STYLE_MAX_ARGUMENTS)
         return rmgui__style_fail(r->decode, "KDL argument limit");
     return scalar(r, &first, &f->args[f->argc++]);
@@ -613,18 +876,30 @@ static int node(reader_t *r, unsigned level, int kept)
         if (annotated) return rmgui__style_fail(r->decode, "KDL annotations are not supported");
         f = &r->frames[r->depth];
         memset(f,0,sizeof *f);
-        if (node_name(r,f,&name.text)!=0) return rmgui__style_fail(r->decode,"invalid KDL name");
+        /* A sheets row's name is the sheet's, without a length limit. */
+        if (r->depth == 2 && in_skins(r) && same(r->frames[1].name, "sheets")) {
+            r->row_name = name.text;
+            r->row_name_length = sheet_identifier(&name.text);
+            if (!r->row_name_length) return rmgui__style_fail(r->decode, "invalid sheet identifier");
+        } else if (node_name(r,f,&name.text)!=0) return rmgui__style_fail(r->decode,"invalid KDL name");
         if (r->depth) r->frames[r->depth-1].children = 1;
         ++r->depth;
         if (r->sheets_document && r->depth == 1) {
             memset(&r->row, 0, sizeof r->row);
             r->row_bytes = 0;
         }
-        if (!r->preflight && !r->palette_document && !r->sheets_document &&
-            same(r->frames[0].name,"skins")) {
-            if (r->decode->schema_version!=3) return rmgui__style_fail(r->decode,"schema 2 forbids skins");
+        if (!r->preflight && in_skins(r)) {
+            if (r->decode->schema_version<3) return rmgui__style_fail(r->decode,"schema 2 forbids skins");
             if (!r->accept_skins) return rmgui__style_fail(r->decode,"skins require rmgui_style_decode_with_assets_kdl");
-            if (r->depth==2) memset(&r->skin,0,sizeof r->skin);
+            if (r->depth==2) {
+                memset(&r->skin,0,sizeof r->skin);
+                if (!same(f->name,"skin") && r->decode->schema_version<4)
+                    return rmgui__style_fail(r->decode,"schema 3 skins take only skin rows");
+            } else if (r->depth==3 && !same(r->frames[1].name,"skin") &&
+                       !same(r->frames[1].name,"sheets")) {
+                memset(&r->part,0,sizeof r->part);
+                r->part.first=r->count;
+            }
         }
     }
     space = rmgui__kdl_node_space(in);

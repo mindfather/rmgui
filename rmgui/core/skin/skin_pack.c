@@ -1,4 +1,4 @@
-/* Data-only skin packs: schema-3 declarations, a sheet manifest and
+/* Data-only skin packs: schema-4 declarations, a sheet manifest and
  * borrowed straight RGBA8 sheets, all verified before a pack is returned. */
 #include "skin_pack.h"
 #include "style_internal.h"

@@ -1,6 +1,6 @@
 # skin_pack.h contracts
 
-A skin pack is data only: a schema-3 style document with skin declarations
+A skin pack is data only: a schema-4 style document with skin declarations
 (the recipes), a sheet manifest, and one byte string per manifest row holding
 that sheet as tightly packed top-down straight RGBA8. The manifest is
 `schema 3` followed by one row per sheet:

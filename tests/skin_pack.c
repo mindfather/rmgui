@@ -142,10 +142,22 @@ static char *encode_manifest(const rmgui_skin_sheet_t *sheets, size_t count, siz
     return text;
 }
 
+/* Built-in recipes are schema-4 objects, without skin rows, within 80 columns. */
+static void check_readable(const char *text, size_t length)
+{
+    size_t column = 0;
+    CHECK(strncmp(text, "schema 4\n", 9) == 0 && strstr(text, "\n    skin ") == NULL);
+    for (size_t i = 0; i < length; ++i) {
+        column = text[i] == '\n' ? 0 : column + 1;
+        CHECK(column <= 80);
+    }
+}
+
 static pack_data_t export_pack(const rmgui_skin_builtin_t *owner, const rmgui_style_snapshot_t *style)
 {
     pack_data_t data = {0};
     data.recipes = encode_recipes(style, rmgui_skin_builtin_declarations(owner), &data.recipes_length);
+    check_readable(data.recipes, data.recipes_length);
     data.count = rmgui_skin_builtin_sheets(owner, data.sheets, COUNT(data.sheets));
     CHECK(data.count == 3);
     data.manifest = encode_manifest(data.sheets, data.count, &data.manifest_length);

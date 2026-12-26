@@ -176,9 +176,10 @@ changing out for missing/invalid input. origin is in device pixels.
 
 ## `rmgui_style_decode_with_assets_kdl`
 
-Unified schema-2/3 decode. Palette requires refs_out. Skin declarations and
+Unified schema-2/3/4 decode. Palette requires refs_out. Skin declarations and
 NUL-terminated sheet names are copied into caller scratch and name storage;
-keep both alive until the returned set and its bindings are retired.
+keep both alive until the returned set and its bindings are retired. A
+schema-4 sheets row stores its name once for all of its declarations.
 Empty skins permits NULL storage and zero capacities. Returns 0/-1 on
 invalid input or exhausted caller capacity; snapshot/refs/set unchanged on
 failure, both scratch areas unspecified. Neither may alias an active set.
@@ -186,8 +187,12 @@ No sheets are loaded. max_bytes=0 selects RMGUI_STYLE_DEFAULT_MAX_BYTES.
 
 ## `rmgui_style_encode_with_assets_kdl`
 
-Canonical schema-3 export preserving role identities and sorted declarations.
-NULL refs/skins mean none. Skin exports omit scheme-default scalar values
-and optional skin defaults. Return required bytes excluding NUL, or 0 for
+Canonical export preserving role identities and sorted declarations: schema
+4 with skin declarations, schema 3 without. Skins become a sheets block and
+one object per target and part shape; only declarations that layout cannot
+hold stay schema-3 skin rows. The document never needs more name storage
+than the declarations' own names. NULL refs/skins mean none. Skin exports
+omit scheme-default scalar values and optional skin defaults. Return
+required bytes excluding NUL, or 0 for
 invalid input or a complete document exceeding decoder byte/node limits.
 A supplied buffer receives a NUL-terminated prefix, empty on refusal.

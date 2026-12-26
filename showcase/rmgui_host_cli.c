@@ -458,7 +458,7 @@ static int pointer_step(int x, int y)
     return 0;
 }
 
-/* Raw schema-3 KDL, exactly the bytes the page offers for download. */
+/* Raw KDL, exactly the bytes the page offers for download. */
 static int write_export(const char *path)
 {
     const char *text = rmgui_showcase_export_text();
@@ -792,7 +792,7 @@ static void usage(void)
                     "changing its palette, as Settings > INTERFACE > Skin does:");
     for (i = 0; i < rmgui_showcase_skin_count(); ++i)
         fprintf(stderr, " %s", rmgui_showcase_skin_name(i));
-    fprintf(stderr, ".\n--style loads schema-2 or schema-3 KDL against the active\n"
+    fprintf(stderr, ".\n--style loads schema-2, -3 or -4 KDL against the active\n"
                     "palette; --palette installs a palette document and re-evaluates\n"
                     "the palette-bound root colours of the loaded style.\n"
                     "--font sets the interface, every sheet surface's measure and\n"

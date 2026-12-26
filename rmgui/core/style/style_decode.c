@@ -197,7 +197,7 @@ int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t sectio
         size_t role;
         rmgui_style_palette_ref_t ref = {RMGUI_STYLE_PALETTE_LITERAL, 0};
         row = rmgui__style_schema_find(section, field);
-        if (decode->schema_version != 3)
+        if (decode->schema_version < 3)
             return rmgui__style_fail(decode, "schema 2 forbids palette references");
         if (decode->palette == NULL)
             return rmgui__style_fail(decode, "palette references require rmgui_style_decode_with_assets_kdl");

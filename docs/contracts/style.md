@@ -4,7 +4,8 @@ Caller-owned style declarations and resolved paint data.
 
 ## `RMGUI_STYLE_SCHEMA_VERSION`
 
-Output schema version; the decoder also accepts schema-2 input.
+Newest KDL schema. Writers use it for documents with skin declarations and
+schema 3 otherwise; decoders accept schema 2 through this version.
 
 ## `RMGUI_STYLE_DEFAULT_MAX_BYTES`
 

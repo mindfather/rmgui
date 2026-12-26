@@ -71,7 +71,7 @@ def records(path, provider, version, revision, abi):
         ("redistribution", "redistribution source=#true binary=#true modifications=#true"),
         ("artwork", f'artwork "{provider}/artwork.c" language="C11" '
                     'shared-art="skin_art.h" source-api="skin_source.h"'),
-        ("recipes", f'recipes "{provider}/recipes.kdl" schema=3 scheme="{PROVIDERS[provider]}" '
+        ("recipes", f'recipes "{provider}/recipes.kdl" schema=4 scheme="{PROVIDERS[provider]}" '
                     'policy="nominal-tiers"'),
         ("baker", 'baker "bake.c"'),
     )

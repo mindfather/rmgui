@@ -740,8 +740,8 @@ static int assets_roundtrip_check(const char *text, size_t length, char *error,
     return 0;
 }
 
-/* Export only a schema-3 declaration whose references, scheme and literals
- * survive decode(encode(style)) unchanged. A declaration with palette-bound
+/* Export only a declaration whose references, scheme and literals survive
+ * decode(encode(style)) unchanged. A declaration with palette-bound
  * root colours or skins goes through the asset codec, which keeps them, and
  * its round trip must also return every role identity and skin declaration. */
 int rmgui_showcase_export(void)
@@ -750,6 +750,7 @@ int rmgui_showcase_export(void)
     int assets = assets_active();
     char error[RMGUI_STYLE_ERROR_CAP];
     size_t needed;
+    unsigned schema = 0;
     int used;
 
     if (!g.ready)
@@ -781,11 +782,12 @@ int rmgui_showcase_export(void)
     }
     g.export_bytes = needed;
     g.export_ok = 1;
+    /* Skin declarations need schema 4; other declarations stay schema 3. */
+    (void)sscanf(g.export_text, "schema %u", &schema);
     used = snprintf(g.export_status, sizeof g.export_status,
                     "export OK: %zu bytes of schema-%u KDL, %zu fields, "
                     "decode(encode(style)) == style (references and scheme)",
-                    needed, (unsigned)RMGUI_STYLE_SCHEMA_VERSION,
-                    rmgui_style_schema_field_count());
+                    needed, schema, rmgui_style_schema_field_count());
     if (assets && used > 0 && (size_t)used < sizeof g.export_status)
         (void)snprintf(g.export_status + used,
                        sizeof g.export_status - (size_t)used,

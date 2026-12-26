@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "geom.h"
 
-#define RMGUI_STYLE_SCHEMA_VERSION 3u
+#define RMGUI_STYLE_SCHEMA_VERSION 4u
 #define RMGUI_STYLE_ERROR_CAP 160u
 #define RMGUI_STYLE_DEFAULT_MAX_BYTES 262144u
 

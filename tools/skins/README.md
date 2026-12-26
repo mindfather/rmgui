@@ -33,7 +33,7 @@ mkdir custom
 Use a fresh directory and publish only on success. Stdout is the sheet
 manifest: `schema 3` and one `sheet` row per `<name>.rgba` file, top-down
 straight RGBA8, width × 4 bytes per row, no header. Pair those sheets with the
-emitted `recipes.kdl`, a schema-3 style with skin declarations. Output files
+emitted `recipes.kdl`, a schema-4 style with skin declarations. Output files
 are derived assets, not source artwork.
 
 * `light.kdl` uses RMGui Aqua for Lion and Aero for Experience and Remix.
@@ -42,7 +42,12 @@ are derived assets, not source artwork.
   or scalar metrics. The styles supply the scalar fallback; the pack's fixed
   chrome metrics describe host arrangement, not style mutations. Frame hits,
   blur, desktop layout, fonts and application assets stay with the host.
-* Edit `recipes.kdl` to change a part's state, slice, mapping or tint. The
+* Edit `recipes.kdl` to change a part's state, slice, mapping or tint. Its
+  `skins` block lists the sheets and their tiers, then one object per target
+  and part: `draw` (mode and patch flags), `size` and `insets` in the first
+  sheet's pixels (scaled by tier, or listed per sheet), `tint` with per-state
+  `tints`, and one row per state holding an `x y` source position per sheet.
+  Schema-3 `skin` rows remain accepted. The
   optional final argument selects those mappings, **not** its scalar snapshot.
   Keep within the original declaration count in the CLI. Missing artwork is
   distinct from transparent artwork. Omit this argument to generate a fresh

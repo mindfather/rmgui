@@ -19,8 +19,8 @@ schema's dashed names: integers, `[red,green,blue,alpha]` byte arrays,
 text-style/spring names, or token strings such as `"$spacing.md"` and
 `"$colors.accent"`. Omitted fields inherit the builtin snapshot; unknown or
 duplicate keys, malformed UTF-8/Unicode, trailing input and invalid values
-are errors with line/column diagnostics. KDL retains its canonical schema-3
-spelling and accepts schema-2 input.
+are errors with line/column diagnostics. KDL writes schema 3, or schema 4
+when the document carries skin declarations, and accepts schema-2 input.
 
 Runtime classes borrow caller descriptor names and enum tables, and store
 copied properties/overlays in caller-sized arrays. Builtin class IDs remain
@@ -155,6 +155,54 @@ sets scheme metadata to DEFAULT and leaves the snapshot unchanged on refusal.
 Use `rmgui_style_palette_syntax` for the edited copy's syntax, including plain
 text. The Authored examples showcase cycles schemes and edits a copied accent
 and background without changing the surrounding sheet or built-in data.
+
+### Skin declarations in KDL
+
+A schema-4 `skins` block lists each sheet once, then one object per target
+holding one object per part. A part states its drawing once and gives one row
+per state, with one `x y` source position per sheet:
+
+```kdl
+skins {
+    sheets {
+        lion tier=100
+        lion-150 tier=150
+        lion-200 tier=200
+    }
+
+    button {
+        face {
+            draw nine-patch
+            size 48 24
+            insets 4
+            tint ramp border background
+            tints {
+                focused  ramp focus background
+            }
+
+            //        100%   150%   200%
+            normal    0 0    0 0    0 0
+            hover     49 0   73 0   97 0
+            focused   147 0  219 0  291 0
+        }
+    }
+}
+```
+
+| Part line | Meaning |
+| --- | --- |
+| `draw` | `nine-patch`, `tile` or `dropdown-patch`, then any of `tile-edges`, `tile-center`, `skip-center`. Required. |
+| `size` | `W H` in the first sheet's pixels, scaled to each other sheet by tier with halves rounded up, or one `W H` per sheet. Required. |
+| `insets` | 1 or 4 values (left, top, right, bottom) scaled the same way, or 4 per sheet. Omitted means none; `tile` takes none. |
+| `tint` | Every state's tint: `none`, a role, `ramp LOW HIGH`, `bevel EDGE FACE EDGE` or `R G B A`. Omitted means `none`. |
+| `tints` | One `STATE TINT` line per state whose tint differs. |
+| `sheets` | The part's sheets, by name, before its rows. Omitted means every sheet in block order. |
+| state row | `normal`, `hover`, `pressed`, `focused`, `disabled`, `selected`, `default`, `inactive` or `STATE+inactive`, then one `x y` per sheet. |
+
+A part may appear more than once when some of its states use other sheets,
+sizes, insets or drawing. The writer keeps any declaration this layout cannot
+hold as a schema-3 `skin` row in the same block. Schema-3 documents, made of
+`skin` rows only, still decode.
 
 ### Shipping a skin as data
 

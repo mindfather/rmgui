@@ -121,7 +121,7 @@ notice "Retain the copyright, conditions and disclaimer in source; reproduce the
 provenance "Original procedural RMGui artwork, not extracted platform images. Authoring and runtime share the same construction rules; the release copies those sources and generates nominal declarations and full variant snapshots."
 paths "POSIX paths relative to the extracted skins directory. File origins are paths relative to the upstream repository."
 artwork "{provider}/artwork.c" language="C11" shared-art="skin_art.h" source-api="skin_source.h"
-recipes "{provider}/recipes.kdl" schema=3 scheme={q(SCHEMES[provider])} policy="nominal-tiers"
+recipes "{provider}/recipes.kdl" schema=4 scheme={q(SCHEMES[provider])} policy="nominal-tiers"
 variant "light" path="{provider}/light.kdl" schema=3 scheme={q(SCHEMES[provider])}
 variant "dark" path="{provider}/dark.kdl" schema=3 scheme="default"
 baker "bake.c"

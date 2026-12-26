@@ -773,7 +773,7 @@ const char *rmgui_showcase_font_line(void);
  */
 const char *rmgui_showcase_font_class_line(int font_class);
 /*
- * Load a declaration from schema-2 or schema-3 KDL bytes: decode with the real
+ * Load a declaration from schema-2, -3 or -4 KDL bytes: decode with the real
  * asset-aware decoder against the active palette, install it (its role
  * references and skin declarations with it), and make it the declaration
  * RESET restores without skins. This is the inverse of the export.

@@ -184,7 +184,7 @@ static void versions(void)
         CHECK(a.scheme==RMGUI_STYLE_SCHEME_GRUVBOX_DARK && b.scheme==a.scheme);
         CHECK(memcmp(&a,&b,sizeof a)==0);
     }
-    reject("schema 0\n"); reject("schema 1\n"); reject("schema 4\n"); reject("button {}\n");
+    reject("schema 0\n"); reject("schema 1\n"); reject("schema 5\n"); reject("button {}\n");
     reject("schema 3\nschema 3\n"); reject("schema 2\nprogress {}\n"); reject("schema 2\nscrollbar {}\n");
     reject("schema 2\nskins {}\n"); reject("colors { background base00; }\nschema 2\n");
     reject("colors { panel role-panel; }\nschema 2\n");
@@ -449,6 +449,148 @@ static void sheet_name_storage(void)
         set.count==saved_set.count);
 }
 
+static const rmgui_skin_t *find(const rmgui_skin_set_t *set, unsigned target, unsigned part,
+                                unsigned states, unsigned tier)
+{
+    for (size_t i=0;i<set->count;++i) {
+        const rmgui_skin_t *s=&set->entries[i];
+        if (s->target==target && s->part==part && s->states==states && s->tier_percent==tier) return s;
+    }
+    CHECK(!"declaration present");
+    return NULL;
+}
+/* A button face tile at x on sheet, tier and state, padding zeroed in place
+ * because same_entries compares whole declarations. */
+static void tile(rmgui_skin_t *s, const char *sheet, unsigned tier, unsigned states, int x)
+{
+    memset(s,0,sizeof *s);
+    s->sheet=sheet; s->tier_percent=(uint16_t)tier; s->states=(uint8_t)states;
+    s->target=RMGUI_SKIN_TARGET_BUTTON; s->part=RMGUI_SKIN_PART_FACE; s->mode=RMGUI_SKIN_TILE;
+    s->source=(rmgui_rect_t){x,0,4,4};
+}
+/* Encode, decode and compare; report whether any skin rows were needed. */
+static int roundtrip_rows(const rmgui_skin_t *entries, size_t count)
+{
+    rmgui_style_snapshot_t style=*rmgui_style_builtin(), out;
+    rmgui_skin_set_t set={entries,count}, back;
+    char error[256];
+    size_t n=rmgui_style_encode_with_assets_kdl(&style,NULL,&set,encoded,sizeof encoded);
+    CHECK(n>0 && strncmp(encoded,"schema 4\n",9)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n, 0,NULL,&out,NULL,again,256,
+        again_names,sizeof again_names,&back,error,sizeof error)==0);
+    CHECK(back.count==count && same_entries(entries,back.entries,count));
+    return strstr(encoded,"\n    skin ")!=NULL;
+}
+/* Schema 4: one object per target and part, one row per state and one
+ * source position per sheet, sizes and insets scaled from the first sheet
+ * unless listed per sheet, tints per state, and skin rows for the rest. */
+static void schema4(void)
+{
+    static const char doc[]=
+      "schema 4\nskins {\n"
+      "    sheets { a tier=100; b tier=150; c tier=200; w tier=100; }\n"
+      "    button {\n"
+      "        face {\n"
+      "            sheets a b c\n"
+      "            draw nine-patch tile-edges\n"
+      "            size 10 8\n"
+      "            insets 3\n"
+      "            tint accent\n"
+      "            tints { hover none; pressed+inactive ramp panel accent; }\n"
+      "            normal 0 0  1 1  2 2\n"
+      "            hover 3 3  4 4  5 5\n"
+      "            pressed+inactive 6 6  7 7  8 8\n"
+      "        }\n"
+      "        face { sheets a b c; draw tile; size 4 4  6 6  9 9; disabled 10 0  11 0  12 0; }\n"
+      "    }\n"
+      "    window { body { sheets w; draw nine-patch; size 8 8; insets 1 2 3 4; tint 1 2 3 4;"
+      " normal 20 20; inactive 30 30; } }\n"
+      "    dropdown { face { sheets a c; draw dropdown-patch skip-center; size 20 10;"
+      " insets 2 1 6 1  4 2 12 2; default 40 0  50 0; } }\n"
+      "    skin panel face normal sheet=a tier=100 { source 0 0 1 1; mode tile; }\n"
+      "}\n";
+    rmgui_style_snapshot_t a, b;
+    rmgui_skin_set_t set, out;
+    const rmgui_skin_t *s;
+    rmgui_skin_t irregular[13];
+    char error[256], tight[10];
+    size_t n, i;
+    CHECK(decode(doc,&a,&set,256,error)==0 && set.count==17);
+    s=find(&set,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,0,150);
+    CHECK(strcmp(s->sheet,"b")==0 && s->source.x==1 && s->source.w==15 && s->source.h==12);
+    CHECK(s->left==5 && s->top==5 && s->right==5 && s->bottom==5 && s->tile_edges && !s->skip_center);
+    CHECK(s->mode==RMGUI_SKIN_NINE_PATCH && s->tint_kind==RMGUI_SKIN_TINT_ROLE && s->tint_role==RMGUI_STYLE_ROLE_ACCENT);
+    s=find(&set,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,0,200);
+    CHECK(s->source.w==20 && s->source.h==16 && s->left==6);
+    CHECK(find(&set,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,RMGUI_STYLE_STATE_HOVER,100)->tint_kind==RMGUI_SKIN_TINT_NONE);
+    s=find(&set,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,RMGUI_STYLE_STATE_PRESSED|RMGUI_STYLE_STATE_INACTIVE,200);
+    CHECK(s->source.x==8 && s->tint_kind==RMGUI_SKIN_TINT_ROLE_RAMP && s->tint_role==RMGUI_STYLE_ROLE_ACCENT && s->tint.r==RMGUI_STYLE_ROLE_PANEL);
+    s=find(&set,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,RMGUI_STYLE_STATE_DISABLED,150);
+    CHECK(s->mode==RMGUI_SKIN_TILE && s->source.x==11 && s->source.w==6 && s->tint_kind==RMGUI_SKIN_TINT_NONE);
+    s=find(&set,RMGUI_SKIN_TARGET_WINDOW,RMGUI_SKIN_PART_BODY,RMGUI_STYLE_STATE_INACTIVE,100);
+    CHECK(strcmp(s->sheet,"w")==0 && s->source.x==30 && s->source.w==8 && s->left==1 && s->top==2 && s->right==3 && s->bottom==4);
+    CHECK(s->tint_kind==RMGUI_SKIN_TINT_LITERAL && s->tint.r==1 && s->tint.a==4);
+    s=find(&set,RMGUI_SKIN_TARGET_DROPDOWN,RMGUI_SKIN_PART_FACE,RMGUI_STYLE_STATE_DEFAULT,200);
+    CHECK(strcmp(s->sheet,"c")==0 && s->source.x==50 && s->source.w==40 && s->source.h==20);
+    CHECK(s->mode==RMGUI_SKIN_DROPDOWN_PATCH && s->skip_center && s->left==4 && s->right==12);
+    find(&set,RMGUI_SKIN_TARGET_PANEL,RMGUI_SKIN_PART_FACE,0,100);
+    /* Each listed sheet's name is stored once: a, b, c, w and the row's a. */
+    CHECK(rmgui_style_decode_with_assets_kdl(doc,sizeof doc-1, 0,NULL,&b,NULL,again,256,
+        tight,sizeof tight,&out,error,sizeof error)==0);
+    CHECK(rmgui_style_decode_with_assets_kdl(doc,sizeof doc-1, 0,NULL,&b,NULL,again,256,
+        tight,sizeof tight-1,&out,error,sizeof error)==-1);
+    CHECK(!roundtrip_rows(set.entries,set.count));
+    n=strlen(encoded);
+    CHECK(decode(encoded,&b,&out,256,error)==0 &&
+        rmgui_style_encode_with_assets_kdl(&b,NULL,&out,text,sizeof text)==n && memcmp(text,encoded,n)==0);
+
+    /* A state on fewer sheets is another object; the rest need skin rows. */
+    tile(&irregular[0],"a",100,0,0); tile(&irregular[1],"b",150,0,1);
+    tile(&irregular[2],"a",100,RMGUI_STYLE_STATE_HOVER,2);
+    CHECK(!roundtrip_rows(irregular,3));
+    irregular[1].tint_kind=RMGUI_SKIN_TINT_ROLE; irregular[1].tint_role=RMGUI_STYLE_ROLE_TEXT;
+    CHECK(roundtrip_rows(irregular,3));
+    tile(&irregular[1],"a",200,0,1);
+    CHECK(roundtrip_rows(irregular,3));
+    tile(&irregular[0],"null",100,0,0); tile(&irregular[1],"null",100,RMGUI_STYLE_STATE_HOVER,1);
+    CHECK(!roundtrip_rows(irregular,2) && strstr(encoded,"\"null\" tier=100"));
+    {
+        static const char *const sheets13[]={"s0","s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12"};
+        for (i=0;i<13;++i) tile(&irregular[i],sheets13[i],100+(unsigned)i,0,(int)i);
+        CHECK(roundtrip_rows(irregular,13));
+        CHECK(!roundtrip_rows(irregular,12));
+        for (i=0;i<7;++i) {
+            irregular[i].mode=RMGUI_SKIN_NINE_PATCH;
+            irregular[i].left=(uint16_t)(i%2);
+        }
+        CHECK(!roundtrip_rows(irregular,6) && strstr(encoded,"insets 0 0 0 0  1 0 0 0"));
+        CHECK(roundtrip_rows(irregular,7));
+    }
+
+    reject("schema 3\nskins { sheets { a tier=100; } }\n");
+    reject("schema 4\nskins { button { face { draw tile; size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0 1 1; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; tints { hover none; } normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; insets 0; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile tile-edges; size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0; normal 1 1; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0; } face { draw tile; size 1 1; normal 1 1; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { sheets z; draw tile; size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0; sheets a; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; } } }\n");
+    reject("schema 4\nskins { sheets { a; } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; a tier=150; } }\n");
+    reject("schema 4\nskins { sheets { a tier=49; } }\n");
+    reject("schema 4\nskins { sheets { a 1 tier=100; } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; b tier=200; } button { face { draw tile; size 1 1 1; normal 0 0 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw nine-patch; size 4 4; insets 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } buton { face { draw tile; size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { shadow { draw tile; size 1 1; normal 0 0; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0; color 1; } } }\n");
+    reject("schema 4\nskins { sheets { a tier=100; } button { face { draw tile; size 1 1; normal 0 0; tints { hover { none; } } } } }\n");
+}
 static void unified_decode(void)
 {
     static const char good[] =
@@ -521,6 +663,7 @@ static void unified_decode(void)
 int main(int argc, char **argv)
 {
     schema(); limits(); versions(); skins(); grammar_matrix(); caller_storage(); sheet_name_storage();
+    schema4();
     unified_decode();
     if(argc==2 && strcmp(argv[1],"--digest")==0) {
         rmgui_style_snapshot_t snapshot;

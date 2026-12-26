@@ -91,6 +91,10 @@ int rmgui__skin_compare(const void *a, const void *b)
     if (x->states != y->states) return x->states < y->states ? -1 : 1;
     return (x->tier_percent > y->tier_percent) - (x->tier_percent < y->tier_percent);
 }
+int rmgui__skin_scaled(int value, unsigned tier, unsigned base)
+{
+    return (int)((2u * (unsigned)value * tier + base) / (2u * base));
+}
 int rmgui__skin_set_valid(const rmgui_skin_set_t *set)
 {
     size_t i;

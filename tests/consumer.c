@@ -69,7 +69,7 @@ static void check_rejections(void)
     char *oversize = (char *)malloc(RMGUI_STYLE_DEFAULT_MAX_BYTES + 2u);
     rejects("schema 0\n", "schema 0 is rejected transactionally");
     rejects("schema 1\n", "schema 1 is rejected transactionally");
-    rejects("schema 4\n", "schema 4 is rejected transactionally");
+    rejects("schema 5\n", "schema 5 is rejected transactionally");
     rejects("template button { pad 8 }\n", "old template wrapper rejected");
     rejects("schema 2\ntemplate button { background raised }\n", "old template wrapper rejected in schema 2");
     rejects("schema 2\ntokens { spacing xs=3 }\n", "old tokens wrapper rejected");
@@ -176,7 +176,7 @@ static void check_schema_versions(void)
                memcmp(&explicit_old, &explicit_new, sizeof explicit_old) == 0,
                "schema 2 alone and schema 3 alone decode to the same builtin declaration");
     }
-    expect(RMGUI_STYLE_SCHEMA_VERSION == 3u, "the schema version written is 3");
+    expect(RMGUI_STYLE_SCHEMA_VERSION == 4u, "the newest schema version is 4");
 }
 
 static void check_schema(void)
