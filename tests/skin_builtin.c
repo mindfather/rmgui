@@ -967,6 +967,47 @@ static void lion_focus_keeps_silhouette(void)
         }
 }
 
+/* Flat-hairline's progress track and fill are one even bar at every scale,
+ * the same in every column: no rounded centre stretched into steps. */
+static void even_progress_bars(void)
+{
+    static const int scales[] = {50, 100, 150, 175, 200, 250, 300, 400};
+    static const rmgui_skin_part_t parts[] = {RMGUI_SKIN_PART_TRACK, RMGUI_SKIN_PART_FILL};
+    for (size_t scale = 0; scale < sizeof scales / sizeof scales[0]; ++scale) {
+        rmgui_style_snapshot_t snapshot = *rmgui_style_builtin();
+        int s = scales[scale];
+        rmgui_rect_t bar = {4, 4, 88, 14 * s / 100};
+        rmgui_skin_builtin_t *owner = rmgui_skin_builtin_create_scaled("flat-hairline", &snapshot, s, NULL, 0);
+        rmgui_style_resolved_t resolved;
+        CHECK(owner != NULL && bar.y + bar.h <= HEIGHT);
+        CHECK(rmgui_style_resolve_with_skins(&snapshot, rmgui_skin_builtin_binding(owner),
+            RMGUI_STYLE_CLASS_PROGRESS, 0, 16, s, &resolved) == 0);
+        for (size_t part = 0; part < sizeof parts / sizeof parts[0]; ++part) {
+            int first = -1, columns = 0;
+            memset(actual_pixels, 0, sizeof actual_pixels);
+            CHECK(rmgui_skin_paint(&actual, &resolved, RMGUI_SKIN_TARGET_PROGRESS, parts[part],
+                0, bar, all, 0, 0) == 1);
+            for (int x = 0; x < WIDTH; ++x) {
+                int ink = 0;
+                for (int y = 0; y < HEIGHT && !ink; ++y)
+                    ink = actual_pixels[((size_t)y * WIDTH + (size_t)x) * 4 + 3] != 0;
+                if (!ink) continue;
+                if (first < 0) first = x;
+                for (int y = 0; y < HEIGHT; ++y)
+                    if (memcmp(actual_pixels + ((size_t)y * WIDTH + (size_t)x) * 4,
+                               actual_pixels + ((size_t)y * WIDTH + (size_t)first) * 4, 4) != 0) {
+                        fprintf(stderr, "skin-builtin: flat-hairline at %d%%: progress part %d column %d differs from %d\n",
+                                s, parts[part], x, first);
+                        CHECK(0);
+                    }
+                ++columns;
+            }
+            CHECK(columns > 0);
+        }
+        rmgui_skin_builtin_destroy(owner);
+    }
+}
+
 /*
  * Every nine-patch declaration of every built-in skin has a centre to
  * stretch at every scale: where rounding left none, a destination wider than
@@ -1229,6 +1270,7 @@ int main(void)
     lion_inactive_captions();
     lion_focus_keeps_silhouette();
     scroll_thumb_art();
+    even_progress_bars();
     selected_choice_marks();
     directional_steppers();
     CHECK(live_bytes == initial_bytes && live_blocks == initial_blocks);

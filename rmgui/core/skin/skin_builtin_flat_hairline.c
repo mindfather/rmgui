@@ -232,11 +232,19 @@ static int paint(const rmgui__skin_build_t *context, int skin, rmgui_fb_t *fb, c
                 if (e->tint_kind == RMGUI_SKIN_TINT_LITERAL)
                     value = 255;
                 alpha = e->states & GD ? 100 : 255;
-            } else if (track && (slider || e->target == RMGUI_SKIN_TARGET_PROGRESS)) {
-                int inset = sk_px(slider ? 4 : 5, tier);
-                int inset_x = slider ? 0 : inset;
-                cover = coverage(x - inset_x, y - inset, r.w - 2 * inset_x,
-                    r.h - 2 * inset, sk_px(2, tier));
+            } else if (track && slider) {
+                int inset = sk_px(4, tier);
+                cover = coverage(x, y - inset, r.w, r.h - 2 * inset, sk_px(2, tier));
+                value = e->part == RMGUI_SKIN_PART_FILL ? 255 : 0;
+            } else if (track && e->target == RMGUI_SKIN_TARGET_PROGRESS) {
+                /* The bar is the stretched centre of a nine-patch whose
+                 * insets are this margin, so it must be uniform there: a
+                 * rounded centre stretches into steps from 200% up. Every
+                 * tier keeps the 100% bar's opacity, the coverage of its
+                 * 2 px rounded centre. */
+                int inset = sk_px(5, tier);
+                cover = x >= inset && x < r.w - inset && y >= inset && y < r.h - inset ?
+                    coverage(0, 0, 2, 2, sk_px(2, 100)) : 0;
                 value = e->part == RMGUI_SKIN_PART_FILL ? 255 : 0;
             } else if (scroll && thumb) {
                 int inset = sk_px(e->states & (GH | GP) ? 3 : 5, tier);
