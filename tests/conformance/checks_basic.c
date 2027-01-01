@@ -327,13 +327,13 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
                       selected ? "selected tab notches into the panel"
                                : "unselected tab closes its bottom edge");
     band.x = r.x + rs->padding_x;
-    band.y = r.y + rs->padding_y;
-    band.w = r.w - 2 * rs->padding_x;
     band.h = rmgui_font_line_height(rs->font_px);
+    band.y = r.y + (r.h - band.h) / 2;
+    band.w = r.w - 2 * rs->padding_x;
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "TAB",
-                           state_name, "label ink at (padding_x, padding_y)");
+                           state_name, "label ink at padding_x, centred vertically");
     return fail;
 }
 

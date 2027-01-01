@@ -1675,6 +1675,44 @@ static void check_remix_selected_tab_seam(rmgui_fb_t *fb)
     }
 }
 
+/* The first row the label inks in `tab`: the first that differs from the
+ * same tab painted without one. */
+static int tab_label_top(rmgui_fb_t *fb, uint8_t *before,
+                         const rmgui_style_resolved_t *rs, rmgui_rect_t tab)
+{
+    size_t row = (size_t)FB_W * RMGUI_FB_BYTES_PER_PIXEL;
+    blank(fb);
+    rmgui_tab_paint(fb, &g_font, rs, tab, tab, NULL);
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_tab_paint(fb, &g_font, rs, tab, tab, "Elements");
+    for (int y = 0; y < FB_H; ++y)
+        if (memcmp(fb->pixels + (size_t)y * row, before + (size_t)y * row, row) != 0)
+            return y;
+    return -1;
+}
+
+/* A tab taller than its label and padding keeps the label in its middle; at
+ * the height the padding gives, the label starts at the padding. */
+static void check_tab_label_centred(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_style_resolved_t rs;
+    resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs);
+    rs.padding_y = 4;
+    int natural = rs.line_height + 2 * rs.padding_y;
+    rmgui_rect_t tab = {4, 2, 120, natural};
+    int top = tab_label_top(fb, before, &rs, tab);
+    int ink = top - tab.y - rs.padding_y;
+    EXPECT(top >= 0 && ink >= 0 && ink < rs.line_height,
+           "tab label inks row %d of a %d-row tab", top, natural);
+    for (tab.h = natural + 1; tab.h <= 60; ++tab.h) {
+        int want = tab.y + (tab.h - rs.line_height) / 2 + ink;
+        top = tab_label_top(fb, before, &rs, tab);
+        EXPECT(top == want, "tab label in a %d-row tab starts at row %d, not %d",
+               tab.h, top, want);
+    }
+}
+
 static void check_dropdown_label(rmgui_fb_t *fb, uint8_t *before)
 {
     rmgui_style_resolved_t rs;
@@ -1923,6 +1961,7 @@ int main(int argc, char **argv)
     check_lion_field_face(&fb, before);
     check_lion_dropdown_chevron_contrast(&fb, before);
     check_remix_selected_tab_seam(&fb);
+    check_tab_label_centred(&fb, before);
     check_dropdown_label(&fb, before);
     check_tab_home_end();
     check_tab_disabled_mid_press();

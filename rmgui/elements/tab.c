@@ -382,8 +382,7 @@ static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
     }
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
-                            rect.y + (part == RMGUI_SKIN_PART_FACE ? rs->padding_y :
-                                (rect.h - rmgui_font_line_height(rs->font_px)) / 2),
+                            rect.y + (rect.h - rmgui_font_line_height(rs->font_px)) / 2,
                             label, strlen(label), rs->font_px,
                             rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_TAB,
                                                   part, states));
